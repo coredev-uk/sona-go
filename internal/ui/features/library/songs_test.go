@@ -9,10 +9,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
 
@@ -454,11 +456,13 @@ func TestSongsTypingInTheFieldWritesTheURLAndEscapeClearsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tt.Type("blue h")
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
 	r.tt.Until("the matches", r.tt.Shows("2 of 14 songs"))
 	if got := r.router.Location(); !strings.Contains(got, "q=blue+h") {
 		t.Fatalf("typing left the URL %q", got)
 	}
 	r.tt.Key(0, ui.KeyEscape)
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
 	r.tt.Until("every song", r.tt.Shows("14 songs"))
 	if got := r.router.Location(); strings.Contains(got, "q=") {
 		t.Errorf("Escape left the URL %q", got)
@@ -487,10 +491,12 @@ func TestSongsFindWithNoMatchesSaysSoAndClears(t *testing.T) {
 	if _, ok := r.tt.Find("Jump to B"); ok {
 		t.Error("the letter rail shows with no matches")
 	}
-	// The header's Play is off: nothing to play.
+	// The header's Play is off: nothing to play. The first "Clear search" is
+	// the field's own button; the words leave the URL once they have rested.
 	if err := r.tt.Click("Clear search"); err != nil {
 		t.Fatal(err)
 	}
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
 	r.tt.Until("every song", r.tt.Shows("14 songs"))
 	if got := r.router.Location(); strings.Contains(got, "q=") {
 		t.Errorf("Clear search left the URL %q", got)

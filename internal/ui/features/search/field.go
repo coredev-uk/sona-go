@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	// hintDelay is the pause after typing before the suggestions follow it.
-	hintDelay = 150 * time.Millisecond
 	// hintStale is how long suggestions stay fresh.
 	hintStale = 5 * time.Minute
 	// maxRecent is how many recent entries the empty field lists.
@@ -66,10 +64,9 @@ type field struct {
 
 	// text is the draft; it belongs to the location and scope it was typed
 	// at (at): any navigation hands the field back to the route's query.
-	text    string
-	at      string
-	started bool
-	routeQ  string // the route's q at the last build
+	text   string
+	at     string
+	routeQ string // the route's q at the last build
 
 	open   bool
 	active int // the option the keys or the pointer are on; -1: the field
@@ -86,11 +83,8 @@ type field struct {
 	// frame later when the pick was a press: MyGo ends the press first).
 	blur int
 
-	// term is the typed text after the pause; pending the text waiting out
-	// the pause, due at pendingAt.
-	term      string
-	pending   string
-	pendingAt time.Time
+	// rest follows the typed text and settles on it after the pause.
+	rest kit.Debounce
 
 	// last are the suggestions of the last answer, kept while the next load
 	// (v0.2.0's placeholderData: (prev) => prev).
@@ -144,10 +138,6 @@ func (f *field) build(c *ui.Context) {
 	if at := path + "\n" + q + "\n" + scope; at != f.at {
 		f.at, f.text, f.active = at, q, -1
 	}
-	if !f.started {
-		f.started = true
-		f.term, f.pending = strings.TrimSpace(f.text), strings.TrimSpace(f.text)
-	}
 
 	placeholder := fieldPlaceholder(scope)
 	var in ui.Element
@@ -189,8 +179,8 @@ func (f *field) build(c *ui.Context) {
 	}
 
 	typed := strings.TrimSpace(f.text)
-	f.debounce(c, typed)
-	hints := f.hints(f.term, scope, f.open)
+	term, _ := f.rest.Follow(c, typed)
+	hints := f.hints(term, scope, f.open)
 	recent := f.s.recent()
 	opts := f.options(typed, scope, hints, recent.Data)
 	if f.active >= len(opts) {
@@ -290,22 +280,6 @@ func (f *field) trailing(c *ui.Context, in ui.Element) {
 			})
 		}
 	})
-}
-
-// debounce keeps term at the typed text after it has rested for hintDelay.
-func (f *field) debounce(c *ui.Context, typed string) {
-	now := c.Now()
-	if typed != f.pending {
-		f.pending, f.pendingAt = typed, now.Add(hintDelay)
-	}
-	if f.term == f.pending {
-		return
-	}
-	if now.Before(f.pendingAt) {
-		c.After(f.pendingAt.Sub(now))
-		return
-	}
-	f.term = f.pending
 }
 
 // hints are the suggestions for term (v0.2.0's useHints): the catalog's

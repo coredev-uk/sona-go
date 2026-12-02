@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 )
 
 // Interaction review (#311): what Enter, a click and Shift+Enter do to each
@@ -49,7 +50,7 @@ func ixPalette(t *testing.T) *rig {
 	r.m.lib = ixLib{songs: songs.Songs}
 	r.tt.Key(ui.Ctrl, ui.KeyK)
 	r.tt.Type("zed")
-	r.tt.Advance(libraryDelay + 10*time.Millisecond)
+	r.tt.Advance(kit.TypingRest + 10*time.Millisecond)
 	r.tt.Until("the library section", r.tt.Shows("In Your Library", "Zed Artist", "Zed Album", "Zed Playlist", "Quartz Lantern", "Search Apple Music for “zed”"))
 	r.settle() // the list takes the height of its rows a frame after they arrive
 	r.tt.Frame()
