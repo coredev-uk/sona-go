@@ -55,7 +55,7 @@ func (e *Engine) preparePreview(ctx context.Context, m *media) error {
 		return fmt.Errorf("native: %s has no preview: %w", m.id, applemusic.ErrNotPlayable)
 	}
 	tSong := time.Now()
-	if err := e.prepareFile(ctx, m, url); err != nil {
+	if err := e.prepareFile(ctx, m, url, maxPreviewBytes); err != nil {
 		return fmt.Errorf("native: preview %s: %w", m.id, err)
 	}
 	// The clip's iTunSMPB tag counts the whole song, so the host's demuxer

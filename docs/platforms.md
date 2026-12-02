@@ -57,6 +57,7 @@ Details of those:
 - Media controls are MPRIS on Linux. On macOS and Windows they are MyGo's NowPlaying through `internal/nowplaying` (`nowplaying_desktop.go`), never linked on Linux.
 - The tray itself is the UI's (`internal/ui/app`, `mygo.NewTray`), reported through `services.Windows.HasTray`.
 - The playback engine and the CDM host child hook (`newEngine`, `childMain`, `cdmLoadCheck`) are `engine_cdm.go`'s on Linux and in cgo builds for macOS and Windows: the CDM host engine, loading the downloaded CDM. Elsewhere (a cgo-off type-check build, other systems) they are `engine_other.go`'s (`playback.Unsupported`, and no download).
+- The Replay highlight reel's sound (`newReelEngine`, `services.Deps.ReelEngine`) follows the same split: `engine_cdm.go` makes a preview-only engine with a clear-mode host of its own, which plays on Linux (arm64 included, which has no CDM), macOS and Windows; `engine_other.go` has none, so `ReelSoundState.Available` is false and the reel is silent with its mute hidden. A Windows host started unconfined (a drive root, `SandboxGapDriveRoot`) loads no CDM anyway, so the reel's previews still play there.
 
 A nil seam is unsupported. The service using it does nothing or returns an error wrapping `errors.ErrUnsupported` (error code `unsupported`). `PlatformService.Capabilities` tells the UI, which hides or explains the control (`internal/services/doc.go`, [ui-architecture.md](ui-architecture.md)).
 

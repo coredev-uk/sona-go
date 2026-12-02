@@ -16,6 +16,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/cdmhost"
 	"github.com/coredev-uk/sona-go/internal/playback/native"
 	"github.com/coredev-uk/sona-go/internal/playback/video"
+	"github.com/coredev-uk/sona-go/internal/services"
 )
 
 // Linux, macOS and Windows (with cgo): the Widevine CDM host engine
@@ -49,6 +50,23 @@ func newEngine(api *applemusic.Client, cur config.Settings, log *slog.Logger, sr
 		Storefront:  storefront,
 		Video:       vid,
 	})
+}
+
+// newReelEngine is the factory of the Replay highlight reel's own engine
+// (services.Deps.ReelEngine): an engine in preview mode, with a playback host
+// of its own that loads no CDM, plays only 30-second previews looked up in
+// storefront's catalog and ends after services.ReelHostIdle idle. It is never
+// handed to the coordinator, so nothing reports what it plays.
+func newReelEngine(api *applemusic.Client, log *slog.Logger, storefront func() string) func() playback.Engine {
+	return func() playback.Engine {
+		return native.New(native.Options{
+			Client:      api,
+			Logger:      log.With("player", "reel"),
+			IdleTimeout: services.ReelHostIdle,
+			Preview:     true,
+			Storefront:  storefront,
+		})
+	}
 }
 
 // cdmLoadCheck loads a newly downloaded CDM in a sandboxed probe child,

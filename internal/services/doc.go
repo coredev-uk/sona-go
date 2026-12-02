@@ -42,7 +42,9 @@
 //     Report/Fail (route Apple 401/403s to auth triage — call it on every
 //     failed Apple request), OnNetwork (work after first paint; never touch
 //     the network earlier), OnSignOut (wipe steps, before the user-data
-//     wipe), OnClose (shutdown steps), Go (start a background goroutine:
+//     wipe), OnClose (shutdown steps), OnHoldHost (a playback host the
+//     feature runs itself, let go of while an update swaps the install's
+//     files), Go (start a background goroutine:
 //     a panic is recovered and logged with its stack; never a bare `go`),
 //     and members (catalog item → in the library).
 //   - A save the UI must hear about goes through Env.updateSettings, never
@@ -211,7 +213,8 @@
 // A development build's toggle never writes the setting. A song playing as
 // its 30-second preview (SONA_PREVIEW=1, PlaybackState preview) never
 // reaches a reporter: the coordinator reports no activity and no OnPlayed
-// for it.
+// for it. The Replay reel's previews (replay_sound.go) need no rule at all:
+// they play on an engine the coordinator never sees.
 //
 // First-run setup (onboarding.go): StartRoute picks the main window's
 // first route before it is created, from the settings and SQLite only
@@ -321,6 +324,22 @@
 // replay link, see parseAppleLink) is the page; its ID is a period ID, ""
 // for the default, and its URL keeps Apple's link, whose highlights=true
 // makes kit.ItemLink open the reel.
+//
+// The reel's sound (replay_sound.go, ReelSoundService) plays a song's
+// 30-second preview under each page: Start when the reel opens (it pauses
+// the user's music, once, unless muted), Play(song, next) as each page shows
+// (the next pages' previews are prepared ahead; one not ready ReelSoundLate
+// after its page asked leaves the page silent), Stop when it closes (the
+// user's music stays paused), SetMuted (config.Replay.ReelMuted, kept for
+// the next reel) and State/"reelsound:state". It plays on an engine of its
+// own (Deps.ReelEngine: a preview-mode native.Engine with its own clear
+// host, made on first use, closed at Stop, for an update (Env.OnHoldHost)
+// and at quit), never the coordinator's, so nothing reports a reel preview,
+// in private mode or not. While the reel is open the user's own playback
+// wins: once it plays, the reel falls silent and sounds again only on a
+// later page asked while it is paused, pausing nothing. Where
+// Deps.ReelEngine is nil, State says unavailable and the calls fail with
+// CodeUnsupported.
 //
 // DTO rules: durations and timestamps in integer milliseconds (timestamps
 // as Unix ms, 0 when unknown); artwork and motion artwork only as

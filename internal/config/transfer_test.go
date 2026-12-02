@@ -40,6 +40,7 @@ func custom() Settings {
 	s.Addons = Addons{"demo": {Enabled: true, Granted: []string{"playback.read"}}}
 	s.DeveloperTools = true
 	s.Home = Home{Greeting: false, UseName: false}
+	s.Replay.ReelMuted = true
 	return s.Normalized()
 }
 

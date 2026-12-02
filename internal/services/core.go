@@ -40,6 +40,12 @@ type Deps struct {
 	Art       *artwork.Cache
 	Motion    *motion.Cache // motion artwork (nil: none offered)
 	Engine    playback.Engine
+	// ReelEngine builds a preview-only engine for the Replay highlight
+	// reel's sound (ReelSoundService, replay_sound.go): a second engine with
+	// a playback host of its own that plays only 30-second previews, never
+	// handed to the coordinator. nil where there is no playback host: the
+	// reel is silent and says so (ReelSoundState.Available).
+	ReelEngine func() playback.Engine
 	// CDM keeps the CDM engine's Widevine CDM installed (nil: the engine
 	// needs none).
 	CDM *cdm.Manager

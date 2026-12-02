@@ -123,7 +123,7 @@ Sona runs as three parts:
   - MPRIS, single instance and `music://`/`itms://` handling.
   - The desktop shell (main window, mini player, tray) and the desktop integrations (notifications, sleep inhibitor, Discord presence, scrobbling).
   - The artwork cache.
-- **CDM host child**: the same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). It loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; a music video's decoded pictures go to the parent for display (§4.2).
+- **CDM host child**: the same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). It loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; a music video's decoded pictures go to the parent for display (§4.2). While the Replay highlight reel sounds, a second one runs beside it: a clear-mode host with no CDM that plays only the reel's song previews (§4.2, "The Replay reel's sound").
 
 The rest of this section describes what the Go core does, one responsibility at a time.
 
@@ -211,6 +211,8 @@ A user's choice for a library playlist beats both a mosaic and Apple's cover. Th
 `internal/privatemode`: while on, plays reported to Apple carry `private-enabled`, and nothing is scrobbled, shown on Discord or written to local history. It is on for `SONA_PRIVATE=1`, in development builds, or from the saved setting.
 
 What leaves Sona's own window (the scrobbler, the Discord presence and add-ons) goes through one function, `Mode.Hidden(start, preview)`: a listen that is a preview, or was private at any point since it started, is hidden from all of them alike. A queue of retried scrobbles holds only listens that passed it.
+
+The Replay highlight reel's song previews need no rule here: they play on an engine of their own that the coordinator never sees, so no reporter hears of them, private or not (§4.2, "The Replay reel's sound").
 
 ### Concerts
 
@@ -332,6 +334,7 @@ So once the archive is downloaded and verified (`update.Source.Ready`, just befo
 
 - The item is paused where it is. The host child is ended now and waited for, and so are the probe children (`cdmhost.WaitIdle`, 10 s at most).
 - No host starts until the hold is released. A play meanwhile fails with `native.ErrHostHeld`. Starting playback is the user's act, so a track that is playing stops there, with the download's bar still showing.
+- The Replay reel's own preview host (§4.2, "The Replay reel's sound") is let go of first (`Env.OnHoldHost`): its engine closes and none is made until the release, so an open reel goes silent and its next page after the release sounds again.
 - A failed install or restore releases the hold: playback stays paused where it was and the next play starts a new host, as after an idle shutdown. A good one keeps it, because Sona restarts.
 - A host that can't be ended is logged and the install or restore goes on (the swap then fails and says so if it can't).
 - macOS replaces the bundle after the quit and holds nothing (`Guard.SwapsInPlace`).
@@ -581,6 +584,18 @@ Apple's licences expire after 15 minutes. The CDM asks for a renewal 13 minutes 
 #### Lifecycle
 
 The child starts lazily on the first Play or Preload. It shuts down after the idle timeout (Settings, default 5 minutes) while idle or paused. It is respawned transparently after a crash, resuming at the last position.
+
+#### The Replay reel's sound
+
+The highlight reel plays a 30-second preview of a song under each of its pages, as Apple's story does (`services.ReelSoundService`, `replay_sound.go`; the maintainer chose this design over a per-item preview flag in the one engine, which would have taken over the user's queue).
+
+- **A second engine.** `Deps.ReelEngine` (`cmd/sona` `newReelEngine`) builds a `native.Engine` in preview mode (`native/preview.go`): its own clear-mode host child (`cdmhost.Options.Clear`) that loads no CDM, keeps the same sandbox and makes no network requests. The parent looks the song up through `applemusic.Client` and downloads the clip from Apple's CDN over the engine's own HTTP client, as `preparePreview` and `prepareFile` do for `SONA_PREVIEW=1`.
+- **Lifetime.** The engine is made when a reel first needs it (the first page's preview, or `Start`'s prefetch), its host starts with the first `Preload` or `Play`, ends after 30 s idle while the reel stays open (`services.ReelHostIdle`), and the engine closes, ending the host, when the reel closes (`Stop`), when an update swaps the install's files (`Env.OnHoldHost`, before the coordinator's hold, since that one waits for every playback child) and at quit. A reel kept muted makes none. It costs a preview host's memory, about 40 MiB PSS (§8), only while a reel sounds.
+- **Never the user's player.** It is never handed to the coordinator, so the queue, the player bar, MPRIS and the media keys, Apple's play activity, the history, scrobbles, add-ons, Discord and notifications never hear of a reel preview, and nothing is reported in or out of private mode. It follows the user's volume (the coordinator's) and Settings → Audio's output device, and nothing else of the player's: no equaliser, Sound Check, crossfade or Spatial Audio.
+- **One song at a time.** Opening the reel pauses the user's music if it plays (a reel opened muted waits for the first unmute), at most once a reel; closing it never resumes it. If the user's own playback plays while the reel is open (the player bar, a media key, MPRIS), the reel falls silent and that page stays silent; a later page sounds only while the user's music is not playing, and pauses nothing.
+- **Pages.** The UI names each page's song and the next pages' (`Play(song, next)`); the next two are prepared ahead (`Engine.Preload`: lookup, download and host start), so a page sounds the moment it asks. A preview not ready `ReelSoundLate` (2 s) after its page asked leaves that page silent rather than starting late over the next; a song with no preview is silent with no error. A page carrying the same song on doesn't restart it.
+- **Fades.** The host has no fade for a track's start or stop (its crossfade is only between a playing track and a queued `Next`), so the service ramps the engine's volume from Go, as the sleep timer's fade does: up from silence over 1 s when a preview starts, down over 0.4 s before it stops, a step every 25 ms (`SetVolume`; the host's output volume element applies each at once).
+- **Mute** (`config.Replay.ReelMuted`, exported with the other settings) fades the preview out and keeps every later page silent; unmuting sounds the page's preview from where the page has got to. `ReelSoundState` (`reelsound:state`) carries `available` (false where `newReelEngine` is nil: builds without a playback host, where the UI hides the mute), `muted`, the song `playing`, `yielded` and an `error` code.
 
 ### 4.3 CDM download
 

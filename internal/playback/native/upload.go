@@ -33,6 +33,7 @@ const fileChunk = 256 << 10
 // song's preview.
 type upload struct {
 	url    string
+	limit  int64              // the most bytes it may hold
 	cancel context.CancelFunc // ends the download
 
 	mu   sync.Mutex
@@ -94,7 +95,7 @@ func (u *upload) sized(ctx context.Context) (int64, error) {
 // prepareUpload starts downloading the upload info describes and returns
 // once its length is known.
 func (e *Engine) prepareUpload(ctx context.Context, m *media, info applemusic.PlaybackInfo) error {
-	if err := e.prepareFile(ctx, m, info.PlaylistURL); err != nil {
+	if err := e.prepareFile(ctx, m, info.PlaylistURL, maxUploadBytes); err != nil {
 		return fmt.Errorf("native: upload %s: %w", m.id, err)
 	}
 	m.info = info
@@ -102,10 +103,11 @@ func (e *Engine) prepareUpload(ctx context.Context, m *media, info applemusic.Pl
 }
 
 // prepareFile starts downloading the plain audio file at url (an upload,
-// or a song's preview) into m.file and returns once its length is known.
-func (e *Engine) prepareFile(ctx context.Context, m *media, url string) error {
+// or a song's preview), at most limit bytes, into m.file and returns once
+// its length is known.
+func (e *Engine) prepareFile(ctx context.Context, m *media, url string, limit int64) error {
 	dctx, cancel := context.WithCancel(e.bg)
-	u := &upload{url: url, cancel: cancel, wake: make(chan struct{}), size: -1}
+	u := &upload{url: url, cancel: cancel, wake: make(chan struct{}), size: -1, limit: limit}
 	diag.Go(e.log, "file download", func() { e.download(dctx, u) })
 	size, err := u.sized(ctx)
 	if err == nil {
@@ -129,6 +131,11 @@ func (e *Engine) prepareFile(ctx context.Context, m *media, url string) error {
 // 24-bit/192 kHz FLAC is about 1.5 GB. A server-declared length beyond it
 // fails the download instead of allocating.
 const maxUploadBytes = 2 << 30
+
+// maxPreviewBytes bounds a song's preview held in memory: Apple's 30-second
+// AAC clip is about 1 MiB. The Replay reel fetches them in everyday use, so a
+// clip URL that answered more is refused rather than held.
+const maxPreviewBytes = 16 << 20
 
 // soundCheckHead is how much of a file is read for its Sound Check tag
 // before it starts.
@@ -186,7 +193,7 @@ func (e *Engine) downloadOnce(ctx context.Context, u *upload) error {
 			u.mu.Unlock()
 			return e.downloadUnsized(u, resp.Body)
 		}
-		if resp.ContentLength > maxUploadBytes {
+		if resp.ContentLength > u.limit {
 			u.mu.Unlock()
 			return fmt.Errorf("GET file: %d bytes: %w", resp.ContentLength, errTooLarge)
 		}
@@ -221,12 +228,12 @@ func (e *Engine) downloadOnce(ctx context.Context, u *upload) error {
 // downloadUnsized reads a response without a length to the end; the file
 // becomes available all at once.
 func (e *Engine) downloadUnsized(u *upload, body io.Reader) error {
-	b, err := io.ReadAll(io.LimitReader(body, maxUploadBytes+1))
+	b, err := io.ReadAll(io.LimitReader(body, u.limit+1))
 	if err != nil {
 		return fmt.Errorf("GET file: %w", err)
 	}
-	if len(b) > maxUploadBytes {
-		return fmt.Errorf("GET file: more than %d bytes: %w", maxUploadBytes, errTooLarge)
+	if int64(len(b)) > u.limit {
+		return fmt.Errorf("GET file: more than %d bytes: %w", u.limit, errTooLarge)
 	}
 	u.mu.Lock()
 	u.data, u.n, u.size = b, len(b), int64(len(b))

@@ -218,3 +218,51 @@ func TestPreviewDiagnoseProbesWithoutCDM(t *testing.T) {
 		t.Errorf("diagnosis %+v", d)
 	}
 }
+
+// The Replay reel's engine prepares the next page's preview ahead
+// (services.ReelSoundService, Preload): the play that follows makes no
+// request and starts at once on the host the preload started, and Close ends
+// that host.
+func TestPreviewPreloadedPlaysWithoutRequests(t *testing.T) {
+	file := previewFile(fileChunk + 99)
+	ps := newPreviewServer(t, file)
+	h := newPreviewHarness(t, ps, "gb", 30*time.Second)
+	if err := h.e.Preload(ctx(t), "B"); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.nhosts(); n != 1 {
+		t.Fatalf("%d hosts after the preload, want it started", n)
+	}
+	before := ps.requested()
+	if err := h.e.Play(ctx(t), "B", 0); err != nil {
+		t.Fatal(err)
+	}
+	if after := ps.requested(); len(after) != len(before) {
+		t.Errorf("the preloaded play requested %v", after[len(before):])
+	}
+	if a := waitFile(t, h.host(0)); !bytes.Equal(a.file, file) {
+		t.Errorf("host got %d bytes, want the %d-byte clip", len(a.file), len(file))
+	}
+	if n := h.nhosts(); n != 1 {
+		t.Errorf("%d hosts, want the preload's", n)
+	}
+	if err := h.e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-h.host(0).Done():
+	default:
+		t.Error("the host still runs after Close")
+	}
+}
+
+// A preview is a clip of about 1 MiB; a clip URL that answers more than
+// maxPreviewBytes is refused before anything is held, since the Replay reel
+// fetches previews in everyday use.
+func TestPreviewRefusesAnOversizedClip(t *testing.T) {
+	ps := newPreviewServer(t, make([]byte, maxPreviewBytes+1))
+	h := newPreviewHarness(t, ps, "gb", 30*time.Second)
+	if err := h.e.Play(ctx(t), "A", 0); !errors.Is(err, errTooLarge) {
+		t.Errorf("Play = %v, want errTooLarge", err)
+	}
+}
