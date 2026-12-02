@@ -57,7 +57,7 @@ func (p *player) roomLayer(c *ui.Context) {
 	open := p.roomOpen()
 	p.roomFullscreen(open)
 	if w := p.env.Window; w != nil {
-		w.KeepScreenOn(open && p.env.Play.State().State == store.StatePlaying)
+		w.KeepScreenOn(stageScope, i18n.T("Showing lyrics"), open && p.env.Play.State().State == store.StatePlaying)
 	}
 	if !open {
 		p.np.roomShown, p.np.stage = false, nil

@@ -938,7 +938,7 @@ func TestFullScreenLyricsGoesFullScreenAndKeepsTheScreenOnWhilePlaying(t *testin
 	r := newNPRig(t)
 	full, screen := false, 0
 	r.h.Env.Window.Bind(func() bool { return full }, func(on bool) { full = on })
-	r.h.Env.Window.BindScreen(func() func() { screen++; return func() { screen-- } })
+	r.h.Env.Window.BindScreen(func(string) func() { screen++; return func() { screen-- } })
 	r.lyr.set(services.Lyrics{Timing: "Line", Lines: timedLines(10, false)}, nil)
 	r.play(2000)
 	r.tt.Frame()

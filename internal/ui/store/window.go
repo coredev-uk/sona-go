@@ -14,31 +14,47 @@ type Window struct {
 	unfocused bool
 	isFull    func() bool
 	setFull   func(bool)
-	hold      func() (release func())
-	release   func() // the hold taken by KeepScreenOn; nil while none
+	hold      func(reason string) (release func())
+	// holds are the holds KeepScreenOn took, by the view that asked.
+	holds map[string]func()
 }
 
-// BindScreen connects what keeps the screen on: hold takes the hold (with
-// the reason the system lists) and returns the call that gives it back. The
-// shell calls it once; the store cannot name the reason itself, as the
-// translations live above it.
-func (w *Window) BindScreen(hold func() (release func())) { w.hold = hold }
+// BindScreen connects what keeps the screen on: hold takes a hold with the
+// reason the system lists and returns the call that gives it back. The shell
+// calls it once.
+func (w *Window) BindScreen(hold func(reason string) (release func())) { w.hold = hold }
 
 // KeepScreenOn keeps the display from turning off or a screen saver from
-// starting while on, e.g. for lyrics shown on a TV; false gives it back.
-// Asking for the state it is in does nothing. Without a window bound it
-// does nothing at all.
-func (w *Window) KeepScreenOn(on bool) {
-	if on == (w.release != nil) || w.hold == nil {
+// starting while on, for the view named owner (lyrics shown on a TV, the
+// highlight reel left running), with reason as the system lists it; false
+// gives that view's hold back. Each view holds on its own, so one that turns
+// its hold off every frame while it is closed never lets go of another's.
+// Asking for the state it is in does nothing. Without a window bound it does
+// nothing at all.
+func (w *Window) KeepScreenOn(owner, reason string, on bool) {
+	release, held := w.holds[owner]
+	if on == held || w.hold == nil {
 		return
 	}
 	if !on {
-		w.release()
-		w.release = nil
+		delete(w.holds, owner)
+		release()
 		return
 	}
-	if w.release = w.hold(); w.release == nil {
-		w.release = func() {}
+	if release = w.hold(reason); release == nil {
+		release = func() {}
+	}
+	if w.holds == nil {
+		w.holds = map[string]func(){}
+	}
+	w.holds[owner] = release
+}
+
+// ReleaseScreen gives back every hold KeepScreenOn took (the app quitting).
+func (w *Window) ReleaseScreen() {
+	for owner, release := range w.holds {
+		delete(w.holds, owner)
+		release()
 	}
 }
 

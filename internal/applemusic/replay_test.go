@@ -189,3 +189,66 @@ func TestReplayResponseHelpers(t *testing.T) {
 		t.Errorf("round trip: %v", err)
 	}
 }
+
+func TestReplayReelRequest(t *testing.T) {
+	var path string
+	var q url.Values
+	c, _, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, q = r.URL.Path, r.URL.Query()
+		_, _ = w.Write([]byte(`{"data":[],"resources":{}}`))
+	}))
+	c.AMPBase = c.Base
+	if _, err := ReplayReel(t.Context(), c, 2025); err != nil {
+		t.Fatal(err)
+	}
+	if path != "/v1/me/music-summaries/year-2025" || q.Get("format[resources]") != "map" {
+		t.Errorf("reel: %s?%v", path, q)
+	}
+	for k, want := range map[string]string{
+		"views":                           "top-artists,top-songs,top-albums,top-genres,all-time-top-artists",
+		"extend":                          "dailyAverageListenTimeInMinutes,editorialTags,achievedMilestoneCount,listeningStreaks",
+		"extend[artist-period-summaries]": "firstListenYear,insightKinds,insightHistory",
+		"extend[song-period-summaries]":   "peakMonth",
+		"include[music-summaries]":        "playlist,highest-milestones",
+		"include[album-period-summaries]": "album,top-song",
+		"include[song-period-summaries]":  "song",
+		"limit[top-artists]":              "1",
+		"limit[all-time-top-artists]":     "1",
+		"limit[top-genres]":               "5",
+	} {
+		if q.Get(k) != want {
+			t.Errorf("%s = %q, want %q", k, q.Get(k), want)
+		}
+	}
+}
+
+func TestReplayReelHelpers(t *testing.T) {
+	var rel NodeRel
+	if err := json.Unmarshal([]byte(`{"attributes":{"highlights":[{"kind":"loyalty","currentYear":2025,"pastYear":2023}]},"data":[]}`), &rel); err != nil {
+		t.Fatal(err)
+	}
+	if h := rel.ReplayHighlights(); len(h) != 1 || h[0] != (ReplayHighlight{Kind: "loyalty", CurrentYear: 2025, PastYear: 2023}) {
+		t.Errorf("highlights = %+v", h)
+	}
+	if h := (NodeRel{}).ReplayHighlights(); h != nil {
+		t.Errorf("no attributes: %+v", h)
+	}
+	var e ReplayEntryAttributes
+	if err := json.Unmarshal([]byte(`{"firstListenYear":2019,"peakMonth":7,"insightKinds":["top-500-listener"],
+	 "insightHistory":[{"kind":"top-500-listener","achievedYears":[2024,2025],"occurrenceCount":2}]}`), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.FirstListenYear != 2019 || e.PeakMonth != 7 || !slices.Equal(e.InsightKinds, []string{ReplayTop500Listener}) ||
+		len(e.InsightHistory) != 1 || !slices.Equal(e.InsightHistory[0].AchievedYears, []int{2024, 2025}) {
+		t.Errorf("entry = %+v", e)
+	}
+	var a ReplayReelAttributes
+	if err := json.Unmarshal([]byte(`{"dailyAverageListenTimeInMinutes":80,"achievedMilestoneCount":4,
+	 "editorialTags":[{"tag":"party","frequency":9}],"listeningStreaks":[{"startDate":"2025-03-01","endDate":"2025-03-20","lengthInDays":20}]}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.DailyAverageListenTimeInMinutes != 80 || a.AchievedMilestoneCount != 4 || len(a.EditorialTags) != 1 || a.EditorialTags[0].Tag != "party" ||
+		len(a.ListeningStreaks) != 1 || a.ListeningStreaks[0] != (ReplayStreak{StartDate: "2025-03-01", EndDate: "2025-03-20", LengthInDays: 20}) {
+		t.Errorf("reel attributes = %+v", a)
+	}
+}

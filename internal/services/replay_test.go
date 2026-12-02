@@ -59,6 +59,8 @@ func (f *fakeReplay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		file = "index.json"
 	case rest == "search" && q.Get("period") == "month":
 		file = "months-" + q.Get("year") + ".json"
+	case len(parts) == 1 && strings.Contains(q.Get("include[music-summaries]"), "highest-milestones"):
+		file = "reel-" + parts[0] + ".json"
 	case len(parts) == 1:
 		file = "summary-" + parts[0] + ".json"
 	case len(parts) == 3 && parts[1] == "view":

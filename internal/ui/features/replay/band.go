@@ -118,8 +118,15 @@ func (r *replay) statement(c *ui.Context, s services.ReplaySummary, idx services
 				theme.Figures(c, line, "meta").TextColor(theme.C("ink-muted")).SingleLine().Shrink(1).MinWidth(0).
 					Tooltip(line).Margin(8, 0, 0, 0)
 			}
-			if pl != nil {
-				r.playlist(c, *pl, songsIn(*pl, s), ctx)
+			reel := 0
+			if p := s.Period; p.Kind == services.ReplayYear {
+				reel = p.Year
+			}
+			switch {
+			case pl != nil:
+				r.playlist(c, *pl, songsIn(*pl, s), reel, ctx)
+			case reel > 0:
+				ui.Row(c.Key("controls")).Margin(20, 0, 0, 0).Children(func() { r.reelButton(c, reel) })
 			}
 		})
 	})
@@ -159,8 +166,9 @@ func statementLines(s services.ReplaySummary, idx services.ReplayIndex) (big, wh
 // playlist is the Replay playlist under the statement: its name at 14/500 (a
 // link to its page) with how many songs, then the amber play disc with
 // Shuffle and the item menu. It plays the playlist, which is the period's top
-// songs.
-func (r *replay) playlist(c *ui.Context, it services.Item, songs int, ctx kit.ItemsCtx) {
+// songs. A year's (reel, else 0) has the highlight reel's button beside
+// Shuffle.
+func (r *replay) playlist(c *ui.Context, it services.Item, songs, reel int, ctx kit.ItemsCtx) {
 	st := &r.band
 	tk := theme.Current()
 	menus := kit.MenusIn(&st.menus, r.env.Actions, &st.sel)
@@ -204,6 +212,9 @@ func (r *replay) playlist(c *ui.Context, it services.Item, songs int, ctx kit.It
 			if shuffle {
 				r.shuffle(it)
 			}
+			if reel > 0 {
+				r.reelButton(c, reel)
+			}
 			if selectable {
 				menus.Trigger(c.Key("more"), controls, kit.ActionTarget{Item: target, Name: it.Name, Key: key}, kit.TriggerOpts{Header: true, Select: &st.sel})
 			}
@@ -215,6 +226,13 @@ func (r *replay) playlist(c *ui.Context, it services.Item, songs int, ctx kit.It
 	st.sel.OutsidePress(root)
 	if selectable {
 		menus.Popup(c)
+	}
+}
+
+// reelButton opens the year's highlight reel over the page.
+func (r *replay) reelButton(c *ui.Context, year int) {
+	if kit.Button(c.Key("reel"), i18n.T("Highlight reel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "maximize-2"}).Clicked() {
+		r.openReel(year)
 	}
 }
 

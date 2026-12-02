@@ -313,8 +313,14 @@
 // out it fails with auth.ErrNotSignedIn, and a period Apple has no Replay
 // for wraps applemusic.ErrNotFound. Pages are cached in discover_cache as
 // personal entries: 6 hours for All Time and the newest year, a week for
-// past years. An ItemReplay Item (an editorial card or a replay link, see
-// parseAppleLink) is the page; its ID is a period ID, "" for the default.
+// past years. Reel (replay_reel.go) is a year's highlight reel: the year's
+// page plus one more cached request for Apple's highlight extras (daily
+// average, moods, streaks, milestones, the top artist's history), with the
+// run of months one artist led worked out here; a year whose Replay is
+// only a note is not found. An ItemReplay Item (an editorial card or a
+// replay link, see parseAppleLink) is the page; its ID is a period ID, ""
+// for the default, and its URL keeps Apple's link, whose highlights=true
+// makes kit.ItemLink open the reel.
 //
 // DTO rules: durations and timestamps in integer milliseconds (timestamps
 // as Unix ms, 0 when unknown); artwork and motion artwork only as

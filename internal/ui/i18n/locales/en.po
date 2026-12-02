@@ -74,6 +74,10 @@ msgstr "A subscription, signed in to Sona. Browsing works without one."
 msgid "A to Z"
 msgstr "A to Z"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "A top artist of yours since {year}."
+msgstr "A top artist of yours since {year}."
+
 #: internal/ui/features/onboarding/playback.go
 msgid "AAC at 256 kbps"
 msgstr "AAC at 256 kbps"
@@ -404,6 +408,10 @@ msgstr "Also show releases as desktop notifications"
 msgid "Also used by {otherNames}. Only the first one runs."
 msgstr "Also used by {otherNames}. Only the first one runs."
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Also your top artist of all time."
+msgstr "Also your top artist of all time."
+
 #: internal/ui/kit/overlays_palette.go
 msgctxt "keyboard key"
 msgid "Alt"
@@ -420,6 +428,14 @@ msgstr "Always light"
 #: internal/ui/features/settings/accents.go
 msgid "Amber"
 msgstr "Amber"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Among their top {n} listeners in {years}."
+msgstr "Among their top {n} listeners in {years}."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Among their top {n} listeners."
+msgstr "Among their top {n} listeners."
 
 #: internal/ui/features/settings/linkhandler.go
 msgid "Another app opens them now."
@@ -715,6 +731,10 @@ msgstr "Artwork cache limit"
 msgid "Artwork up to {limit}"
 msgstr "Artwork up to {limit}"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "As many minutes as in {year}."
+msgstr "As many minutes as in {year}."
+
 #: internal/ui/features/settings/queue.go
 msgid "Ask first"
 msgstr "Ask first"
@@ -826,6 +846,14 @@ msgstr "Available in development builds started with SONA_INSPECTOR=1."
 #: internal/ui/features/onboarding/layer.go
 msgid "Back"
 msgstr "Back"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Back among your top artists for the first time since {year}."
+msgstr "Back among your top artists for the first time since {year}."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Back among your top artists."
+msgstr "Back among your top artists."
 
 #: internal/ui/features/player/lyrics_timing_ui.go
 msgid "Back to the original timing"
@@ -1186,6 +1214,7 @@ msgid "Clearing…"
 msgstr "Clearing…"
 
 #: internal/ui/features/commands/help.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/overlays_dialog.go
 #: internal/ui/kit/overlays_palette.go
 #: internal/ui/kit/release_notes.go
@@ -1219,6 +1248,10 @@ msgstr "Close now playing (Escape)"
 #: internal/ui/features/player/queue_aside.go
 msgid "Close queue"
 msgstr "Close queue"
+
+#: internal/ui/features/replay/reel.go
+msgid "Close the highlight reel"
+msgstr "Close the highlight reel"
 
 #: internal/ui/features/video/view.go
 msgid "Close video"
@@ -1694,6 +1727,10 @@ msgstr "Couldn't load the covers. {reason}"
 #: internal/ui/features/equalizer/page.go
 msgid "Couldn't load the equaliser"
 msgstr "Couldn't load the equaliser"
+
+#: internal/ui/features/replay/reel.go
+msgid "Couldn't load the highlight reel"
+msgstr "Couldn't load the highlight reel"
 
 #: internal/ui/features/radio/rail.go
 msgid "Couldn't load the live stations"
@@ -3239,6 +3276,34 @@ msgstr "High quality"
 msgid "High · 256 kbps"
 msgstr "High · 256 kbps"
 
+#: internal/ui/features/replay/reel.go
+msgid "Highlight Reel"
+msgstr "Highlight Reel"
+
+#: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: next slide"
+msgstr "Highlight Reel: next slide"
+
+#: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: pause or resume"
+msgstr "Highlight Reel: pause or resume"
+
+#: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: previous slide"
+msgstr "Highlight Reel: previous slide"
+
+#: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: start again"
+msgstr "Highlight Reel: start again"
+
+#: internal/ui/features/replay/band.go
+msgid "Highlight reel"
+msgstr "Highlight reel"
+
+#: internal/ui/features/replay/reel.go
+msgid "Highlight reel controls"
+msgstr "Highlight reel controls"
+
 #. Equaliser preset
 #: internal/ui/features/equalizer/curve.go
 msgid "Hip-Hop"
@@ -3606,6 +3671,10 @@ msgstr "Its seccomp filter isn't installed."
 msgid "Its songs leave your library and any playlists they're in."
 msgstr "Its songs leave your library and any playlists they're in."
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Its top song: {name}."
+msgstr "Its top song: {name}."
+
 #: internal/ui/features/settings/addons.go
 msgid "Its translated labels don't match what it adds."
 msgstr "Its translated labels don't match what it adds."
@@ -3734,6 +3803,10 @@ msgstr "Ledger"
 msgctxt "keyboard key"
 msgid "Left Arrow"
 msgstr "Left Arrow"
+
+#: internal/ui/features/replay/reel.go
+msgid "Left and Right go to the previous or next slide, Space pauses and resumes, Home starts again, Escape leaves."
+msgstr "Left and Right go to the previous or next slide, Space pauses and resumes, Home starts again, Escape leaves."
 
 #: internal/ui/features/onboarding/playback.go
 msgid "Length"
@@ -3910,6 +3983,10 @@ msgstr "Loading lyrics"
 msgid "Loading more"
 msgstr "Loading more"
 
+#: internal/ui/features/replay/reel.go
+msgid "Loading the highlight reel"
+msgstr "Loading the highlight reel"
+
 #: internal/ui/features/song/page.go
 msgid "Loading the lyrics…"
 msgstr "Loading the lyrics…"
@@ -4050,6 +4127,10 @@ msgstr "Mark as read"
 msgid "Milestones"
 msgstr "Milestones"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Milestones reached: {list}."
+msgstr "Milestones reached: {list}."
+
 #. Tray menu items: "Show Sona" brings the main window back, "Mini Player" opens the small always-on-top player, "Quit Sona" exits. Menu items are in title case.
 #: internal/ui/app/menubar.go
 #: internal/ui/app/tray.go
@@ -4129,6 +4210,14 @@ msgstr "More themes, including OLED and community palettes, are in Settings → 
 #: internal/ui/features/album/sections.go
 msgid "More to Hear"
 msgstr "More to Hear"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Most of them in {month}."
+msgstr "Most of them in {month}."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Mostly {moods}."
+msgstr "Mostly {moods}."
 
 #: internal/ui/features/settings/motiondiag.go
 msgid "Motion Artwork"
@@ -4389,6 +4478,10 @@ msgstr "New playlist…"
 msgid "New single from {artist}"
 msgstr "New single from {artist}"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "New to you this year."
+msgstr "New to you this year."
+
 #: internal/ui/features/discover/room.go
 msgid "Newest first"
 msgstr "Newest first"
@@ -4414,6 +4507,10 @@ msgstr "Next 30 days"
 #: internal/ui/kit/collections_items_widerow.go
 msgid "Next in {label}"
 msgstr "Next in {label}"
+
+#: internal/ui/features/replay/reel.go
+msgid "Next slide"
+msgstr "Next slide"
 
 #: internal/ui/features/onboarding/welcome.go
 msgid "Next step"
@@ -4523,6 +4620,10 @@ msgstr "No curators for “{q}”"
 #: internal/ui/features/library/favourites.go
 msgid "No favourite songs yet"
 msgstr "No favourite songs yet"
+
+#: internal/ui/features/replay/reel.go
+msgid "No highlight reel for {year}"
+msgstr "No highlight reel for {year}"
 
 #: internal/ui/features/inspect/views.go
 msgid "No key or value holds “{query}”."
@@ -5319,6 +5420,7 @@ msgstr "Paste your user token first."
 #: internal/ui/app/menubar.go
 #: internal/ui/app/tray.go
 #: internal/ui/features/radio/onair.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/collections_items_stations.go
 #: internal/ui/kit/playback_controls.go
 #: internal/ui/kit/stationcue.go
@@ -5430,6 +5532,7 @@ msgstr "Platform"
 #: internal/ui/features/playlist/sidebar.go
 #: internal/ui/features/radio/onair.go
 #: internal/ui/features/radio/radio.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/features/search/itemrow.go
 #: internal/ui/features/search/recentshelf.go
 #: internal/ui/features/search/results.go
@@ -5440,6 +5543,14 @@ msgstr "Platform"
 #: internal/ui/kit/stationcue.go
 msgid "Play"
 msgstr "Play"
+
+#: internal/ui/features/replay/reel.go
+msgid "Play Highlight Reel"
+msgstr "Play Highlight Reel"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Play Replay {year}"
+msgstr "Play Replay {year}"
 
 #: internal/ui/features/player/queue_list.go
 msgid "Play an album, playlist or station, choose Play next or Play last on any song, or drag songs here."
@@ -5483,6 +5594,7 @@ msgid "Play {artistName}'s top songs"
 msgstr "Play {artistName}'s top songs"
 
 #: internal/ui/features/artist/head.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/features/search/itemrow.go
 #: internal/ui/features/search/results.go
 #: internal/ui/kit/button.go
@@ -5545,6 +5657,10 @@ msgstr "Playback isn't available on this platform yet"
 #: internal/ui/features/settings/addons.go
 msgid "Playback state"
 msgstr "Playback state"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Played most in {month}."
+msgstr "Played most in {month}."
 
 #: internal/ui/features/home/local.go
 msgid "Played on This Computer"
@@ -5748,6 +5864,10 @@ msgstr "Previous"
 #: internal/ui/kit/collections_items_widerow.go
 msgid "Previous in {label}"
 msgstr "Previous in {label}"
+
+#: internal/ui/features/replay/reel.go
+msgid "Previous slide"
+msgstr "Previous slide"
 
 #: internal/ui/features/player/shortcuts.go
 msgid "Previous track"
@@ -6551,6 +6671,10 @@ msgstr "Secret Service keyring"
 msgid "See all"
 msgstr "See all"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "See the charts"
+msgstr "See the charts"
+
 #: internal/ui/features/miniplayer/view.go
 #: internal/ui/features/player/bar.go
 #: internal/ui/features/video/view.go
@@ -6794,13 +6918,17 @@ msgstr "Show video"
 msgid "Show what's new after an update"
 msgstr "Show what's new after an update"
 
-#: internal/ui/app/app.go
+#: internal/ui/features/player/nowplaying_room.go
 msgid "Showing lyrics"
 msgstr "Showing lyrics"
 
 #: internal/ui/features/inspect/views.go
 msgid "Showing the first {shown} of {matches} matches"
 msgstr "Showing the first {shown} of {matches} matches"
+
+#: internal/ui/features/replay/reel.go
+msgid "Showing the highlight reel"
+msgstr "Showing the highlight reel"
 
 #: internal/ui/features/settings/lyrics.go
 msgid "Shown under each line where a source has a translation into this language."
@@ -7124,6 +7252,14 @@ msgstr "Sleep timer: stop in 30 minutes"
 #: internal/ui/features/player/sleep_timer.go
 msgid "Sleep timer: {minutes}m left, pauses at {until}"
 msgstr "Sleep timer: {minutes}m left, pauses at {until}"
+
+#: internal/ui/features/replay/reel.go
+msgid "Slide {n} of {total}"
+msgstr "Slide {n} of {total}"
+
+#: internal/ui/features/replay/reel.go
+msgid "Slides"
+msgstr "Slides"
 
 #: internal/ui/features/settings/themes.go
 msgid "Snow Storm and Polar Night, frost"
@@ -8388,11 +8524,16 @@ msgstr "Top Albums"
 msgid "Top Artist"
 msgstr "Top Artist"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Top Artist by Month"
+msgstr "Top Artist by Month"
+
 #: internal/ui/features/replay/chart.go
 msgid "Top Artists"
 msgstr "Top Artists"
 
 #: internal/ui/features/replay/chart.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Top Genres"
 msgstr "Top Genres"
 
@@ -8429,10 +8570,12 @@ msgid "Top Stations"
 msgstr "Top Stations"
 
 #: internal/ui/features/replay/ledger.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Top album"
 msgstr "Top album"
 
 #: internal/ui/features/replay/ledger.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Top artist"
 msgstr "Top artist"
 
@@ -8441,6 +8584,7 @@ msgid "Top level"
 msgstr "Top level"
 
 #: internal/ui/features/replay/ledger.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Top song"
 msgstr "Top song"
 
@@ -8844,6 +8988,10 @@ msgstr "Warm grey, teal"
 msgid "Warning"
 msgstr "Warning"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Watch again"
+msgstr "Watch again"
+
 #: internal/ui/features/video/page.go
 #: internal/ui/features/video/view.go
 msgid "Watch in Apple Music"
@@ -9122,6 +9270,10 @@ msgstr "You're a collaborator."
 msgid "You're offline. Signing in needs a connection to Apple."
 msgstr "You're offline. Signing in needs a connection to Apple."
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "You've listened since {year}."
+msgstr "You've listened since {year}."
+
 #: internal/ui/account/signin.go
 msgid "Your Apple Account needs attention"
 msgstr "Your Apple Account needs attention"
@@ -9243,6 +9395,14 @@ msgstr "Your library syncs in the background."
 msgid "Your library, in sync"
 msgstr "Your library, in sync"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your longest run without a day off, {days}."
+msgstr "Your longest run without a day off, {days}."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your longest run without a day off."
+msgstr "Your longest run without a day off."
+
 #: internal/ui/features/settings/find.go
 #: internal/ui/features/settings/themes.go
 msgid "Your own themes"
@@ -9297,6 +9457,22 @@ msgstr "Your theme"
 #: internal/ui/features/auth/menu.go
 msgid "Your token is stored unencrypted"
 msgstr "Your token is stored unencrypted"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your top album."
+msgstr "Your top album."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your top artist, month by month."
+msgstr "Your top artist, month by month."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your top artist."
+msgstr "Your top artist."
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Your top song."
+msgstr "Your top song."
 
 #: internal/ui/app/menubar.go
 msgid "Zoom"
@@ -9562,6 +9738,10 @@ msgstr "random"
 msgid "release notes, changelog"
 msgstr "release notes, changelog"
 
+#: internal/ui/features/replay/reel.go
+msgid "replay year highlights story recap reel"
+msgstr "replay year highlights story recap reel"
+
 #: internal/ui/features/replay/replay.go
 msgid "replay year most played top artists songs albums listening"
 msgstr "replay year most played top artists songs albums listening"
@@ -9756,6 +9936,10 @@ msgstr "{album} is out"
 msgid "{artists, plural, one {# artist} other {# artists}}"
 msgstr "{artists, plural, one {# artist} other {# artists}}"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "{artist} led {n, plural, one {# month} other {# months}}, {from} to {to}."
+msgstr "{artist} led {n, plural, one {# month} other {# months}}, {from} to {to}."
+
 #: internal/ui/features/settings/storage.go
 msgid "{artworkUsed} of {artworkLimit}"
 msgstr "{artworkUsed} of {artworkLimit}"
@@ -9911,6 +10095,10 @@ msgstr "{key} is Sona's own key for going back and forward. Choose another key."
 msgid "{key} moves between controls. Choose another key."
 msgstr "{key} moves between controls. Choose another key."
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "{kind}: {name}."
+msgstr "{kind}: {name}."
+
 #: internal/ui/features/addons/addons.go
 msgid "{label} · {addon}"
 msgstr "{label} · {addon}"
@@ -9962,6 +10150,10 @@ msgstr "{minutes}m"
 msgid "{month} {year}"
 msgstr "{month} {year}"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "{month}: {name}"
+msgstr "{month}: {name}"
+
 #: internal/ui/features/player/queue_ui.go
 msgid "{movedName}: moved to position {movedPosition} of {movedOf}"
 msgstr "{movedName}: moved to position {movedPosition} of {movedOf}"
@@ -9979,6 +10171,10 @@ msgstr "{n, plural, one {# album} other {# albums}}"
 msgid "{n, plural, one {# artist} other {# artists}}"
 msgstr "{n, plural, one {# artist} other {# artists}}"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# day} other {# days}}"
+msgstr "{n, plural, one {# day} other {# days}}"
+
 #: internal/ui/features/replay/head.go
 msgid "{n, plural, one {# genre} other {# genres}}"
 msgstr "{n, plural, one {# genre} other {# genres}}"
@@ -9986,6 +10182,30 @@ msgstr "{n, plural, one {# genre} other {# genres}}"
 #: internal/ui/features/settings/addons.go
 msgid "{n, plural, one {# installed} other {# installed}}"
 msgstr "{n, plural, one {# installed} other {# installed}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# milestone reached.} other {# milestones reached.}}"
+msgstr "{n, plural, one {# milestone reached.} other {# milestones reached.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# milestone reached: {list}.} other {# milestones reached: {list}.}}"
+msgstr "{n, plural, one {# milestone reached: {list}.} other {# milestones reached: {list}.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# minute a day.} other {# minutes a day.}}"
+msgstr "{n, plural, one {# minute a day.} other {# minutes a day.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# minute fewer than in {year}.} other {# minutes fewer than in {year}.}}"
+msgstr "{n, plural, one {# minute fewer than in {year}.} other {# minutes fewer than in {year}.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# minute more than in {year}.} other {# minutes more than in {year}.}}"
+msgstr "{n, plural, one {# minute more than in {year}.} other {# minutes more than in {year}.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {# minute of music.} other {# minutes of music.}}"
+msgstr "{n, plural, one {# minute of music.} other {# minutes of music.}}"
 
 #: internal/ui/features/replay/head.go
 msgid "{n, plural, one {# minute} other {# minutes}}"
@@ -10033,6 +10253,18 @@ msgstr "{n, plural, one {# song} other {# songs}}"
 #: internal/ui/kit/overlays_actions.go
 msgid "{n, plural, one {# station} other {# stations}}"
 msgstr "{n, plural, one {# station} other {# stations}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {Your top album: # minute.} other {Your top album: # minutes.}}"
+msgstr "{n, plural, one {Your top album: # minute.} other {Your top album: # minutes.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {Your top artist: # minute.} other {Your top artist: # minutes.}}"
+msgstr "{n, plural, one {Your top artist: # minute.} other {Your top artist: # minutes.}}"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{n, plural, one {Your top song: # play.} other {Your top song: # plays.}}"
+msgstr "{n, plural, one {Your top song: # play.} other {Your top song: # plays.}}"
 
 #: internal/ui/features/replay/ledger.go
 msgid "{n, plural, one {artist} other {artists}}"
@@ -10127,9 +10359,9 @@ msgstr "{notifications}; {activity}"
 msgid "{n} MB"
 msgstr "{n} MB"
 
-#: internal/ui/features/replay/ledger.go
-msgid "{n} to go"
-msgstr "{n} to go"
+#: internal/ui/features/replay/reel.go
+msgid "{n} of {total}"
+msgstr "{n} of {total}"
 
 #: internal/ui/features/playlist/collaborators.go
 msgid "{others, plural, one {You & # other} other {You & # others}}"
@@ -10323,6 +10555,10 @@ msgstr "{widevine}. Songs play once it's ready; it carries on in the background.
 #: internal/ui/features/replay/band.go
 msgid "{year} so far"
 msgstr "{year} so far"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "{year}: {names}."
+msgstr "{year}: {names}."
 
 #: internal/ui/features/player/rating_buttons.go
 #: internal/ui/kit/overlays_actions.go
