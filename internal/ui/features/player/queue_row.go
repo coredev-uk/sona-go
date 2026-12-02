@@ -229,7 +229,7 @@ func (p *player) rowContent(c *ui.Context, links *rowLinks, r *queueRowIn, hot, 
 			ui.Icon(c.Key("grip"), theme.Icon("grip-vertical")).FontSize(14).TextColor(faint).Margin(0, 0, 0, -2).IgnoreInput(true).Cursor(ui.CursorGrab)
 			return
 		}
-		label(c.Key("n"), strconv.Itoa(r.num), "meta").TextColor(faint).FontFeatures("tnum")
+		figuresLabel(c.Key("n"), strconv.Itoa(r.num), "meta").TextColor(faint)
 	})
 	art := kit.Artwork(c.Key("art"), p.env.Art, it.Art.Small, 36, kit.ArtOpts{})
 	if r.autoPlay && !hot {
@@ -255,7 +255,7 @@ func (p *player) rowContent(c *ui.Context, links *rowLinks, r *queueRowIn, hot, 
 		p.rowArtist(c, links, it, artistColor)
 	})
 	if !hot {
-		label(c.Key("dur"), i18n.FormatDuration(time.Duration(it.DurationMs)*time.Millisecond), "meta").TextColor(faint).FontFeatures("tnum").Shrink(0)
+		figuresLabel(c.Key("dur"), i18n.FormatDuration(time.Duration(it.DurationMs)*time.Millisecond), "meta").TextColor(faint).Shrink(0)
 	}
 	// More and Remove show while the row is hot. At rest they are built all
 	// the same, over the duration and unseen (the pointer goes through them,

@@ -1,0 +1,430 @@
+{
+ "data": [
+  {
+   "id": "all-time",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/all-time"
+  }
+ ],
+ "resources": {
+  "artists": {
+   "2000000001": {
+    "id": "2000000001",
+    "type": "artists",
+    "attributes": {
+     "name": "Mira Vale",
+     "url": "https://music.apple.com/gb/artist/x/2000000001",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   },
+   "2000000002": {
+    "id": "2000000002",
+    "type": "artists",
+    "attributes": {
+     "name": "Kai Moreno",
+     "url": "https://music.apple.com/gb/artist/x/2000000002",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/2/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   },
+   "2000000003": {
+    "id": "2000000003",
+    "type": "artists",
+    "attributes": {
+     "name": "Ivy Lane",
+     "url": "https://music.apple.com/gb/artist/x/2000000003",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/3/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   }
+  },
+  "artist-period-summaries": {
+   "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDE": {
+    "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDE",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 5000,
+     "playCount": 2000
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000001",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000001"
+       }
+      ]
+     }
+    }
+   },
+   "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDI": {
+    "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDI",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 4000,
+     "playCount": 1800
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000002",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000002"
+       }
+      ]
+     }
+    }
+   },
+   "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDM": {
+    "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDM",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 3000,
+     "playCount": 1500
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000003",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000003"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "songs": {
+   "1000000001": {
+    "id": "1000000001",
+    "type": "songs",
+    "attributes": {
+     "name": "Paper Lanterns",
+     "artistName": "Mira Vale",
+     "albumName": "Fixture Album",
+     "durationInMillis": 200000,
+     "trackNumber": 1,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "1000000001",
+      "kind": "song"
+     },
+     "url": "https://music.apple.com/gb/song/x/1000000001",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   },
+   "1000000002": {
+    "id": "1000000002",
+    "type": "songs",
+    "attributes": {
+     "name": "Slow Tide",
+     "artistName": "Kai Moreno",
+     "albumName": "Fixture Album",
+     "durationInMillis": 200000,
+     "trackNumber": 1,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/2/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "1000000002",
+      "kind": "song"
+     },
+     "url": "https://music.apple.com/gb/song/x/1000000002",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   }
+  },
+  "song-period-summaries": {
+   "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAx": {
+    "id": "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAx",
+    "type": "song-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "playCount": 400
+    },
+    "relationships": {
+     "song": {
+      "data": [
+       {
+        "id": "1000000001",
+        "type": "songs",
+        "href": "/v1/catalog/gb/songs/1000000001"
+       }
+      ]
+     }
+    }
+   },
+   "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAy": {
+    "id": "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAy",
+    "type": "song-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "playCount": 300
+    },
+    "relationships": {
+     "song": {
+      "data": [
+       {
+        "id": "1000000002",
+        "type": "songs",
+        "href": "/v1/catalog/gb/songs/1000000002"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "albums": {
+   "3000000001": {
+    "id": "3000000001",
+    "type": "albums",
+    "attributes": {
+     "name": "Lantern Season",
+     "artistName": "Mira Vale",
+     "trackCount": 10,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "3000000001",
+      "kind": "album"
+     },
+     "url": "https://music.apple.com/gb/album/x/3000000001",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   }
+  },
+  "album-period-summaries": {
+   "YWxsLXRpbWUtYWxidW0tMzAwMDAwMDAwMQ": {
+    "id": "YWxsLXRpbWUtYWxidW0tMzAwMDAwMDAwMQ",
+    "type": "album-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 900,
+     "playCount": 300
+    },
+    "relationships": {
+     "album": {
+      "data": [
+       {
+        "id": "3000000001",
+        "type": "albums",
+        "href": "/v1/catalog/gb/albums/3000000001"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "playlists": {
+   "pl.rp-FixtureAll": {
+    "id": "pl.rp-FixtureAll",
+    "type": "playlists",
+    "attributes": {
+     "name": "Replay Your Top Songs of All Time",
+     "curatorName": "Apple Music for You",
+     "artistNames": "Mira Vale, Kai Moreno and more",
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/9/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "pl.rp-FixtureAll",
+      "kind": "playlist"
+     },
+     "url": "https://music.apple.com/gb/playlist/x/pl.rp-FixtureAll"
+    }
+   }
+  },
+  "music-summaries": {
+   "all-time": {
+    "id": "all-time",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/all-time",
+    "attributes": {
+     "name": "All Time",
+     "period": "all-time",
+     "listenTimeInMinutes": 90000,
+     "uniqueSongCount": 5000,
+     "uniqueArtistCount": 900,
+     "uniqueAlbumCount": 400
+    },
+    "meta": {
+     "views": {
+      "order": [
+       "top-artists",
+       "top-songs",
+       "top-albums"
+      ]
+     }
+    },
+    "views": {
+     "top-artists": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDE",
+        "type": "artist-period-summaries"
+       },
+       {
+        "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDI",
+        "type": "artist-period-summaries"
+       },
+       {
+        "id": "YWxsLXRpbWUtYXJ0aXN0LTIwMDAwMDAwMDM",
+        "type": "artist-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 6,
+       "types": null
+      },
+      "next": "/v1/me/music-summaries/all-time/view/top-artists?offset=3"
+     },
+     "top-songs": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAx",
+        "type": "song-period-summaries"
+       },
+       {
+        "id": "YWxsLXRpbWUtc29uZy0xMDAwMDAwMDAy",
+        "type": "song-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 2,
+       "types": [
+        "song-period-summaries"
+       ]
+      }
+     },
+     "top-albums": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "YWxsLXRpbWUtYWxidW0tMzAwMDAwMDAwMQ",
+        "type": "album-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 1,
+       "types": [
+        "album-period-summaries"
+       ]
+      }
+     }
+    },
+    "relationships": {
+     "playlist": {
+      "href": "/v1/me/music-summaries/all-time/playlist",
+      "data": [
+       {
+        "id": "pl.rp-FixtureAll",
+        "type": "playlists",
+        "href": "/v1/catalog/gb/playlists/pl.rp-FixtureAll"
+       }
+      ],
+      "meta": {
+       "title": "Replay Your Top Songs of All Time"
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,75 @@
+{
+ "data": [
+  {
+   "id": "all-time",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/all-time"
+  },
+  {
+   "id": "year-2026",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/year-2026"
+  },
+  {
+   "id": "year-2025",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/year-2025"
+  },
+  {
+   "id": "year-2023",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/year-2023"
+  }
+ ],
+ "resources": {
+  "music-summaries": {
+   "all-time": {
+    "id": "all-time",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/all-time",
+    "attributes": {
+     "name": "All Time",
+     "period": "all-time",
+     "listenTimeInMinutes": 90000
+    }
+   },
+   "year-2026": {
+    "id": "year-2026",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/year-2026",
+    "attributes": {
+     "name": "2026",
+     "period": "year",
+     "year": 2026,
+     "listenTimeInMinutes": 31000
+    }
+   },
+   "year-2025": {
+    "id": "year-2025",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/year-2025",
+    "attributes": {
+     "name": "2025",
+     "period": "year",
+     "year": 2025,
+     "listenTimeInMinutes": 28000
+    }
+   },
+   "year-2023": {
+    "id": "year-2023",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/year-2023",
+    "attributes": {
+     "name": "2023",
+     "period": "year",
+     "year": 2023,
+     "listenTimeInMinutes": 12000
+    }
+   }
+  }
+ },
+ "meta": {
+  "latestYear": 2026,
+  "isEndOfYear": true
+ }
+}

@@ -38,11 +38,15 @@ func (r Ref) Reason() string {
 	return m.Reason.Text
 }
 
-// NodeRel is one relationship of a Node: references plus the next page.
+// NodeRel is one relationship (or view) of a Node: references plus the
+// next page. A view also carries its own attributes (title, subtitle) and
+// meta (count: how many entries it has in all).
 type NodeRel struct {
-	Href string `json:"href,omitempty"`
-	Next string `json:"next,omitempty"`
-	Data []Ref  `json:"data"`
+	Href       string          `json:"href,omitempty"`
+	Next       string          `json:"next,omitempty"`
+	Data       []Ref           `json:"data"`
+	Attributes json.RawMessage `json:"attributes,omitempty"`
+	Meta       json.RawMessage `json:"meta,omitempty"`
 }
 
 // Node is one resource of any type with its attributes left undecoded.

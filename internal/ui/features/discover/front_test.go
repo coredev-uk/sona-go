@@ -926,3 +926,38 @@ func TestFrontLeadShowsApplesLineAndKeepsItsRowForACardWithout(t *testing.T) {
 		t.Errorf("the queue moved from y=%v to y=%v when the lead had no line", before, after)
 	}
 }
+
+// Apple's Replay hero card has only a link to replay.music.apple.com: the
+// service maps it to an ItemReplay, which the lead and a queued card open as
+// Sona's own page, not the browser, and which carries no arrow out.
+func TestFrontAReplayCardOpensSonasReplayPageAndNotTheBrowser(t *testing.T) {
+	replay := func(k int) services.Item {
+		it := heroCards(8)[k-1]
+		it.Kind, it.ID, it.URL = services.ItemReplay, "", "https://replay.music.apple.com/"
+		it.Name, it.Caption = fmt.Sprintf("Replay %d", k), "Listen back"
+		return it
+	}
+	for _, name := range []string{"Replay 1", "Replay 3"} { // the lead, then a queued card
+		api := &fakeAPI{}
+		r := newRig(t, "/new", withAPI(api), wideWindow())
+		base := r.env.HasRoute
+		r.env.HasRoute = func(p string) bool { return strings.HasPrefix(p, "/replay") || base(p) }
+		cards := heroCards(8)
+		cards[0], cards[2] = replay(1), replay(3)
+		newPageWith(api, r.h.Clock.Now(), heroSection(cards))
+		r.tt.Until("the front page", r.tt.Shows("Featured"))
+		r.tt.Drain()
+		r.tt.Drain()
+		if err := r.tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		r.tt.Drain()
+		if got := r.path(); got != "/replay" {
+			t.Errorf("%s opened %q, want /replay", name, got)
+		}
+		if opened := r.h.Opened(); len(opened) != 0 {
+			t.Errorf("%s opened the browser: %q", name, opened)
+		}
+		r.tt.Drain()
+	}
+}

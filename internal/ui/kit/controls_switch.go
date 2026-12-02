@@ -231,6 +231,7 @@ type TabsOpts struct {
 	// Reasons say why a tab has nothing to show, by index ("" for a tab that
 	// has): it is drawn at half strength, assistive technology sees it
 	// disabled, a click and the arrows pass it by, and a tooltip says why.
+	// Chosen all the same (a link opened it), it keeps the chosen tab's mark.
 	Reasons []string
 }
 
@@ -278,7 +279,7 @@ func Tabs(c *ui.Context, selected *int, labels []string, o TabsOpts) ui.Element 
 
 // tabsTab builds tab i of Tabs.
 func tabsTab(c *ui.Context, tabs ui.TabsParts, selected *int, i int, label, reason string, o TabsOpts) {
-	on := i == *selected && reason == ""
+	on := i == *selected
 	tab := tabs.Tab(i).Padding(4, 8).Radius(controlsRadius("md")).Border(1, ui.Transparent)
 	if reason != "" {
 		tab.Disabled(true)

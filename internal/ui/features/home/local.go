@@ -82,16 +82,16 @@ func (h *home) recentlyPlayed(c *ui.Context, ctx kit.ItemsCtx) {
 
 	switch {
 	case !have && (!appleFailed || history.Loading || !history.HasData && history.Err == nil):
-		ruledShelf(c, ruledOpts{Title: i18n.T("Recently Played")}, func() { h.songsSkeleton(c) })
+		kit.RuledShelf(c, kit.RuledOpts{Title: i18n.T("Recently Played")}, func() { h.songsSkeleton(c) })
 	case !have:
-		ruledShelf(c, ruledOpts{Title: i18n.T("Recently Played")}, func() {
+		kit.RuledShelf(c, kit.RuledOpts{Title: i18n.T("Recently Played")}, func() {
 			kit.ErrorBlock(c, i18n.T("Couldn't load what you played recently"), recent.Err, kit.ErrorBlockOpts{
 				OnRetry:  func() { q.Invalidate(store.KeyLibraryRecent) },
 				Retrying: recent.Fetching || history.Fetching,
 			})
 		})
 	case len(songs) == 0:
-		ruledShelf(c, ruledOpts{Title: title}, func() {
+		kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() {
 			body := i18n.T("Songs you play in Sona or Apple Music on any device appear here.")
 			if appleFailed {
 				body = i18n.T("Songs you play in Sona appear here.")
@@ -99,7 +99,7 @@ func (h *home) recentlyPlayed(c *ui.Context, ctx kit.ItemsCtx) {
 			kit.EmptyState(c, i18n.T("Nothing played yet"), body, kit.EmptyOpts{})
 		})
 	default:
-		ruledShelf(c, ruledOpts{Title: title}, func() { h.songsList(c, songs, ctx) })
+		kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() { h.songsList(c, songs, ctx) })
 	}
 }
 
@@ -137,7 +137,7 @@ func (h *home) recentlyAdded(c *ui.Context, ctx kit.ItemsCtx) {
 	}, store.Options{Stale: store.Forever})
 	title := i18n.T("Recently Added")
 	if res.Err != nil {
-		ruledShelf(c, ruledOpts{Title: title}, func() {
+		kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() {
 			kit.QueryFailed(c, q, i18n.T("Couldn't read your albums"), res.Err, keyAdded)
 		})
 		return
@@ -191,11 +191,11 @@ func (h *home) recentPlaylists(c *ui.Context, ctx kit.ItemsCtx) {
 // coverShelf is a titled row of tiles with "See all" to a library page, where
 // a module serves it.
 func (h *home) coverShelf(c *ui.Context, st *kit.CoverState, menus *kit.ActionMenus, title, label, all string, tiles []kit.CoverItem, ctx kit.ItemsCtx) {
-	so := ruledOpts{Title: title}
+	so := kit.RuledOpts{Title: title}
 	if h.env.Routed(all) {
 		so.More = func() { ctx.Nav(all) }
 	}
-	ruledShelf(c, so, func() {
+	kit.RuledShelf(c, so, func() {
 		kit.CoverRow(c, st, tiles, kit.CoverRowOpts{
 			CoverOpts: kit.CoverOpts{Label: label, Art: h.env.Art, Motion: h.env.Motion, Menus: menus, Restricted: ctx.Restricted},
 		})

@@ -1,0 +1,302 @@
+{
+ "data": [
+  {
+   "id": "month-2026-7",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-7"
+  },
+  {
+   "id": "month-2026-8",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-8"
+  },
+  {
+   "id": "month-2026-9",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-9"
+  },
+  {
+   "id": "month-2026-10",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-10"
+  },
+  {
+   "id": "month-2026-11",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-11"
+  },
+  {
+   "id": "month-2026-12",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-12"
+  },
+  {
+   "id": "month-2026-1",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-1"
+  },
+  {
+   "id": "month-2026-2",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-2"
+  },
+  {
+   "id": "month-2026-3",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-3"
+  },
+  {
+   "id": "month-2026-4",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-4"
+  },
+  {
+   "id": "month-2026-5",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-5"
+  },
+  {
+   "id": "month-2026-6",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-6"
+  }
+ ],
+ "resources": {
+  "music-summaries": {
+   "month-2026-1": {
+    "id": "month-2026-1",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-1",
+    "attributes": {
+     "name": "January",
+     "period": "month",
+     "year": 2026,
+     "month": 1,
+     "listenTimeInMinutes": 1001,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-2": {
+    "id": "month-2026-2",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-2",
+    "attributes": {
+     "name": "February",
+     "period": "month",
+     "year": 2026,
+     "month": 2,
+     "listenTimeInMinutes": 1002,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-3": {
+    "id": "month-2026-3",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-3",
+    "attributes": {
+     "name": "March",
+     "period": "month",
+     "year": 2026,
+     "month": 3,
+     "listenTimeInMinutes": 1003,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-4": {
+    "id": "month-2026-4",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-4",
+    "attributes": {
+     "name": "April",
+     "period": "month",
+     "year": 2026,
+     "month": 4,
+     "listenTimeInMinutes": 1004,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-5": {
+    "id": "month-2026-5",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-5",
+    "attributes": {
+     "name": "May",
+     "period": "month",
+     "year": 2026,
+     "month": 5,
+     "listenTimeInMinutes": 1005,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-6": {
+    "id": "month-2026-6",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-6",
+    "attributes": {
+     "name": "June",
+     "period": "month",
+     "year": 2026,
+     "month": 6,
+     "listenTimeInMinutes": 0,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2,
+     "description": "You didn't listen enough this month."
+    }
+   },
+   "month-2026-7": {
+    "id": "month-2026-7",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-7",
+    "attributes": {
+     "name": "July",
+     "period": "month",
+     "year": 2026,
+     "month": 7,
+     "listenTimeInMinutes": 1007,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-8": {
+    "id": "month-2026-8",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-8",
+    "attributes": {
+     "name": "August",
+     "period": "month",
+     "year": 2026,
+     "month": 8,
+     "listenTimeInMinutes": 1008,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-9": {
+    "id": "month-2026-9",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-9",
+    "attributes": {
+     "name": "September",
+     "period": "month",
+     "year": 2026,
+     "month": 9,
+     "listenTimeInMinutes": 1009,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-10": {
+    "id": "month-2026-10",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-10",
+    "attributes": {
+     "name": "October",
+     "period": "month",
+     "year": 2026,
+     "month": 10,
+     "listenTimeInMinutes": 1010,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-11": {
+    "id": "month-2026-11",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-11",
+    "attributes": {
+     "name": "November",
+     "period": "month",
+     "year": 2026,
+     "month": 11,
+     "listenTimeInMinutes": 1011,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2
+    }
+   },
+   "month-2026-12": {
+    "id": "month-2026-12",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-12",
+    "attributes": {
+     "name": "December",
+     "period": "month",
+     "year": 2026,
+     "month": 12,
+     "listenTimeInMinutes": 0,
+     "topSongCount": 30,
+     "uniqueSongCount": 200,
+     "uniqueArtistCount": 90,
+     "uniqueAlbumCount": 12,
+     "uniqueGenreCount": 15,
+     "uniquePlaylistCount": 4,
+     "uniqueStationCount": 2,
+     "description": "December Replay is still in progress. Check back in early January."
+    }
+   }
+  }
+ },
+ "meta": {
+  "latestYear": 2026,
+  "isEndOfYear": true
+ }
+}

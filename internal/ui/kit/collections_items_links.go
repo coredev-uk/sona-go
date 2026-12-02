@@ -68,6 +68,11 @@ func ItemLink(it services.Item) string {
 		return page("/profile/")
 	case services.ItemConcerts:
 		return "/concerts"
+	case services.ItemReplay:
+		if it.ID != "" {
+			return "/replay?period=" + url.QueryEscape(it.ID)
+		}
+		return "/replay"
 	}
 	return ""
 }

@@ -304,6 +304,7 @@ const (
 	ItemGrouping   = "grouping"    // editorial hub; /grouping/$id
 	ItemCharts     = "charts"      // Charts; ID is a genre ID ("" for all music)
 	ItemConcerts   = "concerts"    // the Concerts page; ID "" (a concert's or an artist's link goes to the artist)
+	ItemReplay     = "replay"      // the Replay page; ID a period ("all-time", "year-2025", "month-2025-11"; "" the default one)
 	ItemLink       = "link"        // only on the web (uploaded videos, music movies, posts): URL
 )
 
