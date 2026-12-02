@@ -162,9 +162,11 @@ func replayPeriodID(id string, idx ReplayIndex) (applemusic.ReplayID, error) {
 	return applemusic.ReplayID{}, notFound(id)
 }
 
-// summary reads the cached summary of period pid.
+// summary reads the cached summary of period pid. The year Apple has not
+// closed yet (and its months) is asked for the milestones under way too;
+// a finished year has only the ones reached, as on Apple's own page.
 func (s *ReplayService) summary(ctx context.Context, pid applemusic.ReplayID, idx ReplayIndex) (applemusic.MapResponse, cacheInfo, error) {
-	live := pid.Kind != ReplayAllTime && pid.Year == s.e.Now().Year()
+	live := pid.Kind != ReplayAllTime && pid.Year == idx.LatestYear && !idx.YearEnded
 	return cachedPage(ctx, s.e, "replay|summary|"+pid.String(), true, replayTTL(pid, idx),
 		func(ctx context.Context, _ string) (applemusic.MapResponse, error) {
 			return applemusic.ReplaySummary(ctx, s.e.API, pid, live)

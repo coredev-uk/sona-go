@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseReplayID(t *testing.T) {
@@ -172,6 +173,11 @@ func TestReplayResponseHelpers(t *testing.T) {
 	}
 	if e.FirstPlayedMillis() != 1735812000000 || e.LastPlayedMillis() != 0 || e.Year.String() != "2025" {
 		t.Errorf("entry = %+v (%d)", e, e.FirstPlayedMillis())
+	}
+	// A milestone's date is a day with no time: midnight UTC.
+	m := ReplayMilestoneAttributes{DateReached: "2025-06-01"}
+	if got, want := m.DateReachedMillis(), time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli(); got != want {
+		t.Errorf("a day's date = %d, want %d", got, want)
 	}
 	// A view survives a round trip through the cache.
 	b, err := json.Marshal(r)

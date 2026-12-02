@@ -355,15 +355,17 @@ type ReplayMilestoneAttributes struct {
 // DateReachedMillis is DateReached as Unix ms (0 when none).
 func (a ReplayMilestoneAttributes) DateReachedMillis() int64 { return replayMillis(a.DateReached) }
 
+// replayMillis is one of Replay's dates as Unix ms, 0 when it is empty or
+// not a date. A milestone's dateReached is a day with no time
+// ("2026-02-01", checked 2026-12-02), read as midnight UTC; a time
+// (RFC 3339) is read as it is.
 func replayMillis(s string) int64 {
-	if s == "" {
-		return 0
+	for _, layout := range []string{time.DateOnly, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UnixMilli()
+		}
 	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return 0
-	}
-	return t.UnixMilli()
+	return 0
 }
 
 // ReplayTopMonths are the months a by-month entry topped (meta.months), in

@@ -202,7 +202,7 @@ func TestReplayIndex(t *testing.T) {
 	if p := idx.Periods[0]; p.Name != "All Time" || p.Year != 0 {
 		t.Errorf("all time = %+v", p)
 	}
-	if idx.LatestYear != 2026 || !idx.YearEnded || idx.FetchedAt == 0 || idx.Stale {
+	if idx.LatestYear != 2026 || idx.YearEnded || idx.FetchedAt == 0 || idx.Stale {
 		t.Errorf("index = %+v", idx)
 	}
 	// As the site asks: the local offset, no month, the fields it shows.
@@ -388,16 +388,19 @@ func TestReplayYear(t *testing.T) {
 		t.Errorf("milestones = %+v", sum.Milestones)
 	}
 
-	// The requests: every chart whole at its ceiling; the year in
-	// progress (this calendar year) asks for the milestones under way; the
-	// year before is fetched for the movements, and Apple is told the
-	// language-free vocabulary the site sends.
+	// The requests: every chart whole at its ceiling; the year Apple has
+	// not closed asks for the milestones under way, and the finished year
+	// before it (fetched for the movements) only for the ones reached;
+	// Apple is told the language-free vocabulary the site sends.
 	if got := env.amp.paths(); !slices.Equal(got, []string{"search", "year-2026", "year-2025"}) {
 		t.Errorf("requests = %v", got)
 	}
 	q := env.amp.seen[1].Query()
 	if q.Get("views") != "top-artists,top-songs,top-albums,top-playlists,top-stations,top-genres,top-artist-by-month,top-song-by-month,top-album-by-month,year-summary-comparison,achieved-and-in-progress-milestones" {
 		t.Errorf("views = %s", q.Get("views"))
+	}
+	if v := env.amp.seen[2].Query().Get("views"); !strings.HasSuffix(v, ",achieved-milestones") {
+		t.Errorf("the finished year's views = %s", v)
 	}
 	for k, v := range map[string]string{
 		"limit[top-songs]": "100", "limit[top-artists]": "30", "limit[top-albums]": "30", "limit[top-genres]": "30",
