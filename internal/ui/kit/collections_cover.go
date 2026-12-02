@@ -399,8 +399,8 @@ func (st *CoverState) cover(c *ui.Context, o *CoverOpts, it *CoverItem, size, ar
 		case it.Badge != "":
 			ui.Row(c.Key("badge")).Absolute().Left(8).Bottom(8).PaddingX(6).PaddingY(2).Radius(tk.Radius["md"]).
 				Background(theme.C("raised")).Border(1, theme.C("ink").Alpha(0.1)).IgnoreInput(true).Children(func() {
-				ui.Text(c, it.Badge).FontSize(tk.Type["meta"].Size).FixedLineHeight(tk.Type["meta"].LineHeight).
-					FontWeight(500).TextColor(theme.C("ink")).FontFeatures("tnum").SingleLine()
+				theme.Tabular(c, it.Badge).FontSize(tk.Type["meta"].Size).FixedLineHeight(tk.Type["meta"].LineHeight).
+					FontWeight(500).TextColor(theme.C("ink")).SingleLine()
 			})
 		}
 	})

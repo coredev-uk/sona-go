@@ -98,9 +98,9 @@ func (st *WideRowState) header(c *ui.Context, label string, at, pages int) {
 		ui.Row(c.Key("pager")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			// A status, read as the page turns ("2 of 3"), once; keyed as
 			// a status is told from the last frame's by its ID.
-			ui.Text(c.Key("page"), i18n.T("{current} of {pages}", "current", at+1, "pages", pages)).
+			theme.Tabular(c.Key("page"), i18n.T("{current} of {pages}", "current", at+1, "pages", pages)).
 				FontSize(meta.Size).FixedLineHeight(meta.LineHeight).TextColor(theme.C("ink-faint")).
-				FontFeatures("tnum").SingleLine().Margin(0, 4, 0, 0).Role(ui.RoleStatus)
+				SingleLine().Margin(0, 4, 0, 0).Role(ui.RoleStatus)
 			prev := Button(c.Key("prev"), "", ButtonOpts{
 				Variant: Ghost, Size: SizeXS, Icon: "chevron-left", Disabled: at == 0,
 				A11yLabel: i18n.T("Previous in {label}", "label", label),

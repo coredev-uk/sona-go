@@ -67,7 +67,7 @@ func (n *newReleases) releases(c *ui.Context, st *releaseList, groups []group, n
 				if headed {
 					ui.Row(c.Key("heading")).Gap(8).AlignItems(ui.Baseline).Padding(0, rowPadX, 8).Children(func() {
 						theme.Text(c, g.title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-						theme.Text(c, i18n.FormatNumber(float64(len(g.items))), "secondary").TextColor(theme.C("ink-faint")).FontFeatures("tnum")
+						theme.Figures(c, i18n.FormatNumber(float64(len(g.items))), "secondary").TextColor(theme.C("ink-faint"))
 					})
 				}
 				ui.Column(c.Key("rows")).Role(ui.RoleTable).Label(g.title).Children(func() {
@@ -231,8 +231,8 @@ func (n *newReleases) row(c *ui.Context, st *releaseList, i int, r services.NewR
 					TextColor(theme.C("ink-muted")).SingleLine()
 			})
 			if when != "" {
-				ui.Text(c, when).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-					TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine().Width(dateW).TextAlign(ui.End).Shrink(0)
+				theme.Tabular(c, when).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
+					TextColor(theme.C("ink-muted")).SingleLine().Width(dateW).TextAlign(ui.End).Shrink(0)
 			}
 		})
 	})

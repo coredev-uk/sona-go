@@ -266,7 +266,7 @@ func (p *playlists) editorRow(c *ui.Context, ed *editor, playlist string, i int,
 
 		numT := tk.Type["sub"]
 		ui.Row(c.Key("num")).Width(editorNumberW).Shrink(0).Justify(ui.End).Role(ui.RoleCell).Children(func() {
-			ui.Text(c, strconv.Itoa(i+1)).FontSize(numT.Size).FixedLineHeight(numT.LineHeight).TextColor(faint).FontFeatures("tnum").SingleLine()
+			theme.Tabular(c, strconv.Itoa(i+1)).FontSize(numT.Size).FixedLineHeight(numT.LineHeight).TextColor(faint).SingleLine()
 		})
 
 		ui.Row(c.Key("title")).Grow(2).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(12).Role(ui.RoleCell).Children(func() {
@@ -289,7 +289,7 @@ func (p *playlists) editorRow(c *ui.Context, ed *editor, playlist string, i int,
 		}
 		ui.Row(c.Key("dur")).Width(editorTimeW).Shrink(0).Justify(ui.End).Role(ui.RoleCell).Children(func() {
 			subT := tk.Type["sub"]
-			ui.Text(c, dur).FontSize(subT.Size).FixedLineHeight(subT.LineHeight).TextColor(faint).FontFeatures("tnum").SingleLine()
+			theme.Tabular(c, dur).FontSize(subT.Size).FixedLineHeight(subT.LineHeight).TextColor(faint).SingleLine()
 		})
 
 		cell := ui.Row(c.Key("remove-cell")).Width(editorRemoveW).Shrink(0).Justify(ui.End).Role(ui.RoleCell)

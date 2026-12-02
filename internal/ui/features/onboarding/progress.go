@@ -84,7 +84,7 @@ func (o *onboarding) railButton(c *ui.Context, s string, i, at int, step string)
 			if current {
 				num = theme.C("ink")
 			}
-			theme.Text(c.Key("number"), strconv.Itoa(i+1), "meta").FontWeight(weight).TextColor(num).FontFeatures("tnum")
+			theme.Figures(c.Key("number"), strconv.Itoa(i+1), "meta").FontWeight(weight).TextColor(num)
 		})
 		theme.Text(c.Key("name"), name, "ui").FontWeight(weight).TextColor(fg).SingleLine().MinWidth(0)
 	})

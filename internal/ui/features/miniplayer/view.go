@@ -249,7 +249,7 @@ func (m *mini) timeLeft(c *ui.Context, s services.PlaybackState, idle bool) {
 	if !idle && dur > 0 {
 		left = "−" + i18n.FormatDuration(max(dur-pos, 0))
 	}
-	text(c.Key("left"), left, "meta").Shrink(0).TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+	theme.Figures(c.Key("left"), left, "meta").SingleLine().MinWidth(0).Shrink(1).Shrink(0).TextColor(theme.C("ink-muted"))
 }
 
 // seekLine is the progress and the seek bar in one: a hairline along the

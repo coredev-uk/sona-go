@@ -179,8 +179,8 @@ func (o *onboarding) headRow(c *ui.Context, step string) {
 		ui.Box(c.Key("hole")).Size(4, 4).Radius(2).Background(theme.C("surface"))
 	})
 	theme.Text(c, i18n.T("Set Up Sona"), "ui").FontWeight(600).TextColor(theme.C("ink"))
-	theme.Text(c, i18n.T("{position} of {total}", "position", stepIndex(step)+1, "total", len(setupSteps)), "meta").
-		TextColor(theme.C("ink-faint")).FontFeatures("tnum")
+	theme.Figures(c, i18n.T("{position} of {total}", "position", stepIndex(step)+1, "total", len(setupSteps)), "meta").
+		TextColor(theme.C("ink-faint"))
 	ui.Box(c.Key("spacer")).Grow(1)
 	if step != store.SetupDone {
 		skip := kit.Button(c.Key("skip"), i18n.T("Skip setup"), kit.ButtonOpts{

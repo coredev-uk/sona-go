@@ -95,7 +95,7 @@ func controlsTooltipKeys(c *ui.Context, anchor ui.Element, text string, describe
 					for j, part := range ChordParts(chord) {
 						ui.Row(c.Key("cap:"+string(rune('0'+j)))).Height(20).MinWidth(20).PaddingX(4).Center().Role(ui.RoleNone).
 							Radius(tk.Radius["sm"]).Border(1, theme.C("ink-faint")).Children(func() {
-							theme.Text(c, part, "meta").FontWeight(500).FontFeatures("tnum").Role(ui.RoleNone)
+							theme.Figures(c, part, "meta").FontWeight(500).Role(ui.RoleNone)
 						})
 					}
 				})

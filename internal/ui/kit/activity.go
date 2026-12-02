@@ -52,7 +52,7 @@ func ActivityRow(c *ui.Context, key string, s ActivitySpec) {
 			ui.Row(c.Key("head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				theme.Text(c, s.Title, "body").FontWeight(500).TextColor(theme.C("ink")).Grow(1).Shrink(1).MinWidth(0).MaxLines(2)
 				if s.Count != "" {
-					theme.Text(c, s.Count, "meta").FontFeatures("tnum").TextColor(theme.C("ink-muted")).Shrink(0).SingleLine()
+					theme.Figures(c, s.Count, "meta").TextColor(theme.C("ink-muted")).Shrink(0).SingleLine()
 				}
 			})
 			if s.Detail != "" {

@@ -87,8 +87,8 @@ func ledgerStrip(c *ui.Context, cells []ledgerCell) {
 			if cell.lead {
 				col = theme.C("ink")
 			}
-			e := ui.Text(c.Key("cell-"+strconv.Itoa(i)), cell.text).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-				TextColor(col).FontFeatures("tnum").SingleLine().Shrink(0)
+			e := theme.Tabular(c.Key("cell-"+strconv.Itoa(i)), cell.text).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
+				TextColor(col).SingleLine().Shrink(0)
 			if cell.lead {
 				e.FontWeight(600)
 			}

@@ -264,7 +264,7 @@ func (e *equalizer) scale(c *ui.Context, top, bottom float64) {
 		travel := float32(faderLength - 2*thumbInset)
 		for i, label := range []string{formatDb(top), i18n.T("0 dB"), formatDb(bottom)} {
 			y := faderTop + thumbInset + travel*float32(i)/2 - lineHeight/2
-			text(c, label, "meta").TextColor(theme.C("ink-faint")).FontFeatures("tnum").SingleLine().Role(ui.RoleNone).
+			theme.Figures(c, label, "meta").MinWidth(0).TextColor(theme.C("ink-faint")).SingleLine().Role(ui.RoleNone).
 				Absolute().Left(10).Right(0).Top(y)
 		}
 		// translators: the unit of the frequencies under the equaliser's faders (hertz)
@@ -304,7 +304,7 @@ func (e *equalizer) fader(c *ui.Context, f fader, change, commit func(db float64
 			ink = theme.C("ink-faint")
 		}
 		db := formatDb(f.value)
-		text(c, db, "meta").TextColor(ink).FontFeatures("tnum").SingleLine().Role(ui.RoleNone)
+		theme.Figures(c, db, "meta").MinWidth(0).TextColor(ink).SingleLine().Role(ui.RoleNone)
 		v := f.value
 		opts := kit.OriginSliderOpts{
 			SliderOpts: kit.SliderOpts{A11yLabel: f.label, ValueText: i18n.T("{db} dB", "db", db), Step: 0.5, Vertical: true, Range: theme.C("ink-muted")},
@@ -322,7 +322,7 @@ func (e *equalizer) fader(c *ui.Context, f fader, change, commit func(db float64
 			delete(e.held, f.id)
 			commit(last)
 		}
-		text(c, f.name, "meta").TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine().Role(ui.RoleNone)
+		theme.Figures(c, f.name, "meta").MinWidth(0).TextColor(theme.C("ink-muted")).SingleLine().Role(ui.RoleNone)
 	})
 }
 
