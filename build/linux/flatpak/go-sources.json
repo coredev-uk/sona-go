@@ -15,17 +15,17 @@
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v0.10.1-0.20261128152513-996e46f55af3.mod",
+    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v0.11.1.mod",
     "sha256": "744eb16a5cb09e9c5d65f0dfe887ff26d0a7714d3f87d316e7f22769a24858b5",
     "dest": "go-proxy/github.com/egoist/mygo/@v",
-    "dest-filename": "v0.10.1-0.20261128152513-996e46f55af3.mod"
+    "dest-filename": "v0.11.1.mod"
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v0.10.1-0.20261128152513-996e46f55af3.zip",
-    "sha256": "1d19e9305b0da7624987b2f3ec21ff073d929cca98199c280065f64b5afc80ab",
+    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v0.11.1.zip",
+    "sha256": "4c65a63d8632c1ee75fdc608cbf8932aa7f1da35fd56769b289f0b0772320e0a",
     "dest": "go-proxy/github.com/egoist/mygo/@v",
-    "dest-filename": "v0.10.1-0.20261128152513-996e46f55af3.zip"
+    "dest-filename": "v0.11.1.zip"
   },
   {
     "type": "file",
