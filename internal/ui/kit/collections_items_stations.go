@@ -97,7 +97,7 @@ func stationRow(c *ui.Context, s services.Station, ctx ItemsCtx, o StationListOp
 			// Named by its text, with the action after it.
 			hit.Role(ui.RoleButton).Label(s.Name + " " + action)
 			if !s.Playable {
-				// A disabled element takes no pointer, so the row says why.
+				// The hit area lets the pointer through, so the row says why.
 				hit.Disabled(true).IgnoreInput(true)
 				row.Tooltip(unavailable)
 			}
@@ -135,26 +135,20 @@ func stationRow(c *ui.Context, s services.Station, ctx ItemsCtx, o StationListOp
 			} else {
 				// Revealed on hover or focus; the equaliser replaces it once
 				// the station plays, so focus stays in the row, on the link.
-				// A disabled button takes no pointer, so the reason is the tip
-				// of the box around it.
-				box := ui.Row(c.Key("play")).Shrink(0)
-				if !s.Playable {
-					box.Tooltip(unavailable)
+				// An unplayable station's button is disabled, and its tip
+				// says why.
+				play := Button(c.Key("play"), "", ButtonOpts{
+					Variant: Ghost, Size: SizeSM, Icon: "play", Filled: true, Disabled: !s.Playable,
+					A11yLabel: i18n.T("Play {name}", "name", s.Name), Tip: unavailable,
+				}).Radius(tk.Radius["full"]).Shrink(0)
+				if !hot && !play.Focused() {
+					play.Opacity(0)
 				}
-				box.Children(func() {
-					play := Button(c, "", ButtonOpts{
-						Variant: Ghost, Size: SizeSM, Icon: "play", Filled: true, Disabled: !s.Playable,
-						A11yLabel: i18n.T("Play {name}", "name", s.Name),
-					}).Radius(tk.Radius["full"])
-					if !hot && !play.Focused() {
-						play.Opacity(0)
-					}
-					if play.Clicked() && o.OnPlay != nil {
-						ctx.opened(stationResult(s))
-						hit.Focus()
-						o.OnPlay(s)
-					}
-				})
+				if play.Clicked() && o.OnPlay != nil {
+					ctx.opened(stationResult(s))
+					hit.Focus()
+					o.OnPlay(s)
+				}
 			}
 		} else {
 			switch {

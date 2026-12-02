@@ -2,7 +2,6 @@ package kit
 
 import (
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -262,15 +261,7 @@ func Tabs(c *ui.Context, selected *int, labels []string, o TabsOpts) ui.Element 
 			if i < len(o.Reasons) {
 				reason = o.Reasons[i]
 			}
-			build := func() { tabsTab(c, tabs, selected, i, label, reason, o) }
-			if reason == "" {
-				build()
-				continue
-			}
-			// A disabled tab takes no pointer: its tip is on a box around it.
-			box := ui.Row(c.Key("tab-off:" + strconv.Itoa(i))).Shrink(0).AlignItems(ui.Center)
-			box.Children(build)
-			Tooltip(c, box, reason)
+			tabsTab(c, tabs, selected, i, label, reason, o)
 		}
 	})
 	return list
@@ -306,6 +297,8 @@ func tabsTab(c *ui.Context, tabs ui.TabsParts, selected *int, i int, label, reas
 	}
 	tab.TextColor(fg)
 	tab.Children(func() { theme.Text(c, label, "label").SingleLine() })
+	// A disabled tab shows its tip: why it is disabled.
+	Tooltip(c, tab, reason)
 	if on && o.Line {
 		tab.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if o.Vertical {
