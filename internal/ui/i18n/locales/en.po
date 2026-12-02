@@ -74,10 +74,6 @@ msgstr "A subscription, signed in to Sona. Browsing works without one."
 msgid "A to Z"
 msgstr "A to Z"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "A top artist of yours since {year}."
-msgstr "A top artist of yours since {year}."
-
 #: internal/ui/features/onboarding/playback.go
 msgid "AAC at 256 kbps"
 msgstr "AAC at 256 kbps"
@@ -378,6 +374,14 @@ msgstr "All genres"
 msgid "All shortcuts go back to their default keys."
 msgstr "All shortcuts go back to their default keys."
 
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "All three lead back to {artist}, and {song} is the song you played most from {album}."
+msgstr "All three lead back to {artist}, and {song} is the song you played most from {album}."
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "All three lead back to {artist}."
+msgstr "All three lead back to {artist}."
+
 #: internal/ui/features/playlist/sidebar.go
 msgid "All your playlists are pinned above."
 msgstr "All your playlists are pinned above."
@@ -408,10 +412,6 @@ msgstr "Also show releases as desktop notifications"
 msgid "Also used by {otherNames}. Only the first one runs."
 msgstr "Also used by {otherNames}. Only the first one runs."
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "Also your top artist of all time."
-msgstr "Also your top artist of all time."
-
 #: internal/ui/kit/overlays_palette.go
 msgctxt "keyboard key"
 msgid "Alt"
@@ -428,14 +428,6 @@ msgstr "Always light"
 #: internal/ui/features/settings/accents.go
 msgid "Amber"
 msgstr "Amber"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Among their top {n} listeners in {years}."
-msgstr "Among their top {n} listeners in {years}."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Among their top {n} listeners."
-msgstr "Among their top {n} listeners."
 
 #: internal/ui/features/settings/linkhandler.go
 msgid "Another app opens them now."
@@ -596,6 +588,14 @@ msgstr "Apple Music results for <0>“{q}”</0>"
 msgid "Apple Music subscription required"
 msgstr "Apple Music subscription required"
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "Apple Music tagged your listening “{first}” and “{second}” most often."
+msgstr "Apple Music tagged your listening “{first}” and “{second}” most often."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "Apple Music tagged your listening “{mood}” most often."
+msgstr "Apple Music tagged your listening “{mood}” most often."
+
 #: internal/ui/features/player/bar.go
 #: internal/ui/kit/controls_badge.go
 msgid "Apple Music's 30-second preview, not the full song"
@@ -731,10 +731,6 @@ msgstr "Artwork cache limit"
 msgid "Artwork up to {limit}"
 msgstr "Artwork up to {limit}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "As many minutes as in {year}."
-msgstr "As many minutes as in {year}."
-
 #: internal/ui/features/settings/queue.go
 msgid "Ask first"
 msgstr "Ask first"
@@ -847,14 +843,6 @@ msgstr "Available in development builds started with SONA_INSPECTOR=1."
 msgid "Back"
 msgstr "Back"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "Back among your top artists for the first time since {year}."
-msgstr "Back among your top artists for the first time since {year}."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Back among your top artists."
-msgstr "Back among your top artists."
-
 #: internal/ui/features/player/lyrics_timing_ui.go
 msgid "Back to the original timing"
 msgstr "Back to the original timing"
@@ -888,6 +876,10 @@ msgstr "Blocked"
 #: internal/ui/features/artist/page.go
 msgid "Born or formed"
 msgstr "Born or formed"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "Both {album} and {song} are by {by}, while {artist} came out on top of your artists."
+msgstr "Both {album} and {song} are by {by}, while {artist} came out on top of your artists."
 
 #: internal/ui/app/menubar.go
 msgid "Bring All to Front"
@@ -2586,6 +2578,10 @@ msgstr "EP"
 msgid "Each choice applies at once, to the app behind."
 msgstr "Each choice applies at once, to the app behind."
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "Each of them is in your top three."
+msgstr "Each of them is in your top three."
+
 #: internal/ui/features/library/recent.go
 #: internal/ui/features/newreleases/page.go
 msgid "Earlier"
@@ -2676,6 +2672,10 @@ msgstr "Enter plays the song, Delete removes it, Shift+F10 opens its menu, Escap
 #: internal/ui/features/player/queue_row.go
 msgid "Enter plays the song, Delete removes it, Shift+F10 opens its menu, Escape closes the queue."
 msgstr "Enter plays the song, Delete removes it, Shift+F10 opens its menu, Escape closes the queue."
+
+#: internal/ui/features/replay/reel.go
+msgid "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves."
+msgstr "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves."
 
 #: internal/ui/account/code.go
 msgid "Enter the Verification Code"
@@ -3050,6 +3050,7 @@ msgid "Get a notification when it's out"
 msgstr "Get a notification when it's out"
 
 #: internal/ui/features/onboarding/layer.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Get started"
 msgstr "Get started"
 
@@ -3281,16 +3282,16 @@ msgid "Highlight Reel"
 msgstr "Highlight Reel"
 
 #: internal/ui/features/replay/reel.go
-msgid "Highlight Reel: next slide"
-msgstr "Highlight Reel: next slide"
+msgid "Highlight Reel: next page"
+msgstr "Highlight Reel: next page"
 
 #: internal/ui/features/replay/reel.go
 msgid "Highlight Reel: pause or resume"
 msgstr "Highlight Reel: pause or resume"
 
 #: internal/ui/features/replay/reel.go
-msgid "Highlight Reel: previous slide"
-msgstr "Highlight Reel: previous slide"
+msgid "Highlight Reel: previous page"
+msgstr "Highlight Reel: previous page"
 
 #: internal/ui/features/replay/reel.go
 msgid "Highlight Reel: start again"
@@ -3412,6 +3413,10 @@ msgstr "In progress"
 #: internal/ui/features/settings/desktop.go
 msgid "In the background, music keeps playing and Sona stays in the system tray. Open it again from the tray, your media keys' player or the app launcher."
 msgstr "In the background, music keeps playing and Sona stays in the system tray. Open it again from the tray, your media keys' player or the app launcher."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "In {prior} that spot belonged to {song}."
+msgstr "In {prior} that spot belonged to {song}."
 
 #: internal/ui/kit/overlays_palette.go
 msgctxt "keyboard key"
@@ -3561,6 +3566,10 @@ msgstr "It has no network or mount namespace of its own, because unprivileged us
 msgid "It has no private view of the filesystem."
 msgstr "It has no private view of the filesystem."
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It holds {song}, the song you played most all year."
+msgstr "It holds {song}, the song you played most all year."
+
 #: internal/ui/kit/controls_states.go
 msgid "It isn't in your library on this computer, and Apple Music didn't return it. It may not be offered in your storefront, or it was removed."
 msgstr "It isn't in your library on this computer, and Apple Music didn't return it. It may not be offered in your storefront, or it was removed."
@@ -3572,6 +3581,14 @@ msgstr "It isn't running."
 #: internal/ui/features/settings/themes.go
 msgid "It needs a light variant, a dark variant or both"
 msgstr "It needs a light variant, a dark variant or both"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It ran for exactly {h, plural, one {{hours} hour} other {{hours} hours}} of your year, {minutes} minutes."
+msgstr "It ran for exactly {h, plural, one {{hours} hour} other {{hours} hours}} of your year, {minutes} minutes."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It ran for more than {h, plural, one {{hours} hour} other {{hours} hours}} of your year, {minutes} minutes in all."
+msgstr "It ran for more than {h, plural, one {{hours} hour} other {{hours} hours}} of your year, {minutes} minutes in all."
 
 #: internal/ui/features/settings/addons.go
 msgid "It runs in a sandbox: it reads only its own folder, writes only its own data folder and reaches the internet only if you approve that."
@@ -3604,6 +3621,18 @@ msgstr "It was cancelled."
 #: internal/ui/account/signin.go
 msgid "It was replaced or cancelled before the code arrived. Start again."
 msgstr "It was replaced or cancelled before the code arrived. Start again."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It was your most played song in {prior} too, two years running."
+msgstr "It was your most played song in {prior} too, two years running."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It's by {artist}, the artist you played most this year."
+msgstr "It's by {artist}, the artist you played most this year."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "It's by {artist}."
+msgstr "It's by {artist}."
 
 #: internal/ui/features/playlist/commands.go
 msgid "It's removed from your library on all your devices. The songs in it stay in your library."
@@ -3670,10 +3699,6 @@ msgstr "Its seccomp filter isn't installed."
 #: internal/ui/kit/song_itemstate.go
 msgid "Its songs leave your library and any playlists they're in."
 msgstr "Its songs leave your library and any playlists they're in."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Its top song: {name}."
-msgstr "Its top song: {name}."
 
 #: internal/ui/features/settings/addons.go
 msgid "Its translated labels don't match what it adds."
@@ -3803,10 +3828,6 @@ msgstr "Ledger"
 msgctxt "keyboard key"
 msgid "Left Arrow"
 msgstr "Left Arrow"
-
-#: internal/ui/features/replay/reel.go
-msgid "Left and Right go to the previous or next slide, Space pauses and resumes, Home starts again, Escape leaves."
-msgstr "Left and Right go to the previous or next slide, Space pauses and resumes, Home starts again, Escape leaves."
 
 #: internal/ui/features/onboarding/playback.go
 msgid "Length"
@@ -4124,12 +4145,9 @@ msgid "Mark as read"
 msgstr "Mark as read"
 
 #: internal/ui/features/replay/ledger.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "Milestones"
 msgstr "Milestones"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Milestones reached: {list}."
-msgstr "Milestones reached: {list}."
 
 #. Tray menu items: "Show Sona" brings the main window back, "Mini Player" opens the small always-on-top player, "Quit Sona" exits. Menu items are in title case.
 #: internal/ui/app/menubar.go
@@ -4210,14 +4228,6 @@ msgstr "More themes, including OLED and community palettes, are in Settings → 
 #: internal/ui/features/album/sections.go
 msgid "More to Hear"
 msgstr "More to Hear"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Most of them in {month}."
-msgstr "Most of them in {month}."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Mostly {moods}."
-msgstr "Mostly {moods}."
 
 #: internal/ui/features/settings/motiondiag.go
 msgid "Motion Artwork"
@@ -4478,10 +4488,6 @@ msgstr "New playlist…"
 msgid "New single from {artist}"
 msgstr "New single from {artist}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "New to you this year."
-msgstr "New to you this year."
-
 #: internal/ui/features/discover/room.go
 msgid "Newest first"
 msgstr "Newest first"
@@ -4509,8 +4515,8 @@ msgid "Next in {label}"
 msgstr "Next in {label}"
 
 #: internal/ui/features/replay/reel.go
-msgid "Next slide"
-msgstr "Next slide"
+msgid "Next page"
+msgstr "Next page"
 
 #: internal/ui/features/onboarding/welcome.go
 msgid "Next step"
@@ -4758,6 +4764,10 @@ msgstr "No stations for “{q}”"
 #: internal/ui/features/playlist/suggestions.go
 msgid "No suggestions right now"
 msgstr "No suggestions right now"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "No top artist"
+msgstr "No top artist"
 
 #: internal/ui/features/search/groups.go
 msgid "No top results for “{q}”"
@@ -5080,6 +5090,10 @@ msgstr "OK"
 msgid "OLED"
 msgstr "OLED"
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "Of their songs, you played {song} most."
+msgstr "Of their songs, you played {song} most."
+
 #: internal/ui/features/equalizer/page.go
 #: internal/ui/features/settings/addons.go
 #: internal/ui/features/settings/motiondiag.go
@@ -5164,6 +5178,10 @@ msgstr "On because Sona was started with SONA_PRIVATE=1. Start Sona without it t
 #: internal/ui/features/onboarding/playback.go
 msgid "On in development builds; switching it here lasts until Sona quits."
 msgstr "On in development builds; switching it here lasts until Sona quits."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "On it, you played {song} most."
+msgstr "On it, you played {song} most."
 
 #: internal/ui/features/library/history.go
 msgid "On this computer"
@@ -5381,6 +5399,11 @@ msgctxt "keyboard key"
 msgid "Page Up"
 msgstr "Page Up"
 
+#: internal/ui/features/replay/reel.go
+msgid "Page {n} of {total}"
+msgstr "Page {n} of {total}"
+
+#: internal/ui/features/replay/reel.go
 #: internal/ui/module/shortcut_groups.go
 msgid "Pages"
 msgstr "Pages"
@@ -5658,10 +5681,6 @@ msgstr "Playback isn't available on this platform yet"
 msgid "Playback state"
 msgstr "Playback state"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "Played most in {month}."
-msgstr "Played most in {month}."
-
 #: internal/ui/features/home/local.go
 msgid "Played on This Computer"
 msgstr "Played on This Computer"
@@ -5866,8 +5885,8 @@ msgid "Previous in {label}"
 msgstr "Previous in {label}"
 
 #: internal/ui/features/replay/reel.go
-msgid "Previous slide"
-msgstr "Previous slide"
+msgid "Previous page"
+msgstr "Previous page"
 
 #: internal/ui/features/player/shortcuts.go
 msgid "Previous track"
@@ -6440,6 +6459,10 @@ msgstr "Results"
 #: internal/ui/features/search/page.go
 msgid "Results for “{q}”"
 msgstr "Results for “{q}”"
+
+#: internal/ui/features/replay/reel.go
+msgid "Resume"
+msgstr "Resume"
 
 #: internal/ui/features/settings/themes.go
 msgid "Retro groove, yellow"
@@ -7252,14 +7275,6 @@ msgstr "Sleep timer: stop in 30 minutes"
 #: internal/ui/features/player/sleep_timer.go
 msgid "Sleep timer: {minutes}m left, pauses at {until}"
 msgstr "Sleep timer: {minutes}m left, pauses at {until}"
-
-#: internal/ui/features/replay/reel.go
-msgid "Slide {n} of {total}"
-msgstr "Slide {n} of {total}"
-
-#: internal/ui/features/replay/reel.go
-msgid "Slides"
-msgstr "Slides"
 
 #: internal/ui/features/settings/themes.go
 msgid "Snow Storm and Polar Night, frost"
@@ -8088,6 +8103,14 @@ msgstr "That value isn't valid."
 msgid "That verification code isn't right."
 msgstr "That verification code isn't right."
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "That's more than {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day."
+msgstr "That's more than {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "That's {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day."
+msgstr "That's {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day."
+
 #: internal/ui/features/onboarding/connections.go
 #: internal/ui/features/settings/scrobble.go
 msgid "The Last.fm approval expired before it was confirmed. Connect again to get a new one."
@@ -8313,9 +8336,25 @@ msgstr "They also leave any playlists they're in."
 msgid "They open in {app} now."
 msgstr "They open in {app} now."
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "They're also the artist you played most this year."
+msgstr "They're also the artist you played most this year."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "They're back among your top artists for the first time since {year}."
+msgstr "They're back among your top artists for the first time since {year}."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "They're back among your top artists."
+msgstr "They're back among your top artists."
+
 #: internal/ui/features/notifications/panel.go
 msgid "They're on For You."
 msgstr "They're on For You."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "They've been one of your top artists since {year}."
+msgstr "They've been one of your top artists since {year}."
 
 #: internal/ui/i18n/errors.go
 msgid "This Apple Account doesn't have an active Apple Music subscription."
@@ -8460,6 +8499,10 @@ msgstr "This week"
 msgid "This weekend"
 msgstr "This weekend"
 
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "Three artists share your year: {artist}, {albumBy} with {album}, and {songBy} with {song}."
+msgstr "Three artists share your year: {artist}, {albumBy} with {album}, and {songBy} with {song}."
+
 #: internal/ui/features/radio/onair.go
 #: internal/ui/features/radio/station.go
 msgid "Time through this programme"
@@ -8533,7 +8576,6 @@ msgid "Top Artists"
 msgstr "Top Artists"
 
 #: internal/ui/features/replay/chart.go
-#: internal/ui/features/replay/reel_slides.go
 msgid "Top Genres"
 msgstr "Top Genres"
 
@@ -8570,12 +8612,12 @@ msgid "Top Stations"
 msgstr "Top Stations"
 
 #: internal/ui/features/replay/ledger.go
-#: internal/ui/features/replay/reel_slides.go
+#: internal/ui/features/replay/reel_copy_months.go
 msgid "Top album"
 msgstr "Top album"
 
 #: internal/ui/features/replay/ledger.go
-#: internal/ui/features/replay/reel_slides.go
+#: internal/ui/features/replay/reel_copy_months.go
 msgid "Top artist"
 msgstr "Top artist"
 
@@ -8584,7 +8626,7 @@ msgid "Top level"
 msgstr "Top level"
 
 #: internal/ui/features/replay/ledger.go
-#: internal/ui/features/replay/reel_slides.go
+#: internal/ui/features/replay/reel_copy_months.go
 msgid "Top song"
 msgstr "Top song"
 
@@ -9084,6 +9126,10 @@ msgstr "Which Number Should Apple Call?"
 msgid "Which Number Should Apple Text?"
 msgstr "Which Number Should Apple Text?"
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "Which of these did you play most in {year}?"
+msgstr "Which of these did you play most in {year}?"
+
 #: internal/ui/features/settings/find.go
 #: internal/ui/features/settings/general.go
 msgid "While Music Plays"
@@ -9222,6 +9268,18 @@ msgstr "You"
 msgid "You Might Also Like"
 msgstr "You Might Also Like"
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You first played it this year on {date}, and played it most in {month}."
+msgstr "You first played it this year on {date}, and played it most in {month}."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You first played it this year on {date}."
+msgstr "You first played it this year on {date}."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You guessed right."
+msgstr "You guessed right."
+
 #: internal/ui/features/playlist/dialogs.go
 msgid "You have no folders yet. Create one from the sidebar’s Playlists menu."
 msgstr "You have no folders yet. Create one from the sidebar’s Playlists menu."
@@ -9234,9 +9292,65 @@ msgstr "You have no playlists you can edit yet."
 msgid "You have six pins. Unpin one to make room."
 msgstr "You have six pins. Unpin one to make room."
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "You kept their music on for exactly {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes."
+msgstr "You kept their music on for exactly {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You kept their music on for more than {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes in all."
+msgstr "You kept their music on for more than {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes in all."
+
 #: internal/ui/features/library/favourites.go
 msgid "You need to sign in to see your favourite songs"
 msgstr "You need to sign in to see your favourite songs"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You only started playing them this year."
+msgstr "You only started playing them this year."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You picked {song}, which came in at number {rank}."
+msgstr "You picked {song}, which came in at number {rank}."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You played it most in {month}."
+msgstr "You played it most in {month}."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} more than any other genre, and Apple Music tagged your listening “{first}” and “{second}” most often."
+msgstr "You played {genre} more than any other genre, and Apple Music tagged your listening “{first}” and “{second}” most often."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} more than any other genre, and Apple Music tagged your listening “{mood}” most often."
+msgstr "You played {genre} more than any other genre, and Apple Music tagged your listening “{mood}” most often."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} more than any other genre."
+msgstr "You played {genre} more than any other genre."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} most, then {rest}, and Apple Music tagged your listening “{first}” and “{second}” most often."
+msgstr "You played {genre} most, then {rest}, and Apple Music tagged your listening “{first}” and “{second}” most often."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} most, then {rest}, and Apple Music tagged your listening “{mood}” most often."
+msgstr "You played {genre} most, then {rest}, and Apple Music tagged your listening “{mood}” most often."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "You played {genre} most, then {rest}."
+msgstr "You played {genre} most, then {rest}."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You spent more time with {album} by {artist} than with any other album."
+msgstr "You spent more time with {album} by {artist} than with any other album."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You spent more time with {album} than with any other album."
+msgstr "You spent more time with {album} than with any other album."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "You spent the most time with it in {prior} as well."
+msgstr "You spent the most time with it in {prior} as well."
 
 #: internal/ui/features/playlist/collaborators.go
 msgid "You started this playlist."
@@ -9270,9 +9384,9 @@ msgstr "You're a collaborator."
 msgid "You're offline. Signing in needs a connection to Apple."
 msgstr "You're offline. Signing in needs a connection to Apple."
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "You've listened since {year}."
-msgstr "You've listened since {year}."
+#: internal/ui/features/replay/reel_copy.go
+msgid "You've been playing them since {year}."
+msgstr "You've been playing them since {year}."
 
 #: internal/ui/account/signin.go
 msgid "Your Apple Account needs attention"
@@ -9313,6 +9427,10 @@ msgstr "Your Keychain didn't answer or refused, so you're signed out. Unlock you
 #: internal/ui/features/home/local.go
 msgid "Your Playlists"
 msgstr "Your Playlists"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "Your Replay {year}"
+msgstr "Your Replay {year}"
 
 #: internal/ui/features/radio/rail.go
 msgid "Your Stations"
@@ -9395,13 +9513,9 @@ msgstr "Your library syncs in the background."
 msgid "Your library, in sync"
 msgstr "Your library, in sync"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your longest run without a day off, {days}."
-msgstr "Your longest run without a day off, {days}."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your longest run without a day off."
-msgstr "Your longest run without a day off."
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "Your most played song came from them too."
+msgstr "Your most played song came from them too."
 
 #: internal/ui/features/settings/find.go
 #: internal/ui/features/settings/themes.go
@@ -9457,22 +9571,6 @@ msgstr "Your theme"
 #: internal/ui/features/auth/menu.go
 msgid "Your token is stored unencrypted"
 msgstr "Your token is stored unencrypted"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your top album."
-msgstr "Your top album."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your top artist, month by month."
-msgstr "Your top artist, month by month."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your top artist."
-msgstr "Your top artist."
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "Your top song."
-msgstr "Your top song."
 
 #: internal/ui/app/menubar.go
 msgid "Zoom"
@@ -9927,6 +10025,14 @@ msgstr "{albumName} cover"
 msgid "{albums, plural, one {# album} other {# albums}}"
 msgstr "{albums, plural, one {# album} other {# albums}}"
 
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{album} held that spot in {prior}."
+msgstr "{album} held that spot in {prior}."
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{album} is by {artist} too, so two of the three are theirs."
+msgstr "{album} is by {artist} too, so two of the three are theirs."
+
 #. Notification: an album the person asked to be reminded of has come out.
 #: internal/ui/features/notifications/panel.go
 msgid "{album} is out"
@@ -9936,9 +10042,33 @@ msgstr "{album} is out"
 msgid "{artists, plural, one {# artist} other {# artists}}"
 msgstr "{artists, plural, one {# artist} other {# artists}}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{artist} led {n, plural, one {# month} other {# months}}, {from} to {to}."
-msgstr "{artist} led {n, plural, one {# month} other {# months}}, {from} to {to}."
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{artist} didn't lead a single month, and still came out on top for the year."
+msgstr "{artist} didn't lead a single month, and still came out on top for the year."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{artist} led the way, and is your most played artist of all time as well."
+msgstr "{artist} led the way, and is your most played artist of all time as well."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{artist} led the way."
+msgstr "{artist} led the way."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{artist} stayed at the top for a second year."
+msgstr "{artist} stayed at the top for a second year."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{artist} took the top spot from {last}."
+msgstr "{artist} took the top spot from {last}."
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{artist} was your top artist of {year}."
+msgstr "{artist} was your top artist of {year}."
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{artist}, {album}, and {song} led your {year}."
+msgstr "{artist}, {album}, and {song} led your {year}."
 
 #: internal/ui/features/settings/storage.go
 msgid "{artworkUsed} of {artworkLimit}"
@@ -10027,6 +10157,14 @@ msgstr "{current} of {pages}"
 msgid "{curveName} · shapes everything Sona plays"
 msgstr "{curveName} · shapes everything Sona plays"
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "{d, plural, one {That's more than {days} day of music.} other {That's more than {days} days of music.}}"
+msgstr "{d, plural, one {That's more than {days} day of music.} other {That's more than {days} days of music.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{d, plural, one {That's {days} day of music.} other {That's {days} days of music.}}"
+msgstr "{d, plural, one {That's {days} day of music.} other {That's {days} days of music.}}"
+
 #: internal/ui/features/settings/storage.go
 msgid "{databaseFree} of it free space"
 msgstr "{databaseFree} of it free space"
@@ -10095,10 +10233,6 @@ msgstr "{key} is Sona's own key for going back and forward. Choose another key."
 msgid "{key} moves between controls. Choose another key."
 msgstr "{key} moves between controls. Choose another key."
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{kind}: {name}."
-msgstr "{kind}: {name}."
-
 #: internal/ui/features/addons/addons.go
 msgid "{label} · {addon}"
 msgstr "{label} · {addon}"
@@ -10116,6 +10250,10 @@ msgstr "{left} left"
 #: internal/ui/account/code.go
 msgid "{len, plural, one {# digit} other {# digits}}"
 msgstr "{len, plural, one {# digit} other {# digits}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{m, plural, one {You listened to {daily} minute on an average day.} other {You listened to {daily} minutes on an average day.}}"
+msgstr "{m, plural, one {You listened to {daily} minute on an average day.} other {You listened to {daily} minutes on an average day.}}"
 
 #: internal/ui/features/library/artists.go
 msgid "{matches, plural, one {# artist matches} other {# artists match}}"
@@ -10167,13 +10305,10 @@ msgstr "{n, plural, one {# album} other {# albums}}"
 #: internal/ui/features/home/index.go
 #: internal/ui/features/replay/head.go
 #: internal/ui/features/replay/ledger.go
+#: internal/ui/features/replay/reel_slides.go
 #: internal/ui/kit/overlays_actions.go
 msgid "{n, plural, one {# artist} other {# artists}}"
 msgstr "{n, plural, one {# artist} other {# artists}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# day} other {# days}}"
-msgstr "{n, plural, one {# day} other {# days}}"
 
 #: internal/ui/features/replay/head.go
 msgid "{n, plural, one {# genre} other {# genres}}"
@@ -10183,31 +10318,8 @@ msgstr "{n, plural, one {# genre} other {# genres}}"
 msgid "{n, plural, one {# installed} other {# installed}}"
 msgstr "{n, plural, one {# installed} other {# installed}}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# milestone reached.} other {# milestones reached.}}"
-msgstr "{n, plural, one {# milestone reached.} other {# milestones reached.}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# milestone reached: {list}.} other {# milestones reached: {list}.}}"
-msgstr "{n, plural, one {# milestone reached: {list}.} other {# milestones reached: {list}.}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# minute a day.} other {# minutes a day.}}"
-msgstr "{n, plural, one {# minute a day.} other {# minutes a day.}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# minute fewer than in {year}.} other {# minutes fewer than in {year}.}}"
-msgstr "{n, plural, one {# minute fewer than in {year}.} other {# minutes fewer than in {year}.}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# minute more than in {year}.} other {# minutes more than in {year}.}}"
-msgstr "{n, plural, one {# minute more than in {year}.} other {# minutes more than in {year}.}}"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {# minute of music.} other {# minutes of music.}}"
-msgstr "{n, plural, one {# minute of music.} other {# minutes of music.}}"
-
 #: internal/ui/features/replay/head.go
+#: internal/ui/features/replay/reel_slides.go
 msgid "{n, plural, one {# minute} other {# minutes}}"
 msgstr "{n, plural, one {# minute} other {# minutes}}"
 
@@ -10245,6 +10357,7 @@ msgid "{n, plural, one {# song you played hasn't been sent yet.} other {# songs 
 msgstr "{n, plural, one {# song you played hasn't been sent yet.} other {# songs you played haven't been sent yet.}}"
 
 #: internal/ui/features/home/index.go
+#: internal/ui/features/replay/reel_slides.go
 #: internal/ui/kit/overlays_actions.go
 msgid "{n, plural, one {# song} other {# songs}}"
 msgstr "{n, plural, one {# song} other {# songs}}"
@@ -10254,17 +10367,125 @@ msgstr "{n, plural, one {# song} other {# songs}}"
 msgid "{n, plural, one {# station} other {# stations}}"
 msgstr "{n, plural, one {# station} other {# stations}}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {Your top album: # minute.} other {Your top album: # minutes.}}"
-msgstr "{n, plural, one {Your top album: # minute.} other {Your top album: # minutes.}}"
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {Apple Music counts you among their top {top} listener in {years}.} other {Apple Music counts you among their top {top} listeners in {years}.}}"
+msgstr "{n, plural, one {Apple Music counts you among their top {top} listener in {years}.} other {Apple Music counts you among their top {top} listeners in {years}.}}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {Your top artist: # minute.} other {Your top artist: # minutes.}}"
-msgstr "{n, plural, one {Your top artist: # minute.} other {Your top artist: # minutes.}}"
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {Apple Music counts you among their top {top} listener.} other {Apple Music counts you among their top {top} listeners.}}"
+msgstr "{n, plural, one {Apple Music counts you among their top {top} listener.} other {Apple Music counts you among their top {top} listeners.}}"
 
-#: internal/ui/features/replay/reel_slides.go
-msgid "{n, plural, one {Your top song: # play.} other {Your top song: # plays.}}"
-msgstr "{n, plural, one {Your top song: # play.} other {Your top song: # plays.}}"
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Apple Music named a top artist for {count} month, from {from} to {to}.} other {Apple Music named a top artist for {count} months, from {from} to {to}.}}"
+msgstr "{n, plural, one {Apple Music named a top artist for {count} month, from {from} to {to}.} other {Apple Music named a top artist for {count} months, from {from} to {to}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Apple Music named a top artist for {count} month.} other {Apple Music named a top artist for {count} months.}}"
+msgstr "{n, plural, one {Apple Music named a top artist for {count} month.} other {Apple Music named a top artist for {count} months.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {From {range} you played music every day, {days} day in a row, longer than any month.} other {From {range} you played music every day, {days} days in a row, longer than any month.}}"
+msgstr "{n, plural, one {From {range} you played music every day, {days} day in a row, longer than any month.} other {From {range} you played music every day, {days} days in a row, longer than any month.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {From {range} you played music every day, {days} day in a row.} other {From {range} you played music every day, {days} days in a row.}}"
+msgstr "{n, plural, one {From {range} you played music every day, {days} day in a row.} other {From {range} you played music every day, {days} days in a row.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {In {year} you listened to {minutes} minute of music, about as much as in {prior}.} other {In {year} you listened to {minutes} minutes of music, about as much as in {prior}.}}"
+msgstr "{n, plural, one {In {year} you listened to {minutes} minute of music, about as much as in {prior}.} other {In {year} you listened to {minutes} minutes of music, about as much as in {prior}.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} fewer than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} fewer than in {prior}.}}"
+msgstr "{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} fewer than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} fewer than in {prior}.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} more than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} more than in {prior}.}}"
+msgstr "{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} more than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} more than in {prior}.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {In {year} you listened to {minutes} minute of music.} other {In {year} you listened to {minutes} minutes of music.}}"
+msgstr "{n, plural, one {In {year} you listened to {minutes} minute of music.} other {In {year} you listened to {minutes} minutes of music.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {It ran for {minutes} minute of your year.} other {It ran for {minutes} minutes of your year.}}"
+msgstr "{n, plural, one {It ran for {minutes} minute of your year.} other {It ran for {minutes} minutes of your year.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {Of the {count} album you played, you spent the most time with {album} by {artist}.} other {Of the {count} albums you played, you spent the most time with {album} by {artist}.}}"
+msgstr "{n, plural, one {Of the {count} album you played, you spent the most time with {album} by {artist}.} other {Of the {count} albums you played, you spent the most time with {album} by {artist}.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {Of the {count} album you played, you spent the most time with {album}.} other {Of the {count} albums you played, you spent the most time with {album}.}}"
+msgstr "{n, plural, one {Of the {count} album you played, you spent the most time with {album}.} other {Of the {count} albums you played, you spent the most time with {album}.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {Of the {count} song you played, {song} came first.} other {Of the {count} songs you played, {song} came first.}}"
+msgstr "{n, plural, one {Of the {count} song you played, {song} came first.} other {Of the {count} songs you played, {song} came first.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Of those, {artist} led {count}.} other {Of those, {artist} led {count}.}}"
+msgstr "{n, plural, one {Of those, {artist} led {count}.} other {Of those, {artist} led {count}.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {You kept their music on for {minutes} minute.} other {You kept their music on for {minutes} minutes.}}"
+msgstr "{n, plural, one {You kept their music on for {minutes} minute.} other {You kept their music on for {minutes} minutes.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, at {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, at {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, at {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, at {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, at {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, at {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {You passed {count} milestone along the way.} other {You passed {count} milestones along the way.}}"
+msgstr "{n, plural, one {You passed {count} milestone along the way.} other {You passed {count} milestones along the way.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {You picked {song}, which came in at number {rank} with {count} play.} other {You picked {song}, which came in at number {rank} with {count} plays.}}"
+msgstr "{n, plural, one {You picked {song}, which came in at number {rank} with {count} play.} other {You picked {song}, which came in at number {rank} with {count} plays.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {You played {song} {count} time in {year}, more than any other song.} other {You played {song} {count} times in {year}, more than any other song.}}"
+msgstr "{n, plural, one {You played {song} {count} time in {year}, more than any other song.} other {You played {song} {count} times in {year}, more than any other song.}}"
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{n, plural, one {You played {song} {count} time, more than any of the other {t, plural, one {{others} song} other {{others} songs}} in your year.} other {You played {song} {count} times, more than any of the other {t, plural, one {{others} song} other {{others} songs}} in your year.}}"
+msgstr "{n, plural, one {You played {song} {count} time, more than any of the other {t, plural, one {{others} song} other {{others} songs}} in your year.} other {You played {song} {count} times, more than any of the other {t, plural, one {{others} song} other {{others} songs}} in your year.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Your longest run with music every day was {days} day, longer than any month.} other {Your longest run with music every day was {days} days, longer than any month.}}"
+msgstr "{n, plural, one {Your longest run with music every day was {days} day, longer than any month.} other {Your longest run with music every day was {days} days, longer than any month.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Your longest run with music every day was {days} day.} other {Your longest run with music every day was {days} days.}}"
+msgstr "{n, plural, one {Your longest run with music every day was {days} day.} other {Your longest run with music every day was {days} days.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {Your number one kept changing, with {count} different artist leading your {k, plural, one {{total} month} other {{total} months}}.} other {Your number one kept changing, with {count} different artists leading your {k, plural, one {{total} month} other {{total} months}}.}}"
+msgstr "{n, plural, one {Your number one kept changing, with {count} different artist leading your {k, plural, one {{total} month} other {{total} months}}.} other {Your number one kept changing, with {count} different artists leading your {k, plural, one {{total} month} other {{total} months}}.}}"
 
 #: internal/ui/features/replay/ledger.go
 msgid "{n, plural, one {artist} other {artists}}"
@@ -10281,6 +10502,46 @@ msgstr "{n, plural, one {song} other {songs}}"
 #: internal/ui/features/settings/addons.go
 msgid "{n, plural, one {stopped once} other {stopped # times}}"
 msgstr "{n, plural, one {stopped once} other {stopped # times}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {{artist} came out on top again, this time of the {count} artist you played.} other {{artist} came out on top again, this time of the {count} artists you played.}}"
+msgstr "{n, plural, one {{artist} came out on top again, this time of the {count} artist you played.} other {{artist} came out on top again, this time of the {count} artists you played.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {{artist} came out on top of the {count} artist you played.} other {{artist} came out on top of the {count} artists you played.}}"
+msgstr "{n, plural, one {{artist} came out on top of the {count} artist you played.} other {{artist} came out on top of the {count} artists you played.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.} other {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.}}"
+msgstr "{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.} other {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row.} other {{artist} led every month from {from} to {to}, {count} in a row.}}"
+msgstr "{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row.} other {{artist} led every month from {from} to {to}, {count} in a row.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led {count} month, more than any other artist, even though the year went to {top}.} other {{artist} led {count} months, more than any other artist, even though the year went to {top}.}}"
+msgstr "{n, plural, one {{artist} led {count} month, more than any other artist, even though the year went to {top}.} other {{artist} led {count} months, more than any other artist, even though the year went to {top}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led {count} month, more than any other artist.} other {{artist} led {count} months, more than any other artist.}}"
+msgstr "{n, plural, one {{artist} led {count} month, more than any other artist.} other {{artist} led {count} months, more than any other artist.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led {count} of the {total} months, even though the year went to {top}.} other {{artist} led {count} of the {total} months, even though the year went to {top}.}}"
+msgstr "{n, plural, one {{artist} led {count} of the {total} months, even though the year went to {top}.} other {{artist} led {count} of the {total} months, even though the year went to {top}.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{artist} led {count} of the {total} months, more than half of them.} other {{artist} led {count} of the {total} months, more than half of them.}}"
+msgstr "{n, plural, one {{artist} led {count} of the {total} months, more than half of them.} other {{artist} led {count} of the {total} months, more than half of them.}}"
+
+#: internal/ui/features/replay/reel_copy.go
+msgid "{n, plural, one {{artist} took the top spot from {last}, out of the {count} artist you played.} other {{artist} took the top spot from {last}, out of the {count} artists you played.}}"
+msgstr "{n, plural, one {{artist} took the top spot from {last}, out of the {count} artist you played.} other {{artist} took the top spot from {last}, out of the {count} artists you played.}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{n, plural, one {{count} different artist led your {k, plural, one {{total} month} other {{total} months}}.} other {{count} different artists led your {k, plural, one {{total} month} other {{total} months}}.}}"
+msgstr "{n, plural, one {{count} different artist led your {k, plural, one {{total} month} other {{total} months}}.} other {{count} different artists led your {k, plural, one {{total} month} other {{total} months}}.}}"
 
 #: internal/ui/features/addons/addons.go
 msgid "{name} can't run"
@@ -10393,6 +10654,10 @@ msgstr "{platform} isn't letting Sona show notifications: allow them in System S
 msgid "{playlists, plural, one {# playlist} other {# playlists}}"
 msgstr "{playlists, plural, one {# playlist} other {# playlists}}"
 
+#: internal/ui/features/replay/reel_copy.go
+msgid "{playlist} holds the songs you played most in {year}."
+msgstr "{playlist} holds the songs you played most in {year}."
+
 #: internal/ui/features/onboarding/layer.go
 msgid "{position} of {total}"
 msgstr "{position} of {total}"
@@ -10434,6 +10699,14 @@ msgstr "{songs, plural, one {# song} other {# songs}}, {plays, plural, one {# pl
 #: internal/ui/features/album/model.go
 msgid "{songsOut, plural, one {Play the # song out now} other {Play the # songs out now}}"
 msgstr "{songsOut, plural, one {Play the # song out now} other {Play the # songs out now}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{song} is by {artist} too, so two of the three are theirs."
+msgstr "{song} is by {artist} too, so two of the three are theirs."
+
+#: internal/ui/features/replay/reel_copy_song.go
+msgid "{song} was your top song of {year}."
+msgstr "{song} was your top song of {year}."
 
 #: internal/ui/features/inspect/panel.go
 msgid "{source} · {key}"
@@ -10555,10 +10828,6 @@ msgstr "{widevine}. Songs play once it's ready; it carries on in the background.
 #: internal/ui/features/replay/band.go
 msgid "{year} so far"
 msgstr "{year} so far"
-
-#: internal/ui/features/replay/reel_slides.go
-msgid "{year}: {names}."
-msgstr "{year}: {names}."
 
 #: internal/ui/features/player/rating_buttons.go
 #: internal/ui/kit/overlays_actions.go

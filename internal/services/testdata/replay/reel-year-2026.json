@@ -13,6 +13,10 @@
     "type": "artists",
     "attributes": {
      "name": "Mira Vale",
+     "editorialVideo": {
+      "motionArtistSquare1x1": {"video": "https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/artist1x1_default.m3u8"},
+      "motionArtistWide16x9": {"video": "https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/artist16x9_default.m3u8"}
+     },
      "url": "https://music.apple.com/gb/artist/x/2000000001",
      "genreNames": [
       "Pop"
@@ -246,6 +250,11 @@
     "type": "albums",
     "attributes": {
      "name": "Lantern Season",
+     "editorialVideo": {
+      "motionDetailSquare": {"video": "https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/square_default.m3u8"},
+      "motionSquareVideo1x1": {"video": "https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/square1x1_default.m3u8"},
+      "motionDetailTall": {"video": "https://mvod.itunes.apple.com/itunes-assets/HLSMusic122/fixture/tall_default.m3u8"}
+     },
      "artistName": "Mira Vale",
      "trackCount": 10,
      "artwork": {

@@ -9,73 +9,83 @@ import (
 )
 
 // The reel's goldens are drawn in the light theme: the reel is dark in both,
-// so they show that too. Reduced motion holds each slide (the deck waits for
-// the visitor and everything stands at once); the strip has gone by the time
-// the picture settles, unless the deck is paused.
+// so they show that too. Reduced motion holds each page (the deck waits for
+// the visitor, pages cut and everything stands at once); the strip has gone
+// by the time the picture settles, unless the deck is paused or has not
+// started. `go test ./internal/ui/features/replay -run 'TestGoldenReel' -update`
+// accepts a change on purpose.
 
-// reelGolden draws the reel's slide-th slide (from 0) in a w×h window.
-func reelGolden(t *testing.T, w, h, slide int) *rig {
+// reelGolden draws the reel's page of kind k in a w×h window.
+func reelGolden(t *testing.T, w, h int, k pageKind) *rig {
 	t.Helper()
 	reducedMotion(t)
 	r := goldenPage(t, reelRoute2025, w, h, false)
 	r.tt.SetFocused(true)
-	r.until("the reel", "143 minutes a day.")
-	for range slide {
-		r.tt.Key(0, ui.KeyRight)
-		r.tt.Frame()
+	r.until("the reel", "Get started")
+	if k != pageWelcome {
+		r.key(ui.KeyEnter)
+		r.stepTo(k)
 	}
 	r.covers()
 	return r
 }
 
+func TestGoldenReelWelcome(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageWelcome).tt.Image(), "reel-welcome")
+}
+
 func TestGoldenReelYear(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 0).tt.Image(), "reel-year")
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageYear).tt.Image(), "reel-year")
 }
 
 func TestGoldenReelArtist(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 1).tt.Image(), "reel-artist")
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageArtist).tt.Image(), "reel-artist")
 }
 
 func TestGoldenReelMonths(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 2).tt.Image(), "reel-months")
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageMonths).tt.Image(), "reel-months")
 }
 
-func TestGoldenReelGenres(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 5).tt.Image(), "reel-genres")
+func TestGoldenReelGuess(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageGuess).tt.Image(), "reel-guess")
+}
+
+func TestGoldenReelSong(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageSong).tt.Image(), "reel-song")
+}
+
+func TestGoldenReelAlbum(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageAlbum).tt.Image(), "reel-album")
+}
+
+func TestGoldenReelMilestones(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageMilestones).tt.Image(), "reel-milestones")
 }
 
 func TestGoldenReelThree(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 8).tt.Image(), "reel-three")
+	uitest.Golden(t, reelGolden(t, 1280, 720, pageThree).tt.Image(), "reel-three")
 }
 
-// A TV's window: the type and the picture scale with the height.
-func TestGoldenReelSongAt1080(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1920, 1080, 3).tt.Image(), "reel-song-1080")
+// A TV's window: the type and the pictures scale with the height.
+func TestGoldenReelAt1080(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 1920, 1080, pageWelcome).tt.Image(), "reel-welcome-1080")
+	uitest.Golden(t, reelGolden(t, 1920, 1080, pageYear).tt.Image(), "reel-year-1080")
 }
 
-// Last year beside this one.
-func TestGoldenReelCompare(t *testing.T) {
-	uitest.Golden(t, reelGolden(t, 1280, 720, 7).tt.Image(), "reel-compare")
+// A narrow window: the paragraphs wrap shorter, the pictures stay on their
+// lines.
+func TestGoldenReelNarrow(t *testing.T) {
+	uitest.Golden(t, reelGolden(t, 900, 600, pageWelcome).tt.Image(), "reel-welcome-900")
+	uitest.Golden(t, reelGolden(t, 900, 600, pageYear).tt.Image(), "reel-year-900")
 }
 
-// Paused, the strip stays: Previous, Play, Next, the count and Close.
+// Paused, the strip stays: the item, Previous, Resume, Next, the count and
+// Close; the deck's control is labelled, never a second play disc.
 func TestGoldenReelStrip(t *testing.T) {
-	reducedMotion(t)
-	r := goldenPage(t, reelRoute2025, 1280, 720, false)
-	r.tt.SetFocused(true)
-	r.until("the reel", "143 minutes a day.")
-	r.tt.Key(0, ui.KeySpace)
+	r := reelGolden(t, 1280, 720, pageAlbum)
+	r.key(ui.KeySpace)
 	r.covers()
 	uitest.Golden(t, r.tt.Image(), "reel-strip")
-}
-
-// On the top artist's, song's and album's slides the strip carries the item:
-// the play disc where it plays, its name and its menu.
-func TestGoldenReelAlbumStrip(t *testing.T) {
-	r := reelGolden(t, 1280, 720, 4)
-	r.tt.Key(0, ui.KeySpace)
-	r.covers()
-	uitest.Golden(t, r.tt.Image(), "reel-album-strip")
 }
 
 func TestGoldenReelLoading(t *testing.T) {

@@ -209,6 +209,8 @@ func TestReplayReelRequest(t *testing.T) {
 		"extend":                          "dailyAverageListenTimeInMinutes,editorialTags,achievedMilestoneCount,listeningStreaks",
 		"extend[artist-period-summaries]": "firstListenYear,insightKinds,insightHistory",
 		"extend[song-period-summaries]":   "peakMonth",
+		"extend[albums]":                  "editorialVideo",
+		"extend[artists]":                 "editorialVideo",
 		"include[music-summaries]":        "playlist,highest-milestones",
 		"include[album-period-summaries]": "album,top-song",
 		"include[song-period-summaries]":  "song",

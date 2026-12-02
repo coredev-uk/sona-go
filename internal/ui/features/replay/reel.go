@@ -17,17 +17,21 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// The highlight reel is a year told as a timed deck of slides over the whole
-// window (docs/design.md, "Highlight Reel"): the Replay page's route with
-// reel=1 (/replay?period=year-2025&reel=1) opens it over the page, as the
-// module's Layer. It is silent and leaves playback alone: only the visitor's
-// own press on a play control plays anything.
+// The highlight reel is a year told as a deck of pages over the whole window
+// (docs/design.md, "Highlight Reel"): the Replay page's route with reel=1
+// (/replay?period=year-2025&reel=1) opens it over the page, as the module's
+// Layer. It opens on a welcome and runs once the visitor starts it. It is
+// silent and leaves playback alone: only the visitor's own press on a play
+// control plays anything.
 
 const (
 	// reelQuery is the route's query that asks for the reel.
 	reelQuery = "reel"
-	// slideFor is how long a slide stands before the deck moves on.
-	slideFor = 7 * time.Second
+	// pageFor is how long a page stands before the deck moves on, its
+	// transition included; guessFor how long the guess waits while the
+	// visitor is idle before it moves on unanswered.
+	pageFor  = 9 * time.Second
+	guessFor = 10 * time.Second
 	// reelIdle is how long the pointer and the keys stay still before the
 	// strip goes, while the deck runs.
 	reelIdle = 3 * time.Second
@@ -63,16 +67,25 @@ type reelState struct {
 	// open: the layer was built open last frame.
 	open bool
 
-	// The deck: its slides, the one shown and its generation (each arrival
-	// of a slide is a new one, so it enters afresh), and the slide's clock:
-	// ran before from, from when it last started (zero while stopped).
-	slides  []slideKind
+	// The deck: its pages (told again when what they are told from
+	// changes: told), the one shown and its generation (each arrival of a
+	// page is a new one, so it enters afresh), and the page's clock: ran
+	// before from, from when it last started (zero while stopped).
+	pages   []reelPage
+	told    pagesKey
 	at      int
 	gen     int
 	ran     time.Duration
 	from    time.Time
 	arrived time.Time
 	paused  bool
+	// started: the visitor left the welcome (the deck waits there); shift:
+	// the page shown arrived with a transition; reduced: reduced motion, as
+	// the last build saw it.
+	started, shift, reduced bool
+	// guess is the song picked on the guess page ("" for none); song the
+	// preview due on the page shown (pageShown).
+	guess, song string
 	// entered is the generation whose entrance has begun; said the one read
 	// out; counted says the minutes have counted up since the reel opened.
 	entered, said int
@@ -85,20 +98,59 @@ type reelState struct {
 	ptrSeen      bool
 	stripFocused bool
 
-	menus *kit.ActionMenus
-	count *countShape
+	// choices are the guess page's buttons this build, for Up and Down.
+	choices []ui.Element
+
+	menus   *kit.ActionMenus
+	count   *countShape
+	paras   map[paraKey]*paraShape
+	accents map[string]ui.Color
 }
 
-// elapsed is how long the slide has run, at most slideFor.
+// pagesKey is what the pages are told from: when it changes they are told
+// again.
+type pagesKey struct {
+	reel, summary int64
+	hasSummary    bool
+	guess         string
+	rev           uint64
+}
+
+// kind is the page shown (-1 for none).
+func (d *reelState) kind() pageKind {
+	if len(d.pages) == 0 {
+		return -1
+	}
+	return d.pages[d.at].Kind
+}
+
+// first is the first page of the story, after the welcome.
+func (d *reelState) first() int {
+	if len(d.pages) > 0 && d.pages[0].Kind == pageWelcome {
+		return 1
+	}
+	return 0
+}
+
+// length is how long the page shown stands before the deck moves on: the
+// guess waits longer (and only while the visitor is idle).
+func (d *reelState) length() time.Duration {
+	if d.kind() == pageGuess {
+		return guessFor
+	}
+	return pageFor
+}
+
+// elapsed is how long the page has run, at most its length.
 func (d *reelState) elapsed(now time.Time) time.Duration {
 	e := d.ran
 	if !d.from.IsZero() {
 		e += now.Sub(d.from)
 	}
-	return min(max(e, 0), slideFor)
+	return min(max(e, 0), d.length())
 }
 
-// run starts or stops the slide's clock.
+// run starts or stops the page's clock.
 func (d *reelState) run(now time.Time, on bool) {
 	switch {
 	case on && d.from.IsZero():
@@ -109,41 +161,95 @@ func (d *reelState) run(now time.Time, on bool) {
 	}
 }
 
-// goTo shows slide i from its start.
-func (d *reelState) goTo(i int, now time.Time) {
+// goTo shows page i from its start, after a transition when shift (and
+// motion is allowed).
+func (d *reelState) goTo(i int, now time.Time, shift bool) {
 	running := !d.from.IsZero()
-	d.at, d.gen, d.ran, d.from, d.arrived = min(max(i, 0), max(len(d.slides)-1, 0)), d.gen+1, 0, time.Time{}, now
+	d.at, d.gen, d.ran, d.from, d.arrived = min(max(i, 0), max(len(d.pages)-1, 0)), d.gen+1, 0, time.Time{}, now
+	d.shift = shift && !d.reduced
 	if running {
 		d.from = now
 	}
 }
 
-// done reports the last slide has run out: the deck stands.
-func (d *reelState) done(now time.Time) bool {
-	return len(d.slides) > 0 && d.at == len(d.slides)-1 && d.elapsed(now) >= slideFor
+// shifting reports the page's transition is running.
+func (d *reelState) shifting(now time.Time) bool {
+	return d.shift && now.Sub(d.arrived) < shiftFor
 }
 
-// reset forgets the deck: the next opening starts at the first slide.
+// done reports the last page has run out: the deck stands.
+func (d *reelState) done(now time.Time) bool {
+	return len(d.pages) > 0 && d.at == len(d.pages)-1 && d.elapsed(now) >= d.length()
+}
+
+// reset forgets the deck: the next opening starts at the welcome.
 func (d *reelState) reset() {
 	year, menus := d.year, d.menus
 	*d = reelState{year: year, menus: menus}
 }
 
+// start leaves the welcome for the story's first page.
+func (d *reelState) start(now time.Time) {
+	d.started, d.paused = true, false
+	d.goTo(d.first(), now, true)
+}
+
 // next, prev, toggle and restart are what the keys, the strip and the stage
-// do to the deck.
+// do to the deck. Next on the welcome starts it; during a transition it
+// jumps to the page the transition leads to.
 func (d *reelState) next(now time.Time) {
-	if d.at < len(d.slides)-1 {
-		d.goTo(d.at+1, now)
+	switch {
+	case len(d.pages) == 0:
+	case !d.started && d.kind() == pageWelcome:
+		d.start(now)
+	case d.shifting(now):
+		d.goTo(d.at, now, false)
+	case d.at < len(d.pages)-1:
+		d.goTo(d.at+1, now, true)
 	}
 }
 
-func (d *reelState) prev(now time.Time) { d.goTo(d.at-1, now) }
+// prev goes back a page, without a transition, never back to the welcome
+// once the story started.
+func (d *reelState) prev(now time.Time) {
+	lo := 0
+	if d.started {
+		lo = d.first()
+	}
+	d.goTo(max(d.at-1, lo), now, false)
+}
 
-func (d *reelState) toggle() { d.paused = !d.paused }
+// toggle pauses or resumes the deck; on the welcome it starts it, and on the
+// guess it moves on without an answer.
+func (d *reelState) toggle(now time.Time) {
+	switch d.kind() {
+	case pageWelcome:
+		if !d.started {
+			d.start(now)
+			return
+		}
+	case pageGuess:
+		d.next(now)
+		return
+	}
+	d.paused = !d.paused
+}
 
+// restart tells the story again from its first page; the minutes count
+// again and the guess is asked again.
 func (d *reelState) restart(now time.Time) {
-	d.paused, d.counted = false, false
-	d.goTo(0, now)
+	d.paused, d.counted, d.guess = false, false, ""
+	d.started = true
+	d.goTo(d.first(), now, true)
+}
+
+// pick answers the guess with the song id, and the song page tells whether
+// it was right.
+func (d *reelState) pick(id string, now time.Time) {
+	d.guess = id
+	if d.at < len(d.pages)-1 {
+		d.goTo(d.at+1, now, true)
+	}
 }
 
 // reelRoute is loc with the reel asked for (on) or not.
@@ -202,7 +308,7 @@ func (r *replay) reelFor(year int) {
 	res := store.Use(r.env.Queries, keyReel(year),
 		func(ctx context.Context) (services.ReplayReel, error) { return r.api.Reel(ctx, year) },
 		store.Options{Stale: stale})
-	none := res.HasData && len(slidesOf(res.Data)) == 0
+	none := res.HasData && len(reelPages(reelInput{Reel: res.Data})) == 0
 	if res.Err != nil && !res.HasData {
 		switch services.CodeOf(res.Err) {
 		case services.CodeNotFound:
@@ -249,6 +355,7 @@ func (r *replay) reelLayer(c *ui.Context) {
 			if d.menus != nil {
 				d.menus.Close()
 			}
+			r.pageShown(nil)
 			d.reset()
 		}
 		return
@@ -264,7 +371,7 @@ func (r *replay) reelLayer(c *ui.Context) {
 	theme.Scope(theme.TokensFor(true).Color, func() { r.reelView(c, d.year) })
 }
 
-// reelView is the view: the wash, the slide (or what stands for it while it
+// reelView is the view: the wash, the page (or what stands for it while it
 // loads or failed), the progress bars, the strip, and the deck's clock.
 func (r *replay) reelView(c *ui.Context, year int) {
 	d := &r.reel
@@ -272,32 +379,62 @@ func (r *replay) reelView(c *ui.Context, year int) {
 	w, h := c.Size()
 	g := newReelGeom(w, h, c.TitleBar(), c.Direction() == ui.RightToLeft)
 	reduced := theme.ReducedMotion()
+	d.reduced = reduced
 	res := store.Use(r.env.Queries, keyReel(year),
 		func(ctx context.Context) (services.ReplayReel, error) { return r.api.Reel(ctx, year) },
 		store.Options{Stale: stale})
-	var rl *services.ReplayReel
-	if res.HasData {
-		rl = &res.Data
-		slides := slidesOf(res.Data)
-		if d.slides == nil {
-			d.slides = slides
-			d.goTo(0, now)
+	// The year's page summary, which the page under the reel has read: the
+	// charts and the milestones the pages draw on. The reel waits for it,
+	// and goes on without it when it fails.
+	id := yearID(year)
+	sum := store.Use(r.env.Queries, keySummary(id),
+		func(ctx context.Context) (services.ReplaySummary, error) { return r.api.Summary(ctx, id) },
+		store.Options{Stale: stale})
+	var in *reelInput
+	if res.HasData && (sum.HasData || sum.Err != nil) {
+		in = &reelInput{Reel: res.Data, Guess: d.guess}
+		k := pagesKey{reel: res.Data.FetchedAt, guess: d.guess, rev: i18n.Revision()}
+		if sum.HasData {
+			in.Summary = &sum.Data
+			k.summary, k.hasSummary = sum.Data.FetchedAt, true
 		}
-		d.slides = slides
-		d.at = min(d.at, max(len(slides)-1, 0))
+		if d.pages == nil || k != d.told {
+			fresh := d.pages == nil
+			d.pages, d.told = reelPages(*in), k
+			if fresh {
+				d.goTo(0, now, false)
+				d.started = d.kind() != pageWelcome
+			}
+			d.at = min(d.at, max(len(d.pages)-1, 0))
+		}
+	}
+	rl := (*services.ReplayReel)(nil)
+	if in != nil {
+		rl = &in.Reel
 	}
 
-	// The clock: it runs while the visitor has not paused, nothing holds the
-	// deck and motion is allowed; with reduced motion a slide waits for the
-	// visitor. At its end the deck moves on, and stands on the last slide.
-	running := rl != nil && !d.paused && !reduced && !r.reelHeld()
+	// The strip shows for reelIdle after the pointer moved or a key was
+	// pressed, and stays while paused, while it holds the keyboard focus,
+	// and while there is no deck (loading, failed) or it has not started.
+	idle := now.Sub(d.wake) >= reelIdle
+	if !idle {
+		c.After(reelIdle - now.Sub(d.wake))
+	}
+	shown := in == nil || d.paused || !idle || d.stripFocused || !d.started
+
+	// The clock: it runs once the visitor started the deck, while they have
+	// not paused, nothing holds it and motion is allowed; with reduced
+	// motion a page waits for the visitor. On the guess it runs only while
+	// the visitor is idle (they are choosing). At its end the deck moves on,
+	// and stands on the last page.
+	running := in != nil && d.started && !d.paused && !reduced && !r.reelHeld() && (d.kind() != pageGuess || idle)
 	d.run(now, running)
 	if running {
-		if e := d.elapsed(now); e < slideFor {
-			c.After(slideFor - e)
-		} else if d.at < len(d.slides)-1 {
-			d.goTo(d.at+1, now)
-			c.After(slideFor)
+		if e := d.elapsed(now); e < d.length() {
+			c.After(d.length() - e)
+		} else if d.at < len(d.pages)-1 {
+			d.goTo(d.at+1, now, true)
+			c.After(d.length())
 		}
 	}
 	live := running && !d.done(now)
@@ -305,17 +442,8 @@ func (r *replay) reelView(c *ui.Context, year int) {
 		win.KeepScreenOn(reelHold, i18n.T("Showing the highlight reel"), live)
 	}
 
-	// The strip shows for reelIdle after the pointer moved or a key was
-	// pressed, and stays while paused, while it holds the keyboard focus,
-	// and while there is no deck (loading, failed).
-	idle := now.Sub(d.wake) >= reelIdle
-	if !idle {
-		c.After(reelIdle - now.Sub(d.wake))
-	}
-	shown := rl == nil || d.paused || !idle || d.stripFocused
-
 	root := ui.Box(c.Key("replay-reel")).Fill().Background(theme.C("ground")).Role(ui.RoleRegion).Label(i18n.T("Highlight Reel")).
-		Description(i18n.T("Left and Right go to the previous or next slide, Space pauses and resumes, Home starts again, Escape leaves.")).
+		Description(i18n.T("Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves.")).
 		TabStop(false).FocusRing(false).AutoFocus()
 	if !shown {
 		root.Cursor(ui.CursorNone)
@@ -336,9 +464,9 @@ func (r *replay) reelView(c *ui.Context, year int) {
 	root.Children(func() {
 		r.reelWash(c, rl, g)
 		// The stage under everything else takes the clicks that reach it: the
-		// left third goes back a slide, the right third on.
+		// left third goes back a page, the right third on.
 		ui.Box(c.Key("pad")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Button != 0 || rl == nil {
+			if ev.Button != 0 || in == nil {
 				return false
 			}
 			switch ev.Kind {
@@ -362,8 +490,8 @@ func (r *replay) reelView(c *ui.Context, year int) {
 			return false
 		})
 		switch {
-		case rl != nil:
-			r.slide(c, *rl, g, ctx, reduced)
+		case in != nil:
+			r.deckPage(c, *in, g, ctx, reduced)
 		case res.Err != nil:
 			ui.Column(c.Key("failed")).Absolute().Top(g.top).Bottom(g.foot).Left(g.left).Width(min(576, g.colW)).Justify(ui.Center).Children(func() {
 				kit.QueryError(c, r.env.Queries, i18n.T("Couldn't load the highlight reel"), res, keyReel(year))
@@ -381,14 +509,27 @@ func (r *replay) reelView(c *ui.Context, year int) {
 		d.stripFocused = false
 		root.Focus()
 	}
-	r.reelKeys(c, root, rl != nil)
+	r.reelKeys(c, root, in != nil)
 	if d.menus != nil {
 		d.menus.Popup(c)
 	}
-	if rl != nil && len(d.slides) > 0 && d.said != d.gen {
+	if in != nil && len(d.pages) > 0 && d.said != d.gen {
 		d.said = d.gen
-		c.Announce(strings.Join(slideSay(d.slides[d.at], *rl), " "))
+		r.pageShown(&d.pages[d.at])
+		c.Announce(strings.Join(d.pages[d.at].Say(), " "))
 	}
+}
+
+// pageShown is where the deck notes the page it shows changing: page p
+// arrived (and the one before it left), or, with nil, the reel closed. It is
+// the one seam the page's preview (reelPage.Song) is due from: song is what
+// should be heard now.
+func (r *replay) pageShown(p *reelPage) {
+	if p == nil {
+		r.reel.song = ""
+		return
+	}
+	r.reel.song = p.Song
 }
 
 // reelKeys are the view's keys, asked for as the root's own, so they come
@@ -430,10 +571,49 @@ func (r *replay) reelKeys(c *ui.Context, root ui.Element, deck bool) {
 		d.next(now)
 	}
 	if pressed(scReelPause, "Space") {
-		d.toggle()
+		d.toggle(now)
 	}
 	if pressed(scReelRestart, "Home") {
 		d.restart(now)
+	}
+	switch d.kind() {
+	case pageWelcome:
+		// Enter starts the deck as Get started does.
+		if !d.started && root.Shortcut(0, ui.KeyEnter) {
+			d.wake = now
+			d.start(now)
+		}
+	case pageGuess:
+		// 1, 2 and 3 pick a song; Up and Down move between them, and Enter
+		// or Space presses the one with the focus.
+		choices := d.pages[d.at].Choices
+		for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3} {
+			if i < len(choices) && root.Shortcut(0, k) {
+				d.wake = now
+				d.pick(choices[i].ID, now)
+				c.Invalidate()
+				return
+			}
+		}
+		up, down := root.Shortcut(0, ui.KeyUp), root.Shortcut(0, ui.KeyDown)
+		if (up || down) && len(d.choices) > 0 {
+			d.wake = now
+			at := -1
+			for i, el := range d.choices {
+				if el.FocusWithin() {
+					at = i
+				}
+			}
+			switch {
+			case down:
+				at = min(at+1, len(d.choices)-1)
+			case at < 0:
+				at = len(d.choices) - 1
+			default:
+				at = max(at-1, 0)
+			}
+			d.choices[at].Focus()
+		}
 	}
 }
 
@@ -457,13 +637,13 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 		},
 		{
 			ID: scReelPrev, Group: "view", Keys: []string{"ArrowLeft"}, Icon: "chevron-left", Scope: reelScope, NoPalette: true,
-			Label: func() string { return i18n.T("Highlight Reel: previous slide") },
+			Label: func() string { return i18n.T("Highlight Reel: previous page") },
 			When:  r.reelOpen,
 			Run:   at(d.prev),
 		},
 		{
 			ID: scReelNext, Group: "view", Keys: []string{"ArrowRight"}, Icon: "chevron-right", Scope: reelScope, NoPalette: true,
-			Label: func() string { return i18n.T("Highlight Reel: next slide") },
+			Label: func() string { return i18n.T("Highlight Reel: next page") },
 			When:  r.reelOpen,
 			Run:   at(d.next),
 		},
@@ -471,7 +651,7 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 			ID: scReelPause, Group: "view", Keys: []string{"Space"}, Icon: "pause", Scope: reelScope, NoPalette: true,
 			Label: func() string { return i18n.T("Highlight Reel: pause or resume") },
 			When:  r.reelOpen,
-			Run:   at(func(time.Time) { d.toggle() }),
+			Run:   at(d.toggle),
 		},
 		{
 			ID: scReelRestart, Group: "view", Keys: []string{"Home"}, Icon: "rotate-ccw", Scope: reelScope, NoPalette: true,
@@ -488,13 +668,17 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 	}
 }
 
-// reelWash is the slide's cover as a pre-blurred wash under the dark scrim
-// (nothing under Reduce effects): kit.Backdrop crossfades it as the slide
+// reelWash is the page's cover as a pre-blurred wash under the dark scrim
+// (nothing under Reduce effects): kit.Backdrop crossfades it as the page
 // changes.
 func (r *replay) reelWash(c *ui.Context, rl *services.ReplayReel, g reelGeom) {
 	opts := kit.BackdropOpts{Tone: kit.ToneGround, Scrim: theme.TokensFor(true).Scalar["backdrop-scrim"]}
-	if rl != nil && len(r.reel.slides) > 0 {
-		if it := washFor(r.reel.slides[r.reel.at], *rl); it != nil {
+	if rl != nil && len(r.reel.pages) > 0 {
+		it := r.reel.pages[r.reel.at].Wash
+		if it == nil || artOf(*it, true) == "" {
+			it = rl.Playlist
+		}
+		if it != nil {
 			opts.Src, opts.Color = kit.BackdropURL(artOf(*it, true)), it.Color
 		}
 	}
@@ -503,89 +687,99 @@ func (r *replay) reelWash(c *ui.Context, rl *services.ReplayReel, g reelGeom) {
 
 // reelTop is the strip across the top: the window's own (it keeps clear of
 // the window's buttons and drags the window) holding the progress bars, one
-// per slide, the current one filling over its seven seconds. The bars are
-// one element, painted from the clock (no build while they fill), read as
-// "Slide 3 of 9".
+// per page of the story (the welcome has none), the current one filling
+// over its time. The bars are one element, painted from the clock (no
+// build while they fill), read as "Page 3 of 8".
 func (r *replay) reelTop(c *ui.Context, g reelGeom, running, reduced bool) {
 	d := &r.reel
 	top := ui.Row(c.Key("top")).Absolute().Top(0).Left(0).Right(0).Height(g.top).PaddingStart(g.barStart).PaddingEnd(g.barEnd).AlignItems(ui.Center)
 	if g.dragBar {
 		top.DragWindow()
 	}
-	n := len(d.slides)
-	if n == 0 {
+	first := d.first()
+	n := len(d.pages) - first
+	if n <= 0 {
 		return
 	}
-	at, ran, from := d.at, d.ran, d.from
+	at, ran, from, length := d.at-first, d.ran, d.from, d.length()
 	track, fill := theme.C("ink").Alpha(0.24), theme.C("ink")
 	gap, barH := g.barGap, g.barH
 	top.Children(func() {
-		ui.Box(c.Key("bars")).FillWidth().Height(barH).Role(ui.RoleText).
-			Label(i18n.T("Slide {n} of {total}", "n", strconv.Itoa(at+1), "total", strconv.Itoa(n))).
-			Draw(func(p *ui.Painter, rc ui.Rect) {
-				part := float32(1)
-				if !reduced {
-					e := ran
-					if !from.IsZero() {
-						e += p.Now().Sub(from)
-					}
-					part = float32(min(max(e, 0), slideFor)) / float32(slideFor)
-					if running && part < 1 {
-						kit.AmbientFrames(p)
-					}
+		bars := ui.Box(c.Key("bars")).FillWidth().Height(barH)
+		if at >= 0 {
+			bars.Role(ui.RoleText).Label(i18n.T("Page {n} of {total}", "n", strconv.Itoa(at+1), "total", strconv.Itoa(n)))
+		} else {
+			bars.Role(ui.RoleNone)
+		}
+		bars.Draw(func(p *ui.Painter, rc ui.Rect) {
+			part := float32(1)
+			if !reduced {
+				e := ran
+				if !from.IsZero() {
+					e += p.Now().Sub(from)
 				}
-				each := (rc.W - gap*float32(n-1)) / float32(n)
-				for i := range n {
-					x := rc.X + float32(i)*(each+gap)
+				part = float32(min(max(e, 0), length)) / float32(length)
+				if running && part < 1 {
+					kit.AmbientFrames(p)
+				}
+			}
+			each := (rc.W - gap*float32(n-1)) / float32(n)
+			for i := range n {
+				x := rc.X + float32(i)*(each+gap)
+				if g.rtl {
+					x = rc.X + rc.W - float32(i+1)*each - float32(i)*gap
+				}
+				bar := ui.Rect{X: x, Y: rc.Y, W: each, H: rc.H}
+				p.Fill(bar, track, rc.H/2)
+				f := float32(0)
+				switch {
+				case i < at:
+					f = 1
+				case i == at:
+					f = part
+				}
+				if f > 0 {
+					w := each * f
+					fx := bar.X
 					if g.rtl {
-						x = rc.X + rc.W - float32(i+1)*each - float32(i)*gap
+						fx = bar.X + each - w
 					}
-					bar := ui.Rect{X: x, Y: rc.Y, W: each, H: rc.H}
-					p.Fill(bar, track, rc.H/2)
-					f := float32(0)
-					switch {
-					case i < at:
-						f = 1
-					case i == at:
-						f = part
-					}
-					if f > 0 {
-						w := each * f
-						fx := bar.X
-						if g.rtl {
-							fx = bar.X + each - w
-						}
-						p.Fill(ui.Rect{X: fx, Y: bar.Y, W: w, H: bar.H}, fill, rc.H/2)
-					}
+					p.Fill(ui.Rect{X: fx, Y: bar.Y, W: w, H: bar.H}, fill, rc.H/2)
 				}
-			})
+			}
+		})
 	})
 }
 
-// reelLoading is the stage while the reel loads: flat bars where the lines
-// will be. Nothing moves.
+// reelLoading is the stage while the reel loads: flat bars where the lead
+// and the body will be, from the anchor line. Nothing moves.
 func reelLoading(c *ui.Context, g reelGeom) {
-	bars := [...]struct{ size, wide float32 }{{g.small, 0.12}, {g.stage, 0.62}, {g.line, 0.38}, {g.line, 0.46}}
-	ui.Column(c.Key("loading")).Absolute().Top(g.top).Bottom(g.foot).Left(g.left).Width(g.colW).Justify(ui.Center).Gap(round32(18*g.s)).
+	bars := [...]struct{ size, wide float32 }{{g.lead, 0.62}, {g.lead, 0.44}, {g.body, 0.56}, {g.body, 0.5}, {g.body, 0.3}}
+	ui.Column(c.Key("loading")).Absolute().Top(g.top + g.lift).Left(g.left).Width(g.colW).Gap(round32(16 * g.s)).
 		IgnoreInput(true).Role(ui.RoleStatus).Label(i18n.T("Loading the highlight reel")).Children(func() {
 		for i, b := range bars {
 			a := float32(0.1)
-			if i == 1 {
-				a = 0.18
+			if b.size == g.lead {
+				a = 0.16
 			}
 			ht := round32(b.size * 0.8)
-			ui.Box(c.Key("bar:"+strconv.Itoa(i))).Width(round32(g.colW*b.wide)).Height(ht).Radius(ht / 2).Background(theme.C("ink").Alpha(a)).Shrink(0)
+			bar := ui.Box(c.Key("bar:" + strconv.Itoa(i))).Width(round32(g.colW * b.wide)).Height(ht).Radius(ht / 2).Background(theme.C("ink").Alpha(a)).Shrink(0)
+			if i == 2 {
+				bar.Margin(round32(0.7*g.body), 0, 0, 0)
+			}
 		}
 	})
 }
 
 // reelStrip is the strip at the foot, as Full-Screen Lyrics' is: a 1 DIP rule,
 // then three parts on one line, the sides sharing what the middle leaves so
-// the middle stays at the centre. At the left, on the slides of the top
+// the middle stays at the centre. At the left, on the pages of the top
 // artist, song and album, that item: the play disc (the visitor's to press:
 // nothing plays by itself), its name, which opens its page and leaves the
-// reel, and its menu. In the middle Previous, Pause or Play and Next with
-// "3 of 9". At the right Close.
+// reel, and its menu. In the middle, once the story started, Previous, the
+// deck's own Pause or Resume (a labelled outline button, so it is never
+// taken for the item's play disc) and Next with "3 of 8". At the right
+// Close.
 func (r *replay) reelStrip(c *ui.Context, rl *services.ReplayReel, g reelGeom, ctx kit.ItemsCtx, reduced bool) {
 	d := &r.reel
 	ss := g.ss
@@ -599,44 +793,47 @@ func (r *replay) reelStrip(c *ui.Context, rl *services.ReplayReel, g reelGeom, c
 		fade.Transition(tr)
 		strip.Transition(tr)
 	}
-	n := len(d.slides)
+	first := d.first()
+	n := len(d.pages) - first
+	story := rl != nil && n > 0 && d.at >= first && d.started
 	strip.Role(ui.RoleGroup).Label(i18n.T("Highlight reel controls")).Children(func() {
 		ui.Box(c.Key("rule")).FillWidth().Height(1).Shrink(0).Background(theme.C("line"))
 		ui.Row(c.Key("foot")).FillWidth().Height(round32(76 * ss)).Gap(round32(16 * ss)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c.Key("item")).Grow(1).Basis(0).MinWidth(0).Gap(round32(12 * ss)).AlignItems(ui.Center).Children(func() {
-				if rl != nil && n > 0 {
-					if it := stripItem(d.slides[d.at], *rl); it != nil {
+				if story {
+					if it := d.pages[d.at].Item; it != nil {
 						r.stripItem(c, *it, ss, ctx)
 					}
 				}
 			})
-			if rl != nil && n > 0 {
-				ui.Row(c.Key("deck")).Shrink(0).Gap(8).AlignItems(ui.Center).Role(ui.RoleGroup).Label(i18n.T("Slides")).Children(func() {
+			if story {
+				ui.Row(c.Key("deck")).Shrink(0).Gap(8).AlignItems(ui.Center).Role(ui.RoleGroup).Label(i18n.T("Pages")).Children(func() {
 					now := c.Now()
-					if kit.IconButton(c.Key("prev"), "chevron-left", i18n.T("Previous slide"), kit.ButtonOpts{
-						Variant: kit.Ghost, Size: kit.SizeLG, Disabled: d.at == 0, Keys: r.env.KeysOf(scReelPrev),
+					if kit.IconButton(c.Key("prev"), "chevron-left", i18n.T("Previous page"), kit.ButtonOpts{
+						Variant: kit.Ghost, Size: kit.SizeLG, Disabled: d.at <= first, Keys: r.env.KeysOf(scReelPrev),
 					}).Clicked() {
 						d.prev(now)
 					}
 					icon, name := "pause", i18n.T("Pause")
 					if d.paused {
-						icon, name = "play", i18n.T("Play")
+						icon, name = "play", i18n.T("Resume")
 					}
-					if kit.IconButton(c.Key("pause"), icon, name, kit.ButtonOpts{
-						Variant: kit.Ghost, Size: kit.SizeLG, Filled: true, Keys: r.env.KeysOf(scReelPause),
+					if kit.Button(c.Key("pause"), name, kit.ButtonOpts{
+						Variant: kit.Outline, Size: kit.SizeLG, Icon: icon, Keys: r.env.KeysOf(scReelPause),
 					}).Clicked() {
-						d.toggle()
+						d.toggle(now)
 					}
-					if kit.IconButton(c.Key("next"), "chevron-right", i18n.T("Next slide"), kit.ButtonOpts{
-						Variant: kit.Ghost, Size: kit.SizeLG, Disabled: d.at >= n-1, Keys: r.env.KeysOf(scReelNext),
+					if kit.IconButton(c.Key("next"), "chevron-right", i18n.T("Next page"), kit.ButtonOpts{
+						Variant: kit.Ghost, Size: kit.SizeLG, Disabled: d.at >= len(d.pages)-1, Keys: r.env.KeysOf(scReelNext),
 					}).Clicked() {
 						d.next(now)
 					}
-					count := i18n.T("{n} of {total}", "n", strconv.Itoa(d.at+1), "total", strconv.Itoa(n))
+					count := i18n.T("{n} of {total}", "n", strconv.Itoa(d.at-first+1), "total", strconv.Itoa(n))
 					theme.Tabular(c.Key("count"), count).FontSize(round32(15*ss)).FixedLineHeight(round32(20*ss)).FontWeight(500).
 						TextColor(theme.C("ink-muted")).SingleLine().Margin(0, 0, 0, round32(8*ss)).Role(ui.RoleNone)
 				})
 			}
+			// The end: Close (and, with the pages' previews, their mute).
 			ui.Row(c.Key("end")).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				if kit.IconButton(c.Key("close"), "x", i18n.T("Close"), kit.ButtonOpts{
 					Variant: kit.Ghost, Size: kit.SizeLG, Tip: i18n.T("Close the highlight reel"), Keys: r.env.KeysOf(scReelClose),
@@ -664,10 +861,10 @@ func (r *replay) stripItem(c *ui.Context, it services.Item, ss float32, ctx kit.
 		}
 	}
 	words := func() {
-		theme.StyleText(ui.Text(c.Key("name"), it.Name), "label").FontSize(round32(17*ss)).FixedLineHeight(round32(22*ss)).FontWeight(600).
+		theme.StyleText(ui.Text(c.Key("name"), it.Name), "label").FontSize(round32(17 * ss)).FixedLineHeight(round32(22 * ss)).FontWeight(600).
 			TextColor(theme.C("ink")).SingleLine().MinWidth(0).TextAlign(ui.Start).Role(ui.RoleNone)
 		if it.Subtitle != "" {
-			ui.Text(c.Key("by"), it.Subtitle).FontSize(round32(15*ss)).FixedLineHeight(round32(20*ss)).TextColor(theme.C("ink-muted")).
+			ui.Text(c.Key("by"), it.Subtitle).FontSize(round32(15 * ss)).FixedLineHeight(round32(20 * ss)).TextColor(theme.C("ink-muted")).
 				SingleLine().MinWidth(0).TextAlign(ui.Start).Role(ui.RoleNone)
 		}
 	}

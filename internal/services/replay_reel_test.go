@@ -8,6 +8,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/applemusic"
 	"github.com/coredev-uk/sona-go/internal/auth"
+	"github.com/coredev-uk/sona-go/internal/motion"
 )
 
 func TestReplayReel(t *testing.T) {
@@ -103,6 +104,39 @@ func TestReplayReelWithoutExtras(t *testing.T) {
 	}
 }
 
+// The top album and artist carry their square motion artwork when the env
+// has a motion cache, and none when Apple sends no editorialVideo (2025).
+func TestReplayReelMotion(t *testing.T) {
+	env := newReplayEnv(t, true)
+	mc, err := motion.New(motion.Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.s.e.m.motion = mc
+	reel, err := env.s.Reel(t.Context(), 2026)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := mc.URL("https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/square_default.m3u8")
+	if al := reel.Album; al == nil || al.Entry.Item.Album == nil || al.Entry.Item.Album.Motion == "" || al.Entry.Item.Album.Motion != want {
+		t.Errorf("album motion = %+v, want %q", al, want)
+	}
+	want = mc.URL("https://mvod.itunes.apple.com/itunes-assets/HLSMusic112/fixture/artist1x1_default.m3u8")
+	if a := reel.Artist; a == nil || a.Entry.Item.Artist == nil || a.Entry.Item.Artist.Motion == "" || a.Entry.Item.Artist.Motion != want {
+		t.Errorf("artist motion = %+v, want %q", a, want)
+	}
+	old, err := env.s.Reel(t.Context(), 2025)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if al := old.Album; al == nil || al.Entry.Item.Album == nil || al.Entry.Item.Album.Motion != "" {
+		t.Errorf("2025 album motion = %+v", al)
+	}
+	if a := old.Artist; a == nil || a.Entry.Item.Artist == nil || a.Entry.Item.Artist.Motion != "" {
+		t.Errorf("2025 artist motion = %+v", a)
+	}
+}
+
 func TestReplayReelNotFoundAndSignedOut(t *testing.T) {
 	env := newReplayEnv(t, true)
 	for _, y := range []int{2024, 2010, 2023} { // not in the index; 2023 is, but Apple answers 404
@@ -156,12 +190,21 @@ func TestReplayStreak(t *testing.T) {
 		want *ReplayStreak
 	}{
 		{"none", nil, nil},
-		{"longest", []applemusic.ReplayStreak{st("2025-01-01", "2025-01-09", 9), st("2025-04-01", "2025-04-03", 3)},
-			&ReplayStreak{Days: 9, From: day("2025-01-01"), To: day("2025-01-09")}},
-		{"tie goes to the latest", []applemusic.ReplayStreak{st("2025-06-01", "2025-06-05", 5), st("2025-02-01", "2025-02-05", 5)},
-			&ReplayStreak{Days: 5, From: day("2025-06-01"), To: day("2025-06-05")}},
-		{"unreadable skipped", []applemusic.ReplayStreak{st("soon", "2025-06-05", 50), st("2025-02-01", "2025-02-02", 2)},
-			&ReplayStreak{Days: 2, From: day("2025-02-01"), To: day("2025-02-02")}},
+		{
+			"longest",
+			[]applemusic.ReplayStreak{st("2025-01-01", "2025-01-09", 9), st("2025-04-01", "2025-04-03", 3)},
+			&ReplayStreak{Days: 9, From: day("2025-01-01"), To: day("2025-01-09")},
+		},
+		{
+			"tie goes to the latest",
+			[]applemusic.ReplayStreak{st("2025-06-01", "2025-06-05", 5), st("2025-02-01", "2025-02-05", 5)},
+			&ReplayStreak{Days: 5, From: day("2025-06-01"), To: day("2025-06-05")},
+		},
+		{
+			"unreadable skipped",
+			[]applemusic.ReplayStreak{st("soon", "2025-06-05", 50), st("2025-02-01", "2025-02-02", 2)},
+			&ReplayStreak{Days: 2, From: day("2025-02-01"), To: day("2025-02-02")},
+		},
 	} {
 		got := replayStreak(tc.in, loc)
 		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {

@@ -239,9 +239,11 @@ func ReplaySummary(ctx context.Context, c *Client, id ReplayID, live bool) (MapR
 // daily average, mood tags, listening streaks and the milestone count on
 // the summary, its highest milestones (relationship "highest-milestones"),
 // the artist's first year and listener insights, the song's peak month
-// and the album's most played song (relationship "top-song"). Apple sends
-// the extras for every year it has, though an older year can lack some
-// per entry. A year Apple has no Replay for is ErrNotFound.
+// and the album's most played song (relationship "top-song"). The album
+// and artist carry their motion artwork (editorialVideo) when Apple has
+// some; the song's album is not included. Apple sends the extras for
+// every year it has, though an older year can lack some per entry. A
+// year Apple has no Replay for is ErrNotFound.
 func ReplayReel(ctx context.Context, c *Client, year int) (MapResponse, error) {
 	views := []string{ReplayTopArtists, ReplayTopSongs, ReplayTopAlbums, ReplayTopGenres, ReplayAllTimeTopArtists}
 	extra := replayExtra(ReplayYear)
@@ -249,6 +251,8 @@ func ReplayReel(ctx context.Context, c *Client, year int) (MapResponse, error) {
 	extra.Set("include[album-period-summaries]", "album,top-song")
 	extra.Set("extend[artist-period-summaries]", "firstListenYear,insightKinds,insightHistory")
 	extra.Set("extend[song-period-summaries]", "peakMonth")
+	extra.Set("extend[albums]", "editorialVideo")
+	extra.Set("extend[artists]", "editorialVideo")
 	for _, v := range []string{ReplayTopArtists, ReplayTopSongs, ReplayTopAlbums, ReplayAllTimeTopArtists} {
 		extra.Set("limit["+v+"]", "1")
 	}

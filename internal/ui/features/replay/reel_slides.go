@@ -3,7 +3,9 @@ package replay
 import (
 	"math"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,98 +13,44 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
+	"github.com/coredev-uk/sona-go/internal/ui/theme/palette"
 )
-
-// slideKind is one slide of the reel, in the deck's order.
-type slideKind int
-
-const (
-	slideYear    slideKind = iota // the minutes of the year
-	slideArtist                   // the top artist
-	slideMonths                   // month by month, and the longest run of months
-	slideSong                     // the top song
-	slideAlbum                    // the top album
-	slideGenres                   // the genres, and Apple's mood words
-	slideRun                      // the longest run of days, and the milestones
-	slideCompare                  // last year beside this one
-	slideThree                    // the year in three, and what to do next
-)
-
-// slidesOf is the deck: every slide whose fact Apple gave, in order. A reel
-// with none has no deck, and does not open.
-func slidesOf(rl services.ReplayReel) []slideKind {
-	var out []slideKind
-	add := func(k slideKind, ok bool) {
-		if ok {
-			out = append(out, k)
-		}
-	}
-	add(slideYear, rl.Minutes > 0)
-	add(slideArtist, rl.Artist != nil && rl.Artist.Entry.Item.Name != "")
-	add(slideMonths, monthsKnown(rl.Months) > 0)
-	add(slideSong, rl.Song != nil && rl.Song.Entry.Item.Name != "")
-	add(slideAlbum, rl.Album != nil && rl.Album.Entry.Item.Name != "")
-	add(slideGenres, len(genreNames(rl.Genres)) > 0)
-	add(slideRun, rl.Streak != nil && rl.Streak.Days > 0 || milestonesLine(rl) != "")
-	add(slideCompare, len(comparePairs(rl)) > 0)
-	if len(out) > 0 {
-		add(slideThree, len(threeOf(rl)) > 0 || rl.Playlist != nil)
-	}
-	return out
-}
-
-// monthsKnown is how many months have a number one artist.
-func monthsKnown(months []services.ReplayMonthTop) int {
-	n := 0
-	for _, m := range months {
-		if m.Month >= 1 && m.Month <= 12 && m.Artist != nil && m.Artist.Name != "" {
-			n++
-		}
-	}
-	return n
-}
-
-// tier is a line's place in the slide's hierarchy: the stage size, a plain
-// sentence in ink, one in the muted ink, and the small line above.
-type tier int
-
-const (
-	tierStage tier = iota
-	tierLine
-	tierMuted
-	tierSmall
-)
-
-// reelLine is one line of a slide's type: its text and tier. count, on the
-// first slide's minutes, is the figure that counts up to the text.
-type reelLine struct {
-	text  string
-	tier  tier
-	count int
-}
 
 // The reel's geometry, at reelRefH of window height: the type scales with the
-// height as Full-Screen Lyrics' does (stageLineDIP), the column starts at
-// reelLeft of the width and is reelCol of it wide at most.
+// height as Full-Screen Lyrics' does (stageLineDIP), the page starts at
+// reelLeft of the width, and its words are reelCol of it wide at most.
 const (
-	reelRefH   = 1080
-	reelLeft   = 0.08
-	reelCol    = 0.70
-	reelStage  = 72
-	reelLineSz = 32
+	reelRefH = 1080
+	reelLeft = 0.08
+	reelCol  = 0.70
+	// The type: the welcome's title, a page's lead and its body, and the
+	// small lines (months, labels), at reelRefH.
+	reelTitle  = 104
+	reelLeadSz = 56
+	reelBodySz = 34
 	reelSmall  = 22
-	// reelStageLH and reelLineLH are the line heights, in ems.
-	reelStageLH = 1.05
-	reelLineLH  = 1.3
+	// The line heights, in ems.
+	reelTitleLH = 1.05
+	reelLeadLH  = 1.15
+	reelBodyLH  = 1.4
+	// reelLift is the anchor line: how far below the progress bars every
+	// page's first line starts, as a share of the height.
+	reelLift = 0.08
+	// reelCap is the grotesque's cap height in ems: inline glyphs are
+	// reelGlyph of it, inline pictures reelPicCap of it.
+	reelCap    = 0.72
+	reelGlyph  = 1.15
+	reelPicCap = 1.6
 )
 
-// The motion: a slide's lines rise and fade in once, one after another; the
-// months arrive in calendar order; the minutes count up once.
+// The motion: a page's paragraphs rise and fade in once, one after another
+// (after its transition); the months arrive in calendar order; the minutes
+// count up once.
 const (
 	enterFor   = 520 * time.Millisecond
-	enterStep  = 60 * time.Millisecond
+	enterStep  = 90 * time.Millisecond
 	enterRise  = 12
-	monthStep  = 90 * time.Millisecond
+	monthStep  = 70 * time.Millisecond
 	countFor   = time.Second
 	countSteps = 32
 )
@@ -111,16 +59,18 @@ const (
 type reelGeom struct {
 	w, h, s, ss float32
 	rtl         bool
-	// left is where the column starts; colW how wide it is at most.
-	left, colW float32
-	// top and foot are the room the bars and the strip take.
-	top, foot float32
+	// left is where the page starts; fullW its width; colW how wide its
+	// words are at most; wordsW how wide beside the large picture.
+	left, fullW, colW, wordsW float32
+	// top and foot are the room the bars and the strip take; lift the
+	// anchor line, from the page's top.
+	top, foot, lift float32
 	// The progress bars' start and end (clear of the window's buttons),
 	// their gap and height; dragBar: the top drags the window.
 	barStart, barEnd, barGap, barH float32
 	dragBar                        bool
 	// The type sizes.
-	stage, line, small float32
+	title, lead, body, small float32
 	// gap is between the words and the picture; pic the picture's size.
 	gap, pic float32
 }
@@ -128,9 +78,12 @@ type reelGeom struct {
 func newReelGeom(w, h float32, bar ui.TitleBar, rtl bool) reelGeom {
 	s := h / reelRefH
 	g := reelGeom{w: w, h: h, s: s, ss: min(max(s, 1), 2), rtl: rtl}
-	g.left, g.colW = round32(reelLeft*w), round32(reelCol*w)
-	g.stage = max(round32(reelStage*s), 22)
-	g.line = max(round32(reelLineSz*s), 15)
+	g.left = round32(reelLeft * w)
+	g.fullW = w - 2*g.left
+	g.colW = round32(reelCol * w)
+	g.title = max(round32(reelTitle*s), 40)
+	g.lead = max(round32(reelLeadSz*s), 24)
+	g.body = max(round32(reelBodySz*s), 16)
 	g.small = max(round32(reelSmall*s), 13)
 	lead, trail := bar.Left, bar.Right
 	if rtl {
@@ -141,70 +94,69 @@ func newReelGeom(w, h float32, bar ui.TitleBar, rtl bool) reelGeom {
 	g.barGap, g.barH = max(round32(6*s), 4), max(round32(4*s), 3)
 	g.dragBar = bar.Height > 0
 	g.foot = round32(96 * g.ss)
+	g.lift = round32(reelLift * h)
 	g.gap = round32(64 * s)
-	g.pic = min(round32(0.5*h), round32(0.34*w))
+	g.pic = min(round32(0.46*h), round32(0.32*w))
+	g.wordsW = min(g.colW, g.fullW-g.gap-g.pic)
 	return g
 }
 
+// stageH is the page's height, between the bars and the strip.
+func (g reelGeom) stageH() float32 { return g.h - g.top - g.foot }
+
 func round32(v float32) float32 { return float32(math.Round(float64(v))) }
 
-// text is a line of the slide in its tier: one face, the stage size at 700
-// and the rest at the line size; what tells them apart is the size and the
-// ink.
-func (g reelGeom) text(c *ui.Context, key, s string, t tier, lines int) ui.Element {
-	size, lh, weight, tone := g.line, round32(g.line*reelLineLH), 500, "ink"
-	switch t {
-	case tierStage:
-		size, lh, weight = g.stage, round32(g.stage*reelStageLH), 700
-	case tierMuted:
-		tone = "ink-muted"
-	case tierSmall:
-		size, lh, weight, tone = g.small, round32(g.small*reelLineLH), 600, "ink-muted"
-	}
-	return ui.Text(c.Key(key), s).FontSize(size).FixedLineHeight(lh).FontWeight(weight).TextColor(theme.C(tone)).MaxLines(lines).TextAlign(ui.Start)
+// text is a plain line in the reel's face: size, its line height in ems,
+// weight and tone.
+func (g reelGeom) text(c *ui.Context, key, s string, size, lh float32, weight int, tone string, lines int) ui.Element {
+	return ui.Text(c.Key(key), s).FontSize(size).FixedLineHeight(round32(size * lh)).FontWeight(weight).
+		TextColor(theme.C(tone)).MaxLines(lines).TextAlign(ui.Start)
 }
 
-// space is the room above a line of tier t after one of tier prev.
-func (g reelGeom) space(prev, t tier) float32 {
-	switch {
-	case prev == tierSmall:
-		return round32(10 * g.s)
-	case prev == tierStage && t != tierStage:
-		return round32(26 * g.s)
-	}
-	return round32(10 * g.s)
-}
-
-// entrance poses a slide's parts as it arrives: in the first build of a
-// slide they stand where they come from (lower and gone), and from the next
+// entrance poses a page's parts as it arrives: in the first build of a
+// page they stand where they come from (lower and gone), and from the next
 // they rise and fade in to their places, one after another, as poses that
-// only paint. With reduced motion they stand at once.
+// only paint. After a transition they wait for it (offset). With reduced
+// motion they stand at once.
 type entrance struct {
 	from, still bool
 	rise        float32
+	offset      time.Duration
 	n           int
+	clock       layerClock
+	stage       layerStage
+	shift       bool
 }
 
 func (r *replay) entrance(c *ui.Context, g reelGeom, reduced bool) *entrance {
 	d := &r.reel
 	e := &entrance{still: reduced, rise: round32(enterRise * g.ss)}
+	e.stage = layerStage{W: g.fullW, H: g.stageH(), S: g.s, RTL: g.rtl}
 	if !reduced && d.entered != d.gen {
 		d.entered, e.from = d.gen, true
 		c.Invalidate()
 	}
+	e.clock = layerClock{Since: max(c.Now().Sub(d.arrived), 0), First: e.from}
+	if !reduced && d.shift {
+		e.shift, e.offset = true, shiftFor
+	}
 	return e
 }
 
-// line poses the slide's next line.
+// line poses the page's next block of words.
 func (e *entrance) line(el ui.Element) ui.Element {
 	e.n++
 	return e.pose(el, time.Duration(e.n-1)*enterStep, ui.Pose{Y: e.rise, Fade: 1})
 }
 
-// picture poses the slide's picture: it settles once, from a little to the
-// side, fading in. It moves and fades and never scales (a cover clips its
-// corners).
+// picture poses the page's large picture: after a transition it is the
+// picture the transition ends on (heroPose); else it settles once, from a
+// little to the side, fading in. It moves and fades and never scales (a
+// cover clips its corners).
 func (e *entrance) picture(el ui.Element) ui.Element {
+	if e.shift && !e.still {
+		return heroPose(el, e.stage, e.clock)
+	}
 	return e.pose(el, 0, ui.Pose{X: 3 * e.rise, Fade: 1})
 }
 
@@ -215,7 +167,7 @@ func (e *entrance) pose(el ui.Element, delay time.Duration, from ui.Pose) ui.Ele
 	if e.from {
 		return el.AnimatePose(from, ui.Animation{Duration: time.Millisecond})
 	}
-	return el.AnimatePose(ui.Pose{}, ui.Animation{Duration: enterFor, Ease: theme.Current().Motion["climb"].Ease, Delay: delay})
+	return el.AnimatePose(ui.Pose{}, ui.Animation{Duration: enterFor, Ease: theme.Current().Motion["climb"].Ease, Delay: e.offset + delay})
 }
 
 // artOf is an item's art URL, the larger first.
@@ -232,605 +184,640 @@ func artOf(it services.Item, large bool) string {
 	return it.Art.Small
 }
 
-// washFor is the cover a slide is washed in: the slide's own picture, else
-// the Replay playlist's.
-func washFor(k slideKind, rl services.ReplayReel) *services.Item {
-	var it *services.Item
-	switch k {
-	case slideArtist:
-		it = &rl.Artist.Entry.Item
-	case slideMonths:
-		if rl.Run != nil {
-			it = &rl.Run.Artist
-		} else {
-			for i := range rl.Months {
-				if rl.Months[i].Artist != nil {
-					it = rl.Months[i].Artist
-					break
-				}
-			}
-		}
-	case slideSong:
-		it = &rl.Song.Entry.Item
-	case slideAlbum:
-		it = &rl.Album.Entry.Item
-	case slideCompare:
-		if p := comparePairs(rl); len(p) > 0 {
-			it = &p[0].This.Item
-		}
-	}
-	if it == nil || artOf(*it, true) == "" {
-		return rl.Playlist
-	}
-	return it
-}
-
-// stripItem is what the strip offers to play on a slide: the top artist,
-// song or album on theirs; nil elsewhere.
-func stripItem(k slideKind, rl services.ReplayReel) *services.Item {
-	switch k {
-	case slideArtist:
-		return &rl.Artist.Entry.Item
-	case slideSong:
-		return &rl.Song.Entry.Item
-	case slideAlbum:
-		return &rl.Album.Entry.Item
-	}
-	return nil
-}
-
-// minutesOfMusic is the first slide's figure: "52,340 minutes of music."
-func minutesOfMusic(n int) string {
-	return i18n.T("{n, plural, one {# minute of music.} other {# minutes of music.}}", "n", n)
-}
-
-// yearLines are the first slide's: the year, the minutes, a day's minutes,
-// and the difference from the year before.
-func yearLines(rl services.ReplayReel) []reelLine {
-	year := rl.Period.Year
-	out := []reelLine{
-		{text: strconv.Itoa(year), tier: tierSmall},
-		{text: minutesOfMusic(rl.Minutes), tier: tierStage, count: rl.Minutes},
-	}
-	if rl.DailyMinutes > 0 {
-		out = append(out, reelLine{text: i18n.T("{n, plural, one {# minute a day.} other {# minutes a day.}}", "n", rl.DailyMinutes), tier: tierMuted})
-	}
-	if rl.PriorMinutes > 0 {
-		before := strconv.Itoa(year - 1)
-		diff := rl.Minutes - rl.PriorMinutes
-		var s string
-		switch {
-		case diff > 0:
-			s = i18n.T("{n, plural, one {# minute more than in {year}.} other {# minutes more than in {year}.}}", "n", diff, "year", before)
-		case diff < 0:
-			s = i18n.T("{n, plural, one {# minute fewer than in {year}.} other {# minutes fewer than in {year}.}}", "n", -diff, "year", before)
-		default:
-			s = i18n.T("As many minutes as in {year}.", "year", before)
-		}
-		out = append(out, reelLine{text: s, tier: tierMuted})
-	}
-	return out
-}
-
-// artistNote is the one line from what Apple says of the top artist, in this
-// order: the listener tier, loyalty or a return, discovery, else since when.
-func artistNote(a services.ReplayReelArtist) string {
-	if a.ListenerTop > 0 {
-		top := i18n.FormatNumber(float64(a.ListenerTop))
-		if len(a.ListenerYears) > 1 {
-			years := make([]string, len(a.ListenerYears))
-			for i, y := range a.ListenerYears {
-				years[i] = strconv.Itoa(y)
-			}
-			return i18n.T("Among their top {n} listeners in {years}.", "n", top, "years", i18n.List(years))
-		}
-		return i18n.T("Among their top {n} listeners.", "n", top)
-	}
-	since := strconv.Itoa(a.HighlightYear)
-	switch {
-	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0:
-		return i18n.T("A top artist of yours since {year}.", "year", since)
-	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0:
-		return i18n.T("Back among your top artists for the first time since {year}.", "year", since)
-	case a.Highlight == services.ReplayHighlightThrowback:
-		return i18n.T("Back among your top artists.")
-	case a.Highlight == services.ReplayHighlightDiscovery:
-		return i18n.T("New to you this year.")
-	case a.FirstYear > 0:
-		return i18n.T("You've listened since {year}.", "year", strconv.Itoa(a.FirstYear))
-	}
-	return ""
-}
-
-// artistLines are the top artist's slide: the name, the minutes, Apple's
-// note and all time.
-func artistLines(a services.ReplayReelArtist) []reelLine {
-	out := []reelLine{{text: a.Entry.Item.Name, tier: tierStage}}
-	if m := a.Entry.Minutes; m > 0 {
-		out = append(out, reelLine{text: i18n.T("{n, plural, one {Your top artist: # minute.} other {Your top artist: # minutes.}}", "n", m), tier: tierLine})
-	} else {
-		out = append(out, reelLine{text: i18n.T("Your top artist."), tier: tierLine})
-	}
-	if s := artistNote(a); s != "" {
-		out = append(out, reelLine{text: s, tier: tierMuted})
-	}
-	if a.AllTime {
-		out = append(out, reelLine{text: i18n.T("Also your top artist of all time."), tier: tierMuted})
-	}
-	return out
-}
-
-// songLines are the top song's slide: the title and its artist, the plays,
-// and the month it was played most.
-func songLines(s services.ReplayReelSong) []reelLine {
-	out := []reelLine{{text: s.Entry.Item.Name, tier: tierStage}}
-	if by := s.Entry.Item.Subtitle; by != "" {
-		out = append(out, reelLine{text: by, tier: tierMuted})
-	}
-	plays := s.Entry.Plays
-	if plays > 0 {
-		out = append(out, reelLine{text: i18n.T("{n, plural, one {Your top song: # play.} other {Your top song: # plays.}}", "n", plays), tier: tierLine})
-	} else {
-		out = append(out, reelLine{text: i18n.T("Your top song."), tier: tierLine})
-	}
-	if s.PeakMonth >= 1 && s.PeakMonth <= 12 {
-		month := i18n.MonthName(time.Month(s.PeakMonth))
-		if plays > 0 {
-			out = append(out, reelLine{text: i18n.T("Most of them in {month}.", "month", month), tier: tierMuted})
-		} else {
-			out = append(out, reelLine{text: i18n.T("Played most in {month}.", "month", month), tier: tierMuted})
-		}
-	}
-	return out
-}
-
-// albumLines are the top album's slide: the title and its artist, the
-// minutes, and its most played song.
-func albumLines(a services.ReplayReelAlbum) []reelLine {
-	out := []reelLine{{text: a.Entry.Item.Name, tier: tierStage}}
-	if by := a.Entry.Item.Subtitle; by != "" {
-		out = append(out, reelLine{text: by, tier: tierMuted})
-	}
-	if m := a.Entry.Minutes; m > 0 {
-		out = append(out, reelLine{text: i18n.T("{n, plural, one {Your top album: # minute.} other {Your top album: # minutes.}}", "n", m), tier: tierLine})
-	} else {
-		out = append(out, reelLine{text: i18n.T("Your top album."), tier: tierLine})
-	}
-	if a.TopSong != nil && a.TopSong.Name != "" {
-		out = append(out, reelLine{text: i18n.T("Its top song: {name}.", "name", a.TopSong.Name), tier: tierMuted})
-	}
-	return out
-}
-
-// genreNames are the genres in rank order, by Apple's names.
-func genreNames(genres []services.ReplayEntry) []string {
-	var out []string
-	for _, g := range genres {
-		if g.Genre != "" {
-			out = append(out, g.Genre)
-		}
-	}
-	return out
-}
-
-// moodsLine is "Mostly party and chill.": Apple's two most frequent mood
-// words, as Apple sends them ("" for none).
-func moodsLine(moods []string) string {
-	var words []string
-	for _, m := range moods {
-		if m != "" && len(words) < 2 {
-			words = append(words, m)
-		}
-	}
-	if len(words) == 0 {
-		return ""
-	}
-	return i18n.T("Mostly {moods}.", "moods", i18n.List(words))
-}
-
-// runLine is the month slide's sentence: the artist that led the most months
-// in a row, and which; else what the row shows.
-func runLine(rl services.ReplayReel) string {
-	if r := rl.Run; r != nil && r.Artist.Name != "" && r.From >= 1 && r.To <= 12 && r.From < r.To {
-		return i18n.T("{artist} led {n, plural, one {# month} other {# months}}, {from} to {to}.",
-			"artist", r.Artist.Name, "n", r.To-r.From+1,
-			"from", i18n.MonthName(time.Month(r.From)), "to", i18n.MonthName(time.Month(r.To)))
-	}
-	return i18n.T("Your top artist, month by month.")
-}
-
-// milestonesLine is "7 milestones reached: 50,000 minutes, 1,000 songs and
-// 250 artists." ("" for none).
-func milestonesLine(rl services.ReplayReel) string {
-	var reached []string
-	for _, m := range rl.Milestones {
-		if !m.InProgress && m.Value > 0 {
-			reached = append(reached, milestoneText(m))
-		}
-	}
-	n := rl.MilestoneCount
-	switch {
-	case n > 0 && len(reached) > 0:
-		return i18n.T("{n, plural, one {# milestone reached: {list}.} other {# milestones reached: {list}.}}", "n", n, "list", i18n.List(reached))
-	case n > 0:
-		return i18n.T("{n, plural, one {# milestone reached.} other {# milestones reached.}}", "n", n)
-	case len(reached) > 0:
-		return i18n.T("Milestones reached: {list}.", "list", i18n.List(reached))
-	}
-	return ""
-}
-
-// runLines are the seventh slide's: the longest run of days and when, then
-// the milestones; either stands alone.
-func runLines(rl services.ReplayReel) []reelLine {
-	var out []reelLine
-	if st := rl.Streak; st != nil && st.Days > 0 {
-		out = append(out, reelLine{text: i18n.T("{n, plural, one {# day} other {# days}}", "n", st.Days), tier: tierStage})
-		if st.From > 0 && st.To >= st.From {
-			out = append(out, reelLine{text: i18n.T("Your longest run without a day off, {days}.", "days",
-				i18n.DayRange(time.UnixMilli(st.From), time.UnixMilli(st.To))), tier: tierLine})
-		} else {
-			out = append(out, reelLine{text: i18n.T("Your longest run without a day off."), tier: tierLine})
-		}
-		if s := milestonesLine(rl); s != "" {
-			out = append(out, reelLine{text: s, tier: tierMuted})
-		}
-		return out
-	}
-	if s := milestonesLine(rl); s != "" {
-		out = append(out, reelLine{text: s, tier: tierStage})
-	}
-	return out
-}
-
-// comparePairs are the pairs of last year's slide with a name this year.
-func comparePairs(rl services.ReplayReel) []services.ReplayPair {
-	if rl.Comparison == nil || rl.Comparison.PriorYear == 0 {
-		return nil
-	}
-	var out []services.ReplayPair
-	for _, p := range rl.Comparison.Pairs {
-		if p.This.Item.Name != "" || p.Prior.Item.Name != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// kindLabel is what a number one is: "Top artist", "Top song", "Top album".
-func kindLabel(kind string) string {
-	switch kind {
-	case services.ReplayArtists:
-		return i18n.T("Top artist")
-	case services.ReplaySongs:
-		return i18n.T("Top song")
-	}
-	return i18n.T("Top album")
-}
-
-// threeItem is one of the year's three: what it is and the item.
-type threeItem struct {
-	kind string
-	item services.Item
-}
-
-// threeOf are the year's number one artist, song and album, those known.
-func threeOf(rl services.ReplayReel) []threeItem {
-	var out []threeItem
-	if rl.Artist != nil && rl.Artist.Entry.Item.Name != "" {
-		out = append(out, threeItem{services.ReplayArtists, rl.Artist.Entry.Item})
-	}
-	if rl.Song != nil && rl.Song.Entry.Item.Name != "" {
-		out = append(out, threeItem{services.ReplaySongs, rl.Song.Entry.Item})
-	}
-	if rl.Album != nil && rl.Album.Entry.Item.Name != "" {
-		out = append(out, threeItem{services.ReplayAlbums, rl.Album.Entry.Item})
-	}
-	return out
-}
-
-// playLabel is the last slide's first action: "Play Replay 2025".
+// playLabel is the last page's first action: "Play Replay 2025".
 func playLabel(year int) string { return i18n.T("Play Replay {year}", "year", strconv.Itoa(year)) }
 
-// slideSay is a slide's sentences in reading order: what assistive
-// technology reads as it arrives. The small year above a slide's words is
-// left out: a bare number run into the next sentence's figure reads as one.
-func slideSay(k slideKind, rl services.ReplayReel) []string {
-	var lines []reelLine
-	switch k {
-	case slideYear:
-		lines = yearLines(rl)
-	case slideArtist:
-		lines = artistLines(*rl.Artist)
-	case slideMonths:
-		return []string{runLine(rl)}
-	case slideSong:
-		lines = songLines(*rl.Song)
-	case slideAlbum:
-		lines = albumLines(*rl.Album)
-	case slideGenres:
-		out := []string{i18n.List(genreNames(rl.Genres))}
-		if s := moodsLine(rl.Moods); s != "" {
-			out = append(out, s)
-		}
-		return out
-	case slideRun:
-		lines = runLines(rl)
-	case slideCompare:
-		var out []string
-		for _, col := range compareColumns(rl) {
-			out = append(out, i18n.T("{year}: {names}.", "year", strconv.Itoa(col.year), "names", i18n.List(col.names())))
-		}
-		return out
-	case slideThree:
-		var out []string
-		for _, t := range threeOf(rl) {
-			out = append(out, i18n.T("{kind}: {name}.", "kind", kindLabel(t.kind), "name", t.item.Name))
-		}
-		return out
-	}
-	out := make([]string, 0, len(lines))
-	for _, l := range lines {
-		if l.tier != tierSmall {
-			out = append(out, l.text)
-		}
-	}
-	return out
+// paraStyle is a paragraph's type: its size and line height in ems, and the
+// accent its emAccent tokens take (zero: ink).
+type paraStyle struct {
+	size, lh float32
+	accent   ui.Color
 }
 
-// compareColumn is one year of last year's slide.
-type compareColumn struct {
-	year  int
-	prior bool
-	cells []threeItem // an item with no name leaves its place empty
+// paraObj is an inline object of a shaped paragraph: a glyph (painted with
+// the text) or a picture (an Artwork element over its box), in the
+// paragraph's DIPs.
+type paraObj struct {
+	rect  ui.Rect
+	glyph *ui.SVG
+	color ui.Color
+	pic   reelPic
 }
 
-func (col compareColumn) names() []string {
-	var out []string
-	for _, c := range col.cells {
-		if c.item.Name != "" {
-			out = append(out, c.item.Name)
+// paraShape is a paragraph shaped once at its width: the layout, its size
+// and its objects. Shaped as the page arrives (and again only when the
+// width, the type or the language change), never per frame.
+type paraShape struct {
+	l    *ui.TextLayout
+	w, h float32
+	objs []paraObj
+}
+
+// paraKey is what a paragraph's shape depends on.
+type paraKey struct {
+	text     string
+	style    paraStyle
+	width    float32
+	rtl      bool
+	rev, thm uint64
+}
+
+// paraKeyText is the paragraph's text with what its tokens draw inline.
+func paraKeyText(sents []sentence) string {
+	var b strings.Builder
+	for _, s := range sents {
+		b.WriteString(s.Text)
+		b.WriteByte(0)
+		for _, t := range s.Tokens {
+			b.WriteString(t.Glyph)
+			for _, p := range t.Pics {
+				b.WriteString(p.Src)
+				if p.Round {
+					b.WriteByte('o')
+				}
+			}
+			b.WriteByte(byte('0' + t.Emph))
+			b.WriteByte(0)
 		}
 	}
-	return out
+	return b.String()
 }
 
-// compareColumns are this year's number ones, then last year's.
-func compareColumns(rl services.ReplayReel) []compareColumn {
-	pairs := comparePairs(rl)
-	if len(pairs) == 0 {
-		return nil
-	}
-	this := compareColumn{year: rl.Comparison.Year}
-	if this.year == 0 {
-		this.year = rl.Period.Year
-	}
-	prior := compareColumn{year: rl.Comparison.PriorYear, prior: true}
-	for _, p := range pairs {
-		this.cells = append(this.cells, threeItem{p.Kind, p.This.Item})
-		prior.cells = append(prior.cells, threeItem{p.Kind, p.Prior.Item})
-	}
-	return []compareColumn{this, prior}
-}
-
-// slide builds the slide shown, between the bars and the strip, keyed by its
-// generation so each arrival enters afresh.
-func (r *replay) slide(c *ui.Context, rl services.ReplayReel, g reelGeom, ctx kit.ItemsCtx, reduced bool) {
+// shaped is the paragraph's shape from the reel's cache.
+func (r *replay) shaped(sents []sentence, st paraStyle, width float32, rtl bool) *paraShape {
 	d := &r.reel
-	if len(d.slides) == 0 {
+	k := paraKey{text: paraKeyText(sents), style: st, width: width, rtl: rtl, rev: i18n.Revision(), thm: theme.Revision()}
+	if ps, ok := d.paras[k]; ok {
+		return ps
+	}
+	if d.paras == nil || len(d.paras) > 64 {
+		d.paras = map[paraKey]*paraShape{}
+	}
+	ps := shapeParagraph(sents, st, width, rtl)
+	d.paras[k] = ps
+	return ps
+}
+
+// shapeParagraph sets sentences as one paragraph at width: the connecting
+// words in the muted ink, each token's words in ink (or the accent) at the
+// stage weight, after its glyph and pictures, which stand inline. A glyph
+// sits on the baseline at reelGlyph of the cap height; a picture is
+// reelPicCap of it, as far above the baseline as the line's ascent allows
+// and the rest below it, so a line holding one keeps the paragraph's
+// leading.
+func shapeParagraph(sents []sentence, st paraStyle, width float32, rtl bool) *paraShape {
+	ink, muted := theme.C("ink"), theme.C("ink-muted")
+	mark := ink
+	if st.accent != (ui.Color{}) {
+		mark = st.accent
+	}
+	font := ui.Font{Family: theme.FontFamily, Size: st.size, Weight: 500, LineHeight: st.lh}
+	m := font.Metrics()
+	half := (st.size*st.lh - (m.Ascent + m.Descent)) / 2
+	above, below := float32(math.Floor(float64(m.Ascent+half))), float32(math.Floor(float64(m.Descent+half)))
+	cap := reelCap * st.size
+	glyph := round32(reelGlyph * cap)
+	pic := round32(reelPicCap * cap)
+	picUp := min(pic, above)
+	picDown := min(pic-picUp, max(below, 0))
+	pic = picUp + picDown
+
+	var spans []ui.Span
+	type objSpec struct {
+		glyph *ui.SVG
+		color ui.Color
+		pic   reelPic
+	}
+	objs := map[int]objSpec{}
+	at := 0 // UTF-16 offset of the next span
+	add := func(sp ui.Span) {
+		spans = append(spans, sp)
+		at += len(utf16.Encode([]rune(sp.Text)))
+	}
+	const nbsp = "\u00a0"
+	for i, s := range sents {
+		if i > 0 {
+			add(ui.Span{Text: " ", Color: muted})
+		}
+		for _, run := range s.runs() {
+			if run.tok < 0 || run.tok >= len(s.Tokens) {
+				add(ui.Span{Text: run.text, Color: muted})
+				continue
+			}
+			t := s.Tokens[run.tok]
+			col := ink
+			if t.Emph == emAccent {
+				col = mark
+			}
+			if t.Glyph != "" {
+				objs[at] = objSpec{glyph: theme.Icon(t.Glyph), color: col}
+				add(ui.Span{Text: "\uFFFC", ObjectWidth: glyph, ObjectHeight: glyph})
+				add(ui.Span{Text: nbsp})
+			}
+			for _, p := range t.Pics {
+				objs[at] = objSpec{pic: p}
+				add(ui.Span{Text: "\uFFFC", ObjectWidth: pic, ObjectHeight: picUp, ObjectDescent: picDown})
+				add(ui.Span{Text: nbsp})
+			}
+			if t.Figure {
+				for _, sp := range theme.FigureSpans(run.text) {
+					sp.Color, sp.Weight = col, 700
+					add(sp)
+				}
+			} else {
+				add(ui.Span{Text: run.text, Color: col, Weight: 700})
+			}
+		}
+	}
+	dir := ui.LeftToRight
+	if rtl {
+		dir = ui.RightToLeft
+	}
+	l := ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: width, Direction: dir})
+	_, h := l.Size()
+	ps := &paraShape{l: l, w: width, h: float32(math.Ceil(float64(h)))}
+	for _, o := range l.Objects() {
+		spec, ok := objs[o.Index]
+		if !ok {
+			continue
+		}
+		ps.objs = append(ps.objs, paraObj{rect: o.Rect, glyph: spec.glyph, color: spec.color, pic: spec.pic})
+	}
+	return ps
+}
+
+// paragraphEl is a shaped paragraph: one element read as its words, the
+// text and glyphs painted from the shape, the pictures Artwork over their
+// boxes (decoration: their names are in the words).
+func (r *replay) paragraphEl(c *ui.Context, key string, ps *paraShape, plain string) ui.Element {
+	muted := theme.C("ink-muted")
+	box := ui.Box(c.Key(key)).Size(ps.w, ps.h).Shrink(0).Role(ui.RoleText).Label(plain)
+	box.Draw(func(p *ui.Painter, rc ui.Rect) {
+		p.TextLayout(ps.l, rc.X, rc.Y, muted)
+		for _, o := range ps.objs {
+			if o.glyph != nil {
+				p.Icon(o.glyph, ui.Rect{X: rc.X + o.rect.X, Y: rc.Y + o.rect.Y, W: o.rect.W, H: o.rect.H}, o.color)
+			}
+		}
+	})
+	box.Children(func() {
+		for i, o := range ps.objs {
+			if o.glyph != nil {
+				continue
+			}
+			kit.Artwork(c.Key("pic:"+strconv.Itoa(i)), r.env.Art, o.pic.Src, o.rect.H, kit.ArtOpts{Round: o.pic.Round, Edge: !o.pic.Round}).
+				Absolute().Left(o.rect.X).Top(o.rect.Y)
+		}
+	})
+	return box
+}
+
+// para builds a paragraph of the page at width in st; the year's first,
+// whose minutes count up, counts.
+func (r *replay) para(c *ui.Context, key string, p paragraph, st paraStyle, width float32, g reelGeom, e *entrance) ui.Element {
+	if p.Count != nil && p.Count.To > 0 && p.Count.At != nil {
+		return r.countPara(c, key, p, st, width, g, e)
+	}
+	return r.paragraphEl(c, key, r.shaped(p.Sentences, st, width, g.rtl), p.Plain())
+}
+
+// accentOf is the colour a page's emAccent tokens take: the accent of the
+// cover whose colour hex is ("#rrggbb"), fitted to 4.5:1 against the stage
+// (the dark ground, and the cover's wash under the dark scrim) as the album
+// page fits a cover's accent; zero (ink) for a cover that reads as grey or
+// none. Amber never: it is the cover's own hue.
+func (r *replay) accentOf(hex string) ui.Color {
+	if hex == "" {
+		return ui.Color{}
+	}
+	d := &r.reel
+	if c, ok := d.accents[hex]; ok {
+		return c
+	}
+	if d.accents == nil {
+		d.accents = map[string]ui.Color{}
+	}
+	var out ui.Color
+	if hue := palette.AccentOf([]string{hex}); hue != "" {
+		dark := palette.Of(palette.Dark)
+		scrim := float64(theme.TokensFor(true).Scalar["backdrop-scrim"])
+		bgs := []string{dark.Ground, palette.Over(hex, dark.Ground, scrim)}
+		out = ui.Hex(palette.EnsureContrast(hue, bgs, palette.TextContrast))
+	}
+	d.accents[hex] = out
+	return out
+}
+
+// leadStyle and bodyStyle are a page's two paragraphs' type.
+func (g reelGeom) leadStyle(accent ui.Color) paraStyle {
+	return paraStyle{size: g.lead, lh: reelLeadLH, accent: accent}
+}
+
+func (g reelGeom) bodyStyle(accent ui.Color) paraStyle {
+	return paraStyle{size: g.body, lh: reelBodyLH, accent: accent}
+}
+
+// bodyLines is how many lines a body runs to before it steps down a size
+// (bodyStep of it, never under the small size), so a page never crowds:
+// the lead stays the one bold statement.
+const (
+	bodyLines = 4
+	bodyStep  = 0.82
+)
+
+// words builds the page's lead and body down a column width wide.
+func (r *replay) words(c *ui.Context, g reelGeom, e *entrance, pg reelPage, width float32) {
+	accent := r.accentOf(pg.Accent)
+	if len(pg.Lead.Sentences) > 0 {
+		e.line(r.para(c, "lead", pg.Lead, g.leadStyle(accent), width, g, e))
+	}
+	if len(pg.Body.Sentences) > 0 {
+		st := g.bodyStyle(accent)
+		if len(r.shaped(pg.Body.Sentences, st, width, g.rtl).l.Lines()) > bodyLines {
+			st.size = max(round32(bodyStep*st.size), g.small)
+		}
+		e.line(r.para(c, "body", pg.Body, st, width, g, e).Margin(round32(0.7*g.body), 0, 0, 0))
+	}
+}
+
+// deckPage builds the page shown, between the bars and the strip, keyed by
+// its generation so each arrival enters afresh: its transition first
+// (under everything), then the page.
+func (r *replay) deckPage(c *ui.Context, in reelInput, g reelGeom, ctx kit.ItemsCtx, reduced bool) {
+	d := &r.reel
+	d.choices = d.choices[:0]
+	if len(d.pages) == 0 {
 		return
 	}
-	k := d.slides[d.at]
+	pg := d.pages[d.at]
 	e := r.entrance(c, g, reduced)
-	// The slide's words and pictures take no pointer, so a click on them
-	// reaches the stage under them; the last slide's actions alone take it.
-	box := ui.Box(c.Key("slide:"+strconv.Itoa(d.gen))).Absolute().Top(g.top).Bottom(g.foot).Left(g.left).Right(g.left)
-	if k == slideThree {
+	// The page's words and pictures take no pointer, so a click on them
+	// reaches the stage under them; the welcome's, the guess's and the last
+	// page's controls alone take it.
+	box := ui.Box(c.Key("page:" + strconv.Itoa(d.gen))).Absolute().Top(g.top).Bottom(g.foot).Left(g.left).Right(g.left)
+	switch pg.Kind {
+	case pageWelcome, pageGuess, pageThree:
 		box.PassThrough()
-	} else {
+	default:
 		box.IgnoreInput(true)
 	}
 	box.Children(func() {
-		switch k {
-		case slideYear:
-			r.wordsSlide(c, g, e, yearLines(rl), g.colW, reduced)
-		case slideArtist:
-			r.pictureSlide(c, g, e, artistLines(*rl.Artist), rl.Artist.Entry.Item, true)
-		case slideMonths:
-			r.monthsSlide(c, g, e, rl)
-		case slideSong:
-			r.pictureSlide(c, g, e, songLines(*rl.Song), rl.Song.Entry.Item, false)
-		case slideAlbum:
-			r.pictureSlide(c, g, e, albumLines(*rl.Album), rl.Album.Entry.Item, false)
-		case slideGenres:
-			r.genresSlide(c, g, e, rl)
-		case slideRun:
-			r.wordsSlide(c, g, e, runLines(rl), g.colW, reduced)
-		case slideCompare:
-			r.compareSlide(c, g, e, rl)
-		case slideThree:
-			r.threeSlide(c, g, e, rl, ctx)
-		}
-	})
-}
-
-// words builds lines down a column, each posed as it enters.
-func (r *replay) words(c *ui.Context, g reelGeom, e *entrance, lines []reelLine, width float32, reduced bool) {
-	prev := tier(-1)
-	for i, l := range lines {
-		key := "line:" + strconv.Itoa(i)
-		var el ui.Element
-		switch {
-		case l.count > 0:
-			el = r.minutesLine(c, g, key, l, width, reduced)
-		case l.tier == tierStage:
-			el = g.text(c, key, l.text, l.tier, 3)
-		default:
-			el = g.text(c, key, l.text, l.tier, 2)
-		}
-		if prev >= 0 {
-			el.Margin(g.space(prev, l.tier), 0, 0, 0)
-		}
-		e.line(el.Shrink(0))
-		prev = l.tier
-	}
-}
-
-// wordsSlide is a slide of words alone in the left column.
-func (r *replay) wordsSlide(c *ui.Context, g reelGeom, e *entrance, lines []reelLine, width float32, reduced bool) {
-	ui.Column(c.Key("words")).FillHeight().Width(width).Justify(ui.Center).Children(func() {
-		r.words(c, g, e, lines, width, reduced)
-	})
-}
-
-// pictureSlide is the words in the left column and the picture large at the
-// right: round for an artist, as artists are everywhere in Sona. The picture
-// is decoration, its name being in the words.
-func (r *replay) pictureSlide(c *ui.Context, g reelGeom, e *entrance, lines []reelLine, it services.Item, round bool) {
-	ui.Row(c.Key("row")).FillWidth().FillHeight().AlignItems(ui.Center).Gap(g.gap).Children(func() {
-		width := g.w - 2*g.left - g.gap - g.pic
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			r.words(c, g, e, lines, width, true)
-		})
-		e.picture(kit.Artwork(c.Key("picture"), r.env.Art, artOf(it, true), g.pic, kit.ArtOpts{Round: round, Edge: !round}).Shrink(0))
-	})
-}
-
-// monthsSlide is the twelve months in calendar order, each its short name
-// over its number one artist's picture, arriving one after another; under
-// them the longest run of months one artist led, whose months stand out.
-func (r *replay) monthsSlide(c *ui.Context, g reelGeom, e *entrance, rl services.ReplayReel) {
-	var byMonth [12]*services.Item
-	for _, m := range rl.Months {
-		if m.Month >= 1 && m.Month <= 12 && m.Artist != nil && m.Artist.Name != "" {
-			byMonth[m.Month-1] = m.Artist
-		}
-	}
-	gap := max(round32(16*g.s), 8)
-	cell := float32(math.Floor(float64((g.w - 2*g.left - 11*gap) / 12)))
-	run := rl.Run
-	hasRun := run != nil && run.From >= 1 && run.From < run.To && run.To <= 12
-	inRun := func(m int) bool { return hasRun && m >= run.From && m <= run.To }
-	ui.Column(c.Key("months")).FillHeight().FillWidth().Justify(ui.Center).Children(func() {
-		list := ui.Row(c.Key("cells")).Gap(gap).AlignItems(ui.Start).Role(ui.RoleList).Label(i18n.T("Top Artist by Month"))
-		list.Children(func() {
-			for i := range 12 {
-				month := i18n.ShortMonth(time.Month(i + 1))
-				it := byMonth[i]
-				label := i18n.MonthName(time.Month(i + 1))
-				if it != nil {
-					label = i18n.T("{month}: {name}", "month", label, "name", it.Name)
-				}
-				cl := ui.Column(c.Key("m:"+strconv.Itoa(i))).Width(cell).Shrink(0).Gap(round32(10*g.s)).AlignItems(ui.Center).
-					Role(ui.RoleListItem).Label(label)
-				// The run's months stand out: their names in ink, the other
-				// months' pictures held back (their names keep the muted ink's
-				// contrast).
-				led, out := inRun(i+1), hasRun && !inRun(i+1)
-				cl.Children(func() {
-					name := g.text(c, "name", month, tierSmall, 1).Role(ui.RoleNone)
-					if led {
-						name.TextColor(theme.C("ink"))
-					}
-					var art ui.Element
-					if it != nil {
-						art = kit.Artwork(c.Key("art"), r.env.Art, artOf(*it, false), cell, kit.ArtOpts{Round: true})
-					} else {
-						art = ui.Box(c.Key("none")).Size(cell, cell).Radius(cell / 2).Background(theme.C("ink").Alpha(0.08))
-					}
-					if out {
-						art.Opacity(0.42)
-					}
-				})
-				e.pose(cl, time.Duration(i)*monthStep, ui.Pose{Y: e.rise, Fade: 1})
-			}
-		})
-		line := g.text(c, "run", runLine(rl), tierStage, 3).MaxWidth(g.colW).Margin(round32(44*g.s), 0, 0, 0)
-		e.pose(line, 12*monthStep, ui.Pose{Y: e.rise, Fade: 1})
-	})
-}
-
-// genreInk is each genre's ink by its rank: the first in full, the rest
-// stepping down, all at one size (as Full-Screen Lyrics tells its lines
-// apart). The faintest stays above 3:1 on the scrim, as large type must.
-var genreInk = [...]float32{1, 0.74, 0.6, 0.52, 0.46}
-
-// genresSlide is words alone: the genres in rank order, then Apple's mood
-// words.
-func (r *replay) genresSlide(c *ui.Context, g reelGeom, e *entrance, rl services.ReplayReel) {
-	names := genreNames(rl.Genres)
-	ui.Column(c.Key("genres")).FillHeight().Width(g.colW).Justify(ui.Center).Children(func() {
-		list := ui.Column(c.Key("list")).Role(ui.RoleList).Label(i18n.T("Top Genres"))
-		list.Children(func() {
-			for i, name := range names {
-				ink := theme.C("ink").Alpha(genreInk[min(i, len(genreInk)-1)])
-				el := g.text(c, "g:"+strconv.Itoa(i), name, tierStage, 2).TextColor(ink).Role(ui.RoleListItem).Label(name)
-				e.line(el)
-			}
-		})
-		if s := moodsLine(rl.Moods); s != "" {
-			e.line(g.text(c, "moods", s, tierMuted, 2).Margin(round32(30*g.s), 0, 0, 0))
-		}
-	})
-}
-
-// compareSlide is last year beside this one: two columns headed by the
-// years, each with its number one artist, song and album, small pictures
-// with their names.
-func (r *replay) compareSlide(c *ui.Context, g reelGeom, e *entrance, rl services.ReplayReel) {
-	pic := max(round32(96*g.s), 48)
-	ui.Row(c.Key("compare")).FillHeight().Width(min(g.w-2*g.left, round32(1.1*g.colW))).AlignItems(ui.Center).Gap(round32(1.5*g.gap)).Children(func() {
-		for ci, col := range compareColumns(rl) {
-			ui.Column(c.Key("col:"+strconv.Itoa(ci))).Grow(1).Basis(0).MinWidth(0).Gap(round32(22*g.s)).Role(ui.RoleGroup).Label(strconv.Itoa(col.year)).Children(func() {
-				head := g.text(c, "year", strconv.Itoa(col.year), tierStage, 1).Role(ui.RoleHeading).Level(2).Margin(0, 0, round32(10*g.s), 0)
-				if col.prior {
-					head.TextColor(theme.C("ink-muted"))
-				}
-				e.line(head)
-				for i, cell := range col.cells {
-					row := ui.Row(c.Key("cell:"+strconv.Itoa(i))).Gap(round32(20*g.s)).AlignItems(ui.Center).MinHeight(pic)
-					row.Children(func() {
-						if cell.item.Name == "" {
-							return
-						}
-						round := cell.kind == services.ReplayArtists
-						kit.Artwork(c.Key("art"), r.env.Art, artOf(cell.item, false), pic, kit.ArtOpts{Round: round, Edge: !round}).Shrink(0)
-						ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							g.text(c, "name", cell.item.Name, tierLine, 2)
-							g.text(c, "kind", kindLabel(cell.kind), tierSmall, 1)
-						})
-					})
-					e.line(row)
-				}
+		if e.shift && e.clock.Since < shiftFor {
+			// The material goes once the transition has run.
+			c.After(shiftFor - e.clock.Since)
+			ui.Box(c.Key("layers")).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).Children(func() {
+				r.layers(c, e.stage, specFor(in, pg, g), e.clock)
 			})
 		}
+		switch pg.Kind {
+		case pageWelcome:
+			r.welcomePage(c, g, e, pg)
+		case pageMonths:
+			r.monthsPage(c, g, e, pg)
+		case pageGuess:
+			r.guessPage(c, g, e, pg)
+		case pageMilestones:
+			r.milestonesPage(c, g, e, pg)
+		case pageThree:
+			r.threePage(c, g, e, pg, in.Reel, ctx)
+		default:
+			r.wordsPage(c, g, e, pg)
+		}
+	})
+	// The next page's covers, decoded before its transition moves them.
+	if !reduced && d.at+1 < len(d.pages) {
+		r.layerPrefetch(c, e.stage, specFor(in, d.pages[d.at+1], g))
+	}
+}
+
+// specFor is the transition into pg, ending on its large picture where it
+// stands in the page's box (wordsPage puts it at the end of the anchor
+// line).
+func specFor(in reelInput, pg reelPage, g reelGeom) layerSpec {
+	spec := layersOf(in, pg)
+	if spec.End != nil && pg.Picture != nil {
+		x := g.fullW - g.pic
+		if g.rtl {
+			x = 0
+		}
+		spec.End.Rect = ui.Rect{X: x, Y: g.lift, W: g.pic, H: g.pic}
+	}
+	return spec
+}
+
+// pictureEl is the page's large picture: round for an artist, as artists
+// are everywhere in Sona; the item's looping motion artwork where it has
+// one and the motion policy allows it (it honours reduced motion and the
+// setting), else the still.
+func (r *replay) pictureEl(c *ui.Context, pic *pagePicture, size float32) ui.Element {
+	if pic.Motion != "" {
+		return kit.MotionCover(c.Key("picture"), r.env.Motion, r.env.Art, pic.Pic.Src, pic.Motion, size, kit.MotionOpts{Round: pic.Pic.Round, Overlay: true})
+	}
+	return kit.Artwork(c.Key("picture"), r.env.Art, pic.Pic.Src, size, kit.ArtOpts{Round: pic.Pic.Round, Edge: !pic.Pic.Round})
+}
+
+// wordsPage is the words in the column from the anchor line, and the
+// picture large at the end of the line, its top on the anchor too.
+func (r *replay) wordsPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
+	ui.Row(c.Key("row")).FillWidth().Padding(g.lift, 0, 0, 0).AlignItems(ui.Start).Justify(ui.SpaceBetween).Children(func() {
+		width := g.colW
+		if pg.Picture != nil {
+			width = g.wordsW
+		}
+		ui.Column(c.Key("words")).Width(width).Shrink(0).Children(func() {
+			r.words(c, g, e, pg, width)
+		})
+		if pg.Picture != nil {
+			e.picture(r.pictureEl(c, pg.Picture, g.pic).Shrink(0))
+		}
 	})
 }
 
-// threeSlide is the year in three: the top artist's, song's and album's
-// pictures in a row with their names, then what to do next: play the Replay
-// playlist (as the page's Play does), see the charts (the page under the
-// reel) or watch again. The deck stops here.
-func (r *replay) threeSlide(c *ui.Context, g reelGeom, e *entrance, rl services.ReplayReel, ctx kit.ItemsCtx) {
+// collageSlot is a cover of the welcome's collage, in the collage's box
+// (x, y of its free room, 0–1, from the start side) at depth 0 (back) to 2
+// (front).
+type collageSlot struct {
+	x, y  float32
+	depth int
+}
+
+// collageSlots are the collage's places, back to front: three layers that
+// overlap, the front ones largest.
+var collageSlots = [...]collageSlot{
+	{0.05, 0.02, 0},
+	{0.92, 0.10, 0},
+	{0.55, 0.96, 0},
+	{0.30, 0.20, 1},
+	{0.98, 0.62, 1},
+	{0.02, 0.78, 1},
+	{0.62, 0.30, 2},
+	{0.18, 0.52, 2},
+	{0.80, 0.86, 2},
+}
+
+// collageDepth is each layer's size (of the stage's height) and opacity.
+var collageDepth = [3]struct{ size, alpha float32 }{{0.2, 0.42}, {0.27, 0.7}, {0.36, 1}}
+
+// welcomePage is the title and Get started at the start side, and the
+// year's top covers in layers at the end side. The deck waits here until
+// the visitor starts it.
+func (r *replay) welcomePage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
 	d := &r.reel
-	three := threeOf(rl)
-	gap := round32(40 * g.s)
-	pic := min(round32(0.3*g.h), float32(math.Floor(float64((g.w-2*g.left-2*gap)/3))))
-	ui.Column(c.Key("three")).FillHeight().Justify(ui.Center).PassThrough().Children(func() {
-		e.line(g.text(c, "year", strconv.Itoa(rl.Period.Year), tierSmall, 1).Margin(0, 0, round32(18*g.s), 0).IgnoreInput(true))
-		row := ui.Row(c.Key("covers")).Gap(gap).AlignItems(ui.Start).IgnoreInput(true)
+	collageW := round32(0.5 * g.fullW)
+	wordsW := g.fullW - collageW - g.gap
+	if len(pg.Collage) == 0 {
+		wordsW = g.colW
+	}
+	words := ui.Column(c.Key("welcome")).Absolute().Top(g.lift).Width(wordsW).PassThrough()
+	if g.rtl {
+		words.Right(0)
+	} else {
+		words.Left(0)
+	}
+	words.Children(func() {
+		e.line(r.para(c, "title", pg.Lead, paraStyle{size: g.title, lh: reelTitleLH, accent: r.accentOf(pg.Accent)}, wordsW, g, e))
+		if len(pg.Body.Sentences) > 0 {
+			e.line(r.para(c, "body", pg.Body, g.bodyStyle(ui.Color{}), wordsW, g, e).Margin(round32(0.7*g.body), 0, 0, 0))
+		}
+		start := ui.Row(c.Key("start")).Margin(round32(40*g.s), 0, 0, 0).PassThrough()
+		start.Children(func() {
+			if kit.Button(c.Key("go"), i18n.T("Get started"), kit.ButtonOpts{Variant: kit.Default, Size: kit.SizeLG, Keys: []string{"Enter"}}).Clicked() {
+				d.next(c.Now())
+			}
+		})
+		e.line(start)
+	})
+	if len(pg.Collage) == 0 {
+		return
+	}
+	stageH := g.stageH()
+	collage := ui.Box(c.Key("collage")).Absolute().Top(0).Bottom(0).Width(collageW).IgnoreInput(true)
+	if g.rtl {
+		collage.Left(0)
+	} else {
+		collage.Right(0)
+	}
+	collage.Children(func() {
+		n := min(len(pg.Collage), len(collageSlots))
+		for depth := range 3 {
+			for i := range n {
+				sl := collageSlots[i]
+				if sl.depth != depth {
+					continue
+				}
+				dp := collageDepth[depth]
+				size := round32(dp.size * stageH)
+				x := round32(sl.x * max(collageW-size, 0))
+				if g.rtl {
+					x = collageW - size - x
+				}
+				y := round32(sl.y * max(stageH-size, 0))
+				p := pg.Collage[i]
+				art := kit.Artwork(c.Key("c:"+strconv.Itoa(i)), r.env.Art, p.Src, size, kit.ArtOpts{Round: p.Round, Edge: !p.Round}).
+					Absolute().Left(x).Top(y).Opacity(dp.alpha)
+				e.pose(art, time.Duration(2-depth)*enterStep, ui.Pose{Y: float32(depth+1) * 2 * e.rise, Fade: 1})
+			}
+		}
+	})
+}
+
+// guessPage is the guess before the top song: the question, then the year's
+// three most played songs (in an order that is not their ranks) as buttons
+// across the page, each its cover, its key (1, 2, 3), title and artist. A
+// pick, a click or the key, opens the song page, which answers it; Next or
+// Space moves on without one. Nothing here moves by itself, so reduced
+// motion changes nothing.
+func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
+	d := &r.reel
+	gap := round32(48 * g.s)
+	colW := float32(math.Floor(float64((g.fullW - gap*2) / 3)))
+	pic := min(colW, round32(0.3*g.h))
+	tk := theme.Current()
+	ui.Column(c.Key("guess")).FillWidth().Padding(g.lift, 0, 0, 0).PassThrough().Children(func() {
+		r.words(c, g, e, pg, g.colW)
+		row := ui.Row(c.Key("choices")).Gap(gap).Margin(round32(32*g.s), 0, 0, 0).AlignItems(ui.Start).PassThrough()
 		row.Children(func() {
-			for i, t := range three {
-				round := t.kind == services.ReplayArtists
-				ui.Column(c.Key("t:"+strconv.Itoa(i))).Width(pic).Shrink(0).Gap(round32(6*g.s)).Children(func() {
-					kit.Artwork(c.Key("art"), r.env.Art, artOf(t.item, true), pic, kit.ArtOpts{Round: round, Edge: !round}).Margin(0, 0, round32(10*g.s), 0)
-					g.text(c, "name", t.item.Name, tierLine, 2)
-					g.text(c, "kind", kindLabel(t.kind), tierSmall, 1)
+			for i, it := range pg.Choices {
+				if i >= 3 {
+					break
+				}
+				b := ui.ButtonBase(c.Key("choice:" + it.ID)).Width(colW).Shrink(0).Radius(tk.Radius["sm"]).Label(it.Name).
+					Description(it.Subtitle).Justify(ui.Start)
+				b.Children(func() {
+					ui.Column(c.Key("card")).Width(colW).Gap(round32(4 * g.s)).Children(func() {
+						kit.Artwork(c.Key("art"), r.env.Art, artOf(it, true), pic, kit.ArtOpts{Edge: true}).Margin(0, 0, round32(14*g.s), 0)
+						ui.Row(c.Key("head")).Gap(round32(10 * g.s)).AlignItems(ui.Baseline).Children(func() {
+							theme.Tabular(c.Key("n"), strconv.Itoa(i+1)).FontSize(g.body).FixedLineHeight(round32(g.body * 1.25)).FontWeight(500).
+								TextColor(theme.C("ink-muted")).Role(ui.RoleNone)
+							g.text(c, "name", it.Name, g.body, 1.25, 700, "ink", 2).Grow(1).Basis(0).MinWidth(0).Role(ui.RoleNone)
+						})
+						if it.Subtitle != "" {
+							g.text(c, "by", it.Subtitle, g.body, 1.25, 500, "ink-muted", 1).Role(ui.RoleNone)
+						}
+					})
+				})
+				if kit.ClickOnce(b) {
+					d.pick(it.ID, c.Now())
+				}
+				d.choices = append(d.choices, b)
+				e.line(b)
+			}
+		})
+	})
+}
+
+// monthsPage is the words, then the twelve months in calendar order, four
+// a row (the year in thirds), each its artist's picture, the month and the
+// name, arriving one after another; the months the words are about stand
+// out (their names in ink, the others' pictures held back).
+func (r *replay) monthsPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
+	const cols = 4
+	gapX, gapY := round32(32*g.s), round32(22*g.s)
+	cellW := float32(math.Floor(float64((g.fullW - gapX*(cols-1)) / cols)))
+	pic := round32(min(0.085*g.h, 0.32*cellW))
+	nameSz := max(round32(26*g.s), 15)
+	hasRun := false
+	for _, m := range pg.Months {
+		hasRun = hasRun || m.Led
+	}
+	ui.Column(c.Key("months")).FillWidth().Padding(g.lift, 0, 0, 0).Children(func() {
+		r.words(c, g, e, pg, g.colW)
+		grid := ui.Column(c.Key("grid")).Gap(gapY).Margin(round32(36*g.s), 0, 0, 0).Role(ui.RoleList).Label(i18n.T("Top Artist by Month"))
+		grid.Children(func() {
+			for row := 0; row*cols < len(pg.Months); row++ {
+				ui.Row(c.Key("r:" + strconv.Itoa(row))).Gap(gapX).Children(func() {
+					for i := row * cols; i < min((row+1)*cols, len(pg.Months)); i++ {
+						m := pg.Months[i]
+						r.monthCell(c, g, e, m, i, cellW, pic, nameSz, hasRun)
+					}
 				})
 			}
 		})
-		e.picture(row)
-		actions := ui.Row(c.Key("actions")).Gap(12).AlignItems(ui.Center).Margin(round32(44*g.s), 0, 0, 0).PassThrough()
+	})
+}
+
+// monthCell is one month: its picture, the month and the artist's name.
+func (r *replay) monthCell(c *ui.Context, g reelGeom, e *entrance, m monthCell, i int, w, pic, nameSz float32, hasRun bool) {
+	month := time.Month(min(max(m.Month, 1), 12))
+	label := i18n.MonthName(month)
+	name := i18n.T("No top artist")
+	if m.Artist != nil {
+		name = m.Artist.Name
+	}
+	cell := ui.Row(c.Key("m:" + strconv.Itoa(i))).Width(w).Shrink(0).Gap(round32(14 * g.s)).AlignItems(ui.Center).
+		Role(ui.RoleListItem).Label(i18n.T("{month}: {name}", "month", label, "name", name))
+	cell.Children(func() {
+		var art ui.Element
+		if m.Artist != nil {
+			art = kit.Artwork(c.Key("art"), r.env.Art, artOf(*m.Artist, false), pic, kit.ArtOpts{Round: true})
+		} else {
+			art = ui.Box(c.Key("none")).Size(pic, pic).Radius(pic / 2).Background(theme.C("ink").Alpha(0.08))
+		}
+		art.Shrink(0)
+		if hasRun && !m.Led {
+			art.Opacity(0.5)
+		}
+		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			mt := g.text(c, "month", i18n.MonthName(month), g.small, 1.3, 600, "ink-muted", 1).Role(ui.RoleNone)
+			if m.Led {
+				mt.TextColor(theme.C("ink"))
+			}
+			tone := "ink"
+			if m.Artist == nil {
+				tone = "ink-muted"
+			}
+			g.text(c, "name", name, nameSz, 1.25, 700, tone, 2).Role(ui.RoleNone)
+		})
+	})
+	e.pose(cell, time.Duration(2+i)*monthStep, ui.Pose{Y: e.rise, Fade: 1})
+}
+
+// ladderUnit is a milestone's figure with its unit: "50,000 minutes".
+func ladderUnit(kind string, v int) string {
+	switch kind {
+	case services.ReplayMilestoneSongs:
+		return i18n.T("{n, plural, one {# song} other {# songs}}", "n", v)
+	case services.ReplayMilestoneArtists:
+		return i18n.T("{n, plural, one {# artist} other {# artists}}", "n", v)
+	}
+	return i18n.T("{n, plural, one {# minute} other {# minutes}}", "n", v)
+}
+
+// milestonesPage is the words, then each kind of milestone as a ladder: the
+// highest reached in ink at the lead size, the ones below it stepping down
+// in the muted ink.
+func (r *replay) milestonesPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
+	const rungs = 4
+	ui.Column(c.Key("milestones")).FillWidth().Padding(g.lift, 0, 0, 0).Children(func() {
+		r.words(c, g, e, pg, g.colW)
+		if len(pg.Ladders) == 0 {
+			return
+		}
+		gap := round32(48 * g.s)
+		colW := float32(math.Floor(float64((g.colW - gap*float32(len(pg.Ladders)-1)) / float32(len(pg.Ladders)))))
+		row := ui.Row(c.Key("ladders")).Gap(gap).Margin(round32(44*g.s), 0, 0, 0).AlignItems(ui.Start).Role(ui.RoleList).Label(i18n.T("Milestones"))
+		row.Children(func() {
+			for li, l := range pg.Ladders {
+				if len(l.Values) == 0 {
+					continue
+				}
+				top := l.Values[len(l.Values)-1]
+				col := ui.Column(c.Key("l:" + strconv.Itoa(li))).Width(colW).Shrink(0).Gap(round32(6 * g.s)).Role(ui.RoleListItem).Label(ladderUnit(l.Kind, top))
+				col.Children(func() {
+					theme.Tabular(c.Key("top"), ladderUnit(l.Kind, top)).FontSize(g.lead).FixedLineHeight(round32(g.lead * reelLeadLH)).FontWeight(700).
+						TextColor(theme.C("ink")).MaxLines(2).Role(ui.RoleNone)
+					shown := 0
+					for i := len(l.Values) - 2; i >= 0 && shown < rungs; i-- {
+						shown++
+						theme.Tabular(c.Key("v:"+strconv.Itoa(i)), i18n.FormatNumber(float64(l.Values[i]))).FontSize(g.body).
+							FixedLineHeight(round32(g.body * reelBodyLH)).FontWeight(500).TextColor(theme.C("ink-muted").Alpha(1 - 0.14*float32(shown-1))).
+							SingleLine().Role(ui.RoleNone)
+					}
+				})
+				e.line(col)
+			}
+		})
+	})
+}
+
+// threePage is the year in three: the words, then the top artist's, song's
+// and album's pictures across the page's whole width with their names and
+// artists, then what to do next: play the Replay playlist (as the page's
+// Play does), see the charts (the page under the reel) or watch again. The
+// deck stops here.
+func (r *replay) threePage(c *ui.Context, g reelGeom, e *entrance, pg reelPage, rl services.ReplayReel, ctx kit.ItemsCtx) {
+	d := &r.reel
+	gap := round32(48 * g.s)
+	n := max(len(pg.Three), 1)
+	colW := float32(math.Floor(float64((g.fullW - gap*float32(n-1)) / float32(n))))
+	if n < 3 {
+		colW = float32(math.Floor(float64((g.fullW - gap*2) / 3)))
+	}
+	pic := min(colW, round32(0.3*g.h))
+	ui.Column(c.Key("three")).FillWidth().Padding(g.lift, 0, 0, 0).PassThrough().Children(func() {
+		r.words(c, g, e, pg, g.fullW)
+		row := ui.Row(c.Key("cards")).Gap(gap).Margin(round32(32*g.s), 0, 0, 0).AlignItems(ui.Start).IgnoreInput(true)
+		row.Children(func() {
+			for i, t := range pg.Three {
+				round := t.Item.Kind == services.ItemArtist
+				card := ui.Column(c.Key("t:" + strconv.Itoa(i))).Width(colW).Shrink(0).Gap(round32(4 * g.s)).Role(ui.RoleGroup).Label(t.Label)
+				card.Children(func() {
+					art := kit.Artwork(c.Key("art"), r.env.Art, artOf(t.Item, true), pic, kit.ArtOpts{Round: round, Edge: !round}).Margin(0, 0, round32(14*g.s), 0)
+					if i == 0 {
+						e.picture(art)
+					}
+					g.text(c, "name", t.Item.Name, g.body, 1.25, 700, "ink", 2)
+					if t.Item.Subtitle != "" {
+						g.text(c, "by", t.Item.Subtitle, g.body, 1.25, 500, "ink-muted", 1)
+					}
+					g.text(c, "kind", t.Label, g.small, 1.3, 600, "ink-muted", 1).Margin(round32(4*g.s), 0, 0, 0)
+				})
+				if i > 0 {
+					e.line(card)
+				}
+			}
+		})
+		actions := ui.Row(c.Key("actions")).Gap(12).AlignItems(ui.Center).Margin(round32(36*g.s), 0, 0, 0).PassThrough()
 		actions.Children(func() {
 			if pl := rl.Playlist; pl != nil && ctx.Players.CanPlay(*pl) {
 				if kit.Button(c.Key("play"), playLabel(rl.Period.Year), kit.ButtonOpts{Variant: kit.Default, Size: kit.SizeLG, Icon: "play", Filled: true}).Clicked() {
@@ -848,65 +835,76 @@ func (r *replay) threeSlide(c *ui.Context, g reelGeom, e *entrance, rl services.
 	})
 }
 
-// minutesLine is the first slide's figure: it counts up once, the first time
-// the slide shows after the reel opens (and after Watch again), over about a
-// second, eased out; then it stands as text. The count is painted from the
-// clock over the steps shaped once as the slide arrives: no build, layout or
-// shaping per frame. With reduced motion the final figure stands at once.
-func (r *replay) minutesLine(c *ui.Context, g reelGeom, key string, l reelLine, width float32, reduced bool) ui.Element {
+// countPara is the year's first paragraph, whose minutes count up once, the
+// first time the page shows after the reel opens (and after Watch again),
+// over about a second, eased out, as the paragraph enters; then it stands.
+// The count is painted from the clock over the steps shaped once as the
+// page arrives: no build, layout or shaping per frame. With reduced motion
+// the final figure stands at once.
+func (r *replay) countPara(c *ui.Context, key string, p paragraph, st paraStyle, width float32, g reelGeom, e *entrance) ui.Element {
 	d := &r.reel
 	now := c.Now()
+	reduced := e.still
 	if !reduced && !d.counted {
-		d.counted, d.countAt = true, now
+		d.counted, d.countAt = true, now.Add(e.offset)
 	}
-	size, lh := g.stage, round32(g.stage*reelStageLH)
-	ink := theme.C("ink")
+	final := r.shaped(p.Sentences, st, width, g.rtl)
 	t := now.Sub(d.countAt)
 	if reduced || t >= countFor {
-		return theme.Tabular(c.Key(key), l.text).FontSize(size).FixedLineHeight(lh).FontWeight(700).TextColor(ink).MaxLines(3).TextAlign(ui.Start)
+		return r.paragraphEl(c, key, final, p.Plain())
 	}
 	c.After(countFor - t)
-	k := countKey{n: l.count, size: size, width: width, rev: i18n.Revision()}
+	k := countKey{to: p.Count.To, text: paraKeyText(p.Sentences), style: st, width: width, rtl: g.rtl, rev: i18n.Revision()}
 	if d.count == nil || d.count.key != k {
-		d.count = shapeCount(k)
+		d.count = shapeCount(k, p.Count, st, width, g.rtl)
 	}
-	s, from := d.count, d.countAt
-	return ui.Box(c.Key(key)).Size(s.w, s.h).Role(ui.RoleText).Label(l.text).Draw(func(p *ui.Painter, rc ui.Rect) {
+	cs, from := d.count, d.countAt
+	muted := theme.C("ink-muted")
+	return ui.Box(c.Key(key)).Size(cs.w, cs.h).Shrink(0).Role(ui.RoleText).Label(p.Plain()).Draw(func(pt *ui.Painter, rc ui.Rect) {
 		i := countSteps - 1
-		if t := p.Now().Sub(from); t < countFor {
-			f := 1 - math.Pow(2, -10*float64(t)/float64(countFor))
+		if t := pt.Now().Sub(from); t < countFor {
+			f := 0.0
+			if t > 0 {
+				f = 1 - math.Pow(2, -10*float64(t)/float64(countFor))
+			}
 			i = min(int(math.Round(f*float64(countSteps-1))), countSteps-1)
-			kit.AnimationFrames(p)
+			kit.AnimationFrames(pt)
 		}
-		p.TextLayout(s.steps[i], rc.X, rc.Y, ink)
+		s := cs.steps[i]
+		pt.TextLayout(s.l, rc.X, rc.Y, muted)
+		for _, o := range s.objs {
+			if o.glyph != nil {
+				pt.Icon(o.glyph, ui.Rect{X: rc.X + o.rect.X, Y: rc.Y + o.rect.Y, W: o.rect.W, H: o.rect.H}, o.color)
+			}
+		}
 	})
 }
 
 // countKey is what the count's steps are shaped for.
 type countKey struct {
-	n           int
-	size, width float32
-	rev         uint64
+	to    int
+	text  string
+	style paraStyle
+	width float32
+	rtl   bool
+	rev   uint64
 }
 
-// countShape is the count's steps, each the whole sentence with the figure on
-// its way up, shaped once in the face and tabular figures of the text that
-// follows it.
+// countShape is the count's steps, each the whole paragraph with the figure
+// on its way up, shaped once.
 type countShape struct {
 	key   countKey
-	steps []*ui.TextLayout
+	steps []*paraShape
 	w, h  float32
 }
 
-func shapeCount(k countKey) *countShape {
-	font := ui.Font{Family: theme.FontFamily, Size: k.size, Weight: 700, LineHeight: reelStageLH}
-	s := &countShape{key: k, steps: make([]*ui.TextLayout, countSteps)}
+func shapeCount(k countKey, rc *recount, st paraStyle, width float32, rtl bool) *countShape {
+	s := &countShape{key: k, steps: make([]*paraShape, countSteps), w: width}
 	for i := range countSteps {
-		v := int(math.Round(float64(k.n) * float64(i) / float64(countSteps-1)))
-		l := ui.ShapeRichTextWith(theme.FigureSpans(minutesOfMusic(v)), font, ui.TextShape{Width: k.width})
-		w, h := l.Size()
-		s.w, s.h = max(s.w, w), max(s.h, h)
-		s.steps[i] = l
+		v := int(math.Round(float64(rc.To) * float64(i) / float64(countSteps-1)))
+		ps := shapeParagraph(rc.At(v), st, width, rtl)
+		s.h = max(s.h, ps.h)
+		s.steps[i] = ps
 	}
 	return s
 }

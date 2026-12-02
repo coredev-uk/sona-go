@@ -28,6 +28,13 @@ func coverArt(i int) services.Art {
 	return services.Art{Small: t, Medium: t, Large: t}
 }
 
+// colored is it with cover i's colour, as Apple gives a cover's background.
+func colored(it services.Item, i int) services.Item {
+	c, _, _ := fixture.CoverColors(i)
+	it.Color = fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+	return it
+}
+
 func artistItem(i int) services.Item {
 	name := artists[i%len(artists)]
 	id := fmt.Sprintf("ar%d", i)
@@ -387,8 +394,11 @@ func (f *fakeAPI) Reel(ctx context.Context, year int) (services.ReplayReel, erro
 	return rl, nil
 }
 
-// yearReel is 2025's highlight reel: every slide's fact. The top artist led
-// January to May; August has no number one.
+// yearReel is 2025's highlight reel: every page's fact. The top artist led
+// January to May; August has no number one. The top song is the song
+// chart's first (by the top artist, so the song page can say so); the
+// artist, song and album carry their covers' colours (their pages' accents)
+// and the album its motion artwork.
 func yearReel() services.ReplayReel {
 	pl := playlistItem(1, "Replay 2025")
 	var tops []services.ReplayMonthTop
@@ -404,16 +414,18 @@ func yearReel() services.ReplayReel {
 	}
 	day := func(m time.Month, d int) int64 { return time.Date(2025, m, d, 0, 0, 0, 0, time.Local).UnixMilli() }
 	s := yearSummary()
+	artist, song, album := colored(artistItem(1), 1), colored(songItem(1), 1), colored(albumItem(3), 3)
+	album.Album.Motion = "/motion/fixture-3/1.mp4"
 	return services.ReplayReel{
 		Period:  s.Period,
 		Minutes: 52340, DailyMinutes: 143, Songs: 1512, Artists: 402, Albums: 118, PriorMinutes: 44130,
 		Playlist: &pl,
 		Artist: &services.ReplayReelArtist{
-			Entry:     services.ReplayEntry{Rank: 1, Item: artistItem(1), Minutes: 4120},
+			Entry:     services.ReplayEntry{Rank: 1, Item: artist, Minutes: 4120},
 			FirstYear: 2019, Highlight: services.ReplayHighlightLoyalty, HighlightYear: 2021, AllTime: true,
 		},
-		Song:   &services.ReplayReelSong{Entry: services.ReplayEntry{Rank: 1, Item: songItem(2), Plays: 212}, PeakMonth: 7},
-		Album:  &services.ReplayReelAlbum{Entry: services.ReplayEntry{Rank: 1, Item: albumItem(3), Minutes: 2400}, TopSong: new(songItem(3))},
+		Song:   &services.ReplayReelSong{Entry: services.ReplayEntry{Rank: 1, Item: song, Plays: 212}, PeakMonth: 7},
+		Album:  &services.ReplayReelAlbum{Entry: services.ReplayEntry{Rank: 1, Item: album, Minutes: 2400}, TopSong: new(songItem(3))},
 		Months: tops,
 		Run:    &services.ReplayRun{Artist: artistItem(1), From: 1, To: 5},
 		Genres: genres(),
