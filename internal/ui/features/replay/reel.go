@@ -100,9 +100,12 @@ type reelState struct {
 	ptrSeen      bool
 	stripFocused bool
 
-	// choices are the guess page's buttons this build, for Up and Down;
+	// choices are the guess page's buttons as of the last build (choiceN of
+	// them, choiceAt the one holding the focus or -1), for Up and Down;
 	// guessHot is the choice under the pointer or the focus, "" for none.
-	choices  []ui.Element
+	choices  [3]ui.Handle
+	choiceN  int
+	choiceAt int
 	guessHot string
 
 	menus   *kit.ActionMenus
@@ -610,23 +613,18 @@ func (r *replay) reelKeys(c *ui.Context, root ui.Element, deck bool) {
 			}
 		}
 		up, down := root.Shortcut(0, ui.KeyUp), root.Shortcut(0, ui.KeyDown)
-		if (up || down) && len(d.choices) > 0 {
+		if (up || down) && d.choiceN > 0 {
 			d.wake = now
-			at := -1
-			for i, el := range d.choices {
-				if el.FocusWithin() {
-					at = i
-				}
-			}
+			at := d.choiceAt
 			switch {
 			case down:
-				at = min(at+1, len(d.choices)-1)
+				at = min(at+1, d.choiceN-1)
 			case at < 0:
-				at = len(d.choices) - 1
+				at = d.choiceN - 1
 			default:
 				at = max(at-1, 0)
 			}
-			d.choices[at].Focus()
+			d.choices[at].Focus(c)
 		}
 	}
 }

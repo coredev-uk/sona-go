@@ -549,7 +549,7 @@ func (r *replay) words(c *ui.Context, g reelGeom, e *entrance, pg reelPage, widt
 // (under everything), then the page.
 func (r *replay) deckPage(c *ui.Context, in reelInput, g reelGeom, ctx kit.ItemsCtx, reduced bool) {
 	d := &r.reel
-	d.choices = d.choices[:0]
+	d.choiceN, d.choiceAt = 0, -1
 	if len(d.pages) == 0 {
 		return
 	}
@@ -761,6 +761,9 @@ func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) 
 				if on {
 					hot = it.ID
 				}
+				if b.FocusWithin() {
+					d.choiceAt = i
+				}
 				b.Children(func() {
 					card := ui.Column(c.Key("card")).Width(colW).Gap(round32(4 * g.s))
 					fadeTo(card, "back", d.guessHot == "" || d.guessHot == it.ID, 1, 0.5)
@@ -782,7 +785,8 @@ func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) 
 				if kit.ClickOnce(b) {
 					d.pick(it.ID, c.Now())
 				}
-				d.choices = append(d.choices, b)
+				b.Bind(&d.choices[i])
+				d.choiceN = i + 1
 				e.line(b)
 			}
 		})
