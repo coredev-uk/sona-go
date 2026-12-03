@@ -11,21 +11,26 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// levelsPolicy is a policy whose levels are what *src says, and how many
-// times and at what times it was asked.
+// levelsPolicy is a policy whose levels are l while ok, and otherwise what
+// none says (HeardUnknown unless set), and how many times and at what times
+// it was asked.
 type levelsPolicy struct {
 	*MotionPolicy
 	l     levels.Levels
 	ok    bool
+	none  Heard
 	asked []time.Time
 }
 
 func newLevelsPolicy(t *testing.T) *levelsPolicy {
 	t.Helper()
 	lp := &levelsPolicy{}
-	lp.MotionPolicy = NewMotionPolicy(nil, nil, MotionOptions{Levels: func(now time.Time) (levels.Levels, bool) {
+	lp.MotionPolicy = NewMotionPolicy(nil, nil, MotionOptions{Levels: func(now time.Time) (levels.Levels, Heard) {
 		lp.asked = append(lp.asked, now)
-		return lp.l, lp.ok
+		if lp.ok {
+			return lp.l, HeardLevels
+		}
+		return levels.Levels{}, lp.none
 	}})
 	t.Cleanup(lp.Close)
 	return lp
@@ -207,6 +212,41 @@ func TestEqualiserBarsStartAtTheLevelsWhenFirstPainted(t *testing.T) {
 	tt.Frame()
 	if got, want := mediaBarCoverage(tt, 1), heights(lp.l); !barsWithin(got, want, 0.6) {
 		t.Errorf("first frame at %.1f, want %.1f", got, want)
+	}
+}
+
+// Before there is sound (the track loading, its first levels on their way)
+// the bars wait: low, level and still, not moving on their own. They keep
+// asking for frames, so the first levels, which come without a build, are
+// followed the moment they arrive.
+func TestEqualiserBarsWaitForSound(t *testing.T) {
+	theme.SetMode(theme.ModeLight)
+	defer theme.SetMode(theme.ModeSystem)
+	lp := newLevelsPolicy(t)
+	lp.none = HeardNothing
+	tt := ui.NewTester((&mediaEqApp{playing: true, p: lp.MotionPolicy}).view, 60, 40)
+	tt.Frame()
+	tt.Advance(eqSettle + 100*time.Millisecond)
+	low := [3]float64{eqHeight * eqLowest, eqHeight * eqLowest, eqHeight * eqLowest}
+	first := mediaBarCoverage(tt, 1)
+	if !barsWithin(first, low, 0.6) {
+		t.Fatalf("waiting bars at %.1f, want %.1f", first, low)
+	}
+	for range 20 {
+		tt.Advance(100 * time.Millisecond)
+		if got := mediaBarCoverage(tt, 1); !barsWithin(got, first, 0.1) {
+			t.Fatalf("waiting bars moved from %.1f to %.1f", first, got)
+		}
+	}
+	if !tt.FramePending() {
+		t.Fatal("waiting bars ask for no frame, so arriving levels would go unseen")
+	}
+	lp.ok, lp.l = true, levels.Levels{1, 0.5, 1}
+	for at := time.Duration(0); at < eqSettle+100*time.Millisecond; at += time.Second / 60 {
+		tt.Advance(time.Second / 60)
+	}
+	if got, want := mediaBarCoverage(tt, 1), heights(lp.l); !barsWithin(got, want, 0.6) {
+		t.Errorf("bars at %.1f once the levels arrived, want %.1f", got, want)
 	}
 }
 

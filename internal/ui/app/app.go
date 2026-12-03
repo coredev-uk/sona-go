@@ -118,6 +118,10 @@ type App struct {
 	reportAt   time.Time
 	reported   bool
 	lastReport services.MotionReport
+	// heardState, heardID and heardSince are the state and item the bars
+	// last asked about and when they began (levelsAt). Main thread.
+	heardState, heardID string
+	heardSince          time.Time
 
 	mods   []module.Module
 	routes []module.Route

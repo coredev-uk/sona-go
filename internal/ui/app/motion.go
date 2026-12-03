@@ -37,24 +37,49 @@ func (a *App) newMotion(post func(func())) *kit.MotionPolicy {
 		o.Power = svc.Power
 		a.sendReport = svc.Report
 	}
-	if a.opts.Levels != nil {
-		o.Levels = a.levelsAt
-	}
+	o.Levels = a.levelsAt
 	return kit.NewMotionPolicy(a.opts.Bus, post, o)
 }
+
+// levelsGrace is how long a track that has started playing may go without
+// levels before the bars stop waiting for them and move on their own: long
+// enough for the first windows to cross the pipe, short enough that a lane
+// the meter cannot follow (a station whose timeline drifts) does not leave
+// the bars standing.
+const levelsGrace = 1500 * time.Millisecond
 
 // levelsAt is MotionOptions.Levels: the band loudness of the item playing, at
 // the position the playback mirror extrapolates to at now (the one it shows),
 // keyed by the ID the engine knows the item by. It reads the mirror's
 // snapshot and the engine's holder and nothing else: it runs inside the
-// bars' Draw, up to 60 times a second. Only a playing item has levels (a
-// loading or paused one has none to show).
-func (a *App) levelsAt(now time.Time) (levels.Levels, bool) {
+// bars' Draw, up to 60 times a second.
+//
+// Nothing is heard while the track loads (the first play, a seek, a stall),
+// nor in its first levelsGrace of playing while its levels are on their way:
+// the bars wait instead of moving on their own before there is sound. After
+// that, a playing track with no levels (no engine measures, or it cannot
+// follow this lane) is unknown and the bars move on their own.
+func (a *App) levelsAt(now time.Time) (levels.Levels, kit.Heard) {
 	st := a.env.Play.State()
-	if st.State != store.StatePlaying || st.Current == nil || st.Current.PlaybackID == "" {
-		return levels.Levels{}, false
+	if st.Current == nil || (st.State != store.StatePlaying && st.State != store.StateLoading) {
+		return levels.Levels{}, kit.HeardUnknown
 	}
-	return a.opts.Levels.At(st.Current.PlaybackID, store.LivePosition(st, now))
+	if st.State != a.heardState || st.Current.ID != a.heardID {
+		a.heardState, a.heardID, a.heardSince = st.State, st.Current.ID, now
+	}
+	if st.State == store.StateLoading {
+		return levels.Levels{}, kit.HeardNothing
+	}
+	if a.opts.Levels == nil || st.Current.PlaybackID == "" {
+		return levels.Levels{}, kit.HeardUnknown
+	}
+	if l, ok := a.opts.Levels.At(st.Current.PlaybackID, store.LivePosition(st, now)); ok {
+		return l, kit.HeardLevels
+	}
+	if now.Sub(a.heardSince) < levelsGrace {
+		return levels.Levels{}, kit.HeardNothing
+	}
+	return levels.Levels{}, kit.HeardUnknown
 }
 
 // hasRoute is Env.HasRoute: some module's route pattern matches path.
