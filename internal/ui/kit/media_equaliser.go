@@ -34,6 +34,7 @@ type eqMode uint8
 const (
 	eqLive  eqMode = iota // playing, moving on their own
 	eqMeter               // playing, following the loudness of the audio (levels)
+	eqWait                // playing or loading, before any sound: low and still
 	eqRest                // playing, still: covered or motion reduced
 	eqDown                // paused
 )
@@ -89,13 +90,16 @@ func eqEase(u float32) float32 {
 // EqualiserBars is the now-playing mark: three amber bars (60, 100 and 40% of
 // 12 DIPs at rest, 4 wide, 3 apart), moving while the track plays. They are a
 // level meter: left to right the loudness of the bass, the mids and the highs
-// of what is heard, each rising at once and falling slowly (the measurement
+// of what is heard, each rising at once and falling quickly (the measurement
 // is the audio engine's: internal/playback/levels), between a quarter of the
 // height and all of it. The order is the meter's, not the text's, so it is
-// the same in right-to-left languages. Where p has no levels for what is
-// heard (the engine cannot measure, a station or track the measurements are
-// not of, nothing arrived yet or it has run out) each bar rises and falls on a
-// period of its own instead, quick through the middle and slow at the turns.
+// the same in right-to-left languages. Before there is sound (the track
+// loading, or just started with its first levels on their way: HeardNothing)
+// the bars wait, level and still at a quarter of the height, and follow the
+// levels the moment they arrive. Where nothing measures what plays (the
+// engine cannot, a lane it cannot follow: HeardUnknown) each bar rises and
+// falls on a period of its own instead, quick through the middle and slow at
+// the turns.
 // Paused, the bars drop to 2 DIP stubs over eqSettle from wherever they
 // stood, and rise back into their movement as the track plays again. They
 // hold still at rest height while playing under Now Playing or full-screen
@@ -130,13 +134,17 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 	st := ui.Local(box, "eq", func() eqState { return eqState{mode: mode} })
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		at := pt.Now()
-		// What the bars do now: moving, unless the audio's loudness is known
-		// for what is heard at this frame.
+		// What the bars do now: following the audio's loudness where it is
+		// known for this frame, waiting where nothing is heard yet (loading,
+		// the first levels on their way), else moving on their own.
 		shown := mode
 		var heard levels.Levels
 		if mode == eqLive {
-			if l, ok := p.Levels(at); ok {
+			switch l, h := p.Levels(at); h {
+			case HeardLevels:
 				shown, heard = eqMeter, l
+			case HeardNothing:
+				shown = eqWait
 			}
 		}
 		switch {
@@ -161,6 +169,8 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 				to = eqLevel(b.period, now)
 			case eqMeter:
 				to = eqMetered(heard[i])
+			case eqWait:
+				to = eqLowest
 			case eqRest:
 				to = b.rest
 			}
@@ -181,7 +191,9 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 				pt.Fill(ui.Rect{X: x, Y: bottom - eqHeight, W: eqBarW, H: eqHeight}, amber, eqRadius)
 			})
 		}
-		if shown == eqLive || shown == eqMeter || k < 1 {
+		// Waiting asks for frames too: the levels that end the wait arrive
+		// without a build.
+		if shown == eqLive || shown == eqMeter || shown == eqWait || k < 1 {
 			AmbientFrames(pt)
 		}
 	})

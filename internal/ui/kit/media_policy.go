@@ -32,15 +32,29 @@ type MotionOptions struct {
 	// Log is told how motion went (never a file path or a title); nil:
 	// nowhere.
 	Log func(msg string, args ...any)
-	// Levels returns the band loudness of the item playing, at the position
-	// the playback has reached at time now (EqualiserBars asks while it
-	// paints, with the frame's time): app.levelsAt over the engine's Holder
-	// and the playback mirror's position. Called on the main thread, up to
-	// 60 times a second, it must be quick, take no lock it may wait on and
-	// not allocate. False: none for it. Nil: the bars never follow the
-	// audio.
-	Levels func(now time.Time) (levels.Levels, bool)
+	// Levels says what is heard at time now (EqualiserBars asks while it
+	// paints, with the frame's time): the band loudness of the item playing
+	// at the position the playback has reached, or that nothing is heard yet,
+	// or nothing known (app.levelsAt over the engine's Holder and the
+	// playback mirror). Called on the main thread, up to 60 times a second,
+	// it must be quick, take no lock it may wait on and not allocate. Nil:
+	// nothing is ever known, and the bars move on their own.
+	Levels func(now time.Time) (levels.Levels, Heard)
 }
+
+// Heard is what the bars know of the audio at a frame (MotionOptions.Levels).
+type Heard uint8
+
+const (
+	// HeardUnknown: nothing measures what plays; the bars move on their own.
+	HeardUnknown Heard = iota
+	// HeardNothing: the track is loading, or has just started and its levels
+	// are on their way; the bars wait, low and still, rather than move before
+	// there is sound.
+	HeardNothing
+	// HeardLevels: the levels are those of what is heard.
+	HeardLevels
+)
 
 // MotionPolicy decides whether motion artwork may play, and owns what plays:
 // the covers' and tiles' decoders, which it opens off the main thread and
@@ -211,14 +225,12 @@ func (p *MotionPolicy) Cover() (release func()) {
 // Covered reports whether something covers the page.
 func (p *MotionPolicy) Covered() bool { return p != nil && p.covers > 0 }
 
-// Levels is the band loudness of what is heard at time now (EqualiserBars
-// asks with the time of the frame it paints): bass, mids and highs, each 0 to
-// 1. It reports false when there is none for what plays then (nothing plays,
-// the engine does not measure, the measurements have not arrived or have run
-// out), and the bars move on their own instead. Nil is a policy with no levels.
-func (p *MotionPolicy) Levels(now time.Time) (levels.Levels, bool) {
+// Levels is what is heard at time now (EqualiserBars asks with the time of
+// the frame it paints): with HeardLevels the bass, mids and highs, each 0 to
+// 1. Nil, or a policy with no Levels option, knows nothing (HeardUnknown).
+func (p *MotionPolicy) Levels(now time.Time) (levels.Levels, Heard) {
 	if p == nil || p.opts.Levels == nil {
-		return levels.Levels{}, false
+		return levels.Levels{}, HeardUnknown
 	}
 	return p.opts.Levels(now)
 }

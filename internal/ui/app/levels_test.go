@@ -6,6 +6,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
@@ -34,8 +35,8 @@ func TestMotionLevelsFollowThePlayingItemAtItsExtrapolatedPosition(t *testing.T)
 		return s
 	}
 	level := func(now time.Time) (float32, bool) {
-		l, ok := a.env.Motion.Levels(now)
-		return l[levels.Mid] * 255, ok
+		l, h := a.env.Motion.Levels(now)
+		return l[levels.Mid] * 255, h == kit.HeardLevels
 	}
 	near := func(got, want float32) bool { return got > want-0.01 && got < want+0.01 }
 
@@ -51,9 +52,10 @@ func TestMotionLevelsFollowThePlayingItemAtItsExtrapolatedPosition(t *testing.T)
 	if v, ok := level(t0.Add(510 * time.Millisecond)); !ok || !near(v, 26.5) {
 		t.Errorf("510 ms on: %v %v, want 26.5", v, ok)
 	}
-	// Past what was measured: none (the bars move on their own).
-	if _, ok := level(t0.Add(5 * time.Second)); ok {
-		t.Error("levels five seconds past the newest measurement")
+	// Past what was measured, long after the track began: nothing known (the
+	// bars move on their own).
+	if _, h := a.env.Motion.Levels(t0.Add(5 * time.Second)); h != kit.HeardUnknown {
+		t.Errorf("five seconds past the newest measurement: %v, want unknown", h)
 	}
 
 	// The levels belong to the item by its playback ID; another item, a
@@ -79,14 +81,52 @@ func TestMotionLevelsFollowThePlayingItemAtItsExtrapolatedPosition(t *testing.T)
 	}
 }
 
-// With no engine to measure (Options.Levels nil) the policy has no levels.
+// Before there is sound the bars wait: while the track loads, and for its
+// first moments of playing while its levels are on their way. A track that
+// plays on with none is unknown, and the bars move on their own.
+func TestMotionWaitsForSoundBeforeTheLevels(t *testing.T) {
+	a, _ := newShell(t, Options{Levels: levels.NewHolder()})
+	t0 := time.Unix(1_700_000_000, 0)
+	seed := func(st string) {
+		s := store.EmptyState()
+		s.State, s.At = st, t0.UnixMilli()
+		s.Current = &services.QueueItem{ID: "A", PlaybackID: "A"}
+		a.env.Play.Seed(s, services.QueueState{Index: -1})
+	}
+	heard := func(at time.Duration) kit.Heard {
+		_, h := a.env.Motion.Levels(t0.Add(at))
+		return h
+	}
+	seed(store.StateLoading)
+	if h := heard(0); h != kit.HeardNothing {
+		t.Errorf("loading: %v, want nothing heard", h)
+	}
+	if h := heard(10 * time.Second); h != kit.HeardNothing {
+		t.Errorf("loading for ten seconds: %v, want nothing heard", h)
+	}
+	seed(store.StatePlaying)
+	if h := heard(11 * time.Second); h != kit.HeardNothing {
+		t.Errorf("just started playing, no levels yet: %v, want nothing heard", h)
+	}
+	if h := heard(11*time.Second + levelsGrace); h != kit.HeardUnknown {
+		t.Errorf("playing %v with no levels: %v, want unknown", levelsGrace, h)
+	}
+}
+
+// With no engine to measure (Options.Levels nil) a playing track is unknown
+// at once, and the bars move on their own; a loading one still waits.
 func TestMotionHasNoLevelsWithoutASource(t *testing.T) {
 	a, _ := newShell(t, Options{})
 	s := store.EmptyState()
 	s.State = store.StatePlaying
 	s.Current = &services.QueueItem{PlaybackID: "A"}
 	a.env.Play.Seed(s, services.QueueState{Index: -1})
-	if _, ok := a.env.Motion.Levels(time.Now()); ok {
-		t.Error("levels without a source")
+	if _, h := a.env.Motion.Levels(time.Now()); h != kit.HeardUnknown {
+		t.Errorf("playing without a source: %v, want unknown", h)
+	}
+	s.State = store.StateLoading
+	a.env.Play.Seed(s, services.QueueState{Index: -1})
+	if _, h := a.env.Motion.Levels(time.Now()); h != kit.HeardNothing {
+		t.Errorf("loading without a source: %v, want nothing heard", h)
 	}
 }
