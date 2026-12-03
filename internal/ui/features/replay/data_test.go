@@ -449,14 +449,15 @@ func yearReel() services.ReplayReel {
 // unavailable unless a test says so (sounding), so the reel's other tests
 // and pictures show no mute.
 type fakeSound struct {
-	mu     sync.Mutex
-	state  services.ReelSoundState
-	starts [][]string
-	plays  []soundPlay
-	stops  int
-	mutes  []bool
-	hold   chan struct{}
-	emit   func(services.ReelSoundState)
+	mu       sync.Mutex
+	state    services.ReelSoundState
+	starts   [][]string
+	plays    []soundPlay
+	stops    int
+	startErr error // what Start fails with
+	mutes    []bool
+	hold     chan struct{}
+	emit     func(services.ReelSoundState)
 }
 
 // soundPlay is one Play: the page's song, the songs after it, and the
@@ -482,6 +483,9 @@ func (f *fakeSound) Start(_ context.Context, prefetch ...string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts = append(f.starts, slices.Clone(prefetch))
+	if f.startErr != nil {
+		return f.startErr
+	}
 	f.state.Open = true
 	return nil
 }

@@ -714,13 +714,17 @@ func (v *reelVoice) run(ctx context.Context, prefetch string) {
 	if prefetch != "" {
 		pre = []string{prefetch}
 	}
-	_ = v.snd.Start(ctx, pre...)
+	// Each Start that succeeds is matched by one Stop; a failed one holds
+	// nothing.
+	started := v.snd.Start(ctx, pre...) == nil
 	for {
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
 			// The close carries on to its end whatever else happens.
-			_ = v.snd.Stop(context.Background())
+			if started {
+				_ = v.snd.Stop(context.Background())
+			}
 			return
 		}
 		if !v.asked {

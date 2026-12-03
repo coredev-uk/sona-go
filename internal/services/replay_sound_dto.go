@@ -23,10 +23,10 @@ const (
 type ReelSoundState struct {
 	// Available: this build and platform can play the reel's previews (a
 	// playback host is there). When false every other field is zero but
-	// Muted, every call but State and SetMuted fails with CodeUnsupported,
-	// and the reel hides its mute control.
+	// Muted, Start and Play fail with CodeUnsupported (Stop does nothing and
+	// SetMuted only saves the mute), and the reel hides its mute control.
 	Available bool `json:"available"`
-	// Open: a reel is open (Start was called and Stop not yet).
+	// Open: a reel is open (a successful Start not yet matched by a Stop).
 	Open bool `json:"open"`
 	// Muted is the saved mute (config.Replay.ReelMuted): the reel plays
 	// nothing and leaves the user's music alone.
