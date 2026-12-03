@@ -204,9 +204,9 @@ func (l *library) historySection(c *ui.Context, pg *historyPage, g *historyGroup
 	counts, elsewhere := historyCounts(g)
 	l.timelineDay(c, g.day, label, func() {
 		theme.Text(c, label, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-		theme.Text(c, counts, "meta").TextColor(theme.C("ink-muted")).FontFeatures("tnum").Margin(2, 0, 0, 0)
+		theme.Figures(c, counts, "meta").TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0)
 		if elsewhere != "" {
-			theme.Text(c, elsewhere, "meta").TextColor(theme.C("ink-faint")).FontFeatures("tnum")
+			theme.Figures(c, elsewhere, "meta").TextColor(theme.C("ink-faint"))
 		}
 	}, func() {
 		opts := l.env.TrackOpts(l.itemMenus(&st.menus, &st.list.Sel), l.restricted())

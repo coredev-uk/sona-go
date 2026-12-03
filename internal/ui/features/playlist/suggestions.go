@@ -247,7 +247,7 @@ func (p *playlists) suggestionRow(c *ui.Context, id, playlist string, s services
 			dur = i18n.FormatDuration(time.Duration(s.DurationMs) * time.Millisecond)
 		}
 		ui.Row(c.Key("dur")).Width(suggestionTimeW).Shrink(0).Justify(ui.End).Children(func() {
-			ui.Text(c, dur).FontSize(subT.Size).FixedLineHeight(subT.LineHeight).TextColor(theme.C("ink-faint")).FontFeatures("tnum").SingleLine()
+			theme.Tabular(c, dur).FontSize(subT.Size).FixedLineHeight(subT.LineHeight).TextColor(theme.C("ink-faint")).SingleLine()
 		})
 
 		ui.Box(c.Key("act")).Width(suggestionActW).Shrink(0).Role(ui.RoleNone)

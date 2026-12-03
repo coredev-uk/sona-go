@@ -514,9 +514,9 @@ func (p *playlists) songFinder(c *ui.Context, tracks []services.Song, by []*serv
 		})
 		found := len(pg.view(tracks, by).songs)
 		if pg.filtering() {
-			theme.Text(c, i18n.T("{found} of {total, plural, one {# song} other {# songs}}",
+			theme.Figures(c, i18n.T("{found} of {total, plural, one {# song} other {# songs}}",
 				"found", i18n.FormatNumber(float64(found)), "total", len(tracks)), "sub").
-				TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine()
+				TextColor(theme.C("ink-muted")).SingleLine()
 		}
 		p.announceFound(c, found)
 	})

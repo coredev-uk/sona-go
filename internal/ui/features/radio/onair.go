@@ -112,10 +112,10 @@ func (r *radio) ruler(c *ui.Context, g guide, title string) {
 				if t.hour {
 					col = muted
 				}
-				theme.Text(c.Key(t.ms), clockAt(t.ms), "meta").TextColor(col).FontFeatures("tnum").SingleLine().
+				theme.Figures(c.Key(t.ms), clockAt(t.ms), "meta").TextColor(col).SingleLine().
 					Absolute().Left(x - 40).Width(80).Top(flagH + 4).TextAlign(ui.Center)
 			}
-			theme.Text(c.Key("flag"), clockAt(g.now), "meta").FontWeight(600).FontFeatures("tnum").SingleLine().
+			theme.Figures(c.Key("flag"), clockAt(g.now), "meta").FontWeight(600).SingleLine().
 				TextColor(theme.C("ground")).Background(ink).Radius(theme.Current().Radius["sm"]).Padding(1, 6).
 				Absolute().Left(g.nowX - 1).Top(0)
 		})
@@ -325,7 +325,7 @@ func (r *radio) cell(c *ui.Context, cl cell, link func()) {
 		if cl.from != "" {
 			ui.Row(c.Key("from")).Absolute().Left(8).Top(0).Bottom(0).Gap(2).AlignItems(ui.Center).TextColor(muted).IgnoreInput(true).Children(func() {
 				theme.Glyph(c, "chevron-left", 12, theme.GlyphOpts{Color: muted, Inherit: true})
-				theme.Text(c, cl.from, "meta").FontFeatures("tnum").SingleLine()
+				theme.Figures(c, cl.from, "meta").SingleLine()
 			})
 		}
 		if cl.text.w >= 72 && (cl.title != "" || cl.off) {
@@ -345,13 +345,13 @@ func (r *radio) cell(c *ui.Context, cl cell, link func()) {
 					if cl.sub != "" || cl.left != "" {
 						ui.Row(c.Key("sub")).Gap(4).MinWidth(0).TextColor(muted).Children(func() {
 							if cl.left != "" {
-								theme.Text(c, cl.left, "meta").FontFeatures("tnum").SingleLine().Shrink(0)
+								theme.Figures(c, cl.left, "meta").SingleLine().Shrink(0)
 								if cl.sub != "" {
 									theme.Text(c, "·", "meta").Role(ui.RoleNone).Shrink(0)
 								}
 							}
 							if cl.sub != "" {
-								theme.Text(c, cl.sub, "meta").FontFeatures("tnum").SingleLine().Shrink(1).MinWidth(0)
+								theme.Figures(c, cl.sub, "meta").SingleLine().Shrink(1).MinWidth(0)
 							}
 						})
 					}

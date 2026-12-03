@@ -99,13 +99,13 @@ func (s *settings) storage(c *ui.Context) {
 					}).Margin(6, 0, 0, 0)
 				})
 				s.figure(c, "catalog", i18n.T("Catalogue cache"), i18n.FormatBytes(u.CatalogBytes), "", func() {
-					theme.Text(c, i18n.T("{catalogEntries, plural, one {# page} other {# pages}}", "catalogEntries", u.CatalogEntries), "meta").
-						TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+					theme.Figures(c, i18n.T("{catalogEntries, plural, one {# page} other {# pages}}", "catalogEntries", u.CatalogEntries), "meta").
+						TextColor(theme.C("ink-muted"))
 				})
 				s.figure(c, "db", i18n.T("Library database"), i18n.FormatBytes(u.DatabaseBytes), "", func() {
 					if u.DatabaseFreeBytes > 0 {
-						theme.Text(c, i18n.T("{databaseFree} of it free space", "databaseFree", i18n.FormatBytes(u.DatabaseFreeBytes)), "meta").
-							TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+						theme.Figures(c, i18n.T("{databaseFree} of it free space", "databaseFree", i18n.FormatBytes(u.DatabaseFreeBytes)), "meta").
+							TextColor(theme.C("ink-muted"))
 					}
 				})
 			})
@@ -132,9 +132,9 @@ func (s *settings) figure(c *ui.Context, id, label, value, of string, under func
 	ui.Column(k).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
 		theme.Text(k, label, "meta").TextColor(theme.C("ink-muted"))
 		ui.Row(k.Key("v")).AlignItems(ui.End).Gap(4).Children(func() {
-			theme.Text(k, value, "title").TextColor(theme.C("ink")).FontFeatures("tnum")
+			theme.Figures(k, value, "title").TextColor(theme.C("ink"))
 			if of != "" {
-				theme.Text(k, of, "secondary").TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+				theme.Figures(k, of, "secondary").TextColor(theme.C("ink-muted"))
 			}
 		})
 		under()

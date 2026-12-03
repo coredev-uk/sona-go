@@ -78,7 +78,7 @@ One family: **Schibsted Grotesk** (variable TTF, SIL OFL 1.1, embedded in `inter
   - **Style:** a, an, the, and, but, or, for, of, on, in, to, by and at stay lower case unless first or last; every other word has a capital ("From", "With", "Your"). A name or a word that already has capitals (EPs, DJ, ListenBrainz) keeps them.
   - **Apple's names** (shows, stations, artists, albums, playlists, curators) are always shown exactly as Apple sends them, never re-cased.
   - `go test ./cmd/i18ntool` (`TestUITitlesAreTitleCase`) fails on a title that is not in Title Case. It knows titles by where they are put (`titleSinks` and `titleFields` in `cmd/i18ntool/titles.go`): add a new heading helper there.
-- Every number that updates or aligns (durations, track numbers, counts, progress) uses tabular figures (`FontFeatures("tnum")`).
+- Every number that updates or aligns (durations, track numbers, counts, progress) uses tabular figures (`theme.Figures`, or `theme.Tabular` for text styled by hand; an input keeps `FontFeatures("tnum")`). The grotesque's `tnum` also sets the comma and the point a figure wide with the glyph at the cell's left, which opens a gap after the comma of `1,512`; the helpers keep the digits tabular and those two at their own width, so a right-aligned column still lines up. The colon keeps its tabular form, centred in its cell as a clock's is (`3:20`).
 - **The catalogue line**: every collection header and the now-playing bar carry one meta line in the same form: `Album · 2008 · 10 songs, 42 min`. Middle dots, sentence case (a meta line, not a title), tabular figures. It is the label's catalogue number and appears in exactly this form everywhere.
 
 ## Colour

@@ -112,7 +112,7 @@ func (s *search) jumpButton(c *ui.Context, pv *pageView, e railEntry, current, r
 			w = 600
 		}
 		theme.Text(c, e.title, "label").FontWeight(w).TextColor(fg).SingleLine().Grow(1).MinWidth(0).Role(ui.RoleNone)
-		theme.Text(c, strconv.Itoa(e.count), "secondary").TextColor(theme.C("ink-faint")).FontFeatures("tnum").SingleLine().Shrink(0).Role(ui.RoleNone)
+		theme.Figures(c, strconv.Itoa(e.count), "secondary").TextColor(theme.C("ink-faint")).SingleLine().Shrink(0).Role(ui.RoleNone)
 	})
 	if b.Clicked() {
 		pv.jump(e.id)

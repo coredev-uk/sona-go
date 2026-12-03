@@ -817,11 +817,11 @@ func (st *TrackListState) row(c *ui.Context, o *TrackListOpts, i int, s *service
 			}
 			if !shown {
 				if o.Rank != nil {
-					theme.StyleText(ui.Text(c, strconv.Itoa(number)), "title").TextColor(ink).FontFeatures("tnum").SingleLine()
+					theme.StyleText(theme.Tabular(c, strconv.Itoa(number)), "title").TextColor(ink).SingleLine()
 					return
 				}
-				ui.Text(c, strconv.Itoa(number)).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-					TextColor(faint).FontFeatures("tnum")
+				theme.Tabular(c, strconv.Itoa(number)).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
+					TextColor(faint)
 			}
 		})
 		o.cell(ui.Row(c.Key("title")).Role(ui.RoleCell).Gap(12).AlignItems(ui.Center), cellTitle).Children(func() {
@@ -905,8 +905,8 @@ func (st *TrackListState) row(c *ui.Context, o *TrackListOpts, i int, s *service
 			if dur == "" {
 				return
 			}
-			ui.Text(c, dur).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).TextColor(faint).
-				FontFeatures("tnum").SingleLine()
+			theme.Tabular(c, dur).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).TextColor(faint).
+				SingleLine()
 		})
 		o.cell(ui.Row(c.Key("act")).Role(ui.RoleCell).Justify(ui.End).AlignItems(ui.Center), cellActions).Children(func() {
 			if o.Menus != nil {
