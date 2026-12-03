@@ -32,8 +32,9 @@ type MotionOptions struct {
 	// Log is told how motion went (never a file path or a title); nil:
 	// nowhere.
 	Log func(msg string, args ...any)
-	// Levels says what is heard at time now (EqualiserBars asks while it
-	// paints, with the frame's time): the band loudness of the item playing
+	// Levels says what is heard at time now (EqualiserBars and a Backdrop
+	// with a Beat ask while they paint, with the frame's time): the band
+	// loudness of the item playing
 	// at the position the playback has reached, or that nothing is heard yet,
 	// or nothing known (app.levelsAt over the engine's Holder and the
 	// playback mirror). Called on the main thread, up to 60 times a second,

@@ -55,6 +55,22 @@ type BackdropOpts struct {
 	// a few times a second, not at the display's rate. The caller sets it only
 	// where MotionPolicy.Ambient allows.
 	Drift *BackdropDrift
+	// Beat, when set, has the wash follow the music: the bass swells it by
+	// up to 2% from its centre, the mids slide it by up to 0.6% of its
+	// width and the highs lift it by up to 0.5% of its height, each band
+	// through an envelope that eases its loudness (60 ms up and 240 ms down
+	// for the bass, slower for the others: see beatTau), so the wash
+	// breathes and never flickers. The scrim does not move, so the text
+	// keeps its contrast. The loudness is read from the policy's Levels
+	// while painting; the wash paints itself alone at up to 60 frames a
+	// second (AmbientFrames) while there are levels and until the
+	// envelope has settled, and is never rebuilt for it. With no sound, a
+	// pause or a track nothing measures, it is the wash it was, and asks
+	// for no frames. It follows only where MotionPolicy.Ambient allows (so
+	// the caller may set it wherever the view shows) and a GPU draws the
+	// window: on the CPU each frame would present the whole window. Nil:
+	// the wash does not follow the music.
+	Beat *MotionPolicy
 }
 
 // BackdropDrift is the wash's slow motion: a ping-pong between rest and a
@@ -98,6 +114,7 @@ const backdropFade = 300 * time.Millisecond
 type backdropState struct {
 	cur, prev *cover // the image shown, and the one it fades over
 	gen       int    // counts the images shown: each fades in from nothing
+	beat      beatEnv
 }
 
 // Backdrop is a box whose background is a wash of the cover behind children:
@@ -112,6 +129,10 @@ type backdropState struct {
 // never flashes an empty frame, and fades in over it. With neither image nor
 // colour it draws nothing. Reduce effects hides the wash entirely. It is
 // decoration: no role, no input.
+//
+// The wash's pose is its own paint's: Drift moves it slowly and Beat moves it
+// with the music (see BackdropOpts). Both only change where the picture is
+// drawn, under the same scrim, and neither builds or lays out the view.
 func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.Element {
 	box := ui.Box(c)
 	finish := func() ui.Element {
@@ -152,16 +173,28 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 		scrimAlpha = o.Scrim
 	}
 	scrim := theme.C(tone).Alpha(scrimAlpha)
-	cur, prev, drift := st.cur, st.prev, o.Drift
+	cur, prev, drift, beat := st.cur, st.prev, o.Drift, o.Beat
+	if beat == nil {
+		st.beat = beatEnv{}
+	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if hasColour {
 			p.Fill(r, colour, 0)
 		}
 		img := r
-		if drift != nil {
-			s, dx, dy, next := drift.at(p.Now(), r, p.Scale())
+		if drift != nil || beat != nil {
+			s, dx, dy := float32(1), float32(0), float32(0)
+			if drift != nil {
+				var next time.Duration
+				s, dx, dy, next = drift.at(p.Now(), r, p.Scale())
+				p.After(next)
+			}
+			if beat != nil && (cur != nil || prev != nil) {
+				st.beat.paint(p, beat, p.Now())
+				bs, bx, by := st.beat.pose(r)
+				s, dx, dy = s*bs, dx+bx, dy+by
+			}
 			img = ui.Rect{X: r.X + r.W*(1-s)/2 + dx, Y: r.Y + r.H*(1-s)/2 + dy, W: r.W * s, H: r.H * s}
-			p.After(next)
 		}
 		p.Clip(r, 0, func() {
 			if prev != nil {
