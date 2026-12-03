@@ -441,3 +441,104 @@ func yearReel() services.ReplayReel {
 		FetchedAt:      now.UnixMilli(),
 	}
 }
+
+// fakeSound is ReelSoundService without a player: it notes every call.
+// While hold is set Play waits for it to close, whatever its context says,
+// so a test can tell a wait the reel cancelled from one it left alone.
+// SetMuted saves the mute and tells it as the service does (emit). It is
+// unavailable unless a test says so (sounding), so the reel's other tests
+// and pictures show no mute.
+type fakeSound struct {
+	mu     sync.Mutex
+	state  services.ReelSoundState
+	starts [][]string
+	plays  []soundPlay
+	stops  int
+	mutes  []bool
+	hold   chan struct{}
+	emit   func(services.ReelSoundState)
+}
+
+// soundPlay is one Play: the page's song, the songs after it, and the
+// call's context.
+type soundPlay struct {
+	song string
+	next []string
+	ctx  context.Context
+}
+
+func newFakeSound() *fakeSound { return &fakeSound{} }
+
+// sounding is a rig whose reel can sound.
+var sounding = withSound(func(f *fakeSound) { f.state.Available = true })
+
+func (f *fakeSound) State() services.ReelSoundState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state
+}
+
+func (f *fakeSound) Start(_ context.Context, prefetch ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts = append(f.starts, slices.Clone(prefetch))
+	f.state.Open = true
+	return nil
+}
+
+func (f *fakeSound) Play(ctx context.Context, songID string, next []string) error {
+	f.mu.Lock()
+	f.plays = append(f.plays, soundPlay{song: songID, next: slices.Clone(next), ctx: ctx})
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	return ctx.Err()
+}
+
+func (f *fakeSound) Stop(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops++
+	f.state.Open = false
+	return nil
+}
+
+func (f *fakeSound) SetMuted(_ context.Context, muted bool) error {
+	f.mu.Lock()
+	f.mutes = append(f.mutes, muted)
+	f.state.Muted = muted
+	st, emit := f.state, f.emit
+	f.mu.Unlock()
+	if emit != nil {
+		emit(st)
+	}
+	return nil
+}
+
+// block makes Play wait until the returned release (which a test may call
+// more than once; cleanup calls it too).
+func (f *fakeSound) block() (release func()) {
+	hold := make(chan struct{})
+	f.mu.Lock()
+	f.hold = hold
+	f.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			f.hold = nil
+			f.mu.Unlock()
+			close(hold)
+		})
+	}
+}
+
+// calls are the calls so far: Start's prefetches, the Plays, the Stops and
+// the mutes asked.
+func (f *fakeSound) calls() (starts [][]string, plays []soundPlay, stops int, mutes []bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.starts), slices.Clone(f.plays), f.stops, slices.Clone(f.mutes)
+}

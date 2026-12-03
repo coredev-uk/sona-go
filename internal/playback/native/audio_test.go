@@ -360,7 +360,7 @@ func TestUploadDownloadStopsWhenCancelledDuringBackoff(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	})
-	u := &upload{url: srv.URL, wake: make(chan struct{}), size: -1}
+	u := &upload{url: srv.URL, limit: maxUploadBytes, wake: make(chan struct{}), size: -1}
 	c, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

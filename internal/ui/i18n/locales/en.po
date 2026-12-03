@@ -2665,6 +2665,10 @@ msgstr "Enter plays the song, Delete removes it, Shift+F10 opens its menu, Escap
 msgid "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves."
 msgstr "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves."
 
+#: internal/ui/features/replay/reel.go
+msgid "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, M mutes and unmutes, Home starts again, Escape leaves."
+msgstr "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, M mutes and unmutes, Home starts again, Escape leaves."
+
 #: internal/ui/account/code.go
 msgid "Enter the Verification Code"
 msgstr "Enter the Verification Code"
@@ -3270,6 +3274,10 @@ msgid "Highlight Reel"
 msgstr "Highlight Reel"
 
 #: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: mute or unmute"
+msgstr "Highlight Reel: mute or unmute"
+
+#: internal/ui/features/replay/reel.go
 msgid "Highlight Reel: next page"
 msgstr "Highlight Reel: next page"
 
@@ -3292,6 +3300,11 @@ msgstr "Highlight reel"
 #: internal/ui/features/replay/reel.go
 msgid "Highlight reel controls"
 msgstr "Highlight reel controls"
+
+#. the Replay highlight reel's mute, named in the list of imported settings.
+#: internal/ui/features/settings/settingsfile.go
+msgid "Highlight reel sound"
+msgstr "Highlight reel sound"
 
 #. Equaliser preset
 #: internal/ui/features/equalizer/curve.go
@@ -4376,6 +4389,7 @@ msgid "Musixmatch"
 msgstr "Musixmatch"
 
 #: internal/ui/app/menubar.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/playback_controls.go
 msgid "Mute"
 msgstr "Mute"
@@ -4383,6 +4397,10 @@ msgstr "Mute"
 #: internal/ui/features/player/shortcuts.go
 msgid "Mute or unmute"
 msgstr "Mute or unmute"
+
+#: internal/ui/features/replay/reel.go
+msgid "Muted"
+msgstr "Muted"
 
 #: internal/ui/features/replay/rows.go
 msgctxt "movement"
@@ -8811,9 +8829,14 @@ msgstr "Unknown: counted as mains power"
 msgid "Unlock at iforgot.apple.com"
 msgstr "Unlock at iforgot.apple.com"
 
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/playback_controls.go
 msgid "Unmute"
 msgstr "Unmute"
+
+#: internal/ui/features/replay/reel.go
+msgid "Unmuted"
+msgstr "Unmuted"
 
 #: internal/ui/features/playlist/sidebar.go
 msgid "Unpin"

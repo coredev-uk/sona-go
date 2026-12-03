@@ -179,7 +179,7 @@ func TestNoGoTextReachesTheUI(t *testing.T) {
 		"audio": newAudioService, "storage": newStorageService, "private": newPrivateService,
 		"platform": newPlatformService, "reminders": newRemindersService, "artisttracker": newArtistTrackerService, "translations": newTranslationsService,
 		"lyrics": newLyricsService, "concerts": newConcertsService, "replay": newReplayService, "themes": newThemesService, "addons": newAddonsService, "inspect": newInspectService,
-		"notifications": newNotificationsService, "profile": newProfileService,
+		"notifications": newNotificationsService, "profile": newProfileService, "reelsound": newReelSoundService,
 	}
 	var roots []reflect.Type
 	for _, f := range features {
@@ -270,6 +270,7 @@ func eventPayloads(t *testing.T) []reflect.Type {
 		"EventUpdateAvailable":       reflect.TypeFor[UpdateStatus](),
 		"EventUpdateInstall":         reflect.TypeFor[UpdateStatus](),
 		"EventWhatsNew":              reflect.TypeFor[WhatsNew](),
+		"EventReelSound":             reflect.TypeFor[ReelSoundState](),
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

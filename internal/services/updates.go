@@ -249,21 +249,31 @@ func (s *UpdatesService) RestorePrevious() error {
 	return nil
 }
 
-// holdHost lets go of the playback host where swapping the install's files
-// needs it (Guard.SwapsInPlace) and returns its release, which does nothing
+// holdHost lets go of the playback hosts where swapping the install's files
+// needs it (Guard.SwapsInPlace): the ones features run themselves
+// (Env.OnHoldHost: the highlight reel's sound) first, since the
+// coordinator's engine then waits for every playback child to exit, and
+// the coordinator's engine's. It returns their release, which does nothing
 // when nothing was held. A host that won't let go is logged and the swap
 // goes on: it may still work, and if it can't, it fails and says so.
 func (s *UpdatesService) holdHost(ctx context.Context) (release func()) {
-	release = func() {}
-	if !s.guard.SwapsInPlace() || s.o.Coord == nil {
-		return release
+	if !s.guard.SwapsInPlace() {
+		return func() {}
 	}
-	r, err := s.o.Coord.HoldHost(ctx)
-	if err != nil {
-		s.o.Logger.Warn("update: the playback host was not let go of; replacing the files anyway", "err", err)
-		return release
+	others := s.o.holdHosts(ctx)
+	coord := func() {}
+	if s.o.Coord != nil {
+		r, err := s.o.Coord.HoldHost(ctx)
+		if err != nil {
+			s.o.Logger.Warn("update: the playback host was not let go of; replacing the files anyway", "err", err)
+		} else {
+			coord = r
+		}
 	}
-	return r
+	return func() {
+		coord()
+		others()
+	}
 }
 
 // Status returns the last check's result.

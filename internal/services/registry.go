@@ -44,6 +44,7 @@ var features = []feature{
 	{"lyrics", svc(newLyricsService)},
 	{"concerts", svc(newConcertsService)},
 	{"replay", svc(newReplayService)},
+	{"reelsound", svc(newReelSoundService)},
 	{"themes", svc(newThemesService)},
 	{"addons", svc(newAddonsService)},
 }

@@ -44,6 +44,7 @@ type rig struct {
 	h      *uitest.Harness
 	r      *replay
 	api    *fakeAPI
+	snd    *fakeSound
 	router *ui.Router
 	tt     *uitest.Session
 	rec    *recorder
@@ -54,11 +55,13 @@ type rig struct {
 type rigOpt func(*rigSetup)
 
 type rigSetup struct {
-	api  func(*fakeAPI)
-	auth services.AuthStatus
+	api   func(*fakeAPI)
+	sound func(*fakeSound)
+	auth  services.AuthStatus
 }
 
 func withAPI(f func(*fakeAPI)) rigOpt        { return func(s *rigSetup) { s.api = f } }
+func withSound(f func(*fakeSound)) rigOpt    { return func(s *rigSetup) { s.sound = f } }
 func withAuth(st services.AuthStatus) rigOpt { return func(s *rigSetup) { s.auth = st } }
 func withShuffle(r *rig) func(context.Context, kit.Item) ([]services.Song, error) {
 	return func(_ context.Context, it kit.Item) ([]services.Song, error) {
@@ -79,9 +82,14 @@ func newRig(t *testing.T, start string, w, hgt int, opts ...rigOpt) *rig {
 	if setup.api != nil {
 		setup.api(api)
 	}
+	snd := newFakeSound()
+	if setup.sound != nil {
+		setup.sound(snd)
+	}
 	h := uitest.New(t, uitest.Empty())
 	env := h.Env
-	rg := &rig{t: t, h: h, api: api, router: ui.NewRouter(start), rec: &recorder{}, shuffled: make(chan string, 4)}
+	snd.emit = func(st services.ReelSoundState) { env.Bus.Emit(services.EventReelSound, st) }
+	rg := &rig{t: t, h: h, api: api, snd: snd, router: ui.NewRouter(start), rec: &recorder{}, shuffled: make(chan string, 4)}
 	env.Nav = rg.router
 	env.HasRoute = func(p string) bool {
 		for _, prefix := range []string{"/album/", "/playlist/", "/station/", "/artist/", "/song/", "/replay"} {
@@ -104,6 +112,7 @@ func newRig(t *testing.T, start string, w, hgt int, opts ...rigOpt) *rig {
 	}
 	store.Set(env.Queries, store.KeyAuth, setup.auth)
 	rg.r = newReplay(env, api)
+	rg.r.snd = snd
 	rg.r.now = func() time.Time { return now }
 	rg.r.tracks = withShuffle(rg)
 	rg.r.init()

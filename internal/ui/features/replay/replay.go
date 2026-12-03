@@ -48,6 +48,16 @@ type api interface {
 	Reel(ctx context.Context, year int) (services.ReplayReel, error)
 }
 
+// sound is what the highlight reel asks of ReelSoundService; tests replace
+// it. Every call but State may block: none is made on the main thread.
+type sound interface {
+	State() services.ReelSoundState
+	Start(ctx context.Context, prefetch ...string) error
+	Play(ctx context.Context, songID string, next []string) error
+	Stop(ctx context.Context) error
+	SetMuted(ctx context.Context, muted bool) error
+}
+
 // stale is how long a read is fresh: Apple keeps Replay to a weekly rhythm
 // (a year in progress is "updated weekly"), so a minute of cache is plenty
 // and a visit a day later reads it again.
@@ -85,15 +95,25 @@ type replay struct {
 	sectionsWidth kit.WidthTracker
 	// reel is the highlight reel's state (reel.go).
 	reel reelState
+	// snd is the reel's sound (nil without a core); heard its state as Go
+	// last told it (EventReelSound, or the first State), once told (main
+	// thread only).
+	snd   sound
+	heard services.ReelSoundState
+	told  bool
 }
 
 // New is the Replay module.
 func New(env *module.Env) module.Module {
 	var a api
+	var s sound
 	if env.Core != nil {
 		a = services.Service[services.ReplayService](env.Core)
+		s = services.Service[services.ReelSoundService](env.Core)
 	}
-	return newReplay(env, a).module()
+	r := newReplay(env, a)
+	r.snd = s
+	return r.module()
 }
 
 func newReplay(env *module.Env, a api) *replay {
@@ -123,9 +143,26 @@ func (r *replay) module() module.Module {
 	}
 }
 
-// init drops what was read for another account.
+// init drops what was read for another account, and follows the reel's
+// sound for its mute control: every EventReelSound, and State once (off the
+// main thread) unless an event came first.
 func (r *replay) init() {
 	store.On(r.env.Bus, services.EventAuthChanged, func(services.AuthStatus) {
 		r.env.Queries.Invalidate(keyReplay)
 	})
+	if r.snd == nil {
+		return
+	}
+	store.On(r.env.Bus, services.EventReelSound, func(st services.ReelSoundState) {
+		r.heard, r.told = st, true
+	})
+	snd := r.snd
+	go func() {
+		st := snd.State()
+		r.env.Post(func() {
+			if !r.told {
+				r.heard, r.told = st, true
+			}
+		})
+	}()
 }

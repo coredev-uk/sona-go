@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -20,9 +21,10 @@ import (
 // The highlight reel is a year told as a deck of pages over the whole window
 // (docs/design.md, "Highlight Reel"): the Replay page's route with reel=1
 // (/replay?period=year-2025&reel=1) opens it over the page, as the module's
-// Layer. It opens on a welcome and runs once the visitor starts it. It is
-// silent and leaves playback alone: only the visitor's own press on a play
-// control plays anything.
+// Layer. It opens on a welcome and runs once the visitor starts it. Each page
+// sounds the preview of its song (reelPage.Song) through ReelSoundService,
+// never the user's player: pageShown asks for it, reelVoice makes the calls
+// off the main thread, and the strip's mute (M) silences it.
 
 const (
 	// reelQuery is the route's query that asks for the reel.
@@ -52,6 +54,7 @@ const (
 	scReelPause   = "replay.reel-pause"
 	scReelRestart = "replay.reel-restart"
 	scReelClose   = "replay.reel-close"
+	scReelMute    = "replay.reel-mute"
 )
 
 func keyReel(year int) store.Key { return store.Key{"replay", "reel", year} }
@@ -86,6 +89,12 @@ type reelState struct {
 	// guess is the song picked on the guess page ("" for none); song the
 	// preview due on the page shown (pageShown).
 	guess, song string
+	// voice is this opening's sound (nil until a page asks for it, and once
+	// the reel closed); hidden: the window was hidden at the last build, so
+	// the page is silent; say is the mute's change to read out next build.
+	voice  *reelVoice
+	hidden bool
+	say    string
 	// entered is the generation whose entrance has begun; released the one
 	// whose words, held through its transition, have begun to enter; said
 	// the one read out; counted says the minutes have counted up since the
@@ -451,9 +460,12 @@ func (r *replay) reelView(c *ui.Context, year int) {
 		win.KeepScreenOn(reelHold, i18n.T("Showing the highlight reel"), live)
 	}
 
+	desc := i18n.T("Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves.")
+	if r.muteShown() {
+		desc = i18n.T("Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, M mutes and unmutes, Home starts again, Escape leaves.")
+	}
 	root := ui.Box(c.Key("replay-reel")).Fill().Background(theme.C("ground")).Role(ui.RoleRegion).Label(i18n.T("Highlight Reel")).
-		Description(i18n.T("Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves.")).
-		TabStop(false).FocusRing(false).AutoFocus()
+		Description(desc).TabStop(false).FocusRing(false).AutoFocus()
 	if !shown {
 		root.Cursor(ui.CursorNone)
 	}
@@ -526,10 +538,22 @@ func (r *replay) reelView(c *ui.Context, year int) {
 	if d.menus != nil {
 		d.menus.Popup(c)
 	}
+	// The window hidden (closed to the tray, minimised) silences the page;
+	// shown again, the page asks for its song again.
+	if hidden := r.env.Motion != nil && !r.env.Motion.Visible(); hidden != d.hidden {
+		d.hidden = hidden
+		if d.voice != nil {
+			r.sound()
+		}
+	}
 	if in != nil && len(d.pages) > 0 && d.said != d.gen {
 		d.said = d.gen
 		r.pageShown(&d.pages[d.at])
 		c.Announce(strings.Join(d.pages[d.at].Say(), " "))
+	}
+	if d.say != "" {
+		c.Announce(d.say)
+		d.say = ""
 	}
 	if d.gen != gen {
 		// A press moved the deck: build the page it moved to.
@@ -539,14 +563,182 @@ func (r *replay) reelView(c *ui.Context, year int) {
 
 // pageShown is where the deck notes the page it shows changing: page p
 // arrived (and the one before it left), or, with nil, the reel closed. It is
-// the one seam the page's preview (reelPage.Song) is due from: song is what
-// should be heard now.
+// the one seam the page's preview (reelPage.Song) is asked from: the first
+// page starts the reel's sound, each one asks for its song, and the reel
+// closing stops it (once, however it closed). Pausing the deck asks
+// nothing: the preview plays on to its end (30 s at most) and the page held
+// longer goes quiet.
 func (r *replay) pageShown(p *reelPage) {
+	d := &r.reel
 	if p == nil {
-		r.reel.song = ""
+		d.song = ""
+		if d.voice != nil {
+			d.voice.close()
+			d.voice = nil
+		}
 		return
 	}
-	r.reel.song = p.Song
+	d.song = p.Song
+	r.sound()
+}
+
+// sound asks the reel's sound for the page shown: its song ("" for a silent
+// page, which fades the last one out; nothing while the window is hidden)
+// and the songs of the pages after it, in order, to prepare. The first ask
+// of an opening starts the sound, with the first song of the deck to
+// prepare. Nothing is asked where the reel can't sound.
+func (r *replay) sound() {
+	d := &r.reel
+	if r.snd == nil || len(d.pages) == 0 || r.told && !r.heard.Available {
+		return
+	}
+	song := d.song
+	if d.hidden {
+		song = ""
+	}
+	var next []string
+	for _, p := range d.pages[d.at+1:] {
+		if p.Song != "" {
+			next = append(next, p.Song)
+		}
+	}
+	if d.voice == nil {
+		first := ""
+		for _, p := range d.pages {
+			if p.Song != "" {
+				first = p.Song
+				break
+			}
+		}
+		d.voice = startVoice(r.snd, first)
+	}
+	d.voice.play(song, next)
+}
+
+// muteShown reports whether the reel offers its mute: Go has said the reel
+// can sound here (ReelSoundState.Available).
+func (r *replay) muteShown() bool { return r.snd != nil && r.told && r.heard.Available }
+
+// toggleMute mutes or unmutes the reel (SetMuted, off the main thread). The
+// control follows Go's state (EventReelSound); the change is read out once
+// it is saved.
+func (r *replay) toggleMute() {
+	if !r.muteShown() {
+		return
+	}
+	muted, snd := !r.heard.Muted, r.snd
+	go func() {
+		if err := snd.SetMuted(context.Background(), muted); err != nil {
+			if l := r.env.Log; l != nil {
+				l.Warn("replay: reel mute", "err", err)
+			}
+			return
+		}
+		r.env.Post(func() {
+			if !r.reel.open {
+				return
+			}
+			if muted {
+				r.reel.say = i18n.T("Muted")
+			} else {
+				r.reel.say = i18n.T("Unmuted")
+			}
+		})
+	}()
+}
+
+// reelVoice is one opening's sound: a worker that makes the reel's calls to
+// ReelSoundService in order, off the main thread, so none blocks a frame.
+// It starts the sound (Start), asks for the latest page's song (Play) and
+// stops it (Stop) once, as the reel closes. A page asked for while an
+// earlier page's Play waits cancels that wait, and only the latest page is
+// asked next, so the pages a visitor skips are never asked for. Errors
+// leave the page silent and say nothing: the service tells its state.
+type reelVoice struct {
+	snd  sound
+	wake chan struct{}
+	end  context.CancelFunc // ends the opening's calls
+
+	mu     sync.Mutex
+	ask    reelAsk
+	asked  bool // ask waits for the worker
+	closed bool
+	cancel context.CancelFunc // ends the Play under way
+}
+
+// reelAsk is a page's ask: its song and the songs after it.
+type reelAsk struct {
+	song string
+	next []string
+}
+
+// startVoice starts an opening's worker; prefetch ("" for none) is the song
+// Start prepares.
+func startVoice(snd sound, prefetch string) *reelVoice {
+	ctx, end := context.WithCancel(context.Background())
+	v := &reelVoice{snd: snd, wake: make(chan struct{}, 1), end: end}
+	go v.run(ctx, prefetch)
+	return v
+}
+
+// play asks for song, replacing any ask before it.
+func (v *reelVoice) play(song string, next []string) {
+	v.mu.Lock()
+	v.ask, v.asked = reelAsk{song: song, next: next}, true
+	if v.cancel != nil {
+		v.cancel()
+	}
+	v.mu.Unlock()
+	v.poke()
+}
+
+// close ends the opening: what waits is cancelled and the worker stops the
+// sound.
+func (v *reelVoice) close() {
+	v.mu.Lock()
+	v.closed = true
+	v.mu.Unlock()
+	v.end()
+	v.poke()
+}
+
+func (v *reelVoice) poke() {
+	select {
+	case v.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (v *reelVoice) run(ctx context.Context, prefetch string) {
+	var pre []string
+	if prefetch != "" {
+		pre = []string{prefetch}
+	}
+	_ = v.snd.Start(ctx, pre...)
+	for {
+		v.mu.Lock()
+		if v.closed {
+			v.mu.Unlock()
+			// The close carries on to its end whatever else happens.
+			_ = v.snd.Stop(context.Background())
+			return
+		}
+		if !v.asked {
+			v.mu.Unlock()
+			<-v.wake
+			continue
+		}
+		ask := v.ask
+		v.asked = false
+		pctx, cancel := context.WithCancel(ctx)
+		v.cancel = cancel
+		v.mu.Unlock()
+		_ = v.snd.Play(pctx, ask.song, ask.next)
+		v.mu.Lock()
+		v.cancel = nil
+		v.mu.Unlock()
+		cancel()
+	}
 }
 
 // reelKeys are the view's keys, asked for as the root's own, so they come
@@ -577,6 +769,9 @@ func (r *replay) reelKeys(c *ui.Context, root ui.Element, deck bool) {
 	if pressed(scReelClose, "Escape") {
 		r.closeReel()
 		return
+	}
+	if r.muteShown() && pressed(scReelMute, "M") {
+		r.toggleMute()
 	}
 	if !deck {
 		return
@@ -677,6 +872,12 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 			When:  r.reelOpen,
 			Run:   r.closeReel,
 		},
+		{
+			ID: scReelMute, Group: "view", Keys: []string{"M"}, Icon: "volume-x", Scope: reelScope, NoPalette: true,
+			Label: func() string { return i18n.T("Highlight Reel: mute or unmute") },
+			When:  func() bool { return r.reelOpen() && r.muteShown() },
+			Run:   r.toggleMute,
+		},
 	}
 }
 
@@ -770,10 +971,11 @@ func reelLoading(c *ui.Context, g reelGeom) {
 // then three parts on one line, the sides sharing what the middle leaves so
 // the middle stays at the centre. At the left, on the pages of the top
 // artist, song and album, that item: the play disc (the visitor's to press:
-// nothing plays by itself), its name, which opens its page and leaves the
-// reel, and its menu. In the middle, once the story started, Previous, the
-// deck's own Pause or Resume (a labelled outline button, so it is never
-// taken for the item's play disc) and Next with "3 of 8". At the right
+// nothing reaches their player by itself), its name, which opens its page
+// and leaves the reel, and its menu. In the middle, once the story started,
+// Previous, the deck's own Pause or Resume (a labelled outline button, so it
+// is never taken for the item's play disc) and Next with "3 of 8". At the
+// right the pages' mute, where the reel can sound (a toggle button, M), then
 // Close.
 func (r *replay) reelStrip(c *ui.Context, rl *services.ReplayReel, g reelGeom, ctx kit.ItemsCtx, reduced bool) {
 	d := &r.reel
@@ -828,8 +1030,20 @@ func (r *replay) reelStrip(c *ui.Context, rl *services.ReplayReel, g reelGeom, c
 						TextColor(theme.C("ink-muted")).SingleLine().Margin(0, 0, 0, round32(8*ss)).Role(ui.RoleNone)
 				})
 			}
-			// The end: Close (and, with the pages' previews, their mute).
-			ui.Row(c.Key("end")).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			// The end: the pages' mute, then Close.
+			ui.Row(c.Key("end")).Grow(1).Basis(0).MinWidth(0).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				if r.muteShown() {
+					muted := r.heard.Muted
+					icon, name := "volume-2", i18n.T("Mute")
+					if muted {
+						icon, name = "volume-x", i18n.T("Unmute")
+					}
+					if kit.IconButton(c.Key("mute"), icon, name, kit.ButtonOpts{
+						Variant: kit.Ghost, Size: kit.SizeLG, Pressed: &muted, Quiet: true, Keys: r.env.KeysOf(scReelMute),
+					}).Clicked() {
+						r.toggleMute()
+					}
+				}
 				if kit.IconButton(c.Key("close"), "x", i18n.T("Close"), kit.ButtonOpts{
 					Variant: kit.Ghost, Size: kit.SizeLG, Tip: i18n.T("Close the highlight reel"), Keys: r.env.KeysOf(scReelClose),
 				}).Clicked() {
