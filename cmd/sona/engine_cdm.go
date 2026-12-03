@@ -61,7 +61,7 @@ func newReelEngine(api *applemusic.Client, log *slog.Logger, storefront func() s
 	return func() playback.Engine {
 		return native.New(native.Options{
 			Client:      api,
-			Logger:      log.With("player", "reel"),
+			Logger:      log.With("component", "reel"),
 			IdleTimeout: services.ReelHostIdle,
 			Preview:     true,
 			Storefront:  storefront,
