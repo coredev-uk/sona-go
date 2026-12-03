@@ -52,7 +52,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 ### Non-goals
 
-- **Decrypting protected media by any other means than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, §4.2). Sona hosts Google's CDM, downloaded from Google (§4.3). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory.
+- **Decrypting protected media by any other means than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, §4.2). Sona hosts Google's CDM, downloaded from Google (§4.3). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory, and so do three loudness numbers per 20 ms (bass, mids, highs) for the now-playing bars, which are not audio (§4.2, "Band levels").
 - **Shipping secrets or the CDM.** No Apple private keys, user tokens or Widevine CDM binary go in the repository, the binary or the packages, and Sona never redistributes or patches the CDM.
 - **Features Apple does not allow a client.** Not built:
   - HD and 4K music videos (Apple licenses a software CDM for SD only: `docs/apple-music-reference.md` §4.5).
@@ -123,7 +123,7 @@ Sona runs as three parts:
   - MPRIS, single instance and `music://`/`itms://` handling.
   - The desktop shell (main window, mini player, tray) and the desktop integrations (notifications, sleep inhibitor, Discord presence, scrobbling).
   - The artwork cache.
-- **CDM host child**: the same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). It loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; a music video's decoded pictures go to the parent for display (§4.2). While the Replay highlight reel sounds, a second one runs beside it: a clear-mode host with no CDM that plays only the reel's song previews (§4.2, "The Replay reel's sound").
+- **CDM host child**: the same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). It loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; a music video's decoded pictures go to the parent for display (§4.2), and so does the loudness of the bass, mids and highs of what plays, three bytes per 20 ms, for the now-playing bars (§4.2, "Band levels"). While the Replay highlight reel sounds, a second one runs beside it: a clear-mode host with no CDM that plays only the reel's song previews (§4.2, "The Replay reel's sound").
 
 The rest of this section describes what the Go core does, one responsibility at a time.
 
@@ -473,7 +473,7 @@ flowchart LR
 
 Precedent: [vibez](https://github.com/simonepelosi/vibez) (MIT, Go TUI) hosts the CDM the same way, in process. The approach depends on the CDM host ABI staying stable and on Apple's licence server continuing to accept Sona's host. If it regresses, 30-second previews (unencrypted) still play.
 
-**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only (§4.2, "Music videos").
+**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only (§4.2, "Music videos"). Band loudness derived from the audio (three numbers per 20 ms) may leave it for the now-playing bars (§4.2, "Band levels").
 
 ### 4.2 Parent and child
 
@@ -507,6 +507,7 @@ With Settings → Playback → Sound → Spatial Audio on (`config.Audio.Spatial
 
 - It parses fMP4 (`internal/playback/fmp4`: `tenc`, `senc`/`saiz`/`saio`, subsamples), decrypts each sample with the CDM's `Decrypt` (CENC AES-CTR), and pushes clear AAC into GStreamer (`internal/playback/gst`).
 - Two decode lanes (`appsrc ! avdec_aac ! audioconvert ! audioresample ! appsink`, each its own pipeline) feed a mixer. The mixer writes one continuous 44.1 kHz float stream to the output pipeline: `appsrc ! tail (equaliser, volume) ! pipewiresink`, with `osxaudiosink` on macOS and `wasapi2sink` on Windows.
+- When the parent asks, every lane is also measured for the now-playing bars (§4.2, "Band levels"): the mixer's output, and the upload and broadcaster lane (`decodebin ! tail ! sink`, `FilePipeline`), which has no PCM in Go.
 
 #### Gapless and crossfade
 
@@ -563,7 +564,21 @@ A video is a track whose audio is the video's audio rendition, fetched, licensed
 - **Display**: the parent drops pictures that are not valid I420 of at most 1920×1920 and keeps only the latest on a `video.Surface`, in memory. The UI reads the latest one from the surface and draws it at its next frame (`docs/ui-architecture.md`, "Music videos (`features/video`)").
 - **Playback rules**: videos are never joined gaplessly to their neighbours, never reported to Apple as plays, never written to local history and never start AutoPlay.
 
-**Decision:** the maintainer allowed the CDM's video decoder in the sandboxed child and decoded pictures leaving it for display, in memory only, because a child-owned window can't follow the page on Wayland. The hard lines stay: no key extraction, no reimplemented or patched CDM, no bundling, no network requests from the child, never the bitstream or audio out of the child, nothing on disk.
+**Decision:** the maintainer allowed the CDM's video decoder in the sandboxed child and decoded pictures leaving it for display, in memory only, because a child-owned window can't follow the page on Wayland. The hard lines stay: no key extraction, no reimplemented or patched CDM, no bundling, no network requests from the child, never the bitstream or audio out of the child (what may leave besides pictures is the band loudness of "Band levels", which is not audio), nothing on disk.
+
+#### Band levels (the now-playing bars)
+
+The equaliser mark that replaces a row's index (`kit.EqualiserBars`) is a three-bar level meter: left to right, how loud the **bass** (below 250 Hz), the **mids** (250 Hz to 4 kHz) and the **highs** (above 4 kHz) of what is heard are. The audio only exists in the child, so the child measures it.
+
+- **Where it is measured** (`internal/playback/levels`, plain Go, no cgo): the CDM lanes (songs, previews) in the mixer goroutine (`gst/gst.go` `run`), on the mixed output just before it is handed to the output: after the Sound Check gain and the crossfade, before the volume and the equaliser, so the bars show the track, not the listener's settings. The upload and broadcaster lane, which has no PCM in Go, by a pad probe after the tail's first `audioconvert` (`gst/tail.c` `sona_tail_meter`, which hands each buffer, converted to interleaved float whatever the decoder produced, to the same Go meter through `sonaMeter`); an upload's Sound Check gain is applied by the tail's volume, after the probe, so its bars ignore it. Every lane the child plays is metered, on every platform: the code is the same on Linux, macOS and Windows and needs no GStreamer plugin beyond the ones the tail already uses (it is not GStreamer's `level` or `spectrum`).
+- **What it measures**: per 20 ms window, the mono mix split by two fourth-order Linkwitz–Riley crossovers (250 Hz and 4 kHz); the RMS of each band in dBFS, mapped linearly to 0..1 between a floor and a ceiling (bass and mids -56 to -6 dBFS, highs -60 to -18, whose share of a mix's energy is small), so a quiet passage still moves and a loud master has room to rise; then smoothed as a VU meter's needle (15 ms attack, 160 ms release). One byte per band.
+- **What crosses the pipe**: `frame.Levels`, a `levels.Batch`: the track generation, the track position of its first window, the 20 ms step and three bytes (bass, mids, highs) per window, a batch of two windows (40 ms) at a time, about 25 small frames a second. Only when the parent asked (`cdmhost.Options.OnLevels`, `request.Levels` in `opInit`; the reel's host and tests do not). The parent drops batches that are not whole windows, longer than 64 windows or at an odd step. The child drops a batch rather than wait for a slow pipe, and the mixer never waits for either.
+- **Why it is not audio**: three smoothed numbers at 50 Hz carry no phase and no detail finer than 20 ms or a few octaves. They cannot be turned back into samples, a waveform or speech; they are the loudness contour a visualiser draws on screen.
+- **Timing**: each window is stamped with the track position it is of, on the timeline `Position` and the position events use, so it does not matter how far ahead of what is heard the mixer works. The parent keeps a short ring per item (`levels.Holder`: up to 3 s of each of 3 items, the playing one and the one queued behind it), keyed by the item the engine says each track generation is (`Holder.Name`, wherever the engine hands the host a track). The UI picks the window that holds the position the playback mirror has extrapolated to at the frame being painted (the position it shows), blended with the next window; past the newest window it holds the last for 60 ms and then has none. A pause, a seek (a window of another position), a track change (another item) and a crossfade (the mixer stamps the audio heard with the track heard) never show another moment's or another item's levels: none are found, and the bars do what they did before.
+- **How the window reads it**: `Holder.At` takes no lock and allocates nothing (an atomic pointer to an immutable snapshot, replaced by each `Put` from the goroutine reading the child). `ui/app` hands it to the UI as `media.LevelSource` (`app.Options.Levels`, as the video surface is), `app.levelsAt` turns it into `kit.MotionOptions.Levels` over the mirror's snapshot and the item's `PlaybackID`, and `EqualiserBars` reads it inside its `Draw`, which paints alone at up to 60 frames a second. The levels never go through the coordinator, the services, the event bus or the store, and cause no build, layout, text or image work.
+- **Where there are none**: an engine that cannot measure (`playback.Unsupported`, no `Options.Levels`), the reel's engine, a position or item not measured yet or any more, a paused, loading or idle state. The bars then move on their own periods as before; levels are never made up. Two things are not known: the latency of the output device beyond the position the sink reports (a Bluetooth headset's buffer), which no sink reports portably, so the bars follow the position shown and may lead a delayed output; and a drift between the child's clock and the mirror's extrapolation, which the engine corrects when it passes 250 ms.
+
+**Decision:** the maintainer approved sending derived band loudness from the CDM host child to the parent: per window, three band levels only (bass, mids, highs), never samples and never a waveform or envelope fine enough to reconstruct audio. The hard lines stay as above: decrypted audio, in any form from which sound can be made, never leaves the child, nothing touches disk and the child makes no network requests.
 
 #### Realtime priority
 
@@ -781,6 +796,7 @@ devenv.nix devenv.yaml devenv.lock   development environment
 | --- | --- |
 | `native/` | Engine (parent) |
 | `cdmhost/` | CDM host child |
+| `levels/` | Band loudness of what plays for the now-playing bars: the child's meter and the parent's holder |
 | `widevine/` | C++ CDM shim |
 | `cdm/` | CDM download |
 | `video/` `avc/` | Music video pictures for the UI's video surface; H.264 to Annex B |
@@ -922,6 +938,7 @@ Apple has no change feed and no cheap change signal (`docs/apple-music-reference
 - **Effects budget**: backdrops are pre-blurred in Go (tiny blurred JPEGs plus a scrim), never blurred live behind scrolling content. A "reduce effects" setting gives solid surfaces.
 - **Network**: one shared `http.Client` (HTTP/2 keep-alive), `singleflight` for duplicate requests, bounded parallel paging.
 - **Music videos**: the child decodes and paces. The UI draws the latest picture (I420 to RGBA in Go) only while the view is open and the window is drawn.
+- **Now-playing bars**: the child measures, three bytes per 20 ms. The window reads them lock-free inside the bars' own paint, with no event, store update or rebuild per frame.
 
 ### Artwork
 

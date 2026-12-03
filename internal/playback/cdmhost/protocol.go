@@ -6,9 +6,12 @@
 // AAC through GStreamer. It makes no network requests, and decrypted audio
 // never leaves it. For music videos it also decodes the video through the
 // CDM's own decoder and sends the parent each decoded picture when it is
-// due (child_video.go), and nothing else of the video. Parent and child talk
-// over the child's stdin/stdout with gob-encoded frames: requests with
-// replies, plus child→parent events and video pictures.
+// due (child_video.go), and nothing else of the video. When the parent asks
+// (Options.OnLevels) it also measures the audio it plays and sends three
+// numbers per 20 ms, the loudness of the bass, the mids and the highs
+// (internal/playback/levels): a contour of how loud, not audio. Parent and
+// child talk over the child's stdin/stdout with gob-encoded frames: requests
+// with replies, plus child→parent events, video pictures and levels.
 package cdmhost
 
 import (
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
 // EnvChild marks a process as the CDM host child.
@@ -175,6 +179,10 @@ type request struct {
 	// crossfade into it, 0 for a gapless join.
 	Duration time.Duration
 	Fade     time.Duration
+	// Levels (opInit): measure the audio that plays and send the parent its
+	// band loudness (levels.Batch), for the now-playing bars. Off, the child
+	// measures nothing.
+	Levels bool
 }
 
 // reply answers request ID.
@@ -195,6 +203,9 @@ type frame struct {
 	Event   *Event
 	Threads *threadReport
 	Video   *VideoFrame
+	// Levels is a batch of the band loudness of the audio playing (Levels
+	// of opInit): three bytes per 20 ms window, never audio.
+	Levels *levels.Batch
 }
 
 const (

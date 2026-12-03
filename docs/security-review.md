@@ -14,6 +14,7 @@ To report a vulnerability, follow [SECURITY.md](../SECURITY.md). The CI threat m
   - [Windows sandbox](#windows-sandbox)
   - [Native add-ons](#native-add-ons)
   - [Music videos](#music-videos)
+  - [Band levels of what plays](#band-levels-of-what-plays)
   - [Apple's translations](#apples-translations)
   - [Lyrics from other services](#lyrics-from-other-services)
   - [TuneIn metadata](#tunein-metadata)
@@ -244,7 +245,7 @@ Each component lists what it does, the threats, the controls, the tests and the 
 - The PipeWire (or PulseAudio) socket stays reachable, because output needs it. The audio server is trusted. A PulseAudio server would also accept `load-module` requests.
 - Files in the home directory stay readable, except the hidden directories.
   - Read data has no way out to the network: the child has no network, no bus and no writes outside `/dev/null`, `/dev/shm` (shared) and `/dev/snd`.
-  - Its only other channel is the pipe to the parent, whose CDM messages go to Apple's licence server.
+  - Its only other channel is the pipe to the parent, whose CDM messages go to Apple's licence server. Besides CDM messages and music video pictures, the pipe carries three loudness numbers per 20 ms for the now-playing bars ([Band levels of what plays](#band-levels-of-what-plays)).
 - A compromised child can get up to 8 of its own threads realtime (`SCHED_RR` at RTKit's `MaxRealtimePriority`, 20 by default, which the PipeWire server's own threads match or exceed).
   - It reports thread IDs only; the parent asks only for threads under `/proc/<child>/task`, each once.
   - Before asking, the parent lowers the child's `RLIMIT_RTTIME` (soft and hard) to RTKit's `RTTimeUSecMax` (200 ms by default). The child has no `CAP_SYS_RESOURCE` to raise it again, so a realtime thread that runs that long without blocking is killed.
@@ -521,6 +522,34 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 - `TestVideoFrameValid` and `TestI420Size` (`cdmhost/videotime_test.go`: wrong sizes, short and long data, over the limit).
 - The surface tests (`internal/playback/video/surface_test.go`).
 - The engine test that only the loaded video's pictures reach the surface (`internal/playback/native/video_test.go`).
+
+### Band levels of what plays
+
+**What it does.** The now-playing mark in a row (`kit.EqualiserBars`) is a three-bar level meter: how loud the bass, the mids and the highs of what is heard are. The audio exists only in the CDM host child, so the child measures it and sends the parent the result ([architecture.md](architecture.md) §4.2, "Band levels").
+
+**Threats.** Decrypted audio leaving the child in a form from which sound can be recovered, a compromised child abusing the levels path, and the levels showing another item's or another moment's loudness.
+
+**Decision.** The maintainer approved sending derived band loudness from the child to the parent: per 20 ms window, three band levels only (bass, mids, highs), never samples and never a waveform or envelope fine enough to reconstruct audio. This is the one thing besides decoded music video pictures that leaves the child about what it plays. The rule that decrypted audio never leaves the child stands for everything else.
+
+**Why it is not audio.**
+
+- **What leaves** (`levels.Batch`, `internal/playback/levels`): a track generation, a track position and, per window, three bytes: the RMS of the mono mix below 250 Hz, from 250 Hz to 4 kHz and above 4 kHz, in dBFS mapped to 0..255 and smoothed with a 15 ms attack and a 160 ms release. That is 150 bytes a second.
+- **What it cannot carry:** no samples, no phase, no spectrum finer than three bands, nothing finer than 20 ms in time. Three smoothed numbers 50 times a second are the loudness contour of a song, what a visualiser on screen shows; no sound, speech or tune can be made from them. A compromised child could encode data in them (as in any value it chooses to send), but at 150 bytes a second of values the parent reads only as bar heights, and it already holds the child's pipe.
+- **Only when the parent asks** (`cdmhost.Options.OnLevels`): the Replay reel's host and every test host do not, and the child then measures nothing. The measurement is of what the child is about to play anyway (the mixer's output, or the file lane's decoded buffers after its first `audioconvert`); the audio itself is copied nowhere, and the child writes no part of it to disk or to a log.
+
+**Controls.**
+
+- **Checks in the parent** (`levels.Batch.Valid`, `cdmhost/host.go`): a batch is dropped before it reaches `OnLevels` unless it holds whole windows, between 1 and 64 of them, at a step of 5 to 250 ms from a position that is not negative. The general frame limit ([F8](#f8-a-compromised-child-could-exhaust-the-parents-memory)) still bounds the message.
+- **Memory only** (`levels.Holder`): the parent keeps at most 3 s of at most 3 items, in memory; a batch for a track the engine did not hand the host is dropped; it is cleared when playback stops or the engine closes. Nothing is written to disk, a cache, a log or the diagnostics bundle.
+- **No other channel:** the levels cross the same stdin/stdout pipe as every child frame, under the same sandbox. The child has no network and makes no request; the parent sends nothing about them to Apple or anyone. The UI reads them in process while it paints; no HTTP handler, loopback or network listener serves them, and they never go through the event bus.
+- **Backpressure:** the child never waits for the parent for them (a batch is dropped when its channel is full), so a stalled parent cannot stall the audio.
+- **Right item, right moment:** the levels carry the track position they are of and the engine names each track generation's item, so another item's levels (or a moment that is not the one at the position shown) are never found; the bars then fall back to their own motion.
+
+**Tests.**
+
+- `TestLevelsFrameRoundTrip`, `TestHostDeliversLevels`, `TestUploadLevelsAreSentForTheTrack`, `TestPipelineLevelsAreSentForTheTrack` and `TestNoLevelsUnlessAskedFor` (`cdmhost/levels_test.go`: the frame over the real pipe, both lanes, nothing without a request).
+- `TestBatchValid` (`levels/meter_test.go`) and the holder tests (`levels/holder_test.go`: the right item and position, stale, track change, no allocation).
+- `TestLevelsBelongToTheItemOfTheirTrack` (`native/levels_test.go`).
 
 ### Apple's translations
 

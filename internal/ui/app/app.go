@@ -54,6 +54,10 @@ type Options struct {
 	// Video is where the playing music video's pictures come from (the
 	// engine's *video.Surface); nil: no video plays.
 	Video media.FrameSource
+	// Levels is where the band loudness of the playing item comes from, for
+	// the now-playing bars (the engine's *levels.Holder); nil: the bars move
+	// on their own.
+	Levels media.LevelSource
 	// Poster, when set, replaces Window.Update as how work gets to the
 	// main thread (tests).
 	Poster store.Poster

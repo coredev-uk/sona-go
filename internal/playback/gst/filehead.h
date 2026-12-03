@@ -25,9 +25,10 @@ typedef struct sona_file sona_file;
 // sona_file_new builds the pipeline in NULL state for a file of size bytes,
 // or, with live set, for a live stream (size is ignored). props is the
 // sink's stream-properties (a GstStructure string) or, for osxaudiosink,
-// its unique-id (a Core Audio device UID).
+// its unique-id (a Core Audio device UID). A non-zero meter has the decoded
+// audio measured (sona_tail_meter).
 sona_file* sona_file_new(const char* sink, const char* client_name, const char* props, uint64_t size, int live,
-                         char* err, size_t errlen);
+                         uintptr_t meter, char* err, size_t errlen);
 void sona_file_free(sona_file* f);
 
 sona_tail* sona_file_tail(sona_file* f);

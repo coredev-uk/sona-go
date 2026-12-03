@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/media"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -31,6 +32,14 @@ type MotionOptions struct {
 	// Log is told how motion went (never a file path or a title); nil:
 	// nowhere.
 	Log func(msg string, args ...any)
+	// Levels returns the band loudness of the item playing, at the position
+	// the playback has reached at time now (EqualiserBars asks while it
+	// paints, with the frame's time): app.levelsAt over the engine's Holder
+	// and the playback mirror's position. Called on the main thread, up to
+	// 60 times a second, it must be quick, take no lock it may wait on and
+	// not allocate. False: none for it. Nil: the bars never follow the
+	// audio.
+	Levels func(now time.Time) (levels.Levels, bool)
 }
 
 // MotionPolicy decides whether motion artwork may play, and owns what plays:
@@ -201,6 +210,18 @@ func (p *MotionPolicy) Cover() (release func()) {
 
 // Covered reports whether something covers the page.
 func (p *MotionPolicy) Covered() bool { return p != nil && p.covers > 0 }
+
+// Levels is the band loudness of what is heard at time now (EqualiserBars
+// asks with the time of the frame it paints): bass, mids and highs, each 0 to
+// 1. It reports false when there is none for what plays then (nothing plays,
+// the engine does not measure, the measurements have not arrived or have run
+// out), and the bars move on their own instead. Nil is a policy with no levels.
+func (p *MotionPolicy) Levels(now time.Time) (levels.Levels, bool) {
+	if p == nil || p.opts.Levels == nil {
+		return levels.Levels{}, false
+	}
+	return p.opts.Levels(now)
+}
 
 // Report is the native side of motion artwork as Diagnostics sends it
 // (MotionService.Report): what decides whether motion plays, which codec

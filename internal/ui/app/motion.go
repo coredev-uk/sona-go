@@ -7,8 +7,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
 // reportSettle is how long after the first frame the shell waits before it
@@ -35,7 +37,24 @@ func (a *App) newMotion(post func(func())) *kit.MotionPolicy {
 		o.Power = svc.Power
 		a.sendReport = svc.Report
 	}
+	if a.opts.Levels != nil {
+		o.Levels = a.levelsAt
+	}
 	return kit.NewMotionPolicy(a.opts.Bus, post, o)
+}
+
+// levelsAt is MotionOptions.Levels: the band loudness of the item playing, at
+// the position the playback mirror extrapolates to at now (the one it shows),
+// keyed by the ID the engine knows the item by. It reads the mirror's
+// snapshot and the engine's holder and nothing else: it runs inside the
+// bars' Draw, up to 60 times a second. Only a playing item has levels (a
+// loading or paused one has none to show).
+func (a *App) levelsAt(now time.Time) (levels.Levels, bool) {
+	st := a.env.Play.State()
+	if st.State != store.StatePlaying || st.Current == nil || st.Current.PlaybackID == "" {
+		return levels.Levels{}, false
+	}
+	return a.opts.Levels.At(st.Current.PlaybackID, store.LivePosition(st, now))
 }
 
 // hasRoute is Env.HasRoute: some module's route pattern matches path.

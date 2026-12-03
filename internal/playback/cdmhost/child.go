@@ -104,6 +104,8 @@ type server struct {
 	info    Info
 	sandbox Sandbox // the child's part of the sandbox (sandbox_<os>.go)
 	cdmOnly bool    // loads the CDM and nothing else (envCDMOnly)
+	// levels: the parent asked for the band loudness of what plays (request.Levels).
+	levels bool
 
 	rtMu       sync.Mutex
 	rtReported map[int]bool // audio threads reported to the parent (reportAudioThreads)
@@ -199,7 +201,7 @@ func (s *server) handle(r request) reply {
 	var err error // of the requests that only succeed or fail
 	switch r.Op {
 	case opInit:
-		s.sink, s.device = r.Sink, r.Device
+		s.sink, s.device, s.levels = r.Sink, r.Device, r.Levels
 		if r.EQ != nil {
 			s.eq = *r.EQ
 		}
@@ -436,7 +438,7 @@ func (s *server) ensurePipeline() error {
 	if s.cdmOnly {
 		return errors.New("cdmhost: this child only loads the CDM; it has no audio pipeline")
 	}
-	p, err := gst.New(gst.Options{Sink: s.sink, Device: s.device})
+	p, err := gst.New(gst.Options{Sink: s.sink, Device: s.device, Levels: s.levels})
 	if err != nil {
 		return err
 	}
@@ -445,6 +447,9 @@ func (s *server) ensurePipeline() error {
 	s.pipe = p
 	s.applyVolumeLocked()
 	go s.watch(p)
+	if s.levels {
+		go s.forwardLevels(p.Levels(), nil)
+	}
 	return nil
 }
 
