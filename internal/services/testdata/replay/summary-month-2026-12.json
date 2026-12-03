@@ -1,0 +1,88 @@
+{
+ "data": [
+  {
+   "id": "month-2026-12",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-12"
+  }
+ ],
+ "resources": {
+  "music-summaries": {
+   "month-2026-12": {
+    "id": "month-2026-12",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-12",
+    "attributes": {
+     "name": "December",
+     "period": "month",
+     "year": 2026,
+     "month": 12,
+     "listenTimeInMinutes": 0,
+     "uniqueSongCount": 0,
+     "uniqueArtistCount": 0,
+     "uniqueAlbumCount": 0,
+     "uniqueGenreCount": 0,
+     "uniquePlaylistCount": 0,
+     "uniqueStationCount": 0,
+     "description": "December Replay is still in progress. Check back in early January."
+    },
+    "meta": {
+     "views": {
+      "order": [
+       "top-artists",
+       "top-songs-for-months",
+       "top-albums",
+       "achieved-and-in-progress-milestones"
+      ]
+     }
+    },
+    "views": {
+     "top-artists": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [],
+      "meta": {
+       "count": 0,
+       "types": null
+      }
+     },
+     "top-songs-for-months": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [],
+      "meta": {
+       "count": 0,
+       "types": null
+      }
+     },
+     "top-albums": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [],
+      "meta": {
+       "count": 0,
+       "types": null
+      }
+     },
+     "achieved-and-in-progress-milestones": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": []
+     }
+    }
+   }
+  }
+ }
+}

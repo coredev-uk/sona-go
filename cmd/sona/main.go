@@ -303,6 +303,10 @@ func run(started time.Time) error {
 			log.Warn("shutdown: close playback engine", "err", err)
 		}
 	}()
+	// The Replay highlight reel's own preview-only engine, made when a reel
+	// first sounds and closed with it (services.ReelSoundService, which also
+	// closes it at quit, before this function's engine.Close).
+	reelEngine := e2eReelEngine(newReelEngine(api, log, storefront))
 
 	// GStreamer's plugin registry is readied in a child after the first
 	// paint, off the play path: on a computer's first run its scan can
@@ -391,7 +395,7 @@ func run(started time.Time) error {
 
 	core := services.New(services.Deps{
 		Paths: paths, QueueFile: queueFile, Settings: settings, DB: d, Auth: authm, API: api,
-		Catalog: cat, Library: lib, Syncer: syncer, Art: art, Motion: mot, Engine: engine, CDM: cdmMgr, AppleStrings: appleStrings, Language: lang, Coord: coord,
+		Catalog: cat, Library: lib, Syncer: syncer, Art: art, Motion: mot, Engine: engine, ReelEngine: reelEngine, CDM: cdmMgr, AppleStrings: appleStrings, Language: lang, Coord: coord,
 		History: history, Private: private, Storefront: storefront, Gate: gate, Emit: bus, Clipboard: clipboardText, Logger: log,
 		OpenURL: mygo.Shell.OpenExternal, Focus: windows.ShowMain, Focused: windows.Focused, OnFocusChange: windows.OnFocusChange, Windows: windows, Platform: plat.Services(windows),
 		Transport: newTransport(), Version: version, Started: started, SelfUpdater: selfUpdater(),

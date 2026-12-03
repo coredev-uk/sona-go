@@ -248,6 +248,7 @@ func TestChangedRows(t *testing.T) {
 		},
 		{[]string{"crossfade.seconds"}, []string{"Crossfade"}},
 		{[]string{"desktop.resumeLastRoute", "desktop.startPage"}, []string{"Open on"}},
+		{[]string{"replay.reelMuted"}, []string{"Highlight reel sound"}},
 		{[]string{"future.setting"}, []string{"future.setting"}},
 	}
 	for _, c := range cases {

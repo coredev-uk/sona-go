@@ -59,7 +59,9 @@ func shelfToggle(c *ui.Context, label string, open, chevron bool) ui.Element {
 	e.Role(ui.RoleDisclosure).Expanded(open).Label(label)
 	tk := theme.Current()
 	e.Children(func() {
-		ui.Text(c, label).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).SingleLine()
+		// Tabular figures: the proportional one sits so close to "all" that
+		// "Show all 15" reads "all15".
+		theme.Tabular(c, label).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).SingleLine()
 		if !chevron {
 			return
 		}

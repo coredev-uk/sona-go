@@ -154,8 +154,8 @@ func TestHomeCacheAndRefresh(t *testing.T) {
 	}
 	got := strings.Join(titles(page.Sections), " | ")
 	// Apple's concerts shelf is Sona's own (the UI fills it from
-	// ConcertsService); Replay keeps its playlists but not the web-only
-	// Replay card.
+	// ConcertsService); Replay's card opens Sona's Replay page, and its
+	// playlists are kept.
 	want := "feature:Top Picks for You | shelf:Recently Played | concerts:Concerts | hero: | feature:Replay: Your Top Music"
 	if got != want {
 		t.Fatalf("sections = %s\nwant       %s", got, want)
@@ -176,7 +176,11 @@ func TestHomeCacheAndRefresh(t *testing.T) {
 	if hero := page.Sections[3].Items[0]; hero.Wide.Large == "" || hero.Color == "" {
 		t.Errorf("hero card without wide art: %+v", hero)
 	}
-	for _, it := range page.Sections[4].Items {
+	replay := page.Sections[4].Items
+	if card := replay[0]; card.Kind != ItemReplay || card.ID != "" || card.Name != "Replay Monthly" || card.Wide.Large == "" {
+		t.Errorf("Replay card = %s %q %q (wide %q), want the Replay page", card.Kind, card.ID, card.Name, card.Wide.Large)
+	}
+	for _, it := range replay[1:] {
 		if it.Kind != ItemPlaylist {
 			t.Errorf("Replay item %s %q kept", it.Kind, it.Name)
 		}
@@ -322,6 +326,14 @@ func TestNewSections(t *testing.T) {
 		t.Fatalf("sections = %s\nwant       %s", got, want)
 	}
 	hero := page.Sections[0].Items
+	// Apple's Replay hero is a 320 card with only a link (the bare Replay
+	// host, no contents): it opens Sona's Replay page, keeping its art and
+	// badge, and is not a web link.
+	if h := hero[0]; h.Kind != ItemReplay || h.ID != "" || h.Name != "Your year in music, all in one place." || h.Caption != "Listen back" ||
+		!strings.HasSuffix(h.Wide.Large, "/1000x250.jpg") || h.Color != "#3a2a5c" {
+		t.Errorf("Replay hero = %+v", h)
+	}
+	hero = hero[1:]
 	// What Apple's hero card shows: badge, name, artist or curator, and one
 	// line about it. A 317 card's line is its content's short note.
 	if h := hero[0]; h.Caption != "Updated playlist" || h.Kind != ItemPlaylist || h.Wide.Large == "" ||
@@ -383,7 +395,21 @@ func TestParseAppleLink(t *testing.T) {
 		{"https://music.apple.com/gb/concerts/ce.0b6e4f7c-1111-2222-3333-444455556666", ItemConcerts, ""},
 		{"https://music.apple.com/gb/concerts/artist/136975", ItemArtist, "136975"},
 		{"https://music.apple.com/gb/artist/example/136975", ItemArtist, "136975"},
-		{"https://replay.music.apple.com/gb", "", ""},
+		{"https://replay.music.apple.com/gb", ItemReplay, ""},
+		{"https://replay.music.apple.com/", ItemReplay, ""},
+		{"https://replay.music.apple.com", ItemReplay, ""},
+		{"https://replay.music.apple.com/gb?year=2025", ItemReplay, "year-2025"},
+		// The highlight reel: the year's ID; the item's URL keeps
+		// highlights=true for kit.ItemLink.
+		{"https://replay.music.apple.com/gb?year=2025&highlights=true", ItemReplay, "year-2025"},
+		{"https://replay.music.apple.com/gb?highlights=true", ItemReplay, ""},
+		{"https://replay.music.apple.com/gb?year=all-time&highlights=true&l=en-GB", ItemReplay, "all-time"},
+		{"https://replay.music.apple.com/gb?year=abc", ItemReplay, ""},
+		{"https://music.apple.com/gb/replay", ItemReplay, ""},
+		{"https://music.apple.com/replay", ItemReplay, ""},
+		{"https://music.apple.com/gb/replay?year=2024", ItemReplay, "year-2024"},
+		{"https://music.apple.com/gb/replay/all-time-insights", ItemReplay, "all-time"},
+		{"https://music.apple.com/gb/album/replay/1234", ItemAlbum, "1234"},
 		{"https://example.com/gb/album/x/1", "", ""},
 	} {
 		kind, id := parseAppleLink(tc.url)

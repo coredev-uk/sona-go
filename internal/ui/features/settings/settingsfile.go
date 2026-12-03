@@ -86,6 +86,9 @@ func listedRow(key string) string {
 		return i18n.T("Developer tools")
 	case "updates.check":
 		return i18n.T("Check for updates")
+	case "replay.reelMuted":
+		// translators: the Replay highlight reel's mute, named in the list of imported settings.
+		return i18n.T("Highlight reel sound")
 	}
 	return ""
 }

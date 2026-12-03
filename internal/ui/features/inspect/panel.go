@@ -92,7 +92,7 @@ func (in *inspector) chip(c *ui.Context, ch chip) {
 	}
 	b.Children(func() {
 		theme.Text(c.Key("l"), ch.label, "meta").TextColor(theme.C("ink-muted")).SingleLine().Unselectable()
-		theme.Text(c.Key("v"), ch.value, "meta").TextColor(theme.C("ink")).FontFeatures("tnum").SingleLine()
+		theme.Figures(c.Key("v"), ch.value, "meta").TextColor(theme.C("ink")).SingleLine()
 	})
 	if b.Clicked() {
 		in.copy(ch.value, i18n.T("Copied {id}", "id", ch.value))

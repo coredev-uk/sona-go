@@ -40,6 +40,7 @@ type Env struct {
 	mu       sync.Mutex
 	closers  []func()
 	sections []bundleSection
+	holders  []func(context.Context) (release func())
 }
 
 // bundleSection is a feature's section of the bug-report bundle.
@@ -132,6 +133,32 @@ func (e *Env) OnClose(fn func()) {
 	e.mu.Lock()
 	e.closers = append(e.closers, fn)
 	e.mu.Unlock()
+}
+
+// OnHoldHost registers a playback host the feature runs itself, beside the
+// coordinator's engine: fn ends it now and starts none until release, as
+// playback.HostHolder does (the update swap, UpdatesService.holdHost).
+func (e *Env) OnHoldHost(fn func(ctx context.Context) (release func())) {
+	e.mu.Lock()
+	e.holders = append(e.holders, fn)
+	e.mu.Unlock()
+}
+
+// holdHosts holds every host registered with OnHoldHost and returns their
+// release.
+func (e *Env) holdHosts(ctx context.Context) (release func()) {
+	e.mu.Lock()
+	fns := slices.Clone(e.holders)
+	e.mu.Unlock()
+	releases := make([]func(), 0, len(fns))
+	for _, fn := range fns {
+		releases = append(releases, fn(ctx))
+	}
+	return func() {
+		for _, r := range releases {
+			r()
+		}
+	}
 }
 
 // OnDiagnostics adds a section to the bug-report bundle (Settings →

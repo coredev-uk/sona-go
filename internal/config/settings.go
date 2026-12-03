@@ -123,6 +123,9 @@ type Settings struct {
 	DeveloperTools bool `json:"developerTools"`
 	// Home is the For You page's own choices (home.go).
 	Home Home `json:"home"`
+	// Replay is what the Replay pages remember: the highlight reel's mute
+	// (replay.go).
+	Replay Replay `json:"replay"`
 }
 
 // Scrobbling holds the non-secret part of the scrobbler connections.

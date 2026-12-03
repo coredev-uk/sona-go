@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -19,8 +18,6 @@ import (
 )
 
 const (
-	// libraryDelay is the pause after typing before the library is asked.
-	libraryDelay = 150 * time.Millisecond
 	// libraryPerKind is how many of each kind the lookup asks for.
 	libraryPerKind = 4
 	// maxLibrary is how many library entries show.
@@ -29,22 +26,9 @@ const (
 	minTerm = 2
 )
 
-// follow moves the debounced term to the typed one once it has rested for
-// libraryDelay.
+// follow moves the debounced term to the typed one once it has rested.
 func (m *commands) follow(c *ui.Context) {
-	q := strings.TrimSpace(m.pal.Query())
-	now := c.Now()
-	if q != m.typed {
-		m.typed, m.typedAt = q, now
-	}
-	if m.term == m.typed {
-		return
-	}
-	if wait := libraryDelay - now.Sub(m.typedAt); wait > 0 {
-		c.After(wait)
-		return
-	}
-	m.term = m.typed
+	m.term, _ = m.rest.Follow(c, strings.TrimSpace(m.pal.Query()))
 }
 
 // available are the commands the palette offers: every shortcut but the

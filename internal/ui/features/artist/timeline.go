@@ -148,8 +148,8 @@ func (a *artist) timeline(c *ui.Context, pg *pageState, shelves []services.Artis
 			}
 			ui.Row(c.Key("year:" + y.label)).FillWidth().AlignItems(ui.Stretch).Role(ui.RoleGroup).Label(label).Children(func() {
 				ui.Column(c.Key("gutter")).Width(yearW).Shrink(0).Children(func() {
-					ui.Text(c, label).FontSize(h.Size).FixedLineHeight(h.LineHeight).FontWeight(int(h.Weight)).
-						FontFeatures("tnum").TextColor(theme.C("ink-faint")).SingleLine().Margin(15, 0, 0, 0)
+					theme.Tabular(c, label).FontSize(h.Size).FixedLineHeight(h.LineHeight).FontWeight(int(h.Weight)).
+						TextColor(theme.C("ink-faint")).SingleLine().Margin(15, 0, 0, 0)
 				})
 				ui.Column(c.Key("rail")).Width(9).Shrink(0).AlignItems(ui.Center).Children(func() {
 					ui.Box(c.Key("dot")).Size(9, 9).Shrink(0).Radius(tk.Radius["full"]).Background(theme.C("control-line")).Margin(21, 0, 0, 0)

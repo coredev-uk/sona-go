@@ -142,3 +142,13 @@ func TestShortReleaseDate(t *testing.T) {
 		t.Errorf("en-GB next year: %q", got)
 	}
 }
+
+func TestShortMonth(t *testing.T) {
+	reset(t)
+	if got := ShortMonth(time.November); got != "Nov" {
+		t.Errorf("en: %q", got)
+	}
+	if got := ShortMonth(time.March); got != "Mar" {
+		t.Errorf("en March: %q", got)
+	}
+}

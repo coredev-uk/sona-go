@@ -194,7 +194,7 @@ func headingTitle(c *ui.Context, title string, count int, fg ui.Color) {
 	theme.Text(c, title, "meta").TextColor(fg).FontWeight(600).SingleLine().Shrink(1).MinWidth(0).
 		Role(ui.RoleHeading).Level(2)
 	if count > 0 {
-		theme.Text(c, strconv.Itoa(count), "meta").TextColor(theme.C("ink-faint")).FontFeatures("tnum").SingleLine().Shrink(0)
+		theme.Figures(c, strconv.Itoa(count), "meta").TextColor(theme.C("ink-faint")).SingleLine().Shrink(0)
 	}
 }
 

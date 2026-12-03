@@ -349,7 +349,7 @@ func (x *ixField) ixTyped(show string) {
 	x.t.Helper()
 	x.focusField()
 	x.tt.Type("blu")
-	x.tt.Advance(hintDelay + time.Millisecond)
+	x.tt.Advance(kit.TypingRest + time.Millisecond)
 	x.tt.Until("the suggestions", x.tt.Shows(show))
 }
 

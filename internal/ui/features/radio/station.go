@@ -393,7 +393,7 @@ func (r *radio) slot(c *ui.Context, s services.Station, p programme, now int64, 
 	row := ui.Row(c.Key(p.event.ID + "@" + time.UnixMilli(p.startMs).String())).FillWidth().AlignItems(ui.Start).Role(ui.RoleListItem)
 	row.Children(func() {
 		ui.Column(c.Key("when")).Width(whenW).Shrink(0).Padding(slotPad-1, 0, 0, 0).Children(func() {
-			at := theme.Text(c, startLabel(p.event, now), "sub").TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine()
+			at := theme.Figures(c, startLabel(p.event, now), "sub").TextColor(theme.C("ink-muted")).SingleLine()
 			if cur {
 				at.TextColor(theme.C("ink")).FontWeight(600)
 				theme.Text(c, i18n.T("On air"), "meta").TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0)
@@ -428,7 +428,7 @@ func (r *radio) slot(c *ui.Context, s services.Station, p programme, now int64, 
 				}
 				if cur && counts {
 					left := i18n.FormatRunningTime(time.Duration(max(60_000, p.endMs-now)) * time.Millisecond)
-					theme.Text(c, i18n.T("{left} left", "left", left), "meta").TextColor(theme.C("ink-muted")).FontFeatures("tnum").Margin(6, 0, 0, 0)
+					theme.Figures(c, i18n.T("{left} left", "left", left), "meta").TextColor(theme.C("ink-muted")).Margin(6, 0, 0, 0)
 				}
 			})
 		})

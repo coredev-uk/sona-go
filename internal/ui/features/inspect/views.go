@@ -191,13 +191,14 @@ func (in *inspector) ledgerValue(c *ui.Context, r ledgerRow) {
 			in.openLink(r.url)
 		}
 	default:
-		t := theme.Text(c.Key("t"), r.value, "secondary").TextColor(ledgerColour(r.kind)).Selectable().Shrink(1).MinWidth(0)
 		if r.kind == rowNumber {
-			t.FontFeatures("tnum")
+			theme.Figures(c.Key("t"), r.value, "secondary").TextColor(ledgerColour(r.kind)).Selectable().Shrink(1).MinWidth(0)
+		} else {
+			theme.Text(c.Key("t"), r.value, "secondary").TextColor(ledgerColour(r.kind)).Selectable().Shrink(1).MinWidth(0)
 		}
 	}
 	if r.note != "" {
-		theme.Text(c.Key("n"), r.note, "secondary").TextColor(theme.C("ink-muted")).FontFeatures("tnum").Shrink(1).MinWidth(0).Unselectable()
+		theme.Figures(c.Key("n"), r.note, "secondary").TextColor(theme.C("ink-muted")).Shrink(1).MinWidth(0).Unselectable()
 	}
 }
 
@@ -236,8 +237,8 @@ func (in *inspector) treeView(c *ui.Context, t *jtree, note, label string) {
 		}
 		t.setFilter()
 		if t.keep != nil && t.matches > 0 {
-			theme.Text(c.Key("count"), i18n.T("{count, plural, one {# match} other {# matches}}", "count", t.matches), "meta").
-				TextColor(theme.C("ink-muted")).FontFeatures("tnum").Role(ui.RoleStatus)
+			theme.Figures(c.Key("count"), i18n.T("{count, plural, one {# match} other {# matches}}", "count", t.matches), "meta").
+				TextColor(theme.C("ink-muted")).Role(ui.RoleStatus)
 		}
 		if note != "" {
 			theme.Text(c.Key("note"), note, "meta").TextColor(theme.C("ink-muted")).Grow(1).MinWidth(0)
@@ -254,8 +255,8 @@ func (in *inspector) treeView(c *ui.Context, t *jtree, note, label string) {
 	in.keys(tree)
 	if t.hasMore() {
 		ui.Row(c.Key("more")).FillWidth().Shrink(0).Padding(8, 24).Gap(12).AlignItems(ui.Center).Children(func() {
-			theme.Text(c.Key("t"), i18n.T("Showing the first {shown} of {matches} matches", "shown", t.shown, "matches", t.matches), "meta").
-				TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+			theme.Figures(c.Key("t"), i18n.T("Showing the first {shown} of {matches} matches", "shown", t.shown, "matches", t.matches), "meta").
+				TextColor(theme.C("ink-muted"))
 			if kit.Button(c.Key("more-btn"), i18n.T("Show more"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeXS}).Clicked() {
 				t.more()
 			}
@@ -310,7 +311,7 @@ func (in *inspector) treeValue(c *ui.Context, t *jtree, n *jnode) {
 	switch {
 	case n.container():
 		if len(n.kids) == 0 || !t.state.Open.Has(n) {
-			theme.Text(c.Key("s"), n.summary(), "secondary").TextColor(theme.C("ink-faint")).FontFeatures("tnum").Shrink(0).Unselectable()
+			theme.Figures(c.Key("s"), n.summary(), "secondary").TextColor(theme.C("ink-faint")).Shrink(0).Unselectable()
 		}
 	case n.kind == jString && isWebLink(n.text):
 		l := ui.Link(c.Key("link"), strconv.Quote(n.text), "").FontSize(13).FixedLineHeight(18).TextColor(tokenColour(jString, false)).Underline().Shrink(1).MinWidth(0)
@@ -318,9 +319,10 @@ func (in *inspector) treeValue(c *ui.Context, t *jtree, n *jnode) {
 			in.openLink(n.text)
 		}
 	default:
-		tx := theme.Text(c.Key("v"), n.value(), "secondary").TextColor(tokenColour(n.kind, false)).Selectable().Shrink(1).MinWidth(0)
 		if n.kind == jNumber {
-			tx.FontFeatures("tnum")
+			theme.Figures(c.Key("v"), n.value(), "secondary").TextColor(tokenColour(n.kind, false)).Selectable().Shrink(1).MinWidth(0)
+		} else {
+			theme.Text(c.Key("v"), n.value(), "secondary").TextColor(tokenColour(n.kind, false)).Selectable().Shrink(1).MinWidth(0)
 		}
 	}
 }

@@ -110,7 +110,7 @@ func (h *home) newReleases(c *ui.Context) {
 	drew := false
 	h.env.NewReleasesShelf(c, func(title string, more func(), body func()) {
 		drew = true
-		ruledShelf(c, ruledOpts{Title: title, More: more}, body)
+		kit.RuledShelf(c, kit.RuledOpts{Title: title, More: more}, body)
 	})
 	h.releases = shelfOut
 	if drew {
@@ -141,7 +141,7 @@ func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []
 		return
 	}
 	cols := st.shelf.Row.Columns()
-	ro := ruledOpts{Title: title}
+	ro := kit.RuledOpts{Title: title}
 	if o.more != "" {
 		ro.More = func() {
 			if ctx.Nav != nil {
@@ -149,9 +149,9 @@ func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []
 			}
 		}
 	} else if (cols > 0 && len(items) > cols) || st.shelf.Open {
-		ro.Actions = func() { showAll(c, len(items), &st.shelf.Open) }
+		ro.Actions = func() { kit.ShowAll(c, len(items), &st.shelf.Open) }
 	}
-	ruledShelf(c, ro, func() {
+	kit.RuledShelf(c, ro, func() {
 		label := title
 		if label == "" {
 			label = i18n.T("Items")
@@ -189,7 +189,7 @@ func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []
 // Enter opens, Space plays. "Show all N" opens the rest in place.
 func (h *home) stripShelf(c *ui.Context, st *sectionState, s services.Section, ctx kit.ItemsCtx) {
 	rs := &st.rows
-	so := ruledOpts{Title: s.Title}
+	so := kit.RuledOpts{Title: s.Title}
 	if more := shelfMore(s); more != "" {
 		so.More = func() {
 			if ctx.Nav != nil {
@@ -197,9 +197,9 @@ func (h *home) stripShelf(c *ui.Context, st *sectionState, s services.Section, c
 			}
 		}
 	} else if (rs.rows.cols > 0 && len(s.Items) > rs.rows.cols) || rs.open {
-		so.Actions = func() { showAll(c, len(s.Items), &rs.open) }
+		so.Actions = func() { kit.ShowAll(c, len(s.Items), &rs.open) }
 	}
-	ruledShelf(c, so, func() {
+	kit.RuledShelf(c, so, func() {
 		h.itemRows(c, &rs.rows, st.cap.of(s.Items), ctx, rowsOpts{
 			Label: s.Title, Rows: 1, Open: rs.open, Min: stripMin, Tile: true,
 			OnColumns: func(int) { c.Invalidate() }, // the toggle depends on how many fit
@@ -212,7 +212,7 @@ func (h *home) stripShelf(c *ui.Context, st *sectionState, s services.Section, c
 // in place when the shelf has no page of its own and its rows overflow.
 func (h *home) rowShelf(c *ui.Context, st *sectionState, s services.Section, ctx kit.ItemsCtx) {
 	rs := &st.rows
-	so := ruledOpts{Title: s.Title}
+	so := kit.RuledOpts{Title: s.Title}
 	if more := shelfMore(s); more != "" {
 		so.More = func() {
 			if ctx.Nav != nil {
@@ -220,9 +220,9 @@ func (h *home) rowShelf(c *ui.Context, st *sectionState, s services.Section, ctx
 			}
 		}
 	} else if (rs.rows.cols > 0 && len(s.Items) > rs.rows.cols*rowShelfRows) || rs.open {
-		so.Actions = func() { showAll(c, len(s.Items), &rs.open) }
+		so.Actions = func() { kit.ShowAll(c, len(s.Items), &rs.open) }
 	}
-	ruledShelf(c, so, func() {
+	kit.RuledShelf(c, so, func() {
 		h.itemRows(c, &rs.rows, st.cap.of(s.Items), ctx, rowsOpts{
 			Label: s.Title, Rows: rowShelfRows, Open: rs.open,
 			OnColumns: func(int) { c.Invalidate() }, // the toggle depends on how many fit
@@ -260,7 +260,7 @@ func heroArt(it services.Item) string {
 
 func (h *home) heroCard(c *ui.Context, hc *heroCard, it services.Item, ctx kit.ItemsCtx, menus *kit.ActionMenus) {
 	tk := theme.Current()
-	root := ui.Column(c.Key("hero")).Margin(shelfGapTop, 0, 0, 0).Role(ui.RoleGroup).Label(i18n.T("Featured"))
+	root := ui.Column(c.Key("hero")).Margin(kit.ShelfGapTop, 0, 0, 0).Role(ui.RoleGroup).Label(i18n.T("Featured"))
 	width := hc.width.Track(c, root)
 	src := heroArt(it)
 	tile := float32(heroTile)
@@ -278,7 +278,7 @@ func (h *home) heroCard(c *ui.Context, hc *heroCard, it services.Item, ctx kit.I
 	// inside, so the group itself takes no press.
 	var inner ui.Element
 	root.Children(func() {
-		band := kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: backdropURL(wash), Color: it.Color, Tone: kit.ToneGround}, func() {
+		band := kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(wash), Color: it.Color, Tone: kit.ToneGround}, func() {
 			inner = ui.Row(c.Key("body")).Gap(heroGap).AlignItems(ui.Center)
 			inner.Children(func() {
 				bg := theme.C("hover")

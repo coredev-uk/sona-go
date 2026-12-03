@@ -22,6 +22,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/features/private"
 	"github.com/coredev-uk/sona-go/internal/ui/features/radio"
 	"github.com/coredev-uk/sona-go/internal/ui/features/reminders"
+	"github.com/coredev-uk/sona-go/internal/ui/features/replay"
 	"github.com/coredev-uk/sona-go/internal/ui/features/search"
 	"github.com/coredev-uk/sona-go/internal/ui/features/settings"
 	"github.com/coredev-uk/sona-go/internal/ui/features/song"
@@ -60,6 +61,7 @@ var factories = []module.Factory{
 	cdm.New,         // the Widevine mirror and the player bar's notice
 	reminders.New,   // release reminders' album action
 	newreleases.New, // the artist tracker's new releases page and its unread count
+	replay.New,      // the Replay page: a period's charts, months and milestones
 	onboarding.New,  // the first-run setup layer
 	inspect.New,     // Inspect in every item's menu: a development build's, or Settings → Diagnostics → Developer tools
 }

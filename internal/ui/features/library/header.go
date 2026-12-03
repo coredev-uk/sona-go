@@ -38,7 +38,7 @@ func (l *library) pageHead(c *ui.Context, o headOpts) {
 						head.Role(ui.RoleNone) // a page still loading has no title to read
 					}
 					if o.count != "" {
-						theme.Text(c, o.count, "sub").TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine()
+						theme.Figures(c, o.count, "sub").TextColor(theme.C("ink-muted")).SingleLine()
 					}
 				})
 				switch {

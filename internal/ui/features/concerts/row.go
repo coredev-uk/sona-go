@@ -26,6 +26,11 @@ func text(c *ui.Context, s, style, ink string) ui.Element {
 	return theme.Text(c, s, style).TextColor(theme.C(ink))
 }
 
+// figures is text in tabular figures.
+func figures(c *ui.Context, s, style, ink string) ui.Element {
+	return theme.Figures(c, s, style).TextColor(theme.C(ink))
+}
+
 // rule is the 1px line of a stub, the day's date on one side and its shows
 // on the other: h high, or as high as its row when h is 0.
 func rule(c *ui.Context, h float32) ui.Element {
@@ -41,9 +46,9 @@ func rule(c *ui.Context, h float32) ui.Element {
 func dateBlock(c *ui.Context, con services.Concert) ui.Element {
 	return ui.Column(c).Width(dateWidth).Shrink(0).Children(func() {
 		f := factsOf(con)
-		text(c, f.weekday, "meta", "ink-muted").FontFeatures("tnum").SingleLine()
-		text(c, f.date, "title", "ink").FontFeatures("tnum").SingleLine()
-		text(c, f.monthName, "meta", "ink-muted").FontFeatures("tnum").SingleLine()
+		figures(c, f.weekday, "meta", "ink-muted").SingleLine()
+		figures(c, f.date, "title", "ink").SingleLine()
+		figures(c, f.monthName, "meta", "ink-muted").SingleLine()
 	})
 }
 

@@ -3,12 +3,26 @@ package kit
 import (
 	"image"
 	"math"
+	"regexp"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
+
+// backdropSize is the "<w>x<h>.jpg" a Go-served art path ends in.
+var backdropSize = regexp.MustCompile(`/\d+(?:x\d+)?\.jpg($|\?)`)
+
+// BackdropURL is the pre-blurred backdrop of a cover: its art path with the
+// size part replaced by "backdrop.jpg" ("" for no art). It is the Src of a
+// Backdrop.
+func BackdropURL(art string) string {
+	if art == "" {
+		return ""
+	}
+	return backdropSize.ReplaceAllString(art, "/backdrop.jpg$1")
+}
 
 // BackdropTone is the token a Backdrop's scrim is mixed from.
 type BackdropTone int

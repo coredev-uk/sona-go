@@ -57,7 +57,7 @@ func (p *player) roomLayer(c *ui.Context) {
 	open := p.roomOpen()
 	p.roomFullscreen(open)
 	if w := p.env.Window; w != nil {
-		w.KeepScreenOn(open && p.env.Play.State().State == store.StatePlaying)
+		w.KeepScreenOn(stageScope, i18n.T("Showing lyrics"), open && p.env.Play.State().State == store.StatePlaying)
 	}
 	if !open {
 		p.np.roomShown, p.np.stage = false, nil
@@ -292,6 +292,9 @@ func (p *player) stageStrip(c *ui.Context, st *stage, cur *services.QueueItem, g
 	text := func(key, s string, size, h float32, weight int, tone string) ui.Element {
 		return lineText(c.Key(key), s, round32(size*ss), round32(h*ss), weight, theme.C(tone)).SingleLine()
 	}
+	figures := func(key, s string) ui.Element {
+		return theme.Tabular(c.Key(key), s).FontSize(round32(15 * ss)).FixedLineHeight(round32(20 * ss)).FontWeight(400).TextColor(theme.C("ink-muted")).SingleLine()
+	}
 	// A dissolve under the strip: the coming lines fade out over the 150 DIP
 	// above its rule and are gone from the rule down, so no glyph shows behind
 	// the cover, the song or the time (the strip is 110 DIP of the 260).
@@ -334,10 +337,10 @@ func (p *player) stageStrip(c *ui.Context, st *stage, cur *services.QueueItem, g
 						elapsed, left = i18n.FormatDuration(pos), "\u2212"+i18n.FormatDuration(max(dur-pos, 0))
 					}
 					w := round32(60 * ss)
-					text("elapsed", elapsed, 15, 20, 400, "ink-muted").FontFeatures("tnum").Width(w).Shrink(0).TextAlign(ui.End)
+					figures("elapsed", elapsed).Width(w).Shrink(0).TextAlign(ui.End)
 					p.stageSeek.slider(c, "seek", pos, dur, can, seekLook{fill: "amber-ink", centered: true, playing: playing, live: p.env.Play.Position}, p.seekTo).
 						Grow(1).MinWidth(0).Height(round32(20 * ss))
-					text("left", left, 15, 20, 400, "ink-muted").FontFeatures("tnum").Width(w).Shrink(0)
+					figures("left", left).Width(w).Shrink(0)
 				})
 			})
 			// The sides share what the cluster leaves, but the right one never

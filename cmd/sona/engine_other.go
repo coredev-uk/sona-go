@@ -26,6 +26,12 @@ func newEngine(*applemusic.Client, config.Settings, *slog.Logger, *cdm.Manager, 
 	return playback.NewUnsupported()
 }
 
+// newReelEngine is nil: with no playback host the Replay highlight reel is
+// silent, says so (services.ReelSoundState.Available) and hides its mute.
+func newReelEngine(*applemusic.Client, *slog.Logger, func() string) func() playback.Engine {
+	return nil
+}
+
 // cdmLoadCheck is nil: there is no playback host here to load a CDM, so a
 // download is only checked statically (its signatures and binary format).
 func cdmLoadCheck(*slog.Logger) func(ctx context.Context, lib string) error { return nil }

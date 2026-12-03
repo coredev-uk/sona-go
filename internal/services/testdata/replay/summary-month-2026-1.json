@@ -1,0 +1,512 @@
+{
+ "data": [
+  {
+   "id": "month-2026-1",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/month-2026-1"
+  }
+ ],
+ "resources": {
+  "artists": {
+   "2000000001": {
+    "id": "2000000001",
+    "type": "artists",
+    "attributes": {
+     "name": "Mira Vale",
+     "url": "https://music.apple.com/gb/artist/x/2000000001",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   },
+   "2000000003": {
+    "id": "2000000003",
+    "type": "artists",
+    "attributes": {
+     "name": "Ivy Lane",
+     "url": "https://music.apple.com/gb/artist/x/2000000003",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/3/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   },
+   "2000000004": {
+    "id": "2000000004",
+    "type": "artists",
+    "attributes": {
+     "name": "Noor Hale",
+     "url": "https://music.apple.com/gb/artist/x/2000000004",
+     "genreNames": [
+      "Pop"
+     ],
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/4/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     }
+    }
+   }
+  },
+  "artist-period-summaries": {
+   "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAx": {
+    "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAx",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 150,
+     "playCount": 70,
+     "year": "2026"
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000001",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000001"
+       }
+      ]
+     }
+    }
+   },
+   "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAz": {
+    "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAz",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 120,
+     "playCount": 55,
+     "year": "2026"
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000003",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000003"
+       }
+      ]
+     }
+    }
+   },
+   "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDA0": {
+    "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDA0",
+    "type": "artist-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 60,
+     "playCount": 20,
+     "year": "2026"
+    },
+    "relationships": {
+     "artist": {
+      "data": [
+       {
+        "id": "2000000004",
+        "type": "artists",
+        "href": "/v1/catalog/gb/artists/2000000004"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "songs": {
+   "1000000001": {
+    "id": "1000000001",
+    "type": "songs",
+    "attributes": {
+     "name": "Paper Lanterns",
+     "artistName": "Mira Vale",
+     "albumName": "Fixture Album",
+     "durationInMillis": 200000,
+     "trackNumber": 1,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "1000000001",
+      "kind": "song"
+     },
+     "url": "https://music.apple.com/gb/song/x/1000000001",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   },
+   "1000000003": {
+    "id": "1000000003",
+    "type": "songs",
+    "attributes": {
+     "name": "Glass Hours",
+     "artistName": "Ivy Lane",
+     "albumName": "Fixture Album",
+     "durationInMillis": 200000,
+     "trackNumber": 1,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/3/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "1000000003",
+      "kind": "song"
+     },
+     "url": "https://music.apple.com/gb/song/x/1000000003",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   },
+   "1000000004": {
+    "id": "1000000004",
+    "type": "songs",
+    "attributes": {
+     "name": "North Window",
+     "artistName": "Noor Hale",
+     "albumName": "Fixture Album",
+     "durationInMillis": 200000,
+     "trackNumber": 1,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/4/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "1000000004",
+      "kind": "song"
+     },
+     "url": "https://music.apple.com/gb/song/x/1000000004",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   }
+  },
+  "monthly-song-period-summaries": {
+   "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMQ": {
+    "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMQ",
+    "type": "monthly-song-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "playCount": 25
+    },
+    "relationships": {
+     "song": {
+      "data": [
+       {
+        "id": "1000000001",
+        "type": "songs",
+        "href": "/v1/catalog/gb/songs/1000000001"
+       }
+      ]
+     }
+    }
+   },
+   "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMw": {
+    "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMw",
+    "type": "monthly-song-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "playCount": 20
+    },
+    "relationships": {
+     "song": {
+      "data": [
+       {
+        "id": "1000000003",
+        "type": "songs",
+        "href": "/v1/catalog/gb/songs/1000000003"
+       }
+      ]
+     }
+    }
+   },
+   "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwNA": {
+    "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwNA",
+    "type": "monthly-song-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "playCount": 9
+    },
+    "relationships": {
+     "song": {
+      "data": [
+       {
+        "id": "1000000004",
+        "type": "songs",
+        "href": "/v1/catalog/gb/songs/1000000004"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "albums": {
+   "3000000001": {
+    "id": "3000000001",
+    "type": "albums",
+    "attributes": {
+     "name": "Lantern Season",
+     "artistName": "Mira Vale",
+     "trackCount": 10,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/1/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "3000000001",
+      "kind": "album"
+     },
+     "url": "https://music.apple.com/gb/album/x/3000000001",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   },
+   "3000000002": {
+    "id": "3000000002",
+    "type": "albums",
+    "attributes": {
+     "name": "Tidework",
+     "artistName": "Kai Moreno",
+     "trackCount": 10,
+     "artwork": {
+      "url": "https://is1-ssl.mzstatic.com/image/thumb/Fixture/2/{w}x{h}bb.jpg",
+      "width": 3000,
+      "height": 3000,
+      "bgColor": "204060",
+      "textColor1": "ffffff",
+      "textColor2": "eeeeee",
+      "textColor3": "cccccc",
+      "textColor4": "bbbbbb"
+     },
+     "playParams": {
+      "id": "3000000002",
+      "kind": "album"
+     },
+     "url": "https://music.apple.com/gb/album/x/3000000002",
+     "genreNames": [
+      "Pop"
+     ]
+    }
+   }
+  },
+  "album-period-summaries": {
+   "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDE": {
+    "id": "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDE",
+    "type": "album-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 90,
+     "playCount": 31,
+     "year": "2026"
+    },
+    "relationships": {
+     "album": {
+      "data": [
+       {
+        "id": "3000000001",
+        "type": "albums",
+        "href": "/v1/catalog/gb/albums/3000000001"
+       }
+      ]
+     }
+    }
+   },
+   "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDI": {
+    "id": "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDI",
+    "type": "album-period-summaries",
+    "attributes": {
+     "firstPlayed": "2026-01-02T10:00:00Z",
+     "lastPlayed": "2026-11-30T22:00:00Z",
+     "listenTimeInMinutes": 40,
+     "playCount": 10,
+     "year": "2026"
+    },
+    "relationships": {
+     "album": {
+      "data": [
+       {
+        "id": "3000000002",
+        "type": "albums",
+        "href": "/v1/catalog/gb/albums/3000000002"
+       }
+      ]
+     }
+    }
+   }
+  },
+  "music-summaries": {
+   "month-2026-1": {
+    "id": "month-2026-1",
+    "type": "music-summaries",
+    "href": "/v1/me/music-summaries/month-2026-1",
+    "attributes": {
+     "name": "January",
+     "period": "month",
+     "year": 2026,
+     "month": 1,
+     "listenTimeInMinutes": 1200,
+     "uniqueSongCount": 120,
+     "uniqueArtistCount": 40,
+     "uniqueAlbumCount": 9,
+     "uniqueGenreCount": 7,
+     "uniquePlaylistCount": 3,
+     "uniqueStationCount": 1
+    },
+    "meta": {
+     "views": {
+      "order": [
+       "top-artists",
+       "top-songs-for-months",
+       "top-albums",
+       "achieved-milestones"
+      ]
+     }
+    },
+    "views": {
+     "top-artists": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAx",
+        "type": "artist-period-summaries"
+       },
+       {
+        "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDAz",
+        "type": "artist-period-summaries"
+       },
+       {
+        "id": "bW9udGgtMjAyNi0xLWFydGlzdC0yMDAwMDAwMDA0",
+        "type": "artist-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 3,
+       "types": null
+      }
+     },
+     "top-songs-for-months": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMQ",
+        "type": "monthly-song-period-summaries"
+       },
+       {
+        "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwMw",
+        "type": "monthly-song-period-summaries"
+       },
+       {
+        "id": "bW9udGgtMjAyNi0xLXNvbmctMTAwMDAwMDAwNA",
+        "type": "monthly-song-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 3,
+       "types": [
+        "monthly-song-period-summaries"
+       ]
+      }
+     },
+     "top-albums": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": [
+       {
+        "id": "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDE",
+        "type": "album-period-summaries"
+       },
+       {
+        "id": "bW9udGgtMjAyNi0xLWFsYnVtLTMwMDAwMDAwMDI",
+        "type": "album-period-summaries"
+       }
+      ],
+      "meta": {
+       "count": 2,
+       "types": [
+        "album-period-summaries"
+       ]
+      }
+     },
+     "achieved-milestones": {
+      "href": "/v1/x",
+      "attributes": {
+       "title": "x",
+       "shortTitle": "x"
+      },
+      "data": []
+     }
+    }
+   }
+  }
+ }
+}

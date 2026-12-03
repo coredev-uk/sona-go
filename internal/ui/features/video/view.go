@@ -609,7 +609,7 @@ func (v *video) seekBar(c *ui.Context, s services.PlaybackState, playing bool, f
 		pos = 0
 	}
 	ui.Row(c.Key("seek")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		text(c, i18n.FormatDuration(pos), "meta").Width(48).Shrink(0).TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+		theme.Figures(c, i18n.FormatDuration(pos), "meta").SingleLine().MinWidth(0).Width(48).Shrink(0).TextColor(theme.C("ink-muted"))
 		secs := pos.Seconds()
 		at, total := i18n.FormatDuration(pos), i18n.FormatDuration(dur)
 		sl := kit.Slider(c.Key("seek-slider"), &secs, 0, max(dur.Seconds(), 1), kit.SliderOpts{
@@ -625,7 +625,7 @@ func (v *video) seekBar(c *ui.Context, s services.PlaybackState, playing bool, f
 			v.tr.SeekTo(to, c.Now())
 		}
 		left := i18n.FormatDuration(max(dur-pos, 0))
-		text(c, "−"+left, "meta").Width(48).TextAlign(ui.End).Shrink(0).TextColor(theme.C("ink-muted")).FontFeatures("tnum").
+		theme.Figures(c, "−"+left, "meta").SingleLine().MinWidth(0).Width(48).TextAlign(ui.End).Shrink(0).TextColor(theme.C("ink-muted")).
 			Label(i18n.T("{left} left", "left", left))
 	})
 	st.seek.Tick(c, playing, pos, dur)

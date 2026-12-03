@@ -162,6 +162,7 @@ var englishAllowed = map[string]string{
 	"MotionReport.Last":           "the native UI's text for the bug-report bundle",
 	"AppleTranslations.Messages":  "Apple's own strings",
 	"AuthStatus.LastAppleMessage": "Apple's own, localised sign-in message for a code Sona doesn't map",
+	"ReplayPeriod.Note":           "Apple's own, localised sentence for a period it has no Replay to show for",
 }
 
 // TestNoGoTextReachesTheUI walks every bound method's parameters and
@@ -177,8 +178,8 @@ func TestNoGoTextReachesTheUI(t *testing.T) {
 		"motion": newMotionService, "desktop": newDesktopService, "scrobble": newScrobbleService,
 		"audio": newAudioService, "storage": newStorageService, "private": newPrivateService,
 		"platform": newPlatformService, "reminders": newRemindersService, "artisttracker": newArtistTrackerService, "translations": newTranslationsService,
-		"lyrics": newLyricsService, "concerts": newConcertsService, "themes": newThemesService, "addons": newAddonsService, "inspect": newInspectService,
-		"notifications": newNotificationsService, "profile": newProfileService,
+		"lyrics": newLyricsService, "concerts": newConcertsService, "replay": newReplayService, "themes": newThemesService, "addons": newAddonsService, "inspect": newInspectService,
+		"notifications": newNotificationsService, "profile": newProfileService, "reelsound": newReelSoundService,
 	}
 	var roots []reflect.Type
 	for _, f := range features {
@@ -269,6 +270,7 @@ func eventPayloads(t *testing.T) []reflect.Type {
 		"EventUpdateAvailable":       reflect.TypeFor[UpdateStatus](),
 		"EventUpdateInstall":         reflect.TypeFor[UpdateStatus](),
 		"EventWhatsNew":              reflect.TypeFor[WhatsNew](),
+		"EventReelSound":             reflect.TypeFor[ReelSoundState](),
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {

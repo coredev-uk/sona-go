@@ -460,8 +460,8 @@ func (d *discover) pager(c *ui.Context, pg pageState, top float32) {
 		if prev.Clicked() {
 			turn(-1)
 		}
-		theme.Text(c, i18n.T("{current} of {pages}", "current", pg.at+1, "pages", pg.count), "meta").
-			TextColor(theme.C("ink-muted")).FontFeatures("tnum").Margin(0, 4, 0, 4)
+		theme.Figures(c, i18n.T("{current} of {pages}", "current", pg.at+1, "pages", pg.count), "meta").
+			TextColor(theme.C("ink-muted")).Margin(0, 4, 0, 4)
 		next := kit.Button(c.Key("next"), "", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-right", A11yLabel: i18n.T("Next in {label}", "label", pg.label)})
 		f.seeKeyboard(next).Size(28, 28)
 		if next.Clicked() {

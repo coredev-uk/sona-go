@@ -75,3 +75,32 @@ func TestSolidOnlyFilledLeavesIconsWithoutASolidFormOutlined(t *testing.T) {
 		t.Error("Filled with SolidOnly left the play icon outlined")
 	}
 }
+
+// Figures keeps the digits one width but the comma its own: "1,512" is
+// narrower than in tnum throughout, and any two numbers of one shape are as
+// wide as each other.
+func TestFiguresAreTabularDigitsWithTheirOwnComma(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	width := func(build func(c *ui.Context, s string), s string) float32 {
+		tt := ui.NewTester(func(c *ui.Context) {
+			Apply(c)
+			ui.Column(c).Fill().Background(C("ground")).Padding(8).AlignItems(ui.Start).Children(func() { build(c, s) })
+		}, 240, 80)
+		tt.Frame()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q is not shown", s)
+		}
+		return r.W
+	}
+	figures := func(c *ui.Context, s string) { Figures(c, s, "meta") }
+	tabular := func(c *ui.Context, s string) { Text(c, s, "meta").FontFeatures("tnum") }
+	if f, tn := width(figures, "1,512"), width(tabular, "1,512"); f >= tn {
+		t.Errorf("Figures(1,512) is %v wide, tnum %v: the comma is still a figure wide", f, tn)
+	}
+	if a, b := width(figures, "1,111 min"), width(figures, "8,888 min"); a != b {
+		t.Errorf("Figures(1,111 min) is %v wide, Figures(8,888 min) %v: the digits are not tabular", a, b)
+	}
+}

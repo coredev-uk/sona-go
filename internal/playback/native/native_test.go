@@ -955,7 +955,7 @@ func TestDownloadRefusesHugeContentLength(t *testing.T) {
 	e := New(Options{HTTP: srv.Client(), IdleTimeout: -1})
 	e.retry = []time.Duration{time.Millisecond}
 	t.Cleanup(func() { _ = e.Close() })
-	u := &upload{url: srv.URL, wake: make(chan struct{}), size: -1}
+	u := &upload{url: srv.URL, limit: maxUploadBytes, wake: make(chan struct{}), size: -1}
 	e.download(ctx(t), u)
 	u.mu.Lock()
 	defer u.mu.Unlock()

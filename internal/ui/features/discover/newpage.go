@@ -294,7 +294,7 @@ func (d *discover) jumpButton(c *ui.Context, id, title string, shelves int) ui.E
 	b.Children(func() {
 		theme.Text(c, title, "label").TextColor(theme.C("ink")).SingleLine()
 		if shelves > 0 {
-			theme.Text(c, strconv.Itoa(shelves), "secondary").TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine()
+			theme.Figures(c, strconv.Itoa(shelves), "secondary").TextColor(theme.C("ink-muted")).SingleLine()
 		}
 	})
 	if b.Clicked() {

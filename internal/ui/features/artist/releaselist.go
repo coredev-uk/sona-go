@@ -244,8 +244,8 @@ func (a *artist) releaseRow(c *ui.Context, st *releaseList, i int, al *services.
 					}
 				})
 				if line != "" {
-					ui.Text(c, line).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-						TextColor(theme.C("ink-muted")).FontFeatures("tnum").SingleLine()
+					theme.Tabular(c, line).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
+						TextColor(theme.C("ink-muted")).SingleLine()
 				}
 			})
 		})

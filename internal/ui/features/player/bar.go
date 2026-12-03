@@ -290,7 +290,7 @@ func (p *player) transport(c *ui.Context, s services.PlaybackState) {
 			if !idle {
 				elapsed = i18n.FormatDuration(pos)
 			}
-			label(c, elapsed, "meta").Width(40).Shrink(0).TextAlign(ui.End).TextColor(theme.C("ink-muted")).FontFeatures("tnum")
+			figuresLabel(c, elapsed, "meta").Width(40).Shrink(0).TextAlign(ui.End).TextColor(theme.C("ink-muted"))
 		}
 		shuffle := unavailable(s, ctlShuffle)
 		on := s.Shuffle && shuffle == ""
@@ -322,7 +322,7 @@ func (p *player) transport(c *ui.Context, s services.PlaybackState) {
 			if !idle {
 				total = i18n.FormatDuration(dur)
 			}
-			label(c, total, "meta").Width(40).Shrink(0).TextColor(theme.C("ink-faint")).FontFeatures("tnum")
+			figuresLabel(c, total, "meta").Width(40).Shrink(0).TextColor(theme.C("ink-faint"))
 		}
 	})
 	if !live {
@@ -628,4 +628,9 @@ func tag(c *ui.Context, s, tip string) {
 // label is a single line of text in one of the theme's type styles.
 func label(c *ui.Context, s, style string) ui.Element {
 	return theme.Text(c, s, style).SingleLine().MinWidth(0).Shrink(1)
+}
+
+// figuresLabel is label in tabular figures.
+func figuresLabel(c *ui.Context, s, style string) ui.Element {
+	return theme.Figures(c, s, style).SingleLine().MinWidth(0).Shrink(1)
 }

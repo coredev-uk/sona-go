@@ -115,6 +115,36 @@ func TestItemLinkOpensConcertsInTheAppAndWebOnlyItemsNowhere(t *testing.T) {
 	}
 }
 
+func TestItemLinkOpensReplayAtItsPeriod(t *testing.T) {
+	replay := func(id string) services.Item {
+		return itemT(func(i *services.Item) { i.Kind, i.ID = services.ItemReplay, id })
+	}
+	for id, want := range map[string]string{
+		"":              "/replay",
+		"all-time":      "/replay?period=all-time",
+		"year-2025":     "/replay?period=year-2025",
+		"month-2025-11": "/replay?period=month-2025-11",
+	} {
+		if got := ItemLink(replay(id)); got != want {
+			t.Errorf("replay %q: %q, want %q", id, got, want)
+		}
+	}
+	// Apple's highlights=true opens the year's highlight reel.
+	reel := func(id, link string) services.Item {
+		return itemT(func(i *services.Item) { i.Kind, i.ID, i.URL = services.ItemReplay, id, link })
+	}
+	for _, tc := range []struct{ id, link, want string }{
+		{"year-2025", "https://replay.music.apple.com/gb?year=2025&highlights=true", "/replay?period=year-2025&reel=1"},
+		{"", "https://replay.music.apple.com/gb?highlights=true", "/replay?reel=1"},
+		{"all-time", "https://replay.music.apple.com/gb?year=all-time&highlights=true", "/replay?period=all-time"},
+		{"year-2025", "https://replay.music.apple.com/gb?year=2025", "/replay?period=year-2025"},
+	} {
+		if got := ItemLink(reel(tc.id, tc.link)); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.link, got, tc.want)
+		}
+	}
+}
+
 func TestItemPresentation(t *testing.T) {
 	if got := ItemSubtitle(itemT(func(i *services.Item) { i.Caption, i.Subtitle = "New release", "Radiohead" })); got != "New release · Radiohead" {
 		t.Errorf("reason and artist: %q", got)

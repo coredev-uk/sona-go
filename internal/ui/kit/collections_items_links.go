@@ -68,6 +68,24 @@ func ItemLink(it services.Item) string {
 		return page("/profile/")
 	case services.ItemConcerts:
 		return "/concerts"
+	case services.ItemReplay:
+		// Apple's highlights=true opens a year's highlight reel (only a
+		// year has one; no year: the default year's).
+		reel := ""
+		if u, err := url.Parse(it.URL); err == nil && u.Query().Get("highlights") == "true" &&
+			(it.ID == "" || strings.HasPrefix(it.ID, "year-")) {
+			reel = "reel=1"
+		}
+		if it.ID != "" {
+			if reel != "" {
+				reel = "&" + reel
+			}
+			return "/replay?period=" + url.QueryEscape(it.ID) + reel
+		}
+		if reel != "" {
+			return "/replay?" + reel
+		}
+		return "/replay"
 	}
 	return ""
 }

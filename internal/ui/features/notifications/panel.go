@@ -108,7 +108,7 @@ func (f *feature) entry(c *ui.Context, n services.Notification, now time.Time) {
 		// The time sets the column's width; Remove sits over it at the end.
 		ui.Box(c.Key("end")).Shrink(0).MinWidth(32).AlignSelf(ui.Stretch).Padding(10, 8, 0, 4).Children(func() {
 			when := ui.Row(c.Key("when")).Gap(6).AlignItems(ui.Center).Children(func() {
-				theme.Text(c, i18n.RelativeTime(time.UnixMilli(n.CreatedAt), now), "meta").FontFeatures("tnum").
+				theme.Figures(c, i18n.RelativeTime(time.UnixMilli(n.CreatedAt), now), "meta").
 					TextColor(theme.C("ink-faint")).SingleLine()
 				if fresh {
 					ui.Box(c.Key("new")).Size(6, 6).Radius(tk.Radius["full"]).Background(theme.C("ink")).Shrink(0)

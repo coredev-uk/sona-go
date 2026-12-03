@@ -132,9 +132,13 @@ type Album struct {
 	TrackCount int    `json:"trackCount"`
 	Explicit   bool   `json:"explicit"`
 	Single     bool   `json:"single"`
-	DateAdded  int64  `json:"dateAdded"` // library only
-	Traits     Traits `json:"traits"`
-	Art        Art    `json:"art"`
+	// Compilation: Apple marks the album a compilation (isCompilation), so
+	// its artist line ("Various Artists") names no artist. Catalog albums
+	// only: a library album's is always false.
+	Compilation bool   `json:"compilation"`
+	DateAdded   int64  `json:"dateAdded"` // library only
+	Traits      Traits `json:"traits"`
+	Art         Art    `json:"art"`
 	// Motion is the album's square motion artwork, for its tile (a
 	// Go-served /motion/<key>/<size>.mp4 URL; "" when Apple has none or
 	// for library items). Artist, Playlist and Station carry the same.
@@ -304,6 +308,7 @@ const (
 	ItemGrouping   = "grouping"    // editorial hub; /grouping/$id
 	ItemCharts     = "charts"      // Charts; ID is a genre ID ("" for all music)
 	ItemConcerts   = "concerts"    // the Concerts page; ID "" (a concert's or an artist's link goes to the artist)
+	ItemReplay     = "replay"      // the Replay page; ID a period ("all-time", "year-2025", "month-2025-11"; "" the default one)
 	ItemLink       = "link"        // only on the web (uploaded videos, music movies, posts): URL
 )
 

@@ -125,11 +125,11 @@ func (s *concerts) cell(c *ui.Context, d stripDay) {
 	e.Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(6, 0).Children(func() {
 			if on {
-				text(c, d.weekday, "meta", "ink-muted").FontFeatures("tnum").SingleLine()
-				text(c, d.num, "heading", "ink").FontFeatures("tnum").SingleLine()
+				figures(c, d.weekday, "meta", "ink-muted").SingleLine()
+				figures(c, d.num, "heading", "ink").SingleLine()
 			} else {
-				text(c, d.weekday, "meta", "ink-faint").FontFeatures("tnum").SingleLine()
-				text(c, d.num, "heading", "ink-faint").FontWeight(400).FontFeatures("tnum").SingleLine()
+				figures(c, d.weekday, "meta", "ink-faint").SingleLine()
+				figures(c, d.num, "heading", "ink-faint").FontWeight(400).SingleLine()
 			}
 			ui.Row(c).Gap(3).Height(4).Margin(4, 0, 0, 0).Children(func() {
 				for range min(d.count, cellDots) {
@@ -193,8 +193,8 @@ func (s *concerts) dayBlock(c *ui.Context, day dayGroup, rov *roving, menus *[]m
 	}
 	blk.Children(func() {
 		ui.Column(c.Key("date")).Width(stubWidth).Shrink(0).Padding(10, 0, 0, 0).Children(func() {
-			text(c, day.weekday, "meta", "ink-muted").FontFeatures("tnum").SingleLine()
-			text(c, day.number, "display", "ink").FontFeatures("tnum").SingleLine()
+			figures(c, day.weekday, "meta", "ink-muted").SingleLine()
+			figures(c, day.number, "display", "ink").SingleLine()
 		})
 		rule(c.Key("rule"), 0)
 		ui.Column(c.Key("rows")).Grow(1).MinWidth(0).Margin(0, 0, 0, 8).Role(ui.RoleList).Label(day.long).Children(func() {

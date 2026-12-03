@@ -352,6 +352,7 @@ func (m mapper) amAlbum(a applemusic.Album) Album {
 		TrackCount:  at.TrackCount,
 		Explicit:    at.ContentRating == "explicit",
 		Single:      at.IsSingle,
+		Compilation: at.IsCompilation,
 		Traits:      traitsOf(at.AudioTraits, at.IsAppleDigitalMaster || at.IsMasteredForItunes),
 		Art:         m.artwork(at.Artwork),
 		Motion:      m.motionOf(at.EditorialVideo),

@@ -593,7 +593,8 @@ func linkItem(label, raw string) Item {
 // /grouping/id, /album/…/id, /playlist/…/id, /artist/…/id, /station/…/id,
 // /music-video/…/id, /new/top-charts, /concerts and a concert's page, which
 // open Concerts; a concert's artist page, /concerts/artist/id, opens the
-// artist) and legacy store URLs
+// artist; /replay and replay.music.apple.com, which open Replay at the
+// period ?year= names) and legacy store URLs
 // (…/wa/viewMultiRoom?fcId=, viewRoom?fcId=, viewGrouping?id=,
 // viewTop?genreId=, /collection/…?fcId=). kind is "" for anything else.
 func parseAppleLink(raw string) (kind, id string) {
@@ -602,6 +603,9 @@ func parseAppleLink(raw string) (kind, id string) {
 		return "", ""
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == "replay.music.apple.com" {
+		return ItemReplay, replayLinkID(u.Query(), "")
+	}
 	if host != "music.apple.com" && host != "itunes.apple.com" && host != "beta.music.apple.com" {
 		return "", ""
 	}
@@ -625,6 +629,10 @@ func parseAppleLink(raw string) (kind, id string) {
 	// concert: the page lists them; its artist form is matched below).
 	if ci := slices.Index(parts, "concerts"); ci >= 0 && ci <= 1 && !slices.Contains(parts, "artist") {
 		return ItemConcerts, ""
+	}
+	// Replay: /replay and /{sf}/replay (and its all-time-insights page).
+	if ri := slices.Index(parts, "replay"); ri >= 0 && ri <= 1 {
+		return ItemReplay, replayLinkID(q, last)
 	}
 	// Path forms: /{sf}/{kind}/{slug?}/{id}.
 	if len(parts) < 2 {
@@ -653,6 +661,20 @@ func parseAppleLink(raw string) (kind, id string) {
 	return "", ""
 }
 
+// replayLinkID is the Replay period a link opens: ?year= a year or
+// "all-time" (the period IDs of ReplayService), "" (the default period) for
+// a link with none or an unreadable one.
+func replayLinkID(q url.Values, last string) string {
+	year := q.Get("year")
+	switch {
+	case year == "all-time", last == "all-time-insights":
+		return "all-time"
+	case len(year) == 4 && isDigits(year):
+		return "year-" + year
+	}
+	return ""
+}
+
 func normaliseGenre(g string) string {
 	if g == applemusic.GenreAllMusic {
 		return ""
@@ -677,7 +699,7 @@ func isDigits(s string) bool {
 // is one of them: anything else may be a name (a show, a station, an
 // artist), and a name is shown exactly as Apple sends it.
 var badgeWords = map[string]bool{
-	"a": true, "album": true, "albums": true, "and": true, "apple": true, "artist": true, "artists": true,
+	"a": true, "album": true, "back": true, "albums": true, "and": true, "apple": true, "artist": true, "artists": true,
 	"chart": true, "charts": true, "classic": true, "collection": true, "concert": true, "coming": true,
 	"daily": true, "deluxe": true, "dj": true, "edition": true, "ep": true, "episode": true, "episodes": true,
 	"essentials": true, "exclusive": true, "featured": true, "for": true, "from": true, "hear": true,
