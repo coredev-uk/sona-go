@@ -5515,6 +5515,10 @@ msgid "Piano"
 msgstr "Piano"
 
 #: internal/ui/features/replay/reel_slides.go
+msgid "Pick one, or go on for the answer."
+msgstr "Pick one, or go on for the answer."
+
+#: internal/ui/features/replay/reel_slides.go
 msgid "Pick one, or wait for the answer."
 msgstr "Pick one, or wait for the answer."
 
@@ -10267,6 +10271,10 @@ msgstr "{hidden, plural, one {Its playlist is listed in another section} other {
 #: internal/ui/i18n/relative.go
 msgid "{hours, plural, one {# hr. ago} other {# hr. ago}}"
 msgstr "{hours, plural, one {# hr. ago} other {# hr. ago}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}"
+msgstr "{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}"
 
 #: internal/ui/features/replay/reel_copy_months.go
 msgid "{k, plural, one {{artist} led {count} of your {total} month.} other {{artist} led {count} of your {total} months.}}"

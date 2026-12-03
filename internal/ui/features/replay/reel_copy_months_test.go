@@ -518,3 +518,17 @@ func TestReelCopyMonthsTheYearInThreeNeedsAllThree(t *testing.T) {
 		}
 	}
 }
+
+// One artist leading every month that has a number one, with months in
+// between that have none, is told as all of them and not as "5 of your 5".
+func TestReelCopyMonthsOneArtistLedEveryMonthWithAnArtist(t *testing.T) {
+	rl := yearReel()
+	rl.Months, rl.Run = monthTops(1, 1, 1, -1, 1, 1, 1), nil
+	p, ok := toldPage(copyMonths, rl, nil)
+	if !ok {
+		t.Fatal("page left out")
+	}
+	if got, want := p.Lead.Plain(), artistName(1)+" led every one of your 5 months."; got != want {
+		t.Errorf("lead %q, want %q", got, want)
+	}
+}
