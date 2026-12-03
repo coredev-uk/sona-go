@@ -1,8 +1,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/octo-sts/app/refs/heads/main/pkg/octosts/octosts.TrustPolicy.json
-# nix-vendor-hash.yml, fix job: pushes the corrected vendorHash to a pull request's branch as bot-cecil, so CI runs on the push.
+# nix-vendor-hash.yml, fix job: pushes the corrected vendorHash to Renovate's pull request branch as bot-cecil, so CI runs
+# on the push. Only a run a bot started (bot-cecil, or bot-clarence updating the branch) on a renovate/ branch: its
+# workflow files are Renovate's, so no reviewer has to approve each run.
 issuer: https://token.actions.githubusercontent.com
-subject: repo:coredev-uk@64542347/sona-go@1441430256:environment:nix-vendor-hash
+subject: repo:coredev-uk@64542347/sona-go@1441430256:pull_request
 claim_pattern:
   workflow_ref: coredev-uk/sona-go/\.github/workflows/nix-vendor-hash\.yml@refs/pull/[0-9]+/merge
+  head_ref: renovate/.+
+  actor: bot-(cecil|clarence)\[bot\]
 permissions:
   contents: write
