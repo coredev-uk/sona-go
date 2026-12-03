@@ -16,15 +16,13 @@
 // Bands. Two fourth-order Linkwitz–Riley crossovers split the mono mix:
 // bass below 250 Hz, mids from 250 Hz to 4 kHz, highs above 4 kHz.
 //
-// Loudness. The RMS of each band over a window, in dBFS, mapped linearly
-// between a floor and a ceiling to 0..1 (see bandRange: 50 dB for bass and
-// mids, 42 dB for highs, whose share of a mix's energy is small), so a
-// quiet passage still moves and a loud master, whose bass and mids sit near
-// the top, still has room to rise.
+// Loudness. The RMS of each band over a window, in dBFS, read against the
+// band's own recent range and against the loudest band (meter.go, "How a
+// band's loudness becomes a bar"): a fixed scale left the bars almost still
+// on mastered music, whose bands swing only a few decibels.
 //
-// Smoothing. A bar rises quickly (a 15 ms time constant) and falls slowly
-// (160 ms), as a VU meter's needle: a drum hit stands out and a decay reads
-// as one.
+// Smoothing. A bar rises at once (a 10 ms time constant) and falls quickly
+// (90 ms): a drum hit is on the bar within a window and gone within a few.
 package levels
 
 import "time"

@@ -132,9 +132,10 @@ func TestPipelineLevelsFollowEachTrackGapless(t *testing.T) {
 		if n := count(tb); n < 48 || n > 51 { // a second of 20 ms windows
 			t.Errorf("track %d: %d windows, want about 50", gen, n)
 		}
-		// The sine sits near -14 dBFS: the mids high, the bass only what the
-		// 250 Hz crossover lets through (it falls 24 dB an octave), the highs none.
-		if l := window(tb, 30); l[levels.Mid] < 0.75 || l[levels.Bass] > l[levels.Mid]-0.25 || l[levels.High] > 0.1 {
+		// The sine lies in the mids: they stand half way up (a steady sound),
+		// the bass, which the 250 Hz crossover lets some of through (it falls
+		// 24 dB an octave), clearly below, the highs at nothing.
+		if l := window(tb, 30); l[levels.Mid] < 0.45 || l[levels.Bass] > l[levels.Mid]-0.15 || l[levels.High] > 0.1 {
 			t.Errorf("track %d: a 440 Hz sine measured as %v", gen, l)
 		}
 	}
@@ -281,8 +282,9 @@ func TestFilePipelineLevels(t *testing.T) {
 				t.Errorf("starts at %v, want the start of the file", bs[0].Start)
 			}
 			// The file's sine lies in the mids (with some bass, below the 250 Hz
-			// crossover's edge) and has no highs.
-			if l := window(bs, count(bs)/2); l[levels.Mid] < 0.9 || l[levels.Bass] >= l[levels.Mid] || l[levels.High] > 0.05 {
+			// crossover's edge) and has no highs; a steady sound stands half way
+			// up its bar (levels' minSpan).
+			if l := window(bs, count(bs)/2); l[levels.Mid] < 0.4 || l[levels.Bass] >= l[levels.Mid] || l[levels.High] > 0.05 {
 				t.Errorf("the file's sine measured as %v", l)
 			}
 		})

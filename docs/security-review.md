@@ -533,7 +533,7 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 
 **Why it is not audio.**
 
-- **What leaves** (`levels.Batch`, `internal/playback/levels`): a track generation, a track position and, per window, three bytes: the RMS of the mono mix below 250 Hz, from 250 Hz to 4 kHz and above 4 kHz, in dBFS mapped to 0..255 and smoothed with a 15 ms attack and a 160 ms release. That is 150 bytes a second.
+- **What leaves** (`levels.Batch`, `internal/playback/levels`): a track generation, a track position and, per window, three bytes: the RMS of the mono mix below 250 Hz, from 250 Hz to 4 kHz and above 4 kHz, each read against its own recent range and the loudest band's, mapped to 0..255 and smoothed with a 10 ms attack and a 90 ms release. That is 150 bytes a second.
 - **What it cannot carry:** no samples, no phase, no spectrum finer than three bands, nothing finer than 20 ms in time. Three smoothed numbers 50 times a second are the loudness contour of a song, what a visualiser on screen shows; no sound, speech or tune can be made from them. A compromised child could encode data in them (as in any value it chooses to send), but at 150 bytes a second of values the parent reads only as bar heights, and it already holds the child's pipe.
 - **Only when the parent asks** (`cdmhost.Options.OnLevels`): the Replay reel's host and every test host do not, and the child then measures nothing. The measurement is of what the child is about to play anyway (the mixer's output, or the file lane's decoded buffers after its first `audioconvert`); the audio itself is copied nowhere, and the child writes no part of it to disk or to a log.
 
