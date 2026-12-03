@@ -28,6 +28,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/broadcast"
 	"github.com/coredev-uk/sona-go/internal/playback/cdmhost"
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/playback/video"
 	"github.com/coredev-uk/sona-go/internal/playback/widevine"
 	"github.com/coredev-uk/sona-go/internal/tunein"
@@ -86,6 +87,11 @@ type Options struct {
 	// Video is where music video pictures are shown (playback.VideoID
 	// items); nil plays no videos (Capabilities.Video is false).
 	Video *video.Surface
+	// Levels is where the band loudness of what plays goes, for the UI's
+	// now-playing bars (internal/playback/levels): set, the host measures
+	// the audio it plays and the engine keeps the latest of it here, in
+	// memory; nil: nothing is measured.
+	Levels *levels.Holder
 	// Sink overrides the GStreamer output sink of every host ("fakesink"
 	// on a computer with no audio device: CI, playspike -sink); empty
 	// picks the platform's.
@@ -164,6 +170,8 @@ type Engine struct {
 	// pictures it takes (0: none), read by the host's reading goroutine.
 	surface *video.Surface
 	vtok    atomic.Uint64
+	// levels holds the band loudness the host sends; nil: none asked for.
+	levels *levels.Holder
 
 	spawnMu sync.Mutex // serialises host starts
 	ctl     sync.Mutex // orders control calls to the host (never held across network I/O)
@@ -252,13 +260,14 @@ func New(o Options) *Engine {
 		sink:       o.Sink,
 		sf:         o.Storefront,
 		surface:    o.Video,
+		levels:     o.Levels,
 	}
 	e.bg, e.stopBG = context.WithCancel(context.Background())
 	e.spawn = func(ctx context.Context, lib string) (host, error) {
 		e.mu.Lock()
 		eq, dev := e.eq, e.device
 		e.mu.Unlock()
-		return cdmhost.Start(ctx, cdmhost.Options{CDMPath: lib, Clear: e.preview, Sink: e.sink, Logger: log, Device: dev, Equalizer: eq, OnVideoFrame: e.showFrame})
+		return cdmhost.Start(ctx, e.hostOptions(lib, log, eq, dev))
 	}
 	return e
 }
@@ -365,6 +374,7 @@ func (e *Engine) Play(ctx context.Context, id string, start time.Duration) error
 	it := &item{id: id, wantPlay: true}
 	e.track++
 	it.tok = e.track
+	e.levels.Name(it.tok, it.id)
 	e.cur = it
 	e.stopIdle()
 	e.st = playback.Status{State: playback.StateLoading, ItemID: id, Position: max(start, 0), Volume: e.st.Volume, UpdatedAt: time.Now(), Preview: e.preview}
@@ -687,6 +697,7 @@ func (e *Engine) restart(ctx context.Context, it *item) error {
 	pos := e.st.PositionAt(time.Now())
 	e.track++
 	it.tok, it.loaded = e.track, false
+	e.levels.Name(it.tok, it.id)
 	if it.wantPlay {
 		e.st.State, e.st.UpdatedAt = playback.StateLoading, time.Now()
 		e.st.Position = pos
@@ -724,6 +735,7 @@ func (e *Engine) Seek(ctx context.Context, pos time.Duration) error {
 	e.track++
 	tok := e.track
 	it.tok = tok
+	e.levels.Name(tok, it.id)
 	// The host's Load drops the queued next item; it is queued again once
 	// this item is fed to the end.
 	e.dropPendingLocked(it, false)
@@ -817,6 +829,7 @@ func (e *Engine) Stop(ctx context.Context) error {
 	e.mu.Lock()
 	e.replaceCurrent()
 	e.clearVideo()
+	e.levels.Reset()
 	e.track++
 	tok := e.track
 	h := e.h
@@ -840,6 +853,7 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.replaceCurrent()
+	e.levels.Reset()
 	e.closed = true
 	e.stopBG()
 	h := e.h

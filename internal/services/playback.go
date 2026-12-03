@@ -266,7 +266,7 @@ func (s *PlaybackService) item(uid uint64, it coordinator.Item) QueueItem {
 		s.mu.Unlock()
 	}
 	return QueueItem{
-		UID: uid, ID: m.id, Source: m.source, CatalogID: m.catalogID, LibraryID: m.libraryID,
+		UID: uid, ID: m.id, PlaybackID: it.ID, Source: m.source, CatalogID: m.catalogID, LibraryID: m.libraryID,
 		Name: it.Title, Artist: it.Artist, Album: it.Album, AlbumID: m.albumID, ArtistID: m.artistID, Artists: m.artists,
 		DurationMs: it.Duration.Milliseconds(), Art: s.m.artOf(it.Artwork),
 		Live:      it.Live(),

@@ -12,6 +12,7 @@
 
 #include <gst/gst.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define SONA_EQ_BANDS 10
 
@@ -30,6 +31,16 @@ GstElement* sona_tail_build(sona_tail* t, char* err, size_t errlen);
 void sona_tail_set_volume(sona_tail* t, double linear);
 // sona_tail_set_eq sets the preamp (dB) and the band gains (dB).
 void sona_tail_set_eq(sona_tail* t, double pregain_db, const double bands_db[SONA_EQ_BANDS]);
+
+// sona_tail_meter has the audio in bin (made by sona_tail_build) measured:
+// every buffer leaving the first audioconvert (so interleaved, in the format
+// the decoder produced or one the pregain accepts), before the pregain, the
+// equaliser and the volume (the track's own loudness, not the listener's
+// settings), is handed to the Go function sonaMeter (tail.go) as interleaved
+// float samples with the stream time of its first frame. handle says whose it
+// is. A format it cannot read (not raw integer or float audio of 16 or 32
+// bits, or 64-bit float) is skipped. Call it once, before the bin plays.
+void sona_tail_meter(GstElement* bin, uintptr_t handle);
 
 // sona_tail_read reads the live bin's settings back from its elements
 // (volume and pregain linear, bands in dB). Returns 0 when no bin is live

@@ -385,7 +385,7 @@ static gboolean is_playing(sona_file* f) {
 }
 
 sona_file* sona_file_new(const char* sink, const char* client_name, const char* props, uint64_t size, int live,
-                         char* err, size_t errlen) {
+                         uintptr_t meter, char* err, size_t errlen) {
   GstElement* dec = gst_element_factory_make("decodebin", NULL);
   GstElement* snk = gst_element_factory_make(sink, NULL);
   if (!dec || !snk) {
@@ -402,6 +402,7 @@ sona_file* sona_file_new(const char* sink, const char* client_name, const char* 
     sona_tail_destroy(tail);
     return NULL;
   }
+  if (meter) sona_tail_meter(tb, meter);
   configure_sink(snk, client_name, props, FALSE);
   store* st = g_atomic_rc_box_new0(store);
   g_mutex_init(&st->mu);

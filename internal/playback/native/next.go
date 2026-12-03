@@ -119,6 +119,7 @@ func (e *Engine) queueNext(ctx context.Context, it *item, tok uint64, p *item, n
 	}
 	e.track++
 	p.tok, p.m, p.wantPlay = e.track, m, true
+	e.levels.Name(p.tok, p.id)
 	fade := time.Duration(0)
 	if !next.Gapless {
 		// Never longer than half of either track.

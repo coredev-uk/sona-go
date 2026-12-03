@@ -587,6 +587,7 @@ func (e *Engine) switchMix(it *item, old *media) {
 	e.track++
 	tok := e.track
 	it.tok, it.m, it.fed = tok, m2, false
+	e.levels.Name(tok, it.id)
 	e.dropPendingLocked(it, false) // a reload drops what the host had queued
 	if it.cancel != nil {
 		it.cancel()

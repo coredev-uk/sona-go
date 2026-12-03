@@ -45,6 +45,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/activity"
 	"github.com/coredev-uk/sona-go/internal/playback/cdm"
 	"github.com/coredev-uk/sona-go/internal/playback/coordinator"
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/playback/video"
 	"github.com/coredev-uk/sona-go/internal/privatemode"
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -296,7 +297,12 @@ func run(started time.Time) error {
 	// Music video pictures: the engine shows each on vid as it falls due
 	// (memory only); the video view (internal/ui/features/video) draws them.
 	vid := video.NewSurface()
-	engine := newEngine(api, cur, log, cdmMgr, storefront, vid)
+	// The band loudness of what plays, for the now-playing bars: the engine's
+	// host measures it and sends three bytes per 20 ms (never audio); the
+	// engine keeps the latest in memory in lv, and the window reads it while
+	// it paints (docs/architecture.md, "Band levels leave the CDM host").
+	lv := levels.NewHolder()
+	engine := newEngine(api, cur, log, cdmMgr, storefront, vid, lv)
 	engine = e2eEngine(engine, log) // the e2e smoke's probe build only
 	defer func() {
 		if err := engine.Close(); err != nil {
@@ -434,7 +440,7 @@ func run(started time.Time) error {
 		// login item the user asked to start in the tray (login_desktop.go).
 		hidden := act.Hidden() || loginStartsHidden(cur.Desktop)
 		ui = uiapp.New(uiapp.Options{
-			Core: core, Settings: settings, Bus: bus, Windows: windows, Art: art, Motion: mot, Video: vid, Log: log.With("component", "ui"),
+			Core: core, Settings: settings, Bus: bus, Windows: windows, Art: art, Motion: mot, Video: vid, Levels: lv, Log: log.With("component", "ui"),
 			Version: version, Dev: devMode, Icon: build.AppIcon, TrayIcon: build.TrayIcon, TrayTemplate: trayTemplate(),
 			OpenURL: mygo.Shell.OpenExternal, Copy: clipboardText,
 			FirstRun: firstRun, Hidden: hidden,

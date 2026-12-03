@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
 // FilePipeline plays a plain audio file (MP3, AAC or ALAC; a library
@@ -48,6 +50,12 @@ type FilePipeline struct {
 	// move to watch, which reports it.
 	routeSeen uint64
 	routeErr  chan error
+
+	// levels delivers the file's batches of loudness (Options.Levels); the
+	// meter is fed by the tail's streaming thread under meterID, and
+	// dropped from meters when the pipeline is freed.
+	levels  chan levels.Batch
+	meterID uintptr
 }
 
 // Live is the size NewFile takes for a live stream.
@@ -77,16 +85,29 @@ func buildFile(sink string, o Options, size int64) (*FilePipeline, error) {
 	if size == Live {
 		live, size = 1, 0
 	}
-	f := C.sona_file_new(cfg.sink, cfg.app, cfg.props, C.uint64_t(size), live, &buf[0], C.size_t(len(buf)))
+	meter, ch := newMeter(o.Levels)
+	var id uintptr
+	if meter != nil {
+		id = registerMeter(meter)
+	}
+	dropMeter := func() {
+		if id != 0 {
+			meters.Delete(id)
+		}
+	}
+	f := C.sona_file_new(cfg.sink, cfg.app, cfg.props, C.uint64_t(size), live, C.uintptr_t(id), &buf[0], C.size_t(len(buf)))
 	if f == nil {
+		dropMeter()
 		return nil, fmt.Errorf("gst: %s", C.GoString(&buf[0]))
 	}
 	p := &FilePipeline{
 		f: f, sink: sink, events: make(chan Event, 64), quit: make(chan struct{}),
 		device: o.Device, appName: o.AppName, route: cfg.route, routeSeen: cfg.seen, routeErr: make(chan error, 1),
+		levels: ch, meterID: id,
 	}
 	if C.sona_file_set_state(f, C.int(StateReady)) == 0 {
 		C.sona_file_free(f)
+		dropMeter()
 		return nil, fmt.Errorf("gst: %s: state change to READY failed", sink)
 	}
 	p.wg.Add(1)
@@ -100,6 +121,12 @@ func (p *FilePipeline) Sink() string { return p.sink }
 // Events delivers bus events until Close (as Pipeline.Events).
 // EventAsyncDone follows the first Pause once the decoder is set up.
 func (p *FilePipeline) Events() <-chan Event { return p.events }
+
+// Levels delivers the batches of band loudness of the file as it decodes
+// (Options.Levels), stamped with the position in the file (Track 0: the
+// caller knows which track it is) until Close closes it. A batch is dropped
+// when the receiver lags. Nil when Options.Levels was off.
+func (p *FilePipeline) Levels() <-chan levels.Batch { return p.levels }
 
 func (p *FilePipeline) watch() {
 	defer p.wg.Done()
@@ -269,7 +296,11 @@ func (p *FilePipeline) Close() {
 			}
 		}()
 		p.wg.Wait()
-		C.sona_file_free(p.f)
+		C.sona_file_free(p.f) // stops the streaming threads: no buffer is measured after it
+		if p.levels != nil {
+			meters.Delete(p.meterID)
+			close(p.levels)
+		}
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/coredev-uk/sona-go/internal/playback/gst"
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
 // Library uploads are plain files (MP3, AAC, ALAC) the parent streams to
@@ -62,7 +63,7 @@ func (s *server) loadFile(r request) error {
 		s.pipe.Stop(r.Track)
 		_ = s.pipe.Pause()
 	}
-	f, err := gst.NewFile(gst.Options{Sink: s.sink, Device: s.device}, r.Size)
+	f, err := gst.NewFile(gst.Options{Sink: s.sink, Device: s.device, Levels: s.levels}, r.Size)
 	if err != nil {
 		return err
 	}
@@ -77,6 +78,9 @@ func (s *server) loadFile(r request) error {
 	s.started, s.havePrev, s.ended, s.buffering = false, false, false, false
 	s.applyVolumeLocked()
 	go s.watchFile(f)
+	if s.levels {
+		go s.forwardLevels(f.Levels(), f)
+	}
 	return f.Pause() // prerolls; watchFile seeks and plays from there
 }
 
@@ -206,5 +210,27 @@ func (s *server) watchFile(f *gst.FilePipeline) {
 		case gst.EventWarning:
 			s.log.Warn("cdmhost: file pipeline warning", "err", ev.Err)
 		}
+	}
+}
+
+// forwardLevels sends the parent each batch of band loudness ch delivers
+// until it closes: three bytes per 20 ms of what plays, and nothing else of
+// the audio. A file's batches (file non-nil) are of the file's own timeline
+// and carry no track: they are given the one current while the file is, and
+// dropped once it is not (a later upload's levels must not be taken for its
+// predecessor's). The CDM pipeline's carry the generation of the track they
+// measured.
+func (s *server) forwardLevels(ch <-chan levels.Batch, file *gst.FilePipeline) {
+	for b := range ch {
+		if file != nil {
+			s.mu.Lock()
+			current, track := s.file == file, s.track
+			s.mu.Unlock()
+			if !current {
+				continue
+			}
+			b.Track = track
+		}
+		s.send(frame{Levels: &b})
 	}
 }
