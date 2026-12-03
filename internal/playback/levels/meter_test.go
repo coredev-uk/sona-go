@@ -224,8 +224,14 @@ func TestLevelMapsDecibelsToZeroToOne(t *testing.T) {
 		db   float64
 		want float64
 	}{
-		{Bass, -200, 0}, {Bass, -56, 0}, {Bass, -31, 0.5}, {Bass, -6, 1}, {Bass, 0, 1},
-		{High, -60, 0}, {High, -39, 0.5}, {High, -18, 1},
+		{Bass, -200, 0},
+		{Bass, -56, 0},
+		{Bass, -31, 0.5},
+		{Bass, -6, 1},
+		{Bass, 0, 1},
+		{High, -60, 0},
+		{High, -39, 0.5},
+		{High, -18, 1},
 	} {
 		if got := Level(c.band, c.db); math.Abs(got-c.want) > 1e-9 {
 			t.Errorf("Level(%d, %v) = %v, want %v", c.band, c.db, got, c.want)
