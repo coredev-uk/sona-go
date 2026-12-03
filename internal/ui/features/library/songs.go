@@ -24,10 +24,12 @@ type songsPage struct {
 	railFrame
 	list songList
 	// find is the find field's text. urlFind is the ?q= last read from the URL
-	// and sent the text last written to it, which tells the URL's echo of
-	// the field from a navigation that changed it. rest settles find once it
+	// and sent the text last written to it; echo is set by that write until
+	// the URL comes back with it once, which tells the URL's echo of the
+	// field from a navigation that changed it. rest settles find once it
 	// has stopped changing, and only then does it reach the URL.
 	find, urlFind, sent string
+	echo                bool
 	rest                kit.Debounce
 	// announced is the find result last read out.
 	announced string
@@ -35,8 +37,8 @@ type songsPage struct {
 
 // songsList is the songs of q in pages of 200 (key `["library", "songs",
 // sort, desc, page, find?]`).
-func (l *library) songsList(q listQuery) *listView[services.Song] {
-	return usePaged(l, &l.songs.list.pager, func(n int) store.Key {
+func (l *library) songsList(q listQuery, p *pager) *listView[services.Song] {
+	return usePaged(l, p, func(n int) store.Key {
 		key := store.Key{"library", "songs", q.sort, q.desc, n}
 		if q.find != "" {
 			key = append(key, q.find)
@@ -66,7 +68,14 @@ type songsView struct {
 // and a slow one is not taken back by the next keystroke. A page's first read
 // has no rows to keep and shows the loading rows at once.
 func (l *library) songsRows(c *ui.Context, v *songsView, cur listQuery) (listQuery, *listView[services.Song]) {
-	list := l.songsList(cur)
+	// Until cur's first page is in, the pager still holds the scroll
+	// position of the rows shown for an earlier query: cur is read from its
+	// top, not from there.
+	p := &l.songs.list.pager
+	if v.hasShown && cur != v.shown {
+		p = &pager{}
+	}
+	list := l.songsList(cur, p)
 	if !list.Pending() {
 		v.slow.Show(c, false)
 		if list.first.HasData {
@@ -76,7 +85,7 @@ func (l *library) songsRows(c *ui.Context, v *songsView, cur listQuery) (listQue
 	}
 	slow := v.slow.Show(c, true)
 	if v.hasShown && !slow {
-		if kept := l.songsList(v.shown); kept.first.HasData {
+		if kept := l.songsList(v.shown, &l.songs.list.pager); kept.first.HasData {
 			return v.shown, kept
 		}
 	}
@@ -94,7 +103,14 @@ func (l *library) songsPage(c *ui.Context, r *ui.Route) {
 	root := ui.Column(c.Key("songs")).Grow(1).Basis(0).MinHeight(0).MinWidth(0)
 	// What the page remembers of its rows lasts while it is on screen: a
 	// page opened again starts from its own read, not from the last visit's.
-	view := ui.Local(root, "rows", func() songsView { return songsView{} })
+	view := ui.Local(root, "rows", func() songsView {
+		// The find and its wait are the page's too: a find typed before the
+		// page was left does not outlive it.
+		pg := &l.songs
+		pg.find, pg.urlFind, pg.echo = cur.find, cur.find, false
+		pg.rest = kit.Debounce{}
+		return songsView{}
+	})
 	q, list := l.songsRows(c, view, cur)
 	root.Children(func() { l.songsBody(c, cur, q, list) })
 }
@@ -203,16 +219,21 @@ func (l *library) songsBody(c *ui.Context, cur, q listQuery, list *listView[serv
 
 // syncFind brings the field's text in line with the URL when the URL is what
 // changed (back, forward, a restore, a link), not when it only echoes what
-// the field sent. cur is the URL's query.
+// the field sent once. The field then rests on the URL's words, so they are
+// not written back. cur is the URL's query.
 func (l *library) syncFind(cur listQuery) {
 	pg := &l.songs
 	if cur.find == pg.urlFind {
 		return
 	}
 	pg.urlFind = cur.find
-	if cur.find != pg.sent {
-		pg.find = cur.find
+	if pg.echo && cur.find == pg.sent {
+		pg.echo = false
+		return
 	}
+	pg.echo = false
+	pg.find = cur.find
+	pg.rest = kit.Debounce{}
 }
 
 // songFinder is the find field of the header, "Find in your songs", in a
@@ -226,8 +247,11 @@ func (l *library) songFinder(c *ui.Context, cur listQuery) {
 		label := i18n.T("Find in your songs")
 		kit.SearchField(c, &pg.find, kit.SearchFieldOpts{Placeholder: label, A11yLabel: label, Width: 220})
 	})
-	if words, moved := pg.rest.Follow(c, pg.find); moved && words != cur.find {
-		pg.sent = words
+	// The settled words reach the URL whenever it lacks them, not only on
+	// the frame they settle: another control that replaced the URL in that
+	// frame would otherwise have dropped them.
+	if words, _ := pg.rest.Follow(c, pg.find); words != cur.find {
+		pg.sent, pg.echo = words, true
 		next := cur
 		next.find = words
 		l.env.Nav.Replace(songsSpec.location(next))
@@ -246,10 +270,14 @@ func (l *library) announceFound(c *ui.Context, q listQuery, list *listView[servi
 			text = i18n.T("No song matches “{query}”", "query", strings.TrimSpace(q.find))
 		}
 	}
-	if text != "" && pg.announced != text {
+	key := q.find + "\x00" + text
+	if text != "" && pg.announced != key {
 		c.Announce(text)
 	}
-	pg.announced = text
+	pg.announced = ""
+	if text != "" {
+		pg.announced = key
+	}
 }
 
 // playSongsFrom replaces the queue with the library in q's order (the songs
