@@ -12,6 +12,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
@@ -996,5 +997,143 @@ func TestReelSoundNoStopAfterAFailedStart(t *testing.T) {
 	}
 	if starts, _, stops, _ := r.snd.calls(); len(starts) != 1 || stops != 0 {
 		t.Errorf("Start %d times, Stop %d times, want one Start and no Stop", len(starts), stops)
+	}
+}
+
+// After a pick the screen reader hears the page the pick led to, told from
+// the guess, and not the song page built before it.
+func TestReelGuessIsAnnouncedWithItsAnswer(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720)
+	r.stepTo(pageGuess)
+	r.key(ui.Key2)
+	r.after(time.Second)
+	d := &r.r.reel
+	if r.at() != pageSong || d.told.guess != d.guess {
+		t.Fatalf("on %v, told from %q, guess %q", r.at(), d.told.guess, d.guess)
+	}
+	want := strings.Join(d.pages[d.at].Say(), " ")
+	if heard := r.tt.Announcements(); !slices.Contains(heard, want) {
+		t.Errorf("heard %q, want the answered page %q", heard, want)
+	}
+}
+
+// The reel of another year opening over an open one starts afresh, stops the
+// old page's sound, and the palette command from the Replay page leaves no
+// history entry that reopens it.
+func TestReelOfAnotherYearStartsAfresh(t *testing.T) {
+	reducedMotion(t)
+	r := newRig(t, "/replay?period=year-2024&reel=1", 1280, 720, withAPI(func(f *fakeAPI) {
+		rl := yearReel()
+		rl.Period.Year, rl.Period.ID, rl.Period.Name = 2024, "year-2024", "2024"
+		f.reels[2024] = rl
+	}))
+	r.tt.SetFocused(true)
+	r.until("the welcome", "Get started")
+	r.key(ui.KeyEnter)
+	r.stepTo(pageThree)
+	d := &r.r.reel
+	if d.deckYear != 2024 {
+		t.Fatalf("the deck belongs to %d", d.deckYear)
+	}
+	d.song = "stale"
+	for _, s := range r.r.module().Shortcuts {
+		if s.ID == scReel {
+			s.Run()
+		}
+	}
+	r.until("the newest year's welcome", "Get started")
+	if d.deckYear != 2025 || r.at() != pageWelcome || d.started || d.song != d.pages[0].Song {
+		t.Errorf("deck of %d on %v (started %v, song %q), want 2025's welcome and its song", d.deckYear, r.at(), d.started, d.song)
+	}
+	r.key(ui.KeyEscape)
+	r.router.Back()
+	r.tt.Frame()
+	if r.r.reelOpen() {
+		t.Errorf("Back reopened the reel at %q", r.router.Location())
+	}
+}
+
+// A reel key bound to none does nothing: the default key is only for an Env
+// with no shortcut registry.
+func TestReelKeyBoundToNoneDoesNothing(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720)
+	r.r.env.Shortcuts = func() []module.BoundShortcut {
+		var out []module.BoundShortcut
+		for _, s := range r.r.reelShortcuts() {
+			b := module.BoundShortcut{Shortcut: s, Keys: s.Keys}
+			if s.ID == scReelNext {
+				b.Keys = nil
+			}
+			out = append(out, b)
+		}
+		return out
+	}
+	at := r.at()
+	r.key(ui.KeyRight)
+	if r.at() != at {
+		t.Errorf("Right moved from %v to %v with Next unbound", at, r.at())
+	}
+	r.key(ui.KeyLeft)
+	r.key(ui.KeyRight)
+	if r.at() != at {
+		t.Errorf("Right moved on: %v", r.at())
+	}
+}
+
+// Skipping the year page's transition starts the count with the words.
+func TestReelSkippedTransitionCountsAtOnce(t *testing.T) {
+	r := startedRig(t, 1280, 720)
+	d := &r.r.reel
+	if !d.shifting(r.tt.Now()) {
+		t.Fatal("the year page is not in its transition")
+	}
+	r.key(ui.KeyRight)
+	if r.at() != pageYear || d.shift {
+		t.Fatalf("Right during the transition: %v, shift %v", r.at(), d.shift)
+	}
+	if d.countAt.After(r.tt.Now()) {
+		t.Errorf("the count waits %v after the words entered", d.countAt.Sub(r.tt.Now()))
+	}
+}
+
+// When the reel is read again with another set of pages, the visitor stays
+// on the kind of page they were on, and it arrives afresh.
+func TestReelRefetchWithOtherPagesKeepsTheKind(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720)
+	r.stepTo(pageMilestones)
+	d := &r.r.reel
+	// Earlier the deck had no guess page: the page at this index was another.
+	d.pages = slices.DeleteFunc(slices.Clone(d.pages), func(p reelPage) bool { return p.Kind == pageGuess })
+	was, gen := d.kind(), d.gen
+	d.told.guess = "other" // the pages are told again
+	r.tt.Frame()
+	if r.at() != was || d.gen == gen {
+		t.Errorf("on %v (gen %d to %d), want %v afresh", r.at(), gen, d.gen, was)
+	}
+}
+
+// Previous on the first page stays put: nothing enters or is read again.
+func TestReelPreviousOnTheFirstPageDoesNothing(t *testing.T) {
+	r := startedRig(t, 1280, 720)
+	d := &r.r.reel
+	gen := d.gen
+	r.key(ui.KeyLeft)
+	if d.gen != gen {
+		t.Error("Left on the first page brought it back")
+	}
+}
+
+// The strip's button pauses and resumes the guess page and does not move on.
+func TestReelStripPauseDoesNotSkipTheGuess(t *testing.T) {
+	r := startedRig(t, 1280, 720)
+	r.stepTo(pageGuess)
+	r.wake()
+	r.until("the strip", "Pause")
+	r.click("Pause")
+	if r.at() != pageGuess || !r.r.reel.paused {
+		t.Errorf("Pause on the guess: %v, paused %v", r.at(), r.r.reel.paused)
 	}
 }

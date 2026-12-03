@@ -740,9 +740,14 @@ func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) 
 	tk := theme.Current()
 	ring := max(round32(3*g.s), 2)
 	hot := ""
+	// The deck moves on by itself only while it runs.
+	hint := i18n.T("Pick one, or go on for the answer.")
+	if r.reelRuns() {
+		hint = i18n.T("Pick one, or wait for the answer.")
+	}
 	ui.Column(c.Key("guess")).FillWidth().FillHeight().Justify(ui.Center).PassThrough().Children(func() {
 		top := r.words(c, g, e, pg, g.colW, true)
-		e.line(g.text(c, "hint", i18n.T("Pick one, or wait for the answer."), note.size, reelNoteLH, 500, "ink-muted", 2).
+		e.line(g.text(c, "hint", hint, note.size, reelNoteLH, 500, "ink-muted", 2).
 			Margin(round32(12*g.s), 0, 0, 0))
 		row := ui.Row(c.Key("choices")).Gap(gap).Margin(top, 0, 0, 0).AlignItems(ui.Start).PassThrough()
 		row.Children(func() {
@@ -1047,6 +1052,10 @@ func (r *replay) countPara(c *ui.Context, key string, p paragraph, st paraStyle,
 	if !reduced && !d.counted {
 		// The count starts as the paragraph enters: after the transition.
 		d.counted, d.countAt = true, d.arrived.Add(e.offset)
+	}
+	if !d.shift && d.countAt.After(now) {
+		// The transition was skipped: the words are here, and the count begins.
+		d.countAt = now
 	}
 	start := d.countAt
 	final := r.shaped(p.Sentences, st, width, g.rtl)
