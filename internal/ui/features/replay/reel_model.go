@@ -258,7 +258,8 @@ type threeCard struct {
 // both start on the stage's one anchor line. Picture is the large picture
 // at the end of the line (nil for none); Accent the "#rrggbb" of the cover
 // whose accent the page's emAccent tokens take ("" for none: ink); Item the
-// artist, song or album the strip offers to play (nil elsewhere); Wash the
+// artist, song or album the strip offers to play (the months page's is its
+// leading artist; nil on the other pages); Wash the
 // cover the stage is washed in (nil: the Replay playlist's). Collage, Months,
 // Ladders and Three are the welcome's covers, the months, the milestones and
 // the last page's three, on their pages only. Choices are the guess page's

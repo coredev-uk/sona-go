@@ -330,6 +330,126 @@ func TestLive(t *testing.T) {
 		}
 	})
 
+	// Replay is the account's own listening, so only shapes are asserted
+	// and nothing it returns (names, counts, dates) is ever logged.
+	t.Run("replay", func(t *testing.T) {
+		ctx := liveCtx(t)
+		list, err := applemusic.ReplayPeriods(ctx, l.api, time.Now().Format("-07:00"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		allTime, newest := false, 0
+		for _, n := range list.Primary() {
+			var a applemusic.ReplayAttributes
+			if err := n.Attrs(&a); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case n.Type != applemusic.TypeMusicSummaries || n.ID == "":
+				t.Errorf("period %q of type %q", n.ID, n.Type)
+			case a.Period == applemusic.ReplayAllTime:
+				allTime = n.ID == applemusic.ReplayID{Kind: applemusic.ReplayAllTime}.String()
+			case a.Period == applemusic.ReplayYear && a.Year > 0 && n.ID == applemusic.ReplayYearID(a.Year).String():
+				newest = max(newest, a.Year)
+			default:
+				t.Errorf("period %q: kind %q, year %d", n.ID, a.Period, a.Year)
+			}
+		}
+		if !allTime {
+			t.Error("the period list has no All Time")
+		}
+		if newest == 0 {
+			t.Skip("the account has no Replay year")
+		}
+		id := applemusic.ReplayYearID(newest)
+
+		sum, err := applemusic.ReplaySummary(ctx, l.api, id, newest == time.Now().Year())
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodes := sum.Primary()
+		if len(nodes) == 0 || nodes[0].ID != id.String() {
+			t.Fatalf("summary: %d resources, want %s first", len(nodes), id)
+		}
+		var a applemusic.ReplayAttributes
+		if err := nodes[0].Attrs(&a); err != nil {
+			t.Fatal(err)
+		}
+		if a.Period != applemusic.ReplayYear || a.Year != newest || a.ListenTimeInMinutes < 0 || a.UniqueSongCount < 0 || a.UniqueArtistCount < 0 || a.UniqueAlbumCount < 0 {
+			t.Errorf("summary attributes: period %q year %d (want %d)", a.Period, a.Year, newest)
+		}
+		if a.Description != "" {
+			t.Skip("the newest year's Replay is only a note")
+		}
+		order := nodes[0].ReplayViewOrder()
+		if len(order) == 0 {
+			t.Fatal("the summary names no views")
+		}
+		for _, v := range []string{applemusic.ReplayTopArtists, applemusic.ReplayTopSongs, applemusic.ReplayTopAlbums} {
+			if !slices.Contains(order, v) {
+				t.Errorf("view %s is not among the summary's views", v)
+			}
+			rel := nodes[0].Views[v]
+			if len(rel.Data) == 0 || rel.ReplayViewCount() < len(rel.Data) {
+				t.Errorf("view %s: %d entries of %d", v, len(rel.Data), rel.ReplayViewCount())
+			}
+			for _, ref := range rel.Data {
+				n, ok := sum.Resources.Get(ref)
+				if !ok || ref.ID == "" || ref.Type == "" {
+					t.Errorf("view %s: an entry's reference is not in the resources", v)
+					continue
+				}
+				var e applemusic.ReplayEntryAttributes
+				if err := n.Attrs(&e); err != nil || e.PlayCount < 0 || e.ListenTimeInMinutes < 0 {
+					t.Errorf("view %s: entry attributes (%v)", v, err)
+				}
+			}
+		}
+
+		reel, err := applemusic.ReplayReel(ctx, l.api, newest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rn := reel.Primary()
+		if len(rn) == 0 || rn[0].ID != id.String() {
+			t.Fatalf("reel: %d resources, want %s first", len(rn), id)
+		}
+		var ra applemusic.ReplayReelAttributes
+		if err := rn[0].Attrs(&ra); err != nil {
+			t.Fatal(err)
+		}
+		if ra.DailyAverageListenTimeInMinutes < 0 || ra.AchievedMilestoneCount < 0 {
+			t.Error("the reel's counts are negative")
+		}
+		for _, s := range ra.ListeningStreaks {
+			start, err1 := time.Parse(time.DateOnly, s.StartDate)
+			end, err2 := time.Parse(time.DateOnly, s.EndDate)
+			if err1 != nil || err2 != nil || end.Before(start) || s.LengthInDays <= 0 {
+				t.Error("a listening streak is not a run of calendar days")
+			}
+		}
+		for _, ref := range rn[0].Rel("highest-milestones") {
+			n, ok := reel.Resources.Get(ref)
+			var m applemusic.ReplayMilestoneAttributes
+			if !ok || n.Attrs(&m) != nil || m.Kind == "" || m.Status == "" {
+				t.Error("a highest milestone is missing its kind or status")
+			}
+		}
+
+		page, err := applemusic.ReplayView(ctx, l.api, id, applemusic.ReplayTopArtists, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Data) == 0 {
+			t.Fatal("the top artists view has no entries")
+		}
+		for _, ref := range page.Data {
+			if _, ok := page.Resources.Get(ref); !ok || ref.Type != applemusic.TypeArtistPeriod {
+				t.Errorf("a top artists entry has type %q or is missing from the resources", ref.Type)
+			}
+		}
+	})
+
 	t.Run("lyrics", func(t *testing.T) {
 		ly, err := l.api.Lyrics(liveCtx(t), l.sf, l.song, applemusic.LyricsOptions{Syllable: true, Language: "en-GB"})
 		if err != nil {

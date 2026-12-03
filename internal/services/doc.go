@@ -342,7 +342,8 @@
 // CodeUnsupported.
 //
 // DTO rules: durations and timestamps in integer milliseconds (timestamps
-// as Unix ms, 0 when unknown); artwork and motion artwork only as
+// as Unix ms, 0 when unknown), except that the Replay DTOs carry Minutes,
+// Apple's own unit for a listening total; artwork and motion artwork only as
 // Go-served URLs (never Apple templates, Apple media URLs or tokens); IDs
 // as strings with an explicit Source where an item can be either; empty
 // lists as [] not null.

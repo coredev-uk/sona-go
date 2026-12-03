@@ -1,6 +1,6 @@
 # Live Apple Music contract tests (internal/applemusic/live_test.go): one
 # real request per endpoint family Sona uses (storefront, search, catalog,
-# library, recommendations, lyrics, stations, webPlayback + licence shape),
+# library, recommendations, Replay, lyrics, stations, webPlayback + licence shape),
 # asserting the decoded shapes the app relies on. Weekly, so an Apple-side
 # response change is caught within a week; a failure opens (or comments on)
 # an issue.
