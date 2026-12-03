@@ -175,7 +175,7 @@ func (r *replay) sections(c *ui.Context, s services.ReplaySummary, ctx kit.Items
 			r.comparison(c, *s.Comparison, ctx)
 		}
 		if len(s.Milestones) > 0 {
-			r.milestones(c, s.Milestones, s.Period)
+			r.milestones(c, s)
 		}
 		if !drew && len(s.ByMonth) == 0 && s.Comparison == nil && len(s.Milestones) == 0 {
 			ui.Column(c.Key("nothing")).Margin(kit.ShelfGapTop/2, 0, 0, 0).Children(func() {

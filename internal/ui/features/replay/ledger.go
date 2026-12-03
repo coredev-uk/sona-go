@@ -335,12 +335,14 @@ func (r *replay) pairCell(c *ui.Context, l *listState, i int, kind string, year 
 
 // milestones are the thresholds of listening reached in the period: compact
 // cells under a hairline, each the value with its kind ("10,000 minutes") and
-// when it was reached ("Reached Aug 18"), or "In progress". They are text,
-// not links: Apple's milestone page is not part of Sona. Where the last row
-// would hold one cell alone, a row holds one fewer (four are two by two, not
-// three and one).
-func (r *replay) milestones(c *ui.Context, list []services.ReplayMilestone, p services.ReplayPeriod) {
+// when it was reached ("Reached Aug 18"). The year still running also shows
+// the next one of each kind not reached yet, with what is left of it
+// ("7,660 to go"). They are text, not links: Apple's milestone page is not
+// part of Sona. Where the last row would hold one cell alone, a row holds one
+// fewer (four are two by two, not three and one).
+func (r *replay) milestones(c *ui.Context, s services.ReplaySummary) {
 	title := i18n.T("Milestones")
+	list := shownMilestones(s.Milestones)
 	kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() {
 		root := ui.Grid(c.Key("milestones")).Role(ui.RoleList).Label(title).GapX(milestoneGap)
 		width := r.milestoneWidth.Track(c, root)
@@ -354,10 +356,47 @@ func (r *replay) milestones(c *ui.Context, list []services.ReplayMilestone, p se
 		root.Columns(cols)
 		root.Children(func() {
 			for i, m := range list {
-				r.milestone(c, i, m, p)
+				r.milestone(c, i, m, s.Period, milestoneHave(m, s))
 			}
 		})
 	})
+}
+
+// shownMilestones are the milestones the page shows, in Apple's order: every
+// one reached, and of those under way only the next of each kind (the lowest
+// value), since the ones beyond it say nothing yet.
+func shownMilestones(list []services.ReplayMilestone) []services.ReplayMilestone {
+	next := map[string]int{}
+	for _, m := range list {
+		if v, ok := next[m.Kind]; m.InProgress && (!ok || m.Value < v) {
+			next[m.Kind] = m.Value
+		}
+	}
+	out := make([]services.ReplayMilestone, 0, len(list))
+	for _, m := range list {
+		if !m.InProgress || m.Value == next[m.Kind] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// milestoneHave is how far a year has got toward a milestone of m's kind:
+// its minutes, songs or artists so far (0 when unknown, and for a month,
+// whose totals are its own while a milestone counts the year's).
+func milestoneHave(m services.ReplayMilestone, s services.ReplaySummary) int {
+	if s.Period.Kind != services.ReplayYear {
+		return 0
+	}
+	switch m.Kind {
+	case services.ReplayMilestoneMinutes:
+		return s.Minutes
+	case services.ReplayMilestoneSongs:
+		return s.Songs
+	case services.ReplayMilestoneArtists:
+		return s.Artists
+	}
+	return 0
 }
 
 // milestoneText is a milestone's value with its kind: "10,000 minutes",
@@ -392,9 +431,13 @@ func milestoneKind(m services.ReplayMilestone) string {
 // and short month, with the year only where the period spans more than one
 // (it is a month or a year's own). Apple's date is a day without a time, kept
 // at midnight UTC, so it is read in UTC and no zone moves it to the day
-// before.
-func reachedText(m services.ReplayMilestone, p services.ReplayPeriod) (text, exact string) {
+// before. One under way says what is left of it when have, how far the year
+// has got, is known ("7,660 to go"), else "In progress".
+func reachedText(m services.ReplayMilestone, p services.ReplayPeriod, have int) (text, exact string) {
 	if m.InProgress || m.Reached <= 0 {
+		if left := m.Value - have; have > 0 && left > 0 {
+			return i18n.T("{n} to go", "n", i18n.FormatNumber(float64(left))), ""
+		}
 		return i18n.T("In progress"), ""
 	}
 	t := time.UnixMilli(m.Reached).UTC()
@@ -406,11 +449,11 @@ func reachedText(m services.ReplayMilestone, p services.ReplayPeriod) (text, exa
 }
 
 // milestone is one cell: the value at 24/650 over what it counts, then when
-// it was reached. Assistive technology reads the value with its kind
-// ("10,000 minutes") and the date as its description.
-func (r *replay) milestone(c *ui.Context, i int, m services.ReplayMilestone, p services.ReplayPeriod) {
+// it was reached, or what is left of it. Assistive technology reads the value
+// with its kind ("10,000 minutes") and that line as its description.
+func (r *replay) milestone(c *ui.Context, i int, m services.ReplayMilestone, p services.ReplayPeriod, have int) {
 	value := milestoneText(m)
-	when, exact := reachedText(m, p)
+	when, exact := reachedText(m, p, have)
 	cell := ui.Column(c.Key("m."+strconv.Itoa(i))).Role(ui.RoleListItem).Label(value).Description(when).Padding(12, 0, 16, 0).MinWidth(0)
 	cell.Draw(func(pt *ui.Painter, rc ui.Rect) {
 		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W, H: 1}, kit.Hairline(), 0)

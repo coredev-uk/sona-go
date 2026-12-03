@@ -97,15 +97,41 @@ func TestAMilestoneIsReachedOnAppleSDayInEveryZone(t *testing.T) {
 	t.Cleanup(func() { time.Local = was })
 	time.Local = time.FixedZone("west", -8*3600)
 	m := services.ReplayMilestone{Reached: utc(2025, time.August, 18)}
-	got, exact := reachedText(m, services.ReplayPeriod{Kind: services.ReplayYear})
+	got, exact := reachedText(m, services.ReplayPeriod{Kind: services.ReplayYear}, 0)
 	if got != "Reached Aug 18" || exact != "Monday, August 18, 2025" {
 		t.Errorf("%q, %q", got, exact)
 	}
-	if got, _ := reachedText(services.ReplayMilestone{InProgress: true}, services.ReplayPeriod{}); got != "In progress" {
+	if got, _ := reachedText(services.ReplayMilestone{InProgress: true}, services.ReplayPeriod{}, 0); got != "In progress" {
 		t.Errorf("in progress: %q", got)
 	}
-	if got, _ := reachedText(m, services.ReplayPeriod{Kind: services.ReplayAllTime}); got != "Reached Aug 18, 2025" {
+	if got, _ := reachedText(m, services.ReplayPeriod{Kind: services.ReplayAllTime}, 0); got != "Reached Aug 18, 2025" {
 		t.Errorf("all time carries its year: %q", got)
+	}
+}
+
+// A milestone under way says what is left of it, and only the next of each
+// kind shows.
+func TestAMilestoneUnderWaySaysWhatIsLeft(t *testing.T) {
+	year := services.ReplaySummary{Period: services.ReplayPeriod{Kind: services.ReplayYear}, Minutes: 42340, Songs: 900}
+	next := services.ReplayMilestone{Kind: services.ReplayMilestoneMinutes, Value: 50000, InProgress: true}
+	if got, _ := reachedText(next, year.Period, milestoneHave(next, year)); got != "7,660 to go" {
+		t.Errorf("under way: %q", got)
+	}
+	// A month's totals are its own, so nothing is worked out for it.
+	month := year
+	month.Period.Kind = services.ReplayMonth
+	if got, _ := reachedText(next, month.Period, milestoneHave(next, month)); got != "In progress" {
+		t.Errorf("a month: %q", got)
+	}
+	list := []services.ReplayMilestone{
+		{ID: "a", Kind: services.ReplayMilestoneMinutes, Value: 25000, Reached: 1},
+		{ID: "b", Kind: services.ReplayMilestoneMinutes, Value: 75000, InProgress: true},
+		next,
+		{ID: "c", Kind: services.ReplayMilestoneSongs, Value: 1000, InProgress: true},
+	}
+	got := shownMilestones(list)
+	if len(got) != 3 || got[0].ID != "a" || got[1].Value != 50000 || got[2].ID != "c" {
+		t.Errorf("shown = %+v", got)
 	}
 }
 
