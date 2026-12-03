@@ -10563,6 +10563,10 @@ msgstr "{n} MB"
 msgid "{n} of {total}"
 msgstr "{n} of {total}"
 
+#: internal/ui/features/replay/ledger.go
+msgid "{n} to go"
+msgstr "{n} to go"
+
 #: internal/ui/features/playlist/collaborators.go
 msgid "{others, plural, one {You & # other} other {You & # others}}"
 msgstr "{others, plural, one {You & # other} other {You & # others}}"
