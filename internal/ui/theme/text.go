@@ -38,16 +38,17 @@ func Tabular(c *ui.Context, s string) ui.Element {
 	if !strings.ContainsAny(s, figureSeparators) {
 		return ui.Text(c, s).FontFeatures("tnum")
 	}
-	return ui.RichText(c, figureSpans(s)...)
+	return ui.RichText(c, FigureSpans(s)...)
 }
 
 // figureSeparators are the separators the grotesque's tnum sets a figure wide
 // at the cell's left: the comma and the point of grouped and decimal numbers.
 const figureSeparators = ",."
 
-// figureSpans splits s into the runs between its separators, in tabular
-// figures, and the separators, as they are.
-func figureSpans(s string) []ui.Span {
+// FigureSpans splits s into the runs between its separators, in tabular
+// figures, and the separators, as they are: Tabular's text, for one shaped
+// by hand (ui.ShapeRichTextWith) that must match it.
+func FigureSpans(s string) []ui.Span {
 	spans := make([]ui.Span, 0, 2*strings.Count(s, ",")+2*strings.Count(s, ".")+1)
 	for s != "" {
 		i := strings.IndexAny(s, figureSeparators)

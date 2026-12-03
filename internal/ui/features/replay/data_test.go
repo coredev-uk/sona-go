@@ -28,6 +28,13 @@ func coverArt(i int) services.Art {
 	return services.Art{Small: t, Medium: t, Large: t}
 }
 
+// colored is it with cover i's colour, as Apple gives a cover's background.
+func colored(it services.Item, i int) services.Item {
+	c, _, _ := fixture.CoverColors(i)
+	it.Color = fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+	return it
+}
+
 func artistItem(i int) services.Item {
 	name := artists[i%len(artists)]
 	id := fmt.Sprintf("ar%d", i)
@@ -249,6 +256,12 @@ type fakeAPI struct {
 	// moreHold, when set, is waited for by More past its first page: a long
 	// chart caught between two of its pages.
 	moreHold chan struct{}
+	// reels are the highlight reels by year (a year without one is not
+	// found); reelErr fails Reel; reelHold, when set, is waited for by
+	// Reel: a reel that loads.
+	reels    map[int]services.ReplayReel
+	reelErr  error
+	reelHold chan struct{}
 	calls    []string
 }
 
@@ -275,6 +288,7 @@ func newFake() *fakeAPI {
 				{Entries: entries(56, 45, songItem, 0, 90)},
 			},
 		},
+		reels: map[int]services.ReplayReel{2025: yearReel()},
 	}
 	return f
 }
@@ -354,4 +368,76 @@ func (f *fakeAPI) More(ctx context.Context, id, view string, offset int) (servic
 	p := pages[0]
 	f.pages[key] = pages[1:]
 	return p, nil
+}
+
+func (f *fakeAPI) Reel(ctx context.Context, year int) (services.ReplayReel, error) {
+	f.record(fmt.Sprintf("reel %d", year))
+	f.mu.Lock()
+	hold := f.reelHold
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return services.ReplayReel{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reelErr != nil {
+		return services.ReplayReel{}, f.reelErr
+	}
+	rl, ok := f.reels[year]
+	if !ok {
+		return services.ReplayReel{}, fmt.Errorf("replay reel %d: %w", year, applemusic.ErrNotFound)
+	}
+	return rl, nil
+}
+
+// yearReel is 2025's highlight reel: every page's fact. The top artist led
+// January to May; August has no number one. The top song is the song
+// chart's first (by the top artist, so the song page can say so); the
+// artist, song and album carry their covers' colours (their pages' accents)
+// and the album its motion artwork.
+func yearReel() services.ReplayReel {
+	pl := playlistItem(1, "Replay 2025")
+	var tops []services.ReplayMonthTop
+	for m := 1; m <= 12; m++ {
+		if m == 8 {
+			continue
+		}
+		a := artistItem(1)
+		if m > 5 {
+			a = artistItem(m)
+		}
+		tops = append(tops, services.ReplayMonthTop{Month: m, Artist: &a})
+	}
+	day := func(m time.Month, d int) int64 { return time.Date(2025, m, d, 0, 0, 0, 0, time.Local).UnixMilli() }
+	s := yearSummary()
+	artist, song, album := colored(artistItem(1), 1), colored(songItem(1), 1), colored(albumItem(3), 3)
+	album.Album.Motion = "/motion/fixture-3/1.mp4"
+	return services.ReplayReel{
+		Period:  s.Period,
+		Minutes: 52340, DailyMinutes: 143, Songs: 1512, Artists: 402, Albums: 118, PriorMinutes: 44130,
+		Playlist: &pl,
+		Artist: &services.ReplayReelArtist{
+			Entry:     services.ReplayEntry{Rank: 1, Item: artist, Minutes: 4120},
+			FirstYear: 2019, Highlight: services.ReplayHighlightLoyalty, HighlightYear: 2021, AllTime: true,
+		},
+		Song:   &services.ReplayReelSong{Entry: services.ReplayEntry{Rank: 1, Item: song, Plays: 212}, PeakMonth: 7},
+		Album:  &services.ReplayReelAlbum{Entry: services.ReplayEntry{Rank: 1, Item: album, Minutes: 2400}, TopSong: new(songItem(3))},
+		Months: tops,
+		Run:    &services.ReplayRun{Artist: artistItem(1), From: 1, To: 5},
+		Genres: genres(),
+		Moods:  []string{"party", "chill", "focus"},
+		Streak: &services.ReplayStreak{Days: 20, From: day(time.March, 1), To: day(time.March, 20)},
+		Milestones: []services.ReplayMilestone{
+			{ID: "h1", Kind: services.ReplayMilestoneMinutes, Value: 50000, Reached: utc(2025, time.December, 1)},
+			{ID: "h2", Kind: services.ReplayMilestoneSongs, Value: 1000, Reached: utc(2025, time.October, 3)},
+			{ID: "h3", Kind: services.ReplayMilestoneArtists, Value: 250, Reached: utc(2025, time.June, 1)},
+		},
+		MilestoneCount: 7,
+		Comparison:     s.Comparison,
+		FetchedAt:      now.UnixMilli(),
+	}
 }

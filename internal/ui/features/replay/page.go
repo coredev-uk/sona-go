@@ -12,12 +12,19 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
-// page is the route: the period the route names, or the newest year.
+// page is the route: the period the route names, or the newest year. With
+// reel=1 on a year it asks for that year's highlight reel, which the module's
+// Layer shows over the page (reel.go).
 func (r *replay) page(c *ui.Context, rt *ui.Route) {
 	want := rt.Query(periodQuery)
+	was := r.reel.year
+	r.reel.year, r.reel.asked = 0, rt.Query(reelQuery) == "1"
 	r.frame.Scroll(c, want, func(*kit.Pane, float32) {
 		ui.Column(c.Key("replay")).Children(func() { r.body(c, want) })
 	})
+	if r.reel.year != was {
+		c.Invalidate() // the shell asks LayerOpen before the page builds
+	}
 }
 
 // body is what the account's state and the index allow: signed out, loading,
@@ -77,6 +84,9 @@ func (r *replay) period(c *ui.Context, idx services.ReplayIndex, want string) {
 	id := cur.id()
 	if r.shown != id {
 		r.charts, r.shown = nil, id
+	}
+	if r.reel.asked && cur.kind == services.ReplayYear {
+		r.reelFor(cur.year)
 	}
 	tabs := tabsOf(idx, cur)
 	sum := store.Use(r.env.Queries, keySummary(id),

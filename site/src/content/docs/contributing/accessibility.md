@@ -227,6 +227,14 @@ How Sona uses each state:
   - each chart is one Tab stop with arrow keys inside, in rank order whatever its shape (Top Artists' large number one is its first place, and Top Songs' two columns read 5 then 6): ↑/↓ and ←/→ one place (on Top Albums' cover tiles ↑/↓ a row of tiles), Home and End the ends; Enter opens the place's page and Space plays where the item plays; Top Genres is a list of text with no stop; By Month and Remember Last Year? are one stop each, read the same way, and By Month's column head is not read, since each link says its kind;
   - the period switcher is a tab list named "Period" (or a pop-up button where the years do not fit) and the months a tab list named "Month": one Tab stop each, ←/→ and Home/End choose, and a month Apple has no Replay for is disabled (opened all the same, by a link or Back, its tab is still the chosen one);
   - a row's movement is spoken in its description ("up 3 places", "same place", "new"), never as the triangle or the word on screen; "Show all N" announces what it did ("Top Songs: showing every place") because it keeps the focus and changes its name.
+- The Replay highlight reel (`/replay?period=year-2025&reel=1`, over the page):
+  - it is one region named "Highlight Reel", whose description names its keys; it takes the focus when it opens and keeps Tab inside, as the other full-window views do;
+  - it opens on a welcome, "Your Replay 2025", and waits there: Enter, Space, → or Get started begin the story;
+  - keys: ← and → the previous or next page (never back to the welcome), Space pauses and resumes the deck (the reel's own key, so the music is left alone), Home starts again, Escape leaves for the page; they are shortcuts in the `replay-reel` context and can be rebound; during a transition ← and → jump at once;
+  - the guess before the top song reads its question as it arrives; its three songs are buttons named by their titles (the artist as the description), answered by a click, by 1, 2 or 3, or by ↑/↓ and Enter; Space or → moves on without an answer, and the song page's first sentence says whether the guess was right;
+  - the progress row is one text element, "Page 3 of 8"; every control is a Tab stop with a name: Previous page, Pause or Resume (an outline button with its word, never a second play disc), Next page and Close in the strip, with Play, the item's name (a link) and its menu on the top artist's, song's and album's pages, and Play Replay 2025, See the charts and Watch again on the last;
+  - the strip, which hides while the deck runs, stays while one of its controls has the keyboard focus, and a key brings it back;
+  - each paragraph is one text named by its words; the small pictures and glyphs inside it are silent, and the large pictures are decoration, their names being in the words; the twelve months are a list named "Top Artist by Month" whose items say the month and its artist, and the milestones a list.
 - The shortcut help:
   - `?` opens the shortcut help on every platform, and closes it again; the palette's "Keyboard shortcuts" opens it too;
   - on Linux (GTK) and macOS (AppKit) MyGo v0.9.0 gives Shift with a punctuation key no `Key`, only its position (`InputEvent.Code`), so Sona reads `?` there as Shift and the key where US and UK keyboards have `/` and `?` (`kit.ShiftSlash`, with `kit.SlashByPosition` for the label);
@@ -255,6 +263,7 @@ How Sona uses each state:
   - the verdicts, the video's loading and buffering, the shortcut filter's and the playlist picker's empty notes and the sign-in notice are statuses that MyGo reads when their text changes (the first appearance through `kit.AnnounceMounted`);
   - the rest go through `c.Announce`.
 - Lyrics: each synced line is one button named by its text, and the sung line is the current item. An instrumental gap's dots are an image named "Instrumental break" while the gap is to come or running, and nothing once it has passed.
+- The highlight reel reads each page's sentences in order as it arrives (`c.Announce`): "In 2025 you listened to 52,340 minutes of music, 8,210 more than in 2024." then the body's, with the inline pictures and glyphs left silent. The count of the minutes is painted, and its paragraph is named by the final figure throughout.
 
 **Checked by** the per-feature `a11y_test.go` files, which turn the screen reader on (`tt.UseScreenReader()`) and count what it reads, and by the Orca walk (a track change and a queue move are read once).
 
@@ -289,6 +298,7 @@ How Sona uses each state:
 - `theme.ReducedMotion` is the single switch.
 - Word-timed lyrics light each word whole as it begins, and no word lifts, swells or glows (`SweepClock.Still`); an instrumental gap's three dots light whole, one as each third of the gap begins, in place of a fill in steps.
 - Motion artwork does not play: Settings → Diagnostics → Motion artwork says which input stops it. Covers show their still.
+- The Replay highlight reel does not move on by itself: each page waits for → or a click, there are no transitions between pages, nothing enters, the minutes stand at their figure and the twelve months show at once; the guess before the top song waits as it always does.
 
 **Checked by** `TestReducedMotionAndEffects` in `internal/ui/theme`.
 

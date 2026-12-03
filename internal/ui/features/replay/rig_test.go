@@ -115,6 +115,15 @@ func newRig(t *testing.T, start string, w, hgt int, opts ...rigOpt) *rig {
 					rg.r.page(c, rt)
 				}
 			})
+			// The module's Layer, as the shell builds it: a modal overlay over
+			// the window while open, an input-less one while closed.
+			if rg.r.reelOpen() {
+				ui.Overlay(c, func() {
+					ui.Column(c.Key("layer")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Modal().Children(func() { rg.r.reelLayer(c) })
+				})
+			} else {
+				ui.Column(c.Key("layer-closed")).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).Children(func() { rg.r.reelLayer(c) })
+			}
 			kit.Toaster(c)
 		})
 	}, w, hgt)

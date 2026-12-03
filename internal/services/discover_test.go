@@ -399,6 +399,10 @@ func TestParseAppleLink(t *testing.T) {
 		{"https://replay.music.apple.com/", ItemReplay, ""},
 		{"https://replay.music.apple.com", ItemReplay, ""},
 		{"https://replay.music.apple.com/gb?year=2025", ItemReplay, "year-2025"},
+		// The highlight reel: the year's ID; the item's URL keeps
+		// highlights=true for kit.ItemLink.
+		{"https://replay.music.apple.com/gb?year=2025&highlights=true", ItemReplay, "year-2025"},
+		{"https://replay.music.apple.com/gb?highlights=true", ItemReplay, ""},
 		{"https://replay.music.apple.com/gb?year=all-time&highlights=true&l=en-GB", ItemReplay, "all-time"},
 		{"https://replay.music.apple.com/gb?year=abc", ItemReplay, ""},
 		{"https://music.apple.com/gb/replay", ItemReplay, ""},

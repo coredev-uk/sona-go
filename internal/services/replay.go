@@ -489,29 +489,33 @@ func (s *ReplayService) comparison(res applemusic.Resources, n applemusic.Node, 
 // milestones maps the milestones view the summary has (the one with the
 // ones under way for the current year).
 func (s *ReplayService) milestones(res applemusic.Resources, n applemusic.Node) []ReplayMilestone {
-	out := []ReplayMilestone{}
 	for _, view := range []string{applemusic.ReplayMilestonesLive, applemusic.ReplayMilestones} {
-		rel, ok := n.Views[view]
+		if rel, ok := n.Views[view]; ok {
+			return milestoneList(res, rel.Data)
+		}
+	}
+	return []ReplayMilestone{}
+}
+
+// milestoneList maps milestone references, in Apple's order, leaving out
+// the ones that did not come or that Sona cannot read.
+func milestoneList(res applemusic.Resources, refs []applemusic.Ref) []ReplayMilestone {
+	out := []ReplayMilestone{}
+	for _, ref := range refs {
+		mn, ok := res.Get(ref)
 		if !ok {
 			continue
 		}
-		for _, ref := range rel.Data {
-			mn, ok := res.Get(ref)
-			if !ok {
-				continue
-			}
-			var a applemusic.ReplayMilestoneAttributes
-			_ = mn.Attrs(&a)
-			v, err := strconv.Atoi(a.Value)
-			if err != nil || a.Kind == "" {
-				continue
-			}
-			out = append(out, ReplayMilestone{
-				ID: mn.ID, Kind: a.Kind, Value: v, Reached: a.DateReachedMillis(),
-				InProgress: a.Status == "in-progress", Minutes: a.ListenTimeInMinutes,
-			})
+		var a applemusic.ReplayMilestoneAttributes
+		_ = mn.Attrs(&a)
+		v, err := strconv.Atoi(a.Value)
+		if err != nil || a.Kind == "" {
+			continue
 		}
-		break
+		out = append(out, ReplayMilestone{
+			ID: mn.ID, Kind: a.Kind, Value: v, Reached: a.DateReachedMillis(),
+			InProgress: a.Status == "in-progress", Minutes: a.ListenTimeInMinutes,
+		})
 	}
 	return out
 }

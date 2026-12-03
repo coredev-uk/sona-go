@@ -544,6 +544,12 @@ func TestEveryShortcutIsInTheMenuBarOrLeftOutOnPurpose(t *testing.T) {
 		"player.lyrics-seek-forward":  "a key of Full-Screen Lyrics",
 		"player.lyrics-start":         "a key of Full-Screen Lyrics",
 		"replay.open":                 "a page reached from the palette and Home's Replay card, with no place in the menus",
+		"replay.reel":                 "the Replay page's highlight reel, reached from the palette and the page",
+		"replay.reel-previous":        "a key of the highlight reel",
+		"replay.reel-next":            "a key of the highlight reel",
+		"replay.reel-pause":           "a key of the highlight reel",
+		"replay.reel-restart":         "a key of the highlight reel",
+		"replay.reel-close":           "a key of the highlight reel",
 	}
 	for _, s := range a.keys.shortcuts {
 		if _, ok := findEntry(bar, s.ID); ok {
@@ -563,13 +569,25 @@ func TestEveryShortcutIsInTheMenuBarOrLeftOutOnPurpose(t *testing.T) {
 }
 
 // No two commands answer to the same default chord on macOS: the menu bar
-// would then own the chord for one and the other would never run.
+// would then own the chord for one and the other would never run. The
+// highlight reel's keys (the replay-reel context) are the exception: the
+// reel's view takes them as the element with the focus, before the window's
+// shortcuts and the menus, and none is a chord a menu may own (Space, Escape,
+// the arrows, Home).
 func TestMacDefaultChordsAreUnique(t *testing.T) {
 	h := uitest.New(t)
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Art: h.Art, Now: h.Clock.Now}, factories)
 	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	owner := map[chord]string{}
 	for _, s := range platformKeys(a.keys.shortcuts, ui.Super) {
+		if s.Scope == "replay-reel" {
+			for _, k := range s.Keys {
+				if _, menu := macAccelerator(k); menu {
+					t.Errorf("%s: %q is a chord a menu may own", s.ID, k)
+				}
+			}
+			continue
+		}
 		for _, k := range s.Keys {
 			c, ok := parseChord(k)
 			if !ok {

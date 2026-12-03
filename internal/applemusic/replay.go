@@ -48,6 +48,9 @@ const (
 	// ReplayMilestonesLive is the milestones view of the current calendar
 	// year: the reached ones and the ones under way.
 	ReplayMilestonesLive = "achieved-and-in-progress-milestones"
+	// ReplayAllTimeTopArtists is All Time's artist chart asked of a year
+	// (the highlight reel's "all-time top artist").
+	ReplayAllTimeTopArtists = "all-time-top-artists"
 )
 
 // Resource types of Replay.
@@ -230,6 +233,38 @@ func ReplaySummary(ctx context.Context, c *Client, id ReplayID, live bool) (MapR
 	return AMPMap(ctx, c, replayPath+"/"+url.PathEscape(id.String()), q)
 }
 
+// ReplayReel fetches what year's highlight reel tells beyond its page
+// (ReplaySummary): the number one artist, song and album, the top genres
+// and All Time's number one artist, with Apple's highlight extras: the
+// daily average, mood tags, listening streaks and the milestone count on
+// the summary, its highest milestones (relationship "highest-milestones"),
+// the artist's first year and listener insights, the song's peak month
+// and the album's most played song (relationship "top-song"). The album
+// and artist carry their motion artwork (editorialVideo) when Apple has
+// some; the song's album is not included. Apple sends the extras for
+// every year it has, though an older year can lack some per entry. A
+// year Apple has no Replay for is ErrNotFound.
+func ReplayReel(ctx context.Context, c *Client, year int) (MapResponse, error) {
+	views := []string{ReplayTopArtists, ReplayTopSongs, ReplayTopAlbums, ReplayTopGenres, ReplayAllTimeTopArtists}
+	extra := replayExtra(ReplayYear)
+	extra.Set("include[music-summaries]", "playlist,highest-milestones")
+	extra.Set("include[album-period-summaries]", "album,top-song")
+	extra.Set("extend[artist-period-summaries]", "firstListenYear,insightKinds,insightHistory")
+	extra.Set("extend[song-period-summaries]", "peakMonth")
+	extra.Set("extend[albums]", "editorialVideo")
+	extra.Set("extend[artists]", "editorialVideo")
+	for _, v := range []string{ReplayTopArtists, ReplayTopSongs, ReplayTopAlbums, ReplayAllTimeTopArtists} {
+		extra.Set("limit["+v+"]", "1")
+	}
+	extra.Set("limit["+ReplayTopGenres+"]", "5")
+	q := AMPQuery{
+		Views:  views,
+		Extend: []string{"dailyAverageListenTimeInMinutes", "editorialTags", "achievedMilestoneCount", "listeningStreaks"},
+		Extra:  extra,
+	}
+	return AMPMap(ctx, c, replayPath+"/"+url.PathEscape(ReplayYearID(year).String()), q)
+}
+
 // ReplayView fetches a page of one view of period id: ReplayLimit entries
 // from offset. data holds the entries' references and Next is set when
 // more follow. An offset past the end is ErrNotFound.
@@ -257,6 +292,27 @@ type ReplayAttributes struct {
 	// (a month in progress, a month with too little listening); such a
 	// period has no entries.
 	Description string `json:"description"`
+}
+
+// ReplayReelAttributes are the highlight extras of a year's summary
+// (ReplayReel).
+type ReplayReelAttributes struct {
+	DailyAverageListenTimeInMinutes int `json:"dailyAverageListenTimeInMinutes"`
+	AchievedMilestoneCount          int `json:"achievedMilestoneCount"`
+	// EditorialTags are mood words ("party"), most frequent first.
+	EditorialTags []struct {
+		Tag       string `json:"tag"`
+		Frequency int    `json:"frequency"`
+	} `json:"editorialTags"`
+	ListeningStreaks []ReplayStreak `json:"listeningStreaks"`
+}
+
+// ReplayStreak is a run of days with listening. The dates are calendar
+// days ("2025-03-01") with no zone: the listener's own days.
+type ReplayStreak struct {
+	StartDate    string `json:"startDate"`
+	EndDate      string `json:"endDate"`
+	LengthInDays int    `json:"lengthInDays"`
 }
 
 // ReplayListMeta is the meta of the period list: the newest year Apple has
@@ -324,6 +380,24 @@ func (r NodeRel) ReplayViewYears() (year, prior int) {
 	return year, prior
 }
 
+// ReplayHighlight is a view's highlight (attributes.highlights): Kind
+// "discovery", "loyalty" or "throwback", in CurrentYear, with PastYear the
+// earlier year it looks back to (0 for a discovery).
+type ReplayHighlight struct {
+	Kind        string `json:"kind"`
+	CurrentYear int    `json:"currentYear"`
+	PastYear    int    `json:"pastYear"`
+}
+
+// ReplayHighlights are the view's highlights; nil when it has none.
+func (r NodeRel) ReplayHighlights() []ReplayHighlight {
+	var a struct {
+		Highlights []ReplayHighlight `json:"highlights"`
+	}
+	_ = json.Unmarshal(r.Attributes, &a)
+	return a.Highlights
+}
+
 // ReplayEntryAttributes are a ranked entry's attributes (a *-period-summaries
 // resource). Song summaries carry plays only; the others minutes too. A
 // genre summary names its genre here (the genre relationship is empty for
@@ -335,6 +409,27 @@ type ReplayEntryAttributes struct {
 	LastPlayed          string      `json:"lastPlayed"`
 	GenreName           string      `json:"genreName"`
 	Year                json.Number `json:"year"`
+	// The highlight extras (ReplayReel): an artist's first year of
+	// listening and listener insights, a song's month of most plays (1–12).
+	FirstListenYear int                    `json:"firstListenYear"`
+	PeakMonth       int                    `json:"peakMonth"`
+	InsightKinds    []string               `json:"insightKinds"`
+	InsightHistory  []ReplayInsightHistory `json:"insightHistory"`
+}
+
+// Replay listener insights (ReplayEntryAttributes.InsightKinds): the
+// listener is among the artist's top N listeners.
+const (
+	ReplayTop100Listener  = "top-100-listener"
+	ReplayTop500Listener  = "top-500-listener"
+	ReplayTop1000Listener = "top-1000-listener"
+)
+
+// ReplayInsightHistory is the years an insight was achieved.
+type ReplayInsightHistory struct {
+	Kind            string `json:"kind"`
+	AchievedYears   []int  `json:"achievedYears"`
+	OccurrenceCount int    `json:"occurrenceCount"`
 }
 
 // FirstPlayedMillis and LastPlayedMillis are the dates as Unix ms (0 when

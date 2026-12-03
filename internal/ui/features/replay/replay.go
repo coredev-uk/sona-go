@@ -10,11 +10,14 @@
 // The period is in the route (/replay?period=year-2025, or "all-time", or
 // "month-2025-11"), so Back returns to the last one; ItemReplay links
 // (Home's Replay card, any replay.music.apple.com link) open the page at
-// theirs. Without a period the page opens the newest year.
+// theirs. Without a period the page opens the newest year. With reel=1 on a
+// year (/replay?period=year-2025&reel=1) the year's highlight reel, a timed
+// story of slides, covers the window as the module's Layer (reel.go;
+// docs/design.md, "Highlight Reel").
 //
-// Data is four queries over the service behind api: the index of periods,
-// a year's months, one period's summary and, for a chart with more than the
-// summary carried, its further pages (chartState.more).
+// Data is five queries over the service behind api: the index of periods,
+// a year's months, one period's summary, for a chart with more than the
+// summary carried its further pages (chartState.more), and a year's reel.
 package replay
 
 import (
@@ -42,6 +45,7 @@ type api interface {
 	Months(ctx context.Context, year int) ([]services.ReplayPeriod, error)
 	Summary(ctx context.Context, id string) (services.ReplaySummary, error)
 	More(ctx context.Context, id, view string, offset int) (services.ReplayChartPage, error)
+	Reel(ctx context.Context, year int) (services.ReplayReel, error)
 }
 
 // stale is how long a read is fresh: Apple keeps Replay to a weekly rhythm
@@ -79,6 +83,8 @@ type replay struct {
 	// sectionsWidth is the sections' column, for Top Playlists and Top
 	// Stations side by side.
 	sectionsWidth kit.WidthTracker
+	// reel is the highlight reel's state (reel.go).
+	reel reelState
 }
 
 // New is the Replay module.
@@ -106,13 +112,14 @@ func (r *replay) module() module.Module {
 			Title:   func(*ui.Route) string { return i18n.T("Replay") },
 			Build:   r.page,
 		}},
-		Shortcuts: []module.Shortcut{{
+		Shortcuts: append([]module.Shortcut{{
 			ID: "replay.open", Group: "pages", Icon: "chart-no-axes-column",
 			Label:    func() string { return i18n.T("Open Replay") },
 			Keywords: func() string { return i18n.T("replay year most played top artists songs albums listening") },
 			Run:      func() { r.env.Nav.Push(path) },
-		}},
-		Init: r.init,
+		}}, r.reelShortcuts()...),
+		Slots: module.Slots{Layer: r.reelLayer, LayerOpen: r.reelOpen},
+		Init:  r.init,
 	}
 }
 
