@@ -163,8 +163,9 @@ func (p *player) stageView(c *ui.Context, st *stage, cur *services.QueueItem) {
 // (kit.BackdropOpts.Beat): a breath on the bass, a slide on the mids and
 // highs, in its own paint too, at up to 60 frames a second while levels are
 // heard and none otherwise. The drift stops under reduced motion and Reduce
-// effects (which draw no wash), on battery (kit.MotionPolicy), and, as every
-// animation, while the window is not shown; the beat stops with it.
+// effects (which draw no wash), on battery unless the user keeps motion going
+// there (kit.MotionPolicy), and, as every animation, while the window is not
+// shown; the beat stops with it.
 func (p *player) stageWash(c *ui.Context, st *stage, cur *services.QueueItem, reduced bool, now time.Time) {
 	opts := washOf(cur)
 	opts.Scrim = theme.TokensFor(true).Scalar["backdrop-scrim"]

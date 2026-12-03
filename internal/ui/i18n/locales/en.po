@@ -3742,6 +3742,13 @@ msgstr "Jump to {letter}"
 msgid "Keep connected"
 msgstr "Keep connected"
 
+#: internal/ui/features/settings/find.go
+#: internal/ui/features/settings/motionartwork.go
+#: internal/ui/features/settings/motiondiag.go
+#: internal/ui/features/settings/settingsfile.go
+msgid "Keep motion on battery"
+msgstr "Keep motion on battery"
+
 #: internal/ui/features/onboarding/desktop.go
 msgid "Keep playing"
 msgstr "Keep playing"
@@ -3749,6 +3756,10 @@ msgstr "Keep playing"
 #: internal/ui/features/settings/desktop.go
 msgid "Keep playing in the background"
 msgstr "Keep playing in the background"
+
+#: internal/ui/features/settings/motionartwork.go
+msgid "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
+msgstr "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
 
 #: internal/ui/features/settings/summaries.go
 msgid "Keeps playing when closed"
@@ -5160,6 +5171,10 @@ msgid "On This Computer"
 msgstr "On This Computer"
 
 #: internal/ui/features/settings/motiondiag.go
+msgid "On UPS battery: motion artwork keeps playing"
+msgstr "On UPS battery: motion artwork keeps playing"
+
+#: internal/ui/features/settings/motiondiag.go
 msgid "On UPS battery: motion artwork pauses"
 msgstr "On UPS battery: motion artwork pauses"
 
@@ -5167,6 +5182,10 @@ msgstr "On UPS battery: motion artwork pauses"
 #: internal/ui/features/radio/station.go
 msgid "On air"
 msgstr "On air"
+
+#: internal/ui/features/settings/motiondiag.go
+msgid "On battery: motion artwork keeps playing"
+msgstr "On battery: motion artwork keeps playing"
 
 #: internal/ui/features/settings/motiondiag.go
 msgid "On battery: motion artwork pauses"
@@ -9822,6 +9841,10 @@ msgstr "on {weekday}"
 #: internal/ui/kit/overlays_palette.go
 msgid "or"
 msgstr "or"
+
+#: internal/ui/features/settings/find.go
+msgid "power, laptop, pause, animation, lyrics"
+msgstr "power, laptop, pause, animation, lyrics"
 
 #: internal/ui/features/private/private.go
 msgid "private incognito history scrobble discord listening"

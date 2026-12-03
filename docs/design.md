@@ -17,6 +17,7 @@ This is the visual direction for Sona's interface: type, colour, shape, motion a
   - [Window material (macOS, Windows 11)](#window-material-macos-windows-11)
   - [Motion](#motion)
   - [Reduce effects](#reduce-effects)
+  - [Motion on battery](#motion-on-battery)
   - [Lists](#lists)
   - [Choosing and playing: the interaction table](#choosing-and-playing-the-interaction-table)
   - [Dates](#dates)
@@ -214,7 +215,7 @@ The artwork service renders, per cover, a tiny pre-blurred JPEG (target ~32×32,
   - Text sits on the scrim, so contrast is the scrim's, not the image's. The scrim is the floor at which `--ink-muted` and `--ink-faint` stay ≥ 4.5:1 over any backdrop: a black one in light (the binding case: 91% on surface) and a white one in dark (85%).
   - It is one value per theme, never lowered per surface. A stronger cover colour would need a darker text token, not a thinner scrim.
 - **Change**: when the track changes the new backdrop fades in over 300ms (the one authored motion moment). Images are decoded before the swap so the fade never shows an empty frame.
-- **Beat** (Now Playing and Full-Screen Lyrics): while a song plays and its band levels are known (`docs/architecture.md` §4.2, "Band levels"), the wash moves with the music, a little, in the picture's pose only. The **bass** swells it from its centre by up to 2%, the **mids** slide it towards the end edge by up to 0.6% of its width and the **highs** lift it by up to 0.5% of its height. Each band goes through an envelope of its own so that it swells and settles instead of flickering: the bass takes 60ms to rise and 240ms to fall (a kick at 120 a minute breathes in and out), the mids 160 and 500ms, the highs 240 and 800ms, so nothing the eye follows is faster than the bass. The scrim never moves: it is what keeps the text at 4.5:1, so the wash never lightens, and the picture's 10% margin (110% zoom) keeps its edges out of sight. With no sound to follow (paused, loading, an engine that cannot measure) the wash is exactly what it was: Full-Screen Lyrics its slow drift, Now Playing still. It follows only where the drift may run (not under reduced motion, Reduce effects or on battery, and not while the window is hidden) and only where a GPU draws the window: on the CPU renderer (`MYGO_GPU=0`, a software rasteriser) every frame presents the whole window, so there the wash keeps to its drift and does not follow.
+- **Beat** (Now Playing and Full-Screen Lyrics): while a song plays and its band levels are known (`docs/architecture.md` §4.2, "Band levels"), the wash moves with the music, a little, in the picture's pose only. The **bass** swells it from its centre by up to 2%, the **mids** slide it towards the end edge by up to 0.6% of its width and the **highs** lift it by up to 0.5% of its height. Each band goes through an envelope of its own so that it swells and settles instead of flickering: the bass takes 60ms to rise and 240ms to fall (a kick at 120 a minute breathes in and out), the mids 160 and 500ms, the highs 240 and 800ms, so nothing the eye follows is faster than the bass. The scrim never moves: it is what keeps the text at 4.5:1, so the wash never lightens, and the picture's 10% margin (110% zoom) keeps its edges out of sight. With no sound to follow (paused, loading, an engine that cannot measure) the wash is exactly what it was: Full-Screen Lyrics its slow drift, Now Playing still. It follows only where the drift may run (not under reduced motion, Reduce effects or on battery power unless Keep motion on battery is on, and not while the window is hidden) and only where a GPU draws the window: on the CPU renderer (`MYGO_GPU=0`, a software rasteriser) every frame presents the whole window, so there the wash keeps to its drift and does not follow.
 - **Banned**: any live blur (a blur effect at paint time) on anything larger than an icon, and any blur on scrolling content. The window material (below) is the system's, composited by the OS, not a blur Sona paints.
 - **Reduce effects**: backdrops are not rendered at all; the surfaces are solid tokens. Full-Screen Lyrics then has no wash to drift.
 
@@ -256,6 +257,15 @@ A user setting (`Settings → Appearance`, persisted by Go as `reduceEffects`; t
 - the same layout and colours otherwise, so the mode is never a degraded look.
 
 It is the recommended setting on software rendering.
+
+## Motion on battery
+
+Motion artwork and ambient motion (the quiet motion of a view's own: Full-Screen Lyrics' wash drifting, the immersive washes' reaction to the beat, the Replay reel's drift) pause on battery power, so a laptop is not drawing a looping cover for nothing. A user setting turns that off (`Settings → Appearance`, "Keep motion on battery", persisted by Go as `motionArtwork.keepOnBattery`, off by default):
+
+- The title is the action the switch does, in the voice of its neighbours ("Reduce effects", "Motion artwork"): on keeps motion going, off is today's pause. Its description says what keeps going and the cost: "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
+- The row is there only where the platform reports the power state (`Capabilities().PowerState`): without it nothing ever pauses, so there is nothing to keep. It is disabled, and says "Off while Reduce effects is on.", under Reduce effects, as Motion artwork is, because Reduce effects and the desktop's reduced motion stop motion whatever the battery says.
+- With it on, the computer counts as on mains power for every gate (`kit.MotionPolicy`: `Allowed` and `Ambient`), and at once: the policy reads the setting as it plays, so nothing is rebuilt and nothing restarts. The Motion artwork row stops saying "Paused on battery power." (and so does the setup's Appearance step).
+- Diagnostics still shows the real power source. Its Motion artwork group has a "Keep motion on battery" row (On or Off), the Power row reads "On battery: motion artwork keeps playing" (a success, not a warning) while it is on, and the Motion artwork verdict never names battery power as the reason motion is off.
 
 ## Lists
 

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
+	"github.com/coredev-uk/sona-go/internal/power"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
@@ -145,6 +146,89 @@ func TestMotionArtworkSaves(t *testing.T) {
 	want := !r.h.Settings.Get().MotionArtwork.Enabled
 	r.toggle("motion-artwork")
 	r.saved("motion artwork saved", func(s config.Settings) bool { return s.MotionArtwork.Enabled == want })
+}
+
+// mainsMonitor is a power monitor of a computer on mains power.
+type mainsMonitor struct{}
+
+func (mainsMonitor) State() power.State    { return power.State{Source: power.SourceAC} }
+func (mainsMonitor) Run(func(power.State)) {}
+func (mainsMonitor) Close() error          { return nil }
+
+// powerRig is the Appearance section on a platform that reports the power
+// state (Capabilities().PowerState).
+func powerRig(t *testing.T) *rig {
+	t.Helper()
+	return sectionRig(t, "appearance", uitest.Platform(func(p *services.Platform) {
+		p.Power = func() (services.PowerMonitor, error) { return mainsMonitor{}, nil }
+	}))
+}
+
+const pausedOnBattery = "Paused on battery power."
+
+// Where the platform does not report the power state nothing pauses on
+// battery, so there is nothing to keep: the row is not there, and Motion
+// artwork does not promise a pause.
+func TestKeepMotionOnBatteryIsHiddenWithoutThePowerState(t *testing.T) {
+	r := sectionRig(t, "appearance")
+	r.tt.Until("appearance", r.tt.Shows("Motion artwork", "Plays the looping covers"))
+	r.tt.Drain()
+	if r.tt.HasText("Keep motion on battery") || r.s.seen["motion-on-battery"] {
+		t.Errorf("the Keep motion on battery row shows without the power state: %q", r.tt.Texts())
+	}
+	if r.tt.HasText(pausedOnBattery) {
+		t.Error("Motion artwork says it pauses on battery without the power state")
+	}
+}
+
+func TestKeepMotionOnBatterySavesAndMotionArtworkStopsSayingItPauses(t *testing.T) {
+	r := powerRig(t)
+	r.tt.Until("the row", r.tt.Shows("Motion artwork", "Keep motion on battery", pausedOnBattery))
+	if r.h.Settings.Get().MotionArtwork.KeepOnBattery {
+		t.Fatal("Keep motion on battery starts on")
+	}
+	if !r.s.seen["motion-on-battery"] {
+		t.Error("no row motion-on-battery")
+	}
+	r.toggle("motion-on-battery")
+	r.saved("kept on battery", func(s config.Settings) bool { return s.MotionArtwork.KeepOnBattery })
+	r.tt.Until("the motion row no longer pauses", func() bool { return !r.tt.HasText(pausedOnBattery) })
+	if !r.h.Settings.Get().MotionArtwork.Enabled {
+		t.Error("Keep motion on battery turned motion artwork off")
+	}
+	r.toggle("motion-on-battery")
+	r.saved("paused on battery again", func(s config.Settings) bool { return !s.MotionArtwork.KeepOnBattery })
+	r.tt.Until("the pause is named again", r.tt.Shows(pausedOnBattery))
+}
+
+// Reduce effects turns motion off whatever the battery says: the row says so
+// and is disabled, as Motion artwork is.
+func TestKeepMotionOnBatteryIsDisabledWhileReduceEffectsIsOn(t *testing.T) {
+	r := powerRig(t)
+	r.tt.Until("the row", r.tt.Shows("Keep motion on battery"))
+	r.toggle("reduce-effects")
+	r.saved("reduce effects saved", func(s config.Settings) bool { return s.ReduceEffects })
+	r.tt.Until("the note", r.tt.Shows("Off while Reduce effects is on."))
+	r.toggle("motion-on-battery") // disabled: nothing happens
+	r.tt.Drain()
+	if r.h.Settings.Get().MotionArtwork.KeepOnBattery {
+		t.Error("the disabled Keep motion on battery switch changed")
+	}
+}
+
+func TestKeepMotionOnBatteryIsFoundWhereThePowerStateIs(t *testing.T) {
+	ctx := testContext()
+	if got := findIDs("battery", ctx); !slices.Equal(got, []string{"motion-on-battery"}) {
+		t.Errorf("battery: %v", got)
+	}
+	ctx.caps.PowerState = false
+	if got := findIDs("battery", ctx); len(got) != 0 {
+		t.Errorf("battery without the power state: %v", got)
+	}
+	ctx.caps = nil
+	if got := findIDs("battery", ctx); len(got) != 0 {
+		t.Errorf("battery before the capabilities: %v", got)
+	}
 }
 
 func TestAppearanceRowsAreInTheFindIndex(t *testing.T) {

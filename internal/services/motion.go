@@ -10,8 +10,9 @@ import (
 )
 
 // MotionService is motion artwork outside detail pages (whose Header
-// carries it): the now-playing cover's, the power source, which turns
-// motion artwork off on battery, and what Diagnostics shows about it.
+// carries it): the now-playing cover's, the power source, which the UI
+// reads to pause motion on battery (unless the user keeps it), and what
+// Diagnostics shows about it.
 type MotionService struct {
 	e *Env
 
