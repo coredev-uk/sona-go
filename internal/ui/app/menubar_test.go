@@ -550,6 +550,7 @@ func TestEveryShortcutIsInTheMenuBarOrLeftOutOnPurpose(t *testing.T) {
 		"replay.reel-pause":           "a key of the highlight reel",
 		"replay.reel-restart":         "a key of the highlight reel",
 		"replay.reel-close":           "a key of the highlight reel",
+		"replay.reel-mute":            "a key of the highlight reel",
 	}
 	for _, s := range a.keys.shortcuts {
 		if _, ok := findEntry(bar, s.ID); ok {

@@ -2665,6 +2665,10 @@ msgstr ""
 msgid "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, Home starts again, Escape leaves."
 msgstr ""
 
+#: internal/ui/features/replay/reel.go
+msgid "Enter starts it, Left and Right go to the previous or next page, Space pauses and resumes, M mutes and unmutes, Home starts again, Escape leaves."
+msgstr ""
+
 #: internal/ui/account/code.go
 msgid "Enter the Verification Code"
 msgstr ""
@@ -3270,6 +3274,10 @@ msgid "Highlight Reel"
 msgstr ""
 
 #: internal/ui/features/replay/reel.go
+msgid "Highlight Reel: mute or unmute"
+msgstr ""
+
+#: internal/ui/features/replay/reel.go
 msgid "Highlight Reel: next page"
 msgstr ""
 
@@ -3291,6 +3299,11 @@ msgstr ""
 
 #: internal/ui/features/replay/reel.go
 msgid "Highlight reel controls"
+msgstr ""
+
+#. the Replay highlight reel's mute, named in the list of imported settings.
+#: internal/ui/features/settings/settingsfile.go
+msgid "Highlight reel sound"
 msgstr ""
 
 #. Equaliser preset
@@ -4376,12 +4389,17 @@ msgid "Musixmatch"
 msgstr ""
 
 #: internal/ui/app/menubar.go
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/playback_controls.go
 msgid "Mute"
 msgstr ""
 
 #: internal/ui/features/player/shortcuts.go
 msgid "Mute or unmute"
+msgstr ""
+
+#: internal/ui/features/replay/reel.go
+msgid "Muted"
 msgstr ""
 
 #: internal/ui/features/replay/rows.go
@@ -8811,8 +8829,13 @@ msgstr ""
 msgid "Unlock at iforgot.apple.com"
 msgstr ""
 
+#: internal/ui/features/replay/reel.go
 #: internal/ui/kit/playback_controls.go
 msgid "Unmute"
+msgstr ""
+
+#: internal/ui/features/replay/reel.go
+msgid "Unmuted"
 msgstr ""
 
 #: internal/ui/features/playlist/sidebar.go

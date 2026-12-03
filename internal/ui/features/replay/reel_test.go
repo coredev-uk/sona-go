@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
@@ -599,7 +600,7 @@ func TestReelPaletteCommandOpensTheNewestYear(t *testing.T) {
 // The reel's keys are in their own context, for the shortcut list.
 func TestReelKeysAreShortcutsInTheirOwnContext(t *testing.T) {
 	r := newReplay(nil, nil)
-	want := map[string]string{scReelPrev: "ArrowLeft", scReelNext: "ArrowRight", scReelPause: "Space", scReelRestart: "Home", scReelClose: "Escape"}
+	want := map[string]string{scReelPrev: "ArrowLeft", scReelNext: "ArrowRight", scReelPause: "Space", scReelRestart: "Home", scReelClose: "Escape", scReelMute: "M"}
 	for _, s := range r.reelShortcuts() {
 		k, ok := want[s.ID]
 		if !ok {
@@ -616,7 +617,7 @@ func TestReelKeysAreShortcutsInTheirOwnContext(t *testing.T) {
 }
 
 // The deck notes each page's preview as it arrives, and none once closed:
-// the seam the previews will play from.
+// the seam the previews are asked from.
 func TestReelNotesEachPagesSong(t *testing.T) {
 	reducedMotion(t)
 	r := startedRig(t, 1280, 720)
@@ -726,4 +727,259 @@ func TestReelAccentReadsOnTheStage(t *testing.T) {
 	if c := r.accentOf("#1a2a8a"); c == (ui.Color{}) {
 		t.Error("a blue cover has no accent")
 	}
+}
+
+// songsAfter is the songs of the pages after i, in order, without the
+// silent ones: what a page asks to have prepared.
+func songsAfter(pages []reelPage, i int) []string {
+	var out []string
+	for _, p := range pages[i+1:] {
+		if p.Song != "" {
+			out = append(out, p.Song)
+		}
+	}
+	return out
+}
+
+// asked waits until the reel's latest Play asks for the page shown: its
+// song (want "" for a silent page) and the songs after it.
+func (r *rig) asked(song string) {
+	r.t.Helper()
+	d := &r.r.reel
+	next := songsAfter(d.pages, d.at)
+	r.tt.Until("Play "+strconv.Quote(song), func() bool {
+		_, plays, _, _ := r.snd.calls()
+		if len(plays) == 0 {
+			return false
+		}
+		last := plays[len(plays)-1]
+		return last.song == song && slices.Equal(last.next, next)
+	})
+}
+
+// stopped waits until the reel's sound is stopped, then lets it settle and
+// checks it was stopped once.
+func (r *rig) stopped(how string) {
+	r.t.Helper()
+	r.tt.Until(how+": Stop", func() bool { _, _, stops, _ := r.snd.calls(); return stops > 0 })
+	r.after(time.Second)
+	r.tt.Drain()
+	if starts, _, stops, _ := r.snd.calls(); len(starts) != 1 || stops != 1 {
+		r.t.Errorf("%s: Start %d times, Stop %d times", how, len(starts), stops)
+	}
+}
+
+// Opening the reel starts its sound once, preparing the first song; each
+// page then asks for its own song with the songs after it, the guess for
+// none, all the way to the last page. Reduced motion leaves the sound alone.
+func TestReelSoundAsksForEachPagesSong(t *testing.T) {
+	reducedMotion(t)
+	r := reelRig(t, 1280, 720, sounding)
+	d := &r.r.reel
+	first := ""
+	for _, p := range d.pages {
+		if p.Song != "" {
+			first = p.Song
+			break
+		}
+	}
+	if first == "" {
+		t.Fatal("the fixture's reel sounds no song")
+	}
+	r.asked(d.pages[0].Song)
+	if starts, _, _, _ := r.snd.calls(); len(starts) != 1 || !slices.Equal(starts[0], []string{first}) {
+		t.Errorf("Start: %q, want once with %q", starts, first)
+	}
+	r.key(ui.KeyEnter)
+	sawGuess := false
+	for {
+		song := d.pages[d.at].Song
+		if r.at() == pageGuess {
+			sawGuess = true
+			if song != "" {
+				t.Errorf("the guess sounds %q", song)
+			}
+		}
+		r.asked(song)
+		if r.at() == pageThree {
+			break
+		}
+		r.step()
+	}
+	if !sawGuess {
+		t.Error("never reached the guess")
+	}
+	if starts, _, stops, _ := r.snd.calls(); len(starts) != 1 || stops != 0 {
+		t.Errorf("while open: Start %d times, Stop %d times", len(starts), stops)
+	}
+}
+
+// A visitor skipping fast cancels the wait of the page they left, and only
+// the page they stopped on is asked for next; the frames go on while a Play
+// waits.
+func TestReelSoundSkipsCancelAndNeverBlockAFrame(t *testing.T) {
+	reducedMotion(t)
+	r := newRig(t, reelRoute2025, 1280, 720, sounding)
+	release := r.snd.block()
+	t.Cleanup(release)
+	r.tt.SetFocused(true)
+	r.until("the welcome", "Get started")
+	d := &r.r.reel
+	r.asked(d.pages[0].Song)
+	r.key(ui.KeyEnter)
+	r.key(ui.KeyRight)
+	r.key(ui.KeyRight)
+	if r.at() != pageMonths {
+		t.Fatalf("the deck stood still while Play waited: on %v", r.at())
+	}
+	_, plays, _, _ := r.snd.calls()
+	if len(plays) != 1 {
+		t.Fatalf("asked %d times while the first Play waited", len(plays))
+	}
+	r.tt.Until("the first wait cancelled", func() bool { return plays[0].ctx.Err() != nil })
+	release()
+	r.asked(d.pages[d.at].Song)
+	r.after(time.Second)
+	if _, plays, _, _ = r.snd.calls(); len(plays) != 2 {
+		var songs []string
+		for _, p := range plays {
+			songs = append(songs, p.song)
+		}
+		t.Errorf("asked for %q, want the welcome's and the months' only", songs)
+	}
+}
+
+// Closing while a Play waits stops the sound once that wait ends.
+func TestReelSoundStopsAfterAWaitingPlay(t *testing.T) {
+	reducedMotion(t)
+	r := newRig(t, reelRoute2025, 1280, 720, sounding)
+	release := r.snd.block()
+	t.Cleanup(release)
+	r.tt.SetFocused(true)
+	r.until("the welcome", "Get started")
+	r.asked(r.r.reel.pages[0].Song)
+	r.key(ui.KeyEscape)
+	r.after(time.Second)
+	if r.r.reelOpen() {
+		t.Fatal("Escape left the reel open")
+	}
+	release()
+	r.stopped("Escape during a Play")
+}
+
+// However the reel closes, its sound stops once.
+func TestReelSoundStopsOnceHoweverItCloses(t *testing.T) {
+	reducedMotion(t)
+	for _, c := range []struct {
+		how   string
+		close func(r *rig)
+	}{
+		{"Escape", func(r *rig) { r.key(ui.KeyEscape) }},
+		{"Close", func(r *rig) { r.click("Close") }},
+		{"See the charts", func(r *rig) {
+			r.key(ui.KeyEnter)
+			r.stepTo(pageThree)
+			r.until("the last page", "See the charts")
+			r.click("See the charts")
+		}},
+		{"navigating away", func(r *rig) {
+			r.router.Push("/home")
+			r.tt.Frame()
+		}},
+		{"the route losing reel", func(r *rig) {
+			r.router.Replace("/replay?period=year-2025")
+			r.tt.Frame()
+		}},
+	} {
+		t.Run(c.how, func(t *testing.T) {
+			r := reelRig(t, 1280, 720, sounding)
+			r.asked(r.r.reel.pages[0].Song)
+			c.close(r)
+			if r.r.reelOpen() {
+				t.Fatal("the reel is still open")
+			}
+			r.stopped(c.how)
+		})
+	}
+}
+
+// The window hidden (closed to the tray, minimised) silences the page, and
+// shown again the page asks for its song again; neither stops the sound.
+func TestReelSoundFallsSilentWhileTheWindowIsHidden(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720, sounding)
+	motion := kit.NewTestMotionPolicy(r.h.Main.Post, nil)
+	r.h.Env.Motion = motion
+	t.Cleanup(motion.Close)
+	d := &r.r.reel
+	song := d.pages[d.at].Song
+	r.asked(song)
+	motion.SetVisible(false)
+	r.tt.Frame()
+	r.asked("")
+	motion.SetVisible(true)
+	r.tt.Frame()
+	r.asked(song)
+	if starts, _, stops, _ := r.snd.calls(); len(starts) != 1 || stops != 0 {
+		t.Errorf("Start %d times, Stop %d times", len(starts), stops)
+	}
+}
+
+// The strip's mute is a toggle button that follows Go's state; it and M
+// mute and unmute, and each change is read out.
+func TestReelMuteTogglesAndFollowsTheState(t *testing.T) {
+	r := reelRig(t, 1280, 720, sounding)
+	r.tt.Until("the mute", r.tt.ShowsExactly("Mute"))
+	if a, ok := r.tt.AccessByRole(ui.RoleToggleButton, "Mute"); !ok || a.Checked {
+		t.Fatalf("the mute: %+v (found %v), want a toggle button not pressed", a, ok)
+	}
+	r.click("Mute")
+	r.tt.Until("muted", r.tt.ShowsExactly("Unmute"))
+	if a, ok := r.tt.AccessByRole(ui.RoleToggleButton, "Unmute"); !ok || !a.Checked {
+		t.Errorf("muted: %+v (found %v), want a toggle button pressed", a, ok)
+	}
+	r.tt.Until("Muted read out", func() bool { return slices.Contains(r.tt.Announcements(), "Muted") })
+	r.tt.Key(0, ui.KeyM)
+	r.tt.Until("unmuted", r.tt.ShowsExactly("Mute"))
+	r.tt.Until("Unmuted read out", func() bool { return slices.Contains(r.tt.Announcements(), "Unmuted") })
+	if _, _, _, mutes := r.snd.calls(); !slices.Equal(mutes, []bool{true, false}) {
+		t.Errorf("SetMuted: %v, want true then false", mutes)
+	}
+	// The control shows Go's state, whoever changed it.
+	r.h.Env.Bus.Emit(services.EventReelSound, services.ReelSoundState{Available: true, Muted: true})
+	r.tt.Until("muted by Go", r.tt.ShowsExactly("Unmute"))
+	if !hasShortcut(r.r, scReelMute) {
+		t.Error("M is not offered while the reel can sound")
+	}
+}
+
+// Where the reel can't sound there is no mute, and M does nothing.
+func TestReelWithoutSoundHasNoMute(t *testing.T) {
+	r := reelRig(t, 1280, 720)
+	r.tt.Until("Go's state", func() bool { return r.r.told })
+	r.tt.Frame()
+	for _, name := range []string{"Mute", "Unmute"} {
+		if _, ok := r.tt.AccessByRole(ui.RoleToggleButton, name); ok {
+			t.Errorf("a %q control where the reel can't sound", name)
+		}
+	}
+	r.tt.Key(0, ui.KeyM)
+	r.after(time.Second)
+	r.tt.Drain()
+	if _, _, _, mutes := r.snd.calls(); len(mutes) != 0 {
+		t.Errorf("M muted: %v", mutes)
+	}
+	if hasShortcut(r.r, scReelMute) {
+		t.Error("M is offered where the reel can't sound")
+	}
+}
+
+// hasShortcut reports whether the reel's shortcut id applies now (its When).
+func hasShortcut(r *replay, id string) bool {
+	for _, s := range r.reelShortcuts() {
+		if s.ID == id {
+			return s.When == nil || s.When()
+		}
+	}
+	return false
 }
