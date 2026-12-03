@@ -2,22 +2,24 @@
 # module change moves that hash, and Renovate's dependency bumps change go.sum but not the
 # hash, so the flake's build (and coredev-uk/nixos, which installs Sona from it) then fails
 # with a hash mismatch. This builds the Go modules whenever a pull request touches them or the
-# package, and on every push to main. On a mismatch in a pull request from this repository it
-# commits the hash Nix reported to the branch as bot-cecil; the push is made with the App's
-# token, so the checks run again on it (GITHUB_TOKEN pushes start no workflow).
+# package, and on every push to main. On a mismatch in Renovate's pull request it commits the
+# hash Nix reported to the branch as bot-cecil; the push is made with the App's token, so the
+# checks run again on it (GITHUB_TOKEN pushes start no workflow).
 #
 # Two jobs, as golden-update.yml, so the branch's code never runs next to a secret:
 #   check  evaluates and builds the branch's Go modules with a read-only token and no secrets,
 #          and hands the hash Nix got over as an output;
 #   fix    has bot-cecil's token, runs no repository code, and writes only a hash of the
 #          expected shape into the vendorHash line.
-# A fork's pull request only gets the failing check, with the hash to use in its error.
+# Any other pull request (a person's, a fork's) only gets the failing check, with the hash to
+# use in its error.
 #
-# Maintainer setup: the `nix-vendor-hash` environment, with required reviewers. bot-cecil's token
-# comes from octo-sts (octo-sts.hera.ac, which holds the App's key) under
-# .github/chainguard/nix-vendor-hash.sts.yaml, with Contents write on this repository. A pull
-# request's ref can't satisfy a branch policy, so the fix job waits for a reviewer's approval
-# instead; no copy of the key exists in this repository for a branch's workflow to read.
+# Maintainer setup: none beyond the trust policy. bot-cecil's token comes from octo-sts
+# (octo-sts.hera.ac, which holds the App's key) under .github/chainguard/nix-vendor-hash.sts.yaml,
+# with Contents write on this repository, and only for a run on a `renovate/` branch that a bot
+# (bot-cecil, or bot-clarence updating the branch) started: those runs' workflow files are
+# Renovate's, so no person's branch can mint the token, and nobody has to approve each run. No
+# copy of the key exists in this repository for a branch's workflow to read.
 name: Nix vendorHash
 
 on:
@@ -93,13 +95,15 @@ jobs:
   fix:
     name: Commit the vendorHash to the pull request
     needs: check
+    # Renovate's branches only: the trust policy refuses any other run.
     if: >-
       ${{ always() && needs.check.result == 'failure' && needs.check.outputs.hash != ''
       && github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository }}
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && startsWith(github.event.pull_request.head.ref, 'renovate/')
+      && (github.actor == 'bot-cecil[bot]' || github.actor == 'bot-clarence[bot]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    environment: nix-vendor-hash # required reviewers: the App's key is not for a branch's run alone
     permissions:
       id-token: write # the OIDC token octo-sts exchanges for bot-cecil's
     steps:
