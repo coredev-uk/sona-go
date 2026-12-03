@@ -330,6 +330,27 @@ func TestReelMinutesCountUpOnce(t *testing.T) {
 	}
 }
 
+// A page's words wait out its transition hidden, then enter; the minutes
+// count from then too.
+func TestReelWordsWaitForTheTransition(t *testing.T) {
+	r := startedRig(t, 1280, 720)
+	d := &r.r.reel
+	if !d.shifting(r.tt.Now()) || d.released == d.gen {
+		t.Fatal("the year's words entered under its transition")
+	}
+	if !d.countAt.Equal(d.arrived.Add(shiftFor)) {
+		t.Errorf("the count starts %v after the page, not after its transition", d.countAt.Sub(d.arrived))
+	}
+	r.after(shiftFor)
+	if d.released != d.gen {
+		t.Error("the words did not enter once the transition ended")
+	}
+	r.key(ui.KeyRight)
+	if d.released == d.gen {
+		t.Error("the artist's words entered under its transition")
+	}
+}
+
 func TestReelPausesWhileTheWindowIsNotFocused(t *testing.T) {
 	r := startedRig(t, 1280, 720)
 	// The shell draws a frame as the window's focus changes.

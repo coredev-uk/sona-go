@@ -26,6 +26,14 @@ const (
 	// leaders in 12 months, scaled to k and rounded up (9 of 12, 6 of 8, 3
 	// of 3).
 	manyOf = 9
+	// runMin: Apple's run of months one artist led is told from runMin
+	// months; a shorter one is no pattern, and the other sentences take it.
+	runMin = 3
+	// fullMonths: a year with a top artist in fewer months than this, or
+	// with a month before December missing, says how many months it has.
+	// Replay's year closes before December, so January to November is a
+	// whole year.
+	fullMonths = 11
 )
 
 // ofTwelve is n of 12 months scaled to k months, rounded up.
@@ -73,9 +81,10 @@ func monthCells(months []services.ReplayMonthTop) []monthCell {
 //   - many: at least ofTwelve(manyOf, k) different artists led a month
 //     ("Your number one kept changing, with 10 different artists leading
 //     your 12 months.");
-//   - run: Apple's longest run of months one artist led ("Ember Sound led
-//     every month from January to May, 5 in a row."); a run that is all of
-//     an artist's months beats most, being the more exact;
+//   - run: Apple's longest run of months one artist led, from runMin
+//     months ("Ember Sound led every month from January to May, 5 in a
+//     row."); a run that is all of an artist's months beats most, being
+//     the more exact;
 //   - else the one artist who led the most months, from two ("led 3
 //     months, more than any other artist"), or, with a tie, how many
 //     artists led the months.
@@ -84,8 +93,9 @@ func monthCells(months []services.ReplayMonthTop) []monthCell {
 // year's top artist but the top artist led a month too, "even though the
 // year went to The Lantern Choir". When the top artist led no month at all
 // the body says so; after the many sentence it says how many of the
-// months the top artist led. With fewer than 12 months that have a top
-// artist the body ends on how many there are. The cells the sentence names
+// months the top artist led. With fewer than fullMonths months that have a
+// top artist, or a month before December without one, the body ends on
+// how many there are. The cells the sentence names
 // (the run's months, or the artist's) are Led. Left out with fewer than
 // monthsMin months that have a top artist.
 func copyMonths(in reelInput, th thread) (reelPage, bool) {
@@ -131,7 +141,7 @@ func copyMonths(in reelInput, th thread) (reelPage, bool) {
 	}
 	lb := leaders[best]
 	run := in.Reel.Run
-	if run != nil && (run.From < 1 || run.To > 12 || run.From >= run.To || run.Artist.Name == "") {
+	if run != nil && (run.From < 1 || run.To > 12 || run.To-run.From+1 < runMin || run.Artist.Name == "") {
 		run = nil
 	}
 	runLen := 0
@@ -217,7 +227,9 @@ func copyMonths(in reelInput, th thread) (reelPage, bool) {
 		body = append(body, sb.sentence(i18n.T("{n, plural, one {Of those, {artist} led {count}.} other {Of those, {artist} led {count}.}}",
 			"n", topMonths, "artist", sb.nameOf(*top), "count", sb.figure(num(topMonths), ""))))
 	}
-	if k < 12 && !many {
+	gap := slices.ContainsFunc(cells, func(c monthCell) bool { return c.Month < 12 && c.Artist == nil }) ||
+		cells[0].Month > 1 || cells[len(cells)-1].Month < fullMonths
+	if !many && (k < fullMonths || gap) {
 		sb := &says{}
 		count := sb.figure(num(k), "")
 		if k == len(cells) {
@@ -375,6 +387,8 @@ func streakSentence(st *services.ReplayStreak, _ thread) (sentence, bool) {
 //   - the album and the song are both the top artist's (and the song is the
 //     album's most played, when it is);
 //   - only the song is, or only the album;
+//   - the album is a compilation, which is by no one: each named as what
+//     it led;
 //   - the song and the album share an artist who is not the top artist;
 //   - three different artists, named;
 //   - else the three named.
@@ -404,6 +418,12 @@ func copyThree(_ reelInput, th thread) (reelPage, bool) {
 	case th.AlbumByTop:
 		s = b.sentence(i18n.T("{album} is by {artist} too, so two of the three are theirs.",
 			"album", b.nameOf(album), "artist", b.nameOf(artist)))
+	case compilation(album) && songBy != "":
+		s = b.sentence(i18n.T("{artist} led your artists, {song} by {songBy} your songs, and the compilation {album} your albums.",
+			"artist", b.nameOf(artist), "song", b.nameOf(song), "songBy", b.name(songBy), "album", b.nameOf(album)))
+	case compilation(album):
+		s = b.sentence(i18n.T("{artist} led your artists, {song} your songs, and the compilation {album} your albums.",
+			"artist", b.nameOf(artist), "song", b.nameOf(song), "album", b.nameOf(album)))
 	case songBy != "" && songBy == albumBy:
 		s = b.sentence(i18n.T("Both {album} and {song} are by {by}, while {artist} came out on top of your artists.",
 			"album", b.nameOf(album), "song", b.nameOf(song), "by", b.name(songBy), "artist", b.nameOf(artist)))

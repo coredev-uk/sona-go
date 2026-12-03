@@ -101,11 +101,11 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			item:   top,
 		},
 		{
-			name:   "six of twelve falls to the run",
+			name:   "six of twelve and a two-month run fall to the artist who led most",
 			months: monthTops(1, 1, 2, 1, 3, 1, 4, 1, 5, 7, 6, 1, 1),
 			run:    runOf(1, 11, 12),
-			say:    []string{top + " led every month from November to December, 2 in a row."},
-			led:    []int{11, 12},
+			say:    []string{top + " led 6 months, more than any other artist."},
+			led:    []int{1, 3, 5, 7, 11, 12},
 			item:   top,
 		},
 		{
@@ -193,6 +193,33 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 				"Your number one kept changing, with 3 different artists leading your 3 months.",
 				never,
 			},
+		},
+		{
+			name:   "January to November is a whole year",
+			months: monthTops(1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7),
+			run:    runOf(1, 1, 5),
+			say:    []string{top + " led every month from January to May, 5 in a row."},
+			led:    []int{1, 2, 3, 4, 5},
+			item:   top,
+		},
+		{
+			name:   "a two-month run is no story",
+			months: monthTops(1, 1, 1, 2, 1, 3, 1, 4, 5, 1, 6, 7),
+			run:    runOf(1, 1, 2),
+			say:    []string{top + " led 5 months, more than any other artist."},
+			led:    []int{1, 2, 4, 6, 9},
+			item:   top,
+		},
+		{
+			name:   "eleven months with October missing",
+			months: monthTops(1, 1, 1, 1, 1, 1, 2, 3, 4, 5, -1, 6, 7),
+			run:    runOf(1, 1, 5),
+			say: []string{
+				top + " led every month from January to May, 5 in a row.",
+				"Apple Music named a top artist for 11 months.",
+			},
+			led:  []int{1, 2, 3, 4, 5},
+			item: top,
 		},
 	}
 	for _, tc := range tests {
@@ -522,12 +549,17 @@ func TestReelCopyMonthsTheYearInThree(t *testing.T) {
 		{"the song and album by another", artistName(10), artistName(10), false, ""},
 		{"three different artists", artistName(10), artistName(9), false, ""},
 		{"a song without its artist", "", artistName(9), false, ""},
+		{"a compilation", artistName(10), "Various Artists", false, ""},
+		{"a compilation under the top artist's name", artistName(10), top, false, ""},
+		{"a compilation and a song without its artist", "", "Various Artists", false, ""},
+		{"a compilation and the top artist's song", top, "Various Artists", false, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rl := yearReel()
 			song, album := songItem(2), albumItem(3)
 			song.Subtitle, album.Subtitle = tc.songBy, tc.albumBy
+			album.Album.Compilation = strings.HasPrefix(tc.name, "a compilation")
 			rl.Song.Entry.Item, rl.Album.Entry.Item = song, album
 			rl.Album.TopSong = nil
 			if tc.albumSong {
@@ -547,6 +579,12 @@ func TestReelCopyMonthsTheYearInThree(t *testing.T) {
 				want = "Three artists share your year: " + top + ", " + artistName(9) + " with " + album.Name + ", and " + artistName(10) + " with " + song.Name + "."
 			case "a song without its artist":
 				want = top + ", " + album.Name + ", and " + song.Name + " led your 2025."
+			case "a compilation", "a compilation under the top artist's name":
+				want = top + " led your artists, " + song.Name + " by " + artistName(10) + " your songs, and the compilation " + album.Name + " your albums."
+			case "a compilation and a song without its artist":
+				want = top + " led your artists, " + song.Name + " your songs, and the compilation " + album.Name + " your albums."
+			case "a compilation and the top artist's song":
+				want = song.Name + " is by " + top + " too, so two of the three are theirs."
 			}
 			p, ok := toldPage(copyThree, rl, nil)
 			if !ok {

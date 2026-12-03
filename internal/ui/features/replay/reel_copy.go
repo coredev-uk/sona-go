@@ -555,17 +555,21 @@ func artistNote(_ reelInput, th thread) (sentence, bool) {
 		return b.sentence(i18n.T("{n, plural, one {Apple Music counts you among their top {top} listener.} other {Apple Music counts you among their top {top} listeners.}}",
 			"n", a.ListenerTop, "top", top)), true
 	}
+	// again: the lead already says they were last year's number one too,
+	// so a loyalty dated last year would say it twice, and a return
+	// contradicts it; since when is then told only from before last year.
+	again := th.LastArtist != nil && sameItem(*th.LastArtist, a.Entry.Item)
 	since := yearText(a.HighlightYear)
 	switch {
-	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0:
+	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0 && !(again && a.HighlightYear >= th.Prior):
 		return b.sentence(i18n.T("They've been one of your top artists since {year}.", "year", since)), true
-	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0:
+	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0 && !again:
 		return b.sentence(i18n.T("They're back among your top artists for the first time since {year}.", "year", since)), true
-	case a.Highlight == services.ReplayHighlightThrowback:
+	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear == 0 && !again:
 		return b.sentence(i18n.T("They're back among your top artists.")), true
-	case a.Highlight == services.ReplayHighlightDiscovery || a.FirstYear == th.Year:
+	case !again && (a.Highlight == services.ReplayHighlightDiscovery || a.FirstYear == th.Year):
 		return b.sentence(i18n.T("You only started playing them this year.")), true
-	case a.FirstYear > 0 && a.FirstYear < th.Year:
+	case a.FirstYear > 0 && a.FirstYear < th.Year && (!again || a.FirstYear < th.Prior):
 		return b.sentence(i18n.T("You've been playing them since {year}.", "year", yearText(a.FirstYear))), true
 	}
 	return sentence{}, false
@@ -724,9 +728,17 @@ func sameItem(a, b services.Item) bool {
 	return a.Name != "" && a.Name == b.Name && a.Subtitle == b.Subtitle
 }
 
+// compilation says it is an album Apple marks a compilation: it is by no
+// one artist, whatever its artist line says ("Various Artists").
+func compilation(it services.Item) bool { return it.Album != nil && it.Album.Compilation }
+
 // byArtist says song or album it is credited to artist: by the artist's ID
-// among its credits, else by the artist line being the artist's name.
+// among its credits, else by the artist line being the artist's name. A
+// compilation is by no one.
 func byArtist(it, artist services.Item) bool {
+	if compilation(it) {
+		return false
+	}
 	ids := []string{artist.ID}
 	if artist.Artist != nil {
 		ids = append(ids, artist.Artist.ID, artist.Artist.CatalogID)

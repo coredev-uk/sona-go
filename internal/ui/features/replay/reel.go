@@ -86,11 +86,13 @@ type reelState struct {
 	// guess is the song picked on the guess page ("" for none); song the
 	// preview due on the page shown (pageShown).
 	guess, song string
-	// entered is the generation whose entrance has begun; said the one read
-	// out; counted says the minutes have counted up since the reel opened.
-	entered, said int
-	counted       bool
-	countAt       time.Time
+	// entered is the generation whose entrance has begun; released the one
+	// whose words, held through its transition, have begun to enter; said
+	// the one read out; counted says the minutes have counted up since the
+	// reel opened.
+	entered, released, said int
+	counted                 bool
+	countAt                 time.Time
 
 	// The strip's idle clock.
 	wake         time.Time
@@ -408,6 +410,7 @@ func (r *replay) reelView(c *ui.Context, year int) {
 			d.at = min(d.at, max(len(d.pages)-1, 0))
 		}
 	}
+	gen := d.gen
 	rl := (*services.ReplayReel)(nil)
 	if in != nil {
 		rl = &in.Reel
@@ -434,6 +437,7 @@ func (r *replay) reelView(c *ui.Context, year int) {
 			c.After(d.length() - e)
 		} else if d.at < len(d.pages)-1 {
 			d.goTo(d.at+1, now, true)
+			gen = d.gen
 			c.After(d.length())
 		}
 	}
@@ -462,7 +466,11 @@ func (r *replay) reelView(c *ui.Context, year int) {
 	})
 	ctx := r.env.ItemsCtx(d.menus)
 	root.Children(func() {
-		r.reelWash(c, rl, g)
+		var pg *reelPage
+		if in != nil && len(d.pages) > 0 {
+			pg = &d.pages[d.at]
+		}
+		r.reelWash(c, in, pg, g, now, d.shifting(now))
 		// The stage under everything else takes the clicks that reach it: the
 		// left third goes back a page, the right third on.
 		ui.Box(c.Key("pad")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
@@ -517,6 +525,10 @@ func (r *replay) reelView(c *ui.Context, year int) {
 		d.said = d.gen
 		r.pageShown(&d.pages[d.at])
 		c.Announce(strings.Join(d.pages[d.at].Say(), " "))
+	}
+	if d.gen != gen {
+		// A press moved the deck: build the page it moved to.
+		c.Invalidate()
 	}
 }
 
@@ -668,23 +680,6 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 	}
 }
 
-// reelWash is the page's cover as a pre-blurred wash under the dark scrim
-// (nothing under Reduce effects): kit.Backdrop crossfades it as the page
-// changes.
-func (r *replay) reelWash(c *ui.Context, rl *services.ReplayReel, g reelGeom) {
-	opts := kit.BackdropOpts{Tone: kit.ToneGround, Scrim: theme.TokensFor(true).Scalar["backdrop-scrim"]}
-	if rl != nil && len(r.reel.pages) > 0 {
-		it := r.reel.pages[r.reel.at].Wash
-		if it == nil || artOf(*it, true) == "" {
-			it = rl.Playlist
-		}
-		if it != nil {
-			opts.Src, opts.Color = kit.BackdropURL(artOf(*it, true)), it.Color
-		}
-	}
-	kit.Backdrop(c.Key("wash"), r.env.Art, opts, nil).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true)
-}
-
 // reelTop is the strip across the top: the window's own (it keeps clear of
 // the window's buttons and drags the window) holding the progress bars, one
 // per page of the story (the welcome has none), the current one filling
@@ -755,7 +750,7 @@ func (r *replay) reelTop(c *ui.Context, g reelGeom, running, reduced bool) {
 // and the body will be, from the anchor line. Nothing moves.
 func reelLoading(c *ui.Context, g reelGeom) {
 	bars := [...]struct{ size, wide float32 }{{g.lead, 0.62}, {g.lead, 0.44}, {g.body, 0.56}, {g.body, 0.5}, {g.body, 0.3}}
-	ui.Column(c.Key("loading")).Absolute().Top(g.top + g.lift).Left(g.left).Width(g.colW).Gap(round32(16 * g.s)).
+	ui.Column(c.Key("loading")).Absolute().Top(g.pageTop + g.lift).Left(g.left).Width(g.colW).Gap(round32(16 * g.s)).
 		IgnoreInput(true).Role(ui.RoleStatus).Label(i18n.T("Loading the highlight reel")).Children(func() {
 		for i, b := range bars {
 			a := float32(0.1)

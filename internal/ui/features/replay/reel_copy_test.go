@@ -413,6 +413,33 @@ func TestReelCopyCoreArtistNote(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
+
+	// Last year's number one again: the lead says so, so a loyalty dated
+	// last year, or a return, is not said again.
+	again := &services.ReplayComparison{Year: 2025, PriorYear: 2024, Pairs: []services.ReplayPair{
+		{Kind: services.ReplayArtists, This: services.ReplayEntry{Item: artistItem(1)}, Prior: services.ReplayEntry{Item: artistItem(1)}},
+	}}
+	for _, c := range []struct {
+		name string
+		set  func(a *services.ReplayReelArtist)
+		want string
+	}{
+		{"loyalty since last year", func(a *services.ReplayReelArtist) { a.HighlightYear = 2024 }, "You've been playing them since 2019."},
+		{"loyalty from before", func(*services.ReplayReelArtist) {}, "They've been one of your top artists since 2021."},
+		{"loyalty since last year, first played last year", func(a *services.ReplayReelArtist) { a.HighlightYear, a.FirstYear = 2024, 2024 }, ""},
+		{"a return", func(a *services.ReplayReelArtist) {
+			a.Highlight = services.ReplayHighlightThrowback
+			a.HighlightYear = 2018
+		}, "You've been playing them since 2019."},
+		{"a tier still", func(a *services.ReplayReelArtist) { a.ListenerTop = 100 }, "Apple Music counts you among their top 100 listeners."},
+	} {
+		in := copyReel()
+		in.Reel.Comparison = again
+		c.set(in.Reel.Artist)
+		if got := said(artistNote(in, newThread(in))); got != c.want {
+			t.Errorf("again, %s: %q, want %q", c.name, got, c.want)
+		}
+	}
 }
 
 func TestReelCopyCoreArtistSong(t *testing.T) {

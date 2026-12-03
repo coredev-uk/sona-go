@@ -288,6 +288,27 @@ func TestReelCopySongAlbumLead(t *testing.T) {
 			"by the top artist", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale" },
 			"Of the 118 albums you played, you spent the most time with Low Tide by Juniper Vale.",
 		},
+		{
+			"a compilation", func(in *reelInput) {
+				in.Reel.Album.Entry.Item.Subtitle = "Various Artists"
+				in.Reel.Album.Entry.Item.Album.Compilation = true
+			},
+			"Of the 118 albums you played, you spent the most time with the compilation Low Tide.",
+		},
+		{
+			"a compilation under the top artist's name", func(in *reelInput) {
+				in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale"
+				in.Reel.Album.Entry.Item.Album.Compilation = true
+			},
+			"Of the 118 albums you played, you spent the most time with the compilation Low Tide.",
+		},
+		{
+			"a compilation, one album", func(in *reelInput) {
+				in.Reel.Albums, in.Summary = 1, nil
+				in.Reel.Album.Entry.Item.Album.Compilation = true
+			},
+			"You spent more time with the compilation Low Tide than with any other album.",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := songCopyIn()

@@ -210,7 +210,8 @@ func copyAlbum(in reelInput, th thread) (reelPage, bool) {
 
 // albumLead is the album the listener spent the most time with, out of how
 // many (the next three's covers before the count), and its artist: the top
-// artist with their picture when it is theirs.
+// artist with their picture when it is theirs; a compilation says so and
+// names no artist.
 func albumLead(in reelInput, th thread) sentence {
 	album := th.Album.Entry.Item
 	n := countOf(in, services.ReplayAlbums)
@@ -220,17 +221,24 @@ func albumLead(in reelInput, th thread) sentence {
 	switch {
 	case th.AlbumByTop:
 		by = b.nameOf(th.Artist.Entry.Item)
-	case album.Subtitle != "":
+	case album.Subtitle != "" && !compilation(album):
 		by = b.name(album.Subtitle)
 	}
 	if n < 2 {
-		if by != "" {
+		switch {
+		case compilation(album):
+			return b.sentence(i18n.T("You spent more time with the compilation {album} than with any other album.", "album", name))
+		case by != "":
 			return b.sentence(i18n.T("You spent more time with {album} by {artist} than with any other album.", "album", name, "artist", by))
 		}
 		return b.sentence(i18n.T("You spent more time with {album} than with any other album.", "album", name))
 	}
 	count := b.token(token{Text: num(n), Emph: emInk, Figure: true, Pics: runnersUp(in, services.ReplayAlbums, album)})
-	if by != "" {
+	switch {
+	case compilation(album):
+		return b.sentence(i18n.T("{n, plural, one {Of the {count} album you played, you spent the most time with the compilation {album}.} other {Of the {count} albums you played, you spent the most time with the compilation {album}.}}",
+			"n", n, "count", count, "album", name))
+	case by != "":
 		return b.sentence(i18n.T("{n, plural, one {Of the {count} album you played, you spent the most time with {album} by {artist}.} other {Of the {count} albums you played, you spent the most time with {album} by {artist}.}}",
 			"n", n, "count", count, "album", name, "artist", by))
 	}
