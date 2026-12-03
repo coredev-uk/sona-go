@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -8,25 +9,14 @@ import (
 	"github.com/coredev-uk/sona-go/internal/services"
 )
 
-// The welcome, the year and the top artist (reel_copy.go), and the deck
-// they are assembled into: made-up reels from the fixture library.
+// The welcome, the year and the top artist (reel_copy.go), the deck they
+// are assembled into and the music on each page: made-up reels from the
+// fixture library.
 
 // copyReel is the fixture year with its summary.
 func copyReel() reelInput {
 	s := yearSummary()
 	return reelInput{Reel: yearReel(), Summary: &s}
-}
-
-// pageOf is the deck's page of kind k, failing when it is not there.
-func pageOf(t *testing.T, pages []reelPage, k pageKind) reelPage {
-	t.Helper()
-	for _, p := range pages {
-		if p.Kind == k {
-			return p
-		}
-	}
-	t.Fatalf("no page %d in %v", k, kindsOf(pages))
-	return reelPage{}
 }
 
 func kindsOf(pages []reelPage) []pageKind {
@@ -70,6 +60,13 @@ func TestReelPagesDeck(t *testing.T) {
 		}
 	}
 	for _, p := range pages {
+		max := bodyMax
+		if p.Kind == pageYear {
+			max = yearBodyMax
+		}
+		if len(p.Lead.Sentences) != 1 || len(p.Body.Sentences) > max {
+			t.Errorf("page %d: %d lead and %d body sentences", p.Kind, len(p.Lead.Sentences), len(p.Body.Sentences))
+		}
 		for _, s := range p.Say() {
 			if strings.ContainsAny(s, "!—") {
 				t.Errorf("page %d says %q: no exclamation marks or em dashes", p.Kind, s)
@@ -121,44 +118,21 @@ func TestReelCopyCoreWelcome(t *testing.T) {
 }
 
 func TestReelCopyCoreYearLead(t *testing.T) {
-	cases := []struct {
-		name         string
-		minutes, was int
-		want         string
-	}{
-		{"more", 52340, 44130, "In 2025 you listened to 52,340 minutes of music, 8,210 more than in 2024."},
-		{"fewer", 40000, 44130, "In 2025 you listened to 40,000 minutes of music, 4,130 fewer than in 2024."},
-		{"one more", 44131, 44130, "In 2025 you listened to 44,131 minutes of music, about as much as in 2024."},
-		{"just under 1%", 10099, 10000, "In 2025 you listened to 10,099 minutes of music, about as much as in 2024."},
-		{"1% more", 10100, 10000, "In 2025 you listened to 10,100 minutes of music, 100 more than in 2024."},
-		{"same", 500, 500, "In 2025 you listened to 500 minutes of music, about as much as in 2024."},
-		{"no last year", 52340, 0, "In 2025 you listened to 52,340 minutes of music."},
-		{"one minute", 1, 0, "In 2025 you listened to 1 minute of music."},
-	}
-	for _, c := range cases {
-		in := copyReel()
-		in.Reel.Minutes, in.Reel.PriorMinutes = c.minutes, c.was
-		p, ok := copyYear(in, newThread(in))
-		if !ok {
-			t.Fatalf("%s: no page", c.name)
-		}
-		if got := sayOf(t, p.Lead); got != c.want {
-			t.Errorf("%s: lead %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
-func TestReelCopyCoreYearCount(t *testing.T) {
 	in := copyReel()
-	p, _ := copyYear(in, newThread(in))
+	p, ok := copyYear(in, newThread(in))
+	if !ok {
+		t.Fatal("no year page")
+	}
+	if got, want := sayOf(t, p.Lead), "You listened to 52,340 minutes of music in 2025."; got != want {
+		t.Errorf("lead %q, want %q", got, want)
+	}
 	if p.Lead.Count == nil || p.Lead.Count.To != 52340 {
 		t.Fatalf("count = %+v", p.Lead.Count)
 	}
 	if got := (paragraph{Sentences: p.Lead.Count.At(52340)}).Plain(); got != p.Lead.Plain() {
 		t.Errorf("At(To) = %q, want the lead %q", got, p.Lead.Plain())
 	}
-	// The count's steps keep the final difference and plural by the step.
-	if got, want := (paragraph{Sentences: p.Lead.Count.At(1)}).Plain(), "In 2025 you listened to 1 minute of music, 8,210 more than in 2024."; got != want {
+	if got, want := (paragraph{Sentences: p.Lead.Count.At(1)}).Plain(), "You listened to 1 minute of music in 2025."; got != want {
 		t.Errorf("At(1) = %q, want %q", got, want)
 	}
 	if tok := p.Lead.Sentences[0].Tokens[0]; tok.Glyph != "clock" || !tok.Figure {
@@ -166,93 +140,91 @@ func TestReelCopyCoreYearCount(t *testing.T) {
 	}
 }
 
+func TestReelCopyCoreYearVersus(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		minutes, was int
+		want         string
+	}{
+		{"more", 52340, 44130, "That's 8,210 more than in 2024."},
+		{"fewer", 40000, 44130, "That's 4,130 fewer than in 2024."},
+		{"one more", 44131, 44130, "That's about the same as in 2024."},
+		{"just under 1%", 10099, 10000, "That's about the same as in 2024."},
+		{"1% more", 10100, 10000, "That's 100 more than in 2024."},
+		{"no last year", 52340, 0, ""},
+	} {
+		in := copyReel()
+		in.Reel.Minutes, in.Reel.PriorMinutes = c.minutes, c.was
+		if got := said(yearVersus(in, newThread(in))); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestReelCopyCoreYearDays(t *testing.T) {
-	cases := []struct {
+	for _, c := range []struct {
 		name           string
 		minutes, daily int
 		want           string
 	}{
-		{"days and a day", 52340, 143, "That's more than 36 days of music, 143 minutes on an average day."},
-		{"exact days", 2880, 8, "That's 2 days of music, 8 minutes on an average day."},
-		{"days alone", 4000, 0, "That's more than 2 days of music."},
-		{"exact days alone", 4320, 0, "That's 3 days of music."},
-		{"under two days", 2879, 8, "You listened to 8 minutes on an average day."},
-		{"one minute a day", 300, 1, "You listened to 1 minute on an average day."},
+		{"days", 52340, 143, "It adds up to more than 36 days."},
+		{"exact days", 2880, 8, "It adds up to 2 days."},
+		{"under two days", 2879, 8, "You averaged 8 minutes a day."},
+		{"one minute a day", 300, 1, "You averaged 1 minute a day."},
 		{"nothing", 300, 0, ""},
-	}
-	for _, c := range cases {
+	} {
 		in := copyReel()
 		in.Reel.Minutes, in.Reel.DailyMinutes = c.minutes, c.daily
-		if got := said(yearDays(in, newThread(in))); got != c.want {
+		if got := said(yearDays(in)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }
 
 func TestReelCopyCoreYearBody(t *testing.T) {
-	in := copyReel()
 	top := artistItem(1).Name
+	in := copyReel()
 	p, _ := copyYear(in, newThread(in))
-	// Three at most: the playlist has no room.
-	want := "That's more than 36 days of music, 143 minutes on an average day." +
-		" " + top + " led the way, and is your most played artist of all time as well." +
-		" You played Pop most, then Indie Rock and Jazz, and Apple Music tagged your listening “party” and “chill” most often."
+	if got, want := sayOf(t, p.Body), "That's 8,210 more than in 2024. It adds up to more than 36 days. Pop came first, then Indie Rock and Jazz."; got != want {
+		t.Errorf("body %q\nwant %q", got, want)
+	}
+
+	// Without last year or the days, the moods and who led have room.
+	in = copyReel()
+	in.Reel.Minutes, in.Reel.PriorMinutes, in.Reel.DailyMinutes = 2000, 0, 0
+	p, _ = copyYear(in, newThread(in))
+	want := "Pop came first, then Indie Rock and Jazz. Apple Music tagged your listening “party” and “chill”. " + top + " led the way, and leads all time too."
 	if got := sayOf(t, p.Body); got != want {
 		t.Errorf("body %q\nwant %q", got, want)
 	}
-	// The artist's picture is inline, and silent.
-	led := p.Body.Sentences[1]
-	if len(led.Tokens) != 1 || len(led.Tokens[0].Pics) != 1 || !led.Tokens[0].Pics[0].Round {
+	if led := p.Body.Sentences[2]; len(led.Tokens) != 1 || len(led.Tokens[0].Pics) != 1 || !led.Tokens[0].Pics[0].Round {
 		t.Errorf("led the way: tokens %+v", led.Tokens)
 	}
 
-	in = copyReel()
+	// One genre, one mood, the artist without all time, then the playlist.
+	in.Reel.Genres, in.Reel.Moods = in.Reel.Genres[:1], []string{"", "focus"}
 	in.Reel.Artist.AllTime = false
-	in.Reel.Genres = in.Reel.Genres[:1]
-	in.Reel.Moods = []string{"", "focus"}
-	in.Reel.Playlist, in.Summary.Playlist = nil, nil
+	in.Summary.Charts = nil
 	p, _ = copyYear(in, newThread(in))
-	want = "That's more than 36 days of music, 143 minutes on an average day. " + top + " led the way." +
-		" You played Pop more than any other genre, and Apple Music tagged your listening “focus” most often."
+	want = "Pop was your most played genre. Apple Music tagged your listening “focus”. " + top + " led the way."
 	if got := sayOf(t, p.Body); got != want {
 		t.Errorf("fewer facts: %q\nwant %q", got, want)
 	}
-
-	// Without the days, the playlist has room, with its cover.
-	in = copyReel()
-	in.Reel.Minutes, in.Reel.DailyMinutes = 2000, 0
-	in.Reel.Moods = nil
+	in.Reel.Genres, in.Reel.Moods = nil, nil
 	p, _ = copyYear(in, newThread(in))
-	want = top + " led the way, and is your most played artist of all time as well." +
-		" You played Pop most, then Indie Rock and Jazz. Replay 2025 holds the songs you played most in 2025."
+	want = top + " led the way. Replay 2025 has your top songs."
 	if got := sayOf(t, p.Body); got != want {
 		t.Errorf("with the playlist: %q\nwant %q", got, want)
 	}
-	if pl := p.Body.Sentences[2].Tokens[0]; len(pl.Pics) != 1 || pl.Pics[0].Round {
+	if pl := p.Body.Sentences[1].Tokens[0]; len(pl.Pics) != 1 || pl.Pics[0].Round {
 		t.Errorf("the playlist's cover: %+v", pl)
 	}
 
-	// Without genres in the reel, the summary's chart; moods alone.
+	// Without genres in the reel, the summary's chart.
 	in = copyReel()
-	in.Reel.Genres, in.Reel.Artist = nil, nil
-	p, _ = copyYear(in, newThread(in))
-	if got := sayOf(t, p.Body); strings.Contains(got, "led the way") || !strings.Contains(got, "You played Pop most, then Indie Rock and Jazz, and Apple Music") {
-		t.Errorf("no artist, the summary's genres: %q", got)
-	}
-	in = copyReel()
-	in.Reel.Genres, in.Summary.Charts = nil, nil
-	s, ok := yearSound(in, newThread(in))
-	if got, want := said(s, ok), "Apple Music tagged your listening “party” and “chill” most often."; got != want {
-		t.Errorf("moods alone: %q, want %q", got, want)
-	}
-	in.Reel.Moods = []string{"chill"}
-	s, ok = yearSound(in, newThread(in))
-	if got, want := said(s, ok), "Apple Music tagged your listening “chill” most often."; got != want {
-		t.Errorf("one mood: %q, want %q", got, want)
-	}
-	in.Reel.Moods = nil
-	if _, ok := yearSound(in, newThread(in)); ok {
-		t.Error("a sound sentence with nothing to say")
+	in.Reel.Genres = nil
+	if got, want := said(yearGenres(in)), "Pop came first, then Indie Rock and Jazz."; got != want {
+		t.Errorf("the summary's genres: %q, want %q", got, want)
 	}
 }
 
@@ -263,10 +235,10 @@ func TestReelCopyCoreYearWithoutMinutes(t *testing.T) {
 	if !ok || p.Lead.Count != nil {
 		t.Fatalf("page %v, count %+v", ok, p.Lead.Count)
 	}
-	if got, want := sayOf(t, p.Lead), artistItem(1).Name+" led the way, and is your most played artist of all time as well."; got != want {
+	if got, want := sayOf(t, p.Lead), "Pop came first, then Indie Rock and Jazz."; got != want {
 		t.Errorf("lead %q, want %q", got, want)
 	}
-	if n := len(p.Body.Sentences); n != 2 {
+	if n := len(p.Body.Sentences); n != yearBodyMax {
 		t.Errorf("body of %d sentences: %q", n, p.Body.Plain())
 	}
 	in = reelInput{Reel: services.ReplayReel{Period: services.ReplayPeriod{Year: 2025}}}
@@ -277,28 +249,14 @@ func TestReelCopyCoreYearWithoutMinutes(t *testing.T) {
 
 func TestReelCopyCoreArtistLead(t *testing.T) {
 	name, last := artistItem(1).Name, artistItem(2).Name
-	// The fixture's comparison: 2024's number one was another artist.
 	in := copyReel()
 	p, ok := copyArtist(in, newThread(in))
 	if !ok {
 		t.Fatal("no artist page")
 	}
-	if got, want := sayOf(t, p.Lead), name+" took the top spot from "+last+", out of the 402 artists you played."; got != want {
-		t.Errorf("lead %q, want %q", got, want)
-	}
-	toks := p.Lead.Sentences[0].Tokens
-	if len(toks) != 3 || toks[2].Text != "402" || len(toks[2].Pics) != 3 || len(toks[1].Pics) != 1 {
-		t.Fatalf("tokens %+v", toks)
-	}
-	for i, pic := range toks[2].Pics {
-		if pic.Src != artOf(artistItem(i+2), false) || !pic.Round {
-			t.Errorf("next artist %d: %+v", i, pic)
-		}
-	}
 	if p.Picture == nil || !p.Picture.Pic.Round || p.Item == nil || p.Item.ID != "ar1" || p.Wash == nil {
 		t.Errorf("picture %+v, item %+v, wash %+v", p.Picture, p.Item, p.Wash)
 	}
-
 	again := &services.ReplayComparison{Year: 2025, PriorYear: 2024, Pairs: []services.ReplayPair{
 		{Kind: services.ReplayArtists, This: services.ReplayEntry{Item: artistItem(1)}, Prior: services.ReplayEntry{Item: artistItem(1)}},
 	}}
@@ -306,37 +264,51 @@ func TestReelCopyCoreArtistLead(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		comparison *services.ReplayComparison
-		artists    int
-		summary    bool
 		want       string
 	}{
-		{"no comparison", nil, 402, true, name + " came out on top of the 402 artists you played."},
-		{"again", again, 402, true, name + " came out on top again, this time of the 402 artists you played."},
-		{"a comparison with another year", other, 402, true, name + " came out on top of the 402 artists you played."},
-		{"one artist", nil, 1, true, name + " was your top artist of 2025."},
-		{"one artist, again", again, 1, true, name + " stayed at the top for a second year."},
-		{"one artist, took over", in.Reel.Comparison, 1, true, name + " took the top spot from " + last + "."},
-		{"two artists, no summary", nil, 2, false, name + " came out on top of the 2 artists you played."},
+		{"took over", in.Reel.Comparison, name + " took the top spot from " + last + "."},
+		{"again", again, name + " came out on top again."},
+		{"no comparison", nil, name + " was the artist you played most."},
+		{"a comparison with another year", other, name + " was the artist you played most."},
 	} {
 		in := copyReel()
-		in.Reel.Comparison, in.Reel.Artists, in.Summary.Artists = c.comparison, c.artists, c.artists
-		if !c.summary {
-			in.Summary = nil
-		}
+		in.Reel.Comparison = c.comparison
 		p, _ := copyArtist(in, newThread(in))
 		if got := sayOf(t, p.Lead); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
-		if !c.summary {
-			if pics := p.Lead.Sentences[0].Tokens[1].Pics; len(pics) != 0 {
-				t.Errorf("pictures without a chart: %+v", pics)
-			}
-		}
 	}
-
 	in.Reel.Artist = nil
 	if _, ok := copyArtist(in, newThread(in)); ok {
 		t.Error("an artist page without an artist")
+	}
+}
+
+func TestReelCopyCoreArtistBody(t *testing.T) {
+	in := copyReel()
+	p, _ := copyArtist(in, newThread(in))
+	if got, want := sayOf(t, p.Body), "You spent more than 68 hours with them. They've been a top artist of yours since 2021."; got != want {
+		t.Errorf("body %q, want %q", got, want)
+	}
+	// Without the time or Apple's note, the count with the next artists.
+	in.Reel.Artist.Entry.Minutes = 0
+	in.Reel.Artist.Highlight, in.Reel.Artist.FirstYear = "", 0
+	p, _ = copyArtist(in, newThread(in))
+	if got := sayOf(t, p.Body); !strings.HasPrefix(got, "They came first of the 402 artists you played.") {
+		t.Errorf("body %q", got)
+	}
+	count := p.Body.Sentences[0].Tokens[0]
+	if count.Text != "402" || len(count.Pics) != 3 {
+		t.Fatalf("count %+v", count)
+	}
+	for i, pic := range count.Pics {
+		if pic.Src != artOf(artistItem(i+2), false) || !pic.Round {
+			t.Errorf("next artist %d: %+v", i, pic)
+		}
+	}
+	in.Reel.Artists, in.Summary.Artists = 1, 1
+	if got := said(artistCount(in, newThread(in))); got != "" {
+		t.Errorf("one artist: %q", got)
 	}
 }
 
@@ -345,17 +317,16 @@ func TestReelCopyCoreArtistTime(t *testing.T) {
 		minutes int
 		want    string
 	}{
-		{4120, "You kept their music on for more than 68 hours, 4,120 minutes in all."},
-		{4080, "You kept their music on for exactly 68 hours, 4,080 minutes."},
-		{180, "You kept their music on for exactly 3 hours, 180 minutes."},
-		{179, "You kept their music on for 179 minutes."},
-		{1, "You kept their music on for 1 minute."},
+		{4120, "You spent more than 68 hours with them."},
+		{4080, "You spent 68 hours with them."},
+		{180, "You spent 3 hours with them."},
+		{179, "You spent 179 minutes with them."},
+		{1, "You spent 1 minute with them."},
 		{0, ""},
 	} {
 		in := copyReel()
 		in.Reel.Artist.Entry.Minutes = c.minutes
-		th := newThread(in)
-		s, ok := artistTime(in, th)
+		s, ok := artistTime(newThread(in))
 		if got := said(s, ok); got != c.want {
 			t.Errorf("%d minutes: %q, want %q", c.minutes, got, c.want)
 		}
@@ -366,24 +337,25 @@ func TestReelCopyCoreArtistTime(t *testing.T) {
 }
 
 func TestReelCopyCoreArtistNote(t *testing.T) {
-	cases := []struct {
+	type set = func(a *services.ReplayReelArtist)
+	for _, c := range []struct {
 		name string
-		set  func(a *services.ReplayReelArtist)
+		set  set
 		want string
 	}{
-		{"tier", func(a *services.ReplayReelArtist) { a.ListenerTop = 500; a.ListenerYears = []int{2025} }, "Apple Music counts you among their top 500 listeners."},
+		{"tier", func(a *services.ReplayReelArtist) { a.ListenerTop = 500; a.ListenerYears = []int{2025} }, "You were among their top 500 listeners."},
 		{
 			"tier years", func(a *services.ReplayReelArtist) { a.ListenerTop = 1000; a.ListenerYears = []int{2023, 2025} },
-			"Apple Music counts you among their top 1,000 listeners in 2023 and 2025.",
+			"You were among their top 1,000 listeners in 2023 and 2025.",
 		},
-		{"loyalty", func(*services.ReplayReelArtist) {}, "They've been one of your top artists since 2021."},
-		{"loyalty without a year", func(a *services.ReplayReelArtist) { a.HighlightYear = 0 }, "You've been playing them since 2019."},
+		{"loyalty", func(*services.ReplayReelArtist) {}, "They've been a top artist of yours since 2021."},
+		{"loyalty without a year", func(a *services.ReplayReelArtist) { a.HighlightYear = 0 }, "You've played them since 2019."},
 		{
 			"throwback", func(a *services.ReplayReelArtist) {
 				a.Highlight = services.ReplayHighlightThrowback
 				a.HighlightYear = 2018
 			},
-			"They're back among your top artists for the first time since 2018.",
+			"They were last among your top artists in 2018.",
 		},
 		{
 			"throwback without a year", func(a *services.ReplayReelArtist) {
@@ -403,13 +375,12 @@ func TestReelCopyCoreArtistNote(t *testing.T) {
 			"first played this year", func(a *services.ReplayReelArtist) { a.Highlight = ""; a.FirstYear = 2025 },
 			"You only started playing them this year.",
 		},
-		{"since", func(a *services.ReplayReelArtist) { a.Highlight = "" }, "You've been playing them since 2019."},
+		{"since", func(a *services.ReplayReelArtist) { a.Highlight = "" }, "You've played them since 2019."},
 		{"nothing", func(a *services.ReplayReelArtist) { a.Highlight, a.FirstYear = "", 0 }, ""},
-	}
-	for _, c := range cases {
+	} {
 		in := copyReel()
 		c.set(in.Reel.Artist)
-		if got := said(artistNote(in, newThread(in))); got != c.want {
+		if got := said(artistNote(newThread(in))); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -421,22 +392,22 @@ func TestReelCopyCoreArtistNote(t *testing.T) {
 	}}
 	for _, c := range []struct {
 		name string
-		set  func(a *services.ReplayReelArtist)
+		set  set
 		want string
 	}{
-		{"loyalty since last year", func(a *services.ReplayReelArtist) { a.HighlightYear = 2024 }, "You've been playing them since 2019."},
-		{"loyalty from before", func(*services.ReplayReelArtist) {}, "They've been one of your top artists since 2021."},
+		{"loyalty since last year", func(a *services.ReplayReelArtist) { a.HighlightYear = 2024 }, "You've played them since 2019."},
+		{"loyalty from before", func(*services.ReplayReelArtist) {}, "They've been a top artist of yours since 2021."},
 		{"loyalty since last year, first played last year", func(a *services.ReplayReelArtist) { a.HighlightYear, a.FirstYear = 2024, 2024 }, ""},
 		{"a return", func(a *services.ReplayReelArtist) {
 			a.Highlight = services.ReplayHighlightThrowback
 			a.HighlightYear = 2018
-		}, "You've been playing them since 2019."},
-		{"a tier still", func(a *services.ReplayReelArtist) { a.ListenerTop = 100 }, "Apple Music counts you among their top 100 listeners."},
+		}, "You've played them since 2019."},
+		{"a tier still", func(a *services.ReplayReelArtist) { a.ListenerTop = 100 }, "You were among their top 100 listeners."},
 	} {
 		in := copyReel()
 		in.Reel.Comparison = again
 		c.set(in.Reel.Artist)
-		if got := said(artistNote(in, newThread(in))); got != c.want {
+		if got := said(artistNote(newThread(in))); got != c.want {
 			t.Errorf("again, %s: %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -459,13 +430,13 @@ func TestReelCopyCoreArtistSong(t *testing.T) {
 	// Credited by ID: the highest ranked of theirs.
 	songs.Entries[4].Item.Song.ArtistID = top.ID
 	songs.Entries[5].Item.Song.ArtistID = top.ID
-	if got, want := said(artistSong(in, newThread(in))), "Of their songs, you played "+songs.Entries[4].Item.Name+" most."; got != want {
+	if got, want := said(artistSong(in, newThread(in))), "Of theirs, you played "+songs.Entries[4].Item.Name+" most."; got != want {
 		t.Errorf("their song: %q, want %q", got, want)
 	}
 	// Credited by name alone.
 	songs.Entries[3].Item.Subtitle = top.Name
 	songs.Entries[3].Item.Song.ArtistID = ""
-	if got, want := said(artistSong(in, newThread(in))), "Of their songs, you played "+songs.Entries[3].Item.Name+" most."; got != want {
+	if got, want := said(artistSong(in, newThread(in))), "Of theirs, you played "+songs.Entries[3].Item.Name+" most."; got != want {
 		t.Errorf("by name: %q, want %q", got, want)
 	}
 	// Unsaid when it is one of the guess's choices, or the year's top song.
@@ -490,8 +461,8 @@ func TestReelCopyCoreThread(t *testing.T) {
 	if th.Year != 2025 || th.Prior != 2024 || th.Artist == nil || th.Song == nil || th.Album == nil {
 		t.Fatalf("thread %+v", th)
 	}
-	if th.LastArtist == nil || th.LastArtist.ID != "ar2" || th.LastSong == nil || th.LastAlbum == nil {
-		t.Errorf("last year: %+v %+v %+v", th.LastArtist, th.LastSong, th.LastAlbum)
+	if th.LastArtist == nil || th.LastArtist.ID != "ar2" || th.LastSong == nil || th.LastAlbum == nil || th.Again {
+		t.Errorf("last year: %+v %+v %+v, again %v", th.LastArtist, th.LastSong, th.LastAlbum, th.Again)
 	}
 	// The album's top song is songItem(3); the year's is songItem(1).
 	if th.AlbumSongIsTop {
@@ -510,6 +481,15 @@ func TestReelCopyCoreThread(t *testing.T) {
 	if !newThread(in).SongByTop {
 		t.Error("the top song is by the top artist, credited by ID")
 	}
+	// A compilation is by no one, whatever its artist line says.
+	in.Reel.Album.Entry.Item.Subtitle = artistItem(1).Name
+	if !newThread(in).AlbumByTop {
+		t.Error("the album is the top artist's by name")
+	}
+	in.Reel.Album.Entry.Item.Album.Compilation = true
+	if newThread(in).AlbumByTop {
+		t.Error("a compilation counted as the top artist's")
+	}
 }
 
 func TestReelCopyCoreGuessState(t *testing.T) {
@@ -518,13 +498,12 @@ func TestReelCopyCoreGuessState(t *testing.T) {
 	if len(choices) != 3 {
 		t.Fatalf("choices %d", len(choices))
 	}
-	top3 := []string{"so1", "so2", "so3"}
 	ids := []string{choices[0].ID, choices[1].ID, choices[2].ID}
 	slices.Sort(ids)
-	if !slices.Equal(ids, top3) {
+	if !slices.Equal(ids, []string{"so1", "so2", "so3"}) {
 		t.Errorf("choices %v, want the chart's top three", ids)
 	}
-	if !slices.Equal(kindIDs(guessChoices(in)), kindIDs(choices)) {
+	if !slices.Equal(itemIDs(guessChoices(in)), itemIDs(choices)) {
 		t.Error("the shuffle is not stable")
 	}
 	// The reel's top song is songItem(1): "so1".
@@ -544,7 +523,7 @@ func TestReelCopyCoreGuessState(t *testing.T) {
 	}
 }
 
-func kindIDs(items []services.Item) []string {
+func itemIDs(items []services.Item) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
 		out[i] = it.ID
@@ -552,44 +531,155 @@ func kindIDs(items []services.Item) []string {
 	return out
 }
 
-func TestReelPagesSongs(t *testing.T) {
+// songsReel is the fixture year with a song chart of ten whose artists are
+// by (ar<n> IDs, nothing by name): so1 is the top song, and so1 to so3 are
+// the guess's choices. The top album's most played song is so3.
+func songsReel(by ...string) reelInput {
 	in := copyReel()
-	pages := reelPages(in)
-	heard := map[string]pageKind{}
-	choices := map[string]bool{}
-	for _, it := range guessChoices(in) {
-		choices[catalogID(it)] = true
+	songs := chartOf(*in.Summary, services.ReplaySongs)
+	for i := range songs.Entries {
+		it := &songs.Entries[i].Item
+		it.Subtitle = "Someone Else"
+		it.Song.ArtistID = ""
+		if i < len(by) {
+			it.Song.ArtistID = by[i]
+		}
 	}
-	guessed := false
+	in.Reel.Song.Entry.Item = songs.Entries[0].Item
+	return in
+}
+
+// songsOf are the deck's previews by page kind.
+func songsOf(pages []reelPage) map[pageKind]string {
+	out := map[pageKind]string{}
 	for _, p := range pages {
-		switch p.Kind {
-		case pageGuess:
-			guessed = true
-			if p.Song != "" {
-				t.Errorf("the guess plays %q", p.Song)
-			}
-			continue
-		case pageSong:
-			if p.Song != catalogID(in.Reel.Song.Entry.Item) {
-				t.Errorf("the song page plays %q", p.Song)
-			}
-		case pageAlbum:
-			if p.Song != catalogID(*in.Reel.Album.TopSong) {
-				t.Errorf("the album page plays %q", p.Song)
-			}
-		}
-		if p.Song == "" {
-			continue
-		}
-		if !guessed && choices[p.Song] && slices.Contains(kindsOf(pages), pageGuess) {
-			t.Errorf("page %d plays guess choice %q before the guess", p.Kind, p.Song)
-		}
-		if k, ok := heard[p.Song]; ok && (k != pageWelcome || p.Kind != pageYear) {
-			t.Errorf("%q heard on pages %d and %d", p.Song, k, p.Kind)
-		}
-		heard[p.Song] = p.Kind
+		out[p.Kind] = p.Song
 	}
-	if w, y := pages[0], pages[1]; w.Song == "" || w.Song != y.Song {
-		t.Errorf("welcome %q and year %q share one preview", w.Song, y.Song)
+	return out
+}
+
+func TestReelPagesSongs(t *testing.T) {
+	all := []pageKind{pageWelcome, pageYear, pageArtist, pageMonths, pageGuess, pageSong, pageAlbum, pageMilestones, pageThree}
+	tests := []struct {
+		name string
+		in   reelInput
+		edit func(in *reelInput)
+		want []string // by page, in all's order
+	}{
+		{
+			// The top artist's songs: so1 (the top song), so2 (a choice),
+			// so4, so5 and so9. The months' run is theirs too.
+			name: "every page about its song",
+			in:   songsReel("ar1", "ar1", "ar2", "ar1", "ar1", "ar7", "ar7", "ar9", "ar1", "ar5"),
+			want: []string{"so4", "so4", "so5", "so9", "", "so1", "so3", "so3", "so1"},
+		},
+		{
+			// One other song by them: it opens, and the artist page would
+			// be its third page.
+			name: "the artist's only song does not play a third page",
+			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar5"),
+			want: []string{"so4", "so4", "", "", "", "so1", "so3", "so3", "so1"},
+		},
+		{
+			name: "nothing by the top artist",
+			in:   songsReel("ar1", "ar2", "ar3", "ar4", "ar5"),
+			want: []string{"", "", "", "", "", "so1", "so3", "so3", "so1"},
+		},
+		{
+			// The months keep changing: the latest month's artist (ar12).
+			name: "the months without one artist",
+			in:   songsReel("ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar12"),
+			edit: func(in *reelInput) {
+				in.Reel.Months, in.Reel.Run = monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), nil
+			},
+			want: []string{"", "", "", "so7", "", "so1", "so3", "so3", "so1"},
+		},
+		{
+			// The album's song is the top song, playing from the song page:
+			// it carries on, and the milestones would be its third page.
+			name: "the album's song is the top song",
+			in:   songsReel("ar1", "ar2", "ar3", "ar1"),
+			edit: func(in *reelInput) { in.Reel.Album.TopSong = new(in.Reel.Song.Entry.Item) },
+			want: []string{"so4", "so4", "", "", "", "so1", "so1", "", "so1"},
+		},
+		{
+			// No top song for the album: a chart song from it.
+			name: "a chart song from the album",
+			in:   songsReel("ar1", "ar2", "ar3"),
+			edit: func(in *reelInput) {
+				in.Reel.Album.TopSong = nil
+				chartOf(*in.Summary, services.ReplaySongs).Entries[7].Item.Song.AlbumID = in.Reel.Album.Entry.Item.ID
+			},
+			want: []string{"", "", "", "", "", "so1", "so8", "so8", "so1"},
+		},
+		{
+			name: "the album and no song of it",
+			in:   songsReel("ar1", "ar2", "ar3"),
+			edit: func(in *reelInput) { in.Reel.Album.TopSong = nil },
+			want: []string{"", "", "", "", "", "so1", "", "", "so1"},
+		},
+		{
+			name: "no summary",
+			in:   songsReel(),
+			edit: func(in *reelInput) { in.Summary = nil },
+			want: []string{"", "", "", "", "-", "so1", "so3", "so3", "so1"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := tc.in
+			if tc.edit != nil {
+				tc.edit(&in)
+			}
+			pages := reelPages(in)
+			got := songsOf(pages)
+			for i, k := range all {
+				want := tc.want[i]
+				s, ok := got[k]
+				switch {
+				case want == "-":
+					if ok {
+						t.Errorf("page %d is in the deck", k)
+					}
+				case !ok:
+					t.Errorf("page %d left out: %v", k, kindsOf(pages))
+				case s != want:
+					t.Errorf("page %d plays %q, want %q", k, s, want)
+				}
+			}
+		})
+	}
+}
+
+// TestReelPagesSongsNeverGiveTheGuessAway holds for every arrangement of the
+// chart's artists: no page before the guess plays the top song or one of
+// the choices, and no song plays under three pages in a row.
+func TestReelPagesSongsNeverGiveTheGuessAway(t *testing.T) {
+	for seed := range 6 {
+		var by []string
+		for i := range 10 {
+			by = append(by, fmt.Sprintf("ar%d", 1+(i*seed)%3))
+		}
+		in := songsReel(by...)
+		pages := reelPages(in)
+		choices := map[string]bool{}
+		for _, it := range guessChoices(in) {
+			choices[catalogID(it)] = true
+		}
+		guessed := false
+		for i, p := range pages {
+			if p.Kind == pageGuess {
+				guessed = true
+				if p.Song != "" {
+					t.Errorf("%v: the guess plays %q", by, p.Song)
+				}
+			}
+			if !guessed && choices[p.Song] {
+				t.Errorf("%v: page %d plays choice %q before the guess", by, p.Kind, p.Song)
+			}
+			if i >= 2 && p.Song != "" && pages[i-1].Song == p.Song && pages[i-2].Song == p.Song {
+				t.Errorf("%v: %q plays a third page in a row on page %d", by, p.Song, p.Kind)
+			}
+		}
 	}
 }

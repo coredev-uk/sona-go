@@ -279,6 +279,17 @@ func TestReelLayersOfPages(t *testing.T) {
 			t.Fatalf("page %d: only %d pieces", k, len(spec.Items))
 		}
 	}
+	// The year in three leads with its pictures; two of them sharing a cover
+	// (a song from its album) is one piece, and the charts' next places fill
+	// the scene.
+	three := []threeCard{{Item: artistItem(1)}, {Item: songItem(3)}, {Item: albumItem(3)}}
+	spec := layersOf(in, reelPage{Kind: pageThree, Three: three})
+	if len(spec.Items) < 3 || len(spec.Items) > threeCap {
+		t.Fatalf("the year in three moves %d pieces", len(spec.Items))
+	}
+	if spec.Items[0].Pic.Src != artOf(three[0].Item, true) || !spec.Items[0].Pic.Round || spec.Items[1].Pic.Src != artOf(three[1].Item, true) {
+		t.Fatal("the year in three does not lead with its pictures")
+	}
 	// Without the summary the reel's own months stand in.
 	if spec := layersOf(reelInput{Reel: rl}, reelPage{Kind: pageSong}); len(spec.Items) == 0 {
 		t.Fatal("no material for the song without the summary")
@@ -304,7 +315,9 @@ type layerRig struct {
 	on      bool
 	first   bool
 	start   time.Time
-	builds  int
+	// builds is when each build of the stage came, from the transition's
+	// start (all at 0 before it begins).
+	builds []time.Duration
 }
 
 // heroInk is the flat colour of the test's page picture.
@@ -317,7 +330,9 @@ func newLayerRig(t *testing.T, st layerStage, spec layerSpec) *layerRig {
 	lr.tt = h.Tester(t, func(c *ui.Context) {
 		theme.Scope(theme.TokensFor(true).Color, func() {
 			ui.Box(c.Key("stage")).Fill().Background(theme.C("ground")).Children(func() {
-				lr.builds++
+				if lr.on {
+					lr.builds = append(lr.builds, c.Now().Sub(lr.start))
+				}
 				if len(lr.ahead.Items) > 0 {
 					lr.r.layerPrefetch(c, lr.st, lr.ahead)
 				}
@@ -345,7 +360,7 @@ func newLayerRig(t *testing.T, st layerStage, spec layerSpec) *layerRig {
 
 // begin starts the transition: the next build is its first.
 func (lr *layerRig) begin() {
-	lr.on, lr.first, lr.start, lr.builds = true, true, lr.tt.Now(), 0
+	lr.on, lr.first, lr.start, lr.builds = true, true, lr.tt.Now(), nil
 	lr.tt.Frame()
 }
 
@@ -376,7 +391,19 @@ func nearRGB(c color.RGBA, w ui.Color) bool {
 	return d(c.R, w.R) <= 3 && d(c.G, w.G) <= 3 && d(c.B, w.B) <= 3
 }
 
-// A transition builds a few times, at its phases, and leaves nothing.
+// A transition builds at its phases only, never while its pieces move, and
+// leaves nothing.
+//
+// Tester.Frame runs frames at a clock that stands still until the view asks
+// for no more, up to 20, and builds the view in every one of them: while
+// anything's pose moves, that is 20 builds at one instant, which a window
+// does not do (it paints a moving pose without building, as Advance does
+// here). A lone box with a moving pose and nothing of the reel builds 20
+// times in one Frame and none in an Advance across its motion. So the
+// builds that count are when they come: the first, at 0 (begin's Frame,
+// where the next build that sets the pieces moving comes at the same
+// instant), then one at layerClearAt and one at shiftFor, and nothing while
+// the clock runs between them.
 func TestReelLayerBuildsAtPhasesAndLeavesNothing(t *testing.T) {
 	lr := newLayerRig(t, layerTestStage, layerSpec{Items: layerFigures(9)})
 	blank := lr.tt.Image()
@@ -384,24 +411,30 @@ func TestReelLayerBuildsAtPhasesAndLeavesNothing(t *testing.T) {
 	copy(blankPix.Pix, blank.Pix)
 
 	lr.begin()
+	for _, at := range lr.builds {
+		if at != 0 {
+			t.Fatalf("the first build and the one it asked for came at %v", lr.builds)
+		}
+	}
+	if len(lr.builds) < 2 {
+		t.Fatal("the first build did not ask for the one that sets the pieces moving")
+	}
+	began := len(lr.builds)
 	lr.at(500 * time.Millisecond)
 	if sameImage(lr.tt.Image(), blankPix) {
 		t.Fatal("nothing shows mid-transition")
 	}
 	lr.at(shiftFor + 100*time.Millisecond)
-	// The first build, the one that sets the pieces moving, the clearing's
-	// and the one at shiftFor that takes them away.
-	if lr.builds > 5 {
-		t.Fatalf("the transition built %d times", lr.builds)
+	if got, want := lr.builds[began:], []time.Duration{layerClearAt, shiftFor}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("while the clock ran the transition built at %v, want %v", got, want)
 	}
-	lr.tt.Frame()
 	if !sameImage(lr.tt.Image(), blankPix) {
 		t.Fatal("something of the transition remains after shiftFor")
 	}
-	n := lr.builds
+	n := len(lr.builds)
 	lr.at(3 * time.Second)
-	if lr.builds != n {
-		t.Fatalf("the stage built %d times after the transition", lr.builds-n)
+	if len(lr.builds) != n {
+		t.Fatalf("the stage built %d times after the transition", len(lr.builds)-n)
 	}
 }
 

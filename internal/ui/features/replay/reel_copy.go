@@ -16,29 +16,54 @@ import (
 // Voice. Talk to the listener in the second person, the way a person who
 // read their year would tell them about it: lead with what is notable in
 // their data (a second year running, a takeover, a run of months, a tie
-// back to the top artist), not with the label of the stat. Verbs say what
-// they did (played, kept on, came back to, started, took over); "was your
-// top X of 2026" is a fallback, not a pattern. Past tense for the year,
-// present only for what still holds. A page's Lead is one statement; the
-// Body at most bodyMax sentences that tie it to the rest of the story
-// (last year, the top artist, an earlier page). Vary the rhythm: not every
-// sentence starts with "You" or "It", and a short one is welcome. Every
-// clause is a fact Apple sent or exact arithmetic on one, Apple's names as
-// sent; a missing fact drops its clause by choosing another whole message,
-// and a page with nothing true to say is left out. Banned: exclamation
-// marks, em dashes, emoji, superlatives the data does not prove, guesses
-// at feelings or reasons ("couldn't stop", "favourite", "obsessed"),
-// slogans ("journey", "vibe", "on fire", "soundtrack of your life"),
-// "X. Y." fragment pairs, negation runs, quips at a paragraph's end. At
-// most one glyph a sentence, on the figure the eye should find. For
-// example:
+// back to the top artist), not with the label of the stat. Concise, not
+// thin: a page's Lead is one short sentence of one idea (about twelve
+// words at most); the Body at most bodyMax short supporting sentences
+// (yearBodyMax on the year page), each one idea, chosen in an order of
+// preference so the most notable facts for this listener are said and the
+// rest are left out. No connective padding ("as well", "in all", "along
+// the way"), no clause that restates the lead, and no quantity said twice
+// in two units. Pages with a list or cards (months, milestones, the guess,
+// the year in three) are the lead alone unless one sentence earns its
+// place. Verbs say what they did (played, spent, led, took over); "your
+// most played" is said plainly where it is the fact. Past tense for the
+// year, present only for what still holds. Every clause is a fact Apple
+// sent or exact arithmetic on one, Apple's names as sent; a missing fact
+// drops its clause by choosing another whole message, and a page with
+// nothing true to say is left out. Banned: exclamation marks, em dashes,
+// emoji, superlatives the data does not prove, guesses at feelings or
+// reasons ("couldn't stop", "favourite", "obsessed"), slogans ("journey",
+// "vibe", "on fire", "soundtrack of your life"), negation runs, quips at a
+// paragraph's end. At most one glyph a sentence, on the figure the eye
+// should find. For example:
 //
-//	The Lantern Choir came out on top again, this time of the 402 artists you played.
-//	You first played it this year on March 4, and played it most in July.
+//	The Lantern Choir came out on top again.
+//	You spent more than 68 hours with them.
 
-// bodyMax is how many sentences a page's Body holds at most: the rest of
-// what is true is left for the pages it fits better.
-const bodyMax = 3
+// bodyMax and yearBodyMax are how many supporting sentences a page's Body
+// holds at most.
+const (
+	bodyMax     = 2
+	yearBodyMax = 3
+)
+
+// clause is one candidate sentence for a page's Body: false when its fact
+// is missing.
+type clause func() (sentence, bool)
+
+// upTo is the first n of the clauses that have their facts, in order.
+func upTo(n int, cs ...clause) []sentence {
+	var out []sentence
+	for _, c := range cs {
+		if len(out) == n {
+			break
+		}
+		if s, ok := c(); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // guessState is what the visitor did on the guess page, as the song page
 // answers it.
@@ -66,8 +91,10 @@ type thread struct {
 	// song.
 	SongByTop, AlbumByTop, AlbumSongIsTop bool
 	// LastArtist, LastSong and LastAlbum are the year before's number ones
-	// (Reel.Comparison; nil when it has none, or no name).
+	// (Reel.Comparison; nil when it has none, or no name). Again: the top
+	// artist is LastArtist.
 	LastArtist, LastSong, LastAlbum *services.Item
+	Again                           bool
 	// Guess is the guess page's outcome; Picked the song they chose when it
 	// was not the top song.
 	Guess  guessState
@@ -114,6 +141,7 @@ func newThread(in reelInput) thread {
 			}
 		}
 	}
+	th.Again = th.Artist != nil && th.LastArtist != nil && sameItem(*th.LastArtist, th.Artist.Entry.Item)
 	if choices := guessChoices(in); len(choices) > 0 && th.Song != nil {
 		th.Guess = guessSkip
 		switch {
@@ -159,85 +187,132 @@ func reelPages(in reelInput) []reelPage {
 	return out
 }
 
-// assignSongs sets each page's preview (reelPage.Song) so no song is heard
-// on two pages, except that the welcome and the year share one preview
-// across both. The top song is kept for its own page and the top album's
-// song for the album's (the chart's next song when that is the top song);
-// the artist gets the listener's most played song by them; the guess is
-// silent, and no page before it plays one of its three choices, which
-// would give the answer away; the other pages take the chart's next songs.
+// carryMax is how many pages in a row one preview may play under: a
+// preview is 30 seconds, and the sound keeps playing without a break while
+// the next page names the same song.
+const carryMax = 2
+
+// assignSongs sets each page's preview (reelPage.Song): the song is about
+// the page, or the page is silent. Songs come from the summary's song
+// chart; before the song page, never the year's top song or one of the
+// guess's three choices, which would give the answer away.
+//
+//   - Welcome and the year: the listener's most played song by the year's
+//     top artist (the year says they led the way); one preview across both.
+//   - Top artist: their next most played song; with no other, the opening
+//     song carries on while it has played under fewer than carryMax pages,
+//     else the page is silent.
+//   - Month by month: a song not used yet by the artist the lead names, or
+//     (when it names none) by the latest month's top artist.
+//   - The guess: silent.
+//   - Top song: the top song.
+//   - Top album: its most played song (when that is the top song, the song
+//     page's carries on); without one, a chart song from the album.
+//   - Milestones: the album's song carries on if it has played under one
+//     page only; else silent.
+//   - The year in three: the year's top song again, as the close.
 func assignSongs(pages []reelPage, in reelInput, th thread) {
-	var pool []services.Item
+	var chart []services.Item
 	if in.Summary != nil {
 		if ch := chartOf(*in.Summary, services.ReplaySongs); ch != nil {
 			for _, e := range ch.Entries {
-				pool = append(pool, e.Item)
+				chart = append(chart, e.Item)
 			}
 		}
 	}
-	if th.Song != nil {
-		pool = append(pool, th.Song.Entry.Item)
-	}
-	if th.Album != nil && th.Album.TopSong != nil {
-		pool = append(pool, *th.Album.TopSong)
-	}
-	for _, m := range in.Reel.Months {
-		if m.Song != nil {
-			pool = append(pool, *m.Song)
-		}
-	}
-	used := map[string]bool{}
 	hidden := map[string]bool{}
-	guessAt := slices.IndexFunc(pages, func(p reelPage) bool { return p.Kind == pageGuess })
-	if guessAt >= 0 {
+	if th.Song != nil {
+		hidden[catalogID(th.Song.Entry.Item)] = true
+	}
+	if slices.ContainsFunc(pages, func(p reelPage) bool { return p.Kind == pageGuess }) {
 		for _, it := range guessChoices(in) {
 			hidden[catalogID(it)] = true
 		}
 	}
-	take := func(id string) string {
-		if id == "" || used[id] {
-			return ""
-		}
-		used[id] = true
-		return id
-	}
-	next := func(at int) string {
-		for _, it := range pool {
-			if id := catalogID(it); id != "" && !used[id] && (at > guessAt || !hidden[id]) {
-				return take(id)
+	used := map[string]bool{}
+	// by is the first chart song matching ok, not hidden, not used.
+	by := func(ok func(services.Item) bool) string {
+		for _, it := range chart {
+			if id := catalogID(it); id != "" && !hidden[id] && !used[id] && ok(it) {
+				return id
 			}
 		}
 		return ""
 	}
-	at := func(k pageKind) int { return slices.IndexFunc(pages, func(p reelPage) bool { return p.Kind == k }) }
-	if i := at(pageSong); i >= 0 {
-		pages[i].Song = take(catalogID(th.Song.Entry.Item))
-	}
-	if i := at(pageAlbum); i >= 0 {
-		if th.Album.TopSong != nil {
-			pages[i].Song = take(catalogID(*th.Album.TopSong))
+	// run is how many pages in a row before i play id.
+	run := func(i int, id string) int {
+		n := 0
+		for j := i - 1; j >= 0 && id != "" && pages[j].Song == id; j-- {
+			n++
 		}
-		if pages[i].Song == "" {
-			pages[i].Song = next(i)
-		}
+		return n
 	}
-	if i := at(pageArtist); i >= 0 {
-		if s := theirSong(in, th.Artist.Entry.Item); s != nil && (i > guessAt || !hidden[catalogID(*s)]) {
-			pages[i].Song = take(catalogID(*s))
-		}
+	var top services.Item
+	if th.Artist != nil {
+		top = th.Artist.Entry.Item
 	}
-	shared := ""
+	byTop := func(it services.Item) bool { return th.Artist != nil && byArtist(it, top) }
+	opening := by(byTop)
 	for i := range pages {
-		switch pages[i].Kind {
+		p := &pages[i]
+		switch p.Kind {
 		case pageWelcome, pageYear:
-			if shared == "" {
-				shared = next(i)
+			p.Song = opening
+		case pageArtist:
+			used[opening] = true
+			if id := by(byTop); id != "" {
+				p.Song = id
+			} else if run(i, opening) < carryMax {
+				p.Song = opening
 			}
-			pages[i].Song = shared
-		case pageMonths, pageMilestones, pageThree:
-			pages[i].Song = next(i)
+		case pageMonths:
+			named := p.Item
+			if named == nil {
+				for j := len(p.Months) - 1; j >= 0; j-- {
+					if p.Months[j].Artist != nil {
+						named = p.Months[j].Artist
+						break
+					}
+				}
+			}
+			if named != nil {
+				artist := *named
+				p.Song = by(func(it services.Item) bool { return byArtist(it, artist) })
+			}
+		case pageSong:
+			p.Song = catalogID(th.Song.Entry.Item)
+		case pageAlbum:
+			switch {
+			case th.Album.TopSong != nil:
+				p.Song = catalogID(*th.Album.TopSong)
+			default:
+				album := th.Album.Entry.Item
+				clear(hidden)
+				p.Song = by(func(it services.Item) bool { return onAlbum(it, album) })
+			}
+		case pageMilestones:
+			if i > 0 && pages[i-1].Kind == pageAlbum && run(i, pages[i-1].Song) < carryMax {
+				p.Song = pages[i-1].Song
+			}
+		case pageThree:
+			if th.Song != nil {
+				p.Song = catalogID(th.Song.Entry.Item)
+			}
 		}
+		used[p.Song] = true
 	}
+}
+
+// onAlbum says the chart song it is from album: by the album's ID, else
+// by its name.
+func onAlbum(it, album services.Item) bool {
+	if it.Song == nil {
+		return false
+	}
+	if id := it.Song.AlbumID; id != "" {
+		return id == album.ID || album.Album != nil && (id == album.Album.ID || id == album.Album.CatalogID)
+	}
+	return it.Song.Album != "" && it.Song.Album == album.Name
 }
 
 // catalogID is the ID a song's preview plays by: its catalogue ID, else its
@@ -284,101 +359,85 @@ func copyWelcome(in reelInput, th thread) (reelPage, bool) {
 	return reelPage{Kind: pageWelcome, Lead: para(lead), Collage: collage}, true
 }
 
-// copyYear is the year: the minutes, counting up, against last year; then
-// the first bodyMax of: what that is in days and a day, who led, the
-// genres with Apple's moods, and the Replay playlist.
+// copyYear is the year: the minutes, counting up; then the first
+// yearBodyMax of: against last year, the days they make (else Apple's
+// minutes a day), the genres, Apple's moods, who led, and the Replay
+// playlist.
 func copyYear(in reelInput, th thread) (reelPage, bool) {
 	rl := in.Reel
-	var sents []sentence
-	for _, s := range []func(reelInput, thread) (sentence, bool){yearDays, yearLed, yearSound, yearPlaylist} {
-		if t, ok := s(in, th); ok {
-			sents = append(sents, t)
-		}
+	cs := []clause{
+		func() (sentence, bool) { return yearVersus(in, th) },
+		func() (sentence, bool) { return yearDays(in) },
+		func() (sentence, bool) { return yearGenres(in) },
+		func() (sentence, bool) { return yearMoods(in) },
+		func() (sentence, bool) { return yearLed(th) },
+		func() (sentence, bool) { return yearPlaylist(in) },
 	}
 	p := reelPage{Kind: pageYear}
-	switch {
-	case rl.Minutes > 0:
-		at := func(v int) []sentence { return []sentence{yearMinutes(v, in, th)} }
+	if rl.Minutes > 0 {
+		at := func(v int) []sentence { return []sentence{yearMinutes(v, th)} }
 		p.Lead = paragraph{Sentences: at(rl.Minutes), Count: &recount{To: rl.Minutes, At: at}}
-	case len(sents) > 0:
-		p.Lead, sents = para(sents[0]), sents[1:]
-	default:
+		p.Body = para(upTo(yearBodyMax, cs...)...)
+		return p, true
+	}
+	sents := upTo(yearBodyMax+1, cs...)
+	if len(sents) == 0 {
 		return reelPage{}, false
 	}
-	p.Body = para(sents[:min(len(sents), bodyMax)]...)
+	p.Lead, p.Body = para(sents[0]), para(sents[1:]...)
 	return p, true
 }
 
-// yearMinutes is the year's lead with v minutes (the count's step; the
-// difference from last year is the final one's): against last year when
-// it had a Replay, "about as much" within 1% of its minutes.
-func yearMinutes(v int, in reelInput, th thread) sentence {
-	rl := in.Reel
+// yearMinutes is the year's lead with v minutes (the count's step).
+func yearMinutes(v int, th thread) sentence {
 	b := &says{}
-	year := yearText(th.Year)
-	mins := b.figure(num(v), "clock")
-	diff := rl.Minutes - rl.PriorMinutes
-	switch {
-	case rl.PriorMinutes <= 0 || th.Prior <= 0:
-		return b.sentence(i18n.T("{n, plural, one {In {year} you listened to {minutes} minute of music.} other {In {year} you listened to {minutes} minutes of music.}}",
-			"n", v, "year", year, "minutes", mins))
-	case abs(diff)*100 < rl.PriorMinutes:
-		return b.sentence(i18n.T("{n, plural, one {In {year} you listened to {minutes} minute of music, about as much as in {prior}.} other {In {year} you listened to {minutes} minutes of music, about as much as in {prior}.}}",
-			"n", v, "year", year, "minutes", mins, "prior", yearText(th.Prior)))
-	case diff > 0:
-		return b.sentence(i18n.T("{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} more than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} more than in {prior}.}}",
-			"n", v, "year", year, "minutes", mins, "d", diff, "diff", b.figure(num(diff), ""), "prior", yearText(th.Prior)))
-	}
-	return b.sentence(i18n.T("{n, plural, one {In {year} you listened to {minutes} minute of music, {diff} fewer than in {prior}.} other {In {year} you listened to {minutes} minutes of music, {diff} fewer than in {prior}.}}",
-		"n", v, "year", year, "minutes", mins, "d", -diff, "diff", b.figure(num(-diff), ""), "prior", yearText(th.Prior)))
+	return b.sentence(i18n.T("{n, plural, one {You listened to {minutes} minute of music in {year}.} other {You listened to {minutes} minutes of music in {year}.}}",
+		"n", v, "minutes", b.figure(num(v), "clock"), "year", yearText(th.Year)))
 }
 
-// yearDays is the minutes as whole days of music (from two days, rounded
-// down: "more than" unless exact) and Apple's minutes on an average day.
-func yearDays(in reelInput, _ thread) (sentence, bool) {
+// yearVersus is the year's minutes against last year's, when it had a
+// Replay: "about the same" within 1% of them.
+func yearVersus(in reelInput, th thread) (sentence, bool) {
+	rl := in.Reel
+	if rl.Minutes <= 0 || rl.PriorMinutes <= 0 || th.Prior <= 0 {
+		return sentence{}, false
+	}
+	b := &says{}
+	prior := yearText(th.Prior)
+	diff := rl.Minutes - rl.PriorMinutes
+	switch {
+	case abs(diff)*100 < rl.PriorMinutes:
+		return b.sentence(i18n.T("That's about the same as in {prior}.", "prior", prior)), true
+	case diff > 0:
+		return b.sentence(i18n.T("That's {diff} more than in {prior}.", "d", diff, "diff", b.figure(num(diff), ""), "prior", prior)), true
+	}
+	return b.sentence(i18n.T("That's {diff} fewer than in {prior}.", "d", -diff, "diff", b.figure(num(-diff), ""), "prior", prior)), true
+}
+
+// yearDays is the minutes as whole days of music, from two days (rounded
+// down: "more than" unless exact); under two days, Apple's minutes on an
+// average day instead.
+func yearDays(in reelInput) (sentence, bool) {
 	rl := in.Reel
 	b := &says{}
-	days, daily := daysIn(rl.Minutes), rl.DailyMinutes
-	exact := rl.Minutes%(24*60) == 0
+	days := daysIn(rl.Minutes)
 	switch {
-	case days >= 2 && daily > 0 && exact:
-		return b.sentence(i18n.T("That's {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day.",
-			"d", days, "days", b.figure(num(days), ""), "m", daily, "daily", b.figure(num(daily), ""))), true
-	case days >= 2 && daily > 0:
-		return b.sentence(i18n.T("That's more than {d, plural, one {{days} day} other {{days} days}} of music, {m, plural, one {{daily} minute} other {{daily} minutes}} on an average day.",
-			"d", days, "days", b.figure(num(days), ""), "m", daily, "daily", b.figure(num(daily), ""))), true
-	case days >= 2 && exact:
-		return b.sentence(i18n.T("{d, plural, one {That's {days} day of music.} other {That's {days} days of music.}}",
+	case days >= 2 && rl.Minutes%(24*60) == 0:
+		return b.sentence(i18n.T("{d, plural, one {It adds up to {days} day.} other {It adds up to {days} days.}}",
 			"d", days, "days", b.figure(num(days), ""))), true
 	case days >= 2:
-		return b.sentence(i18n.T("{d, plural, one {That's more than {days} day of music.} other {That's more than {days} days of music.}}",
+		return b.sentence(i18n.T("{d, plural, one {It adds up to more than {days} day.} other {It adds up to more than {days} days.}}",
 			"d", days, "days", b.figure(num(days), ""))), true
-	case daily > 0:
-		return b.sentence(i18n.T("{m, plural, one {You listened to {daily} minute on an average day.} other {You listened to {daily} minutes on an average day.}}",
-			"m", daily, "daily", b.figure(num(daily), ""))), true
+	case rl.DailyMinutes > 0:
+		return b.sentence(i18n.T("{m, plural, one {You averaged {daily} minute a day.} other {You averaged {daily} minutes a day.}}",
+			"m", rl.DailyMinutes, "daily", b.figure(num(rl.DailyMinutes), ""))), true
 	}
 	return sentence{}, false
 }
 
-// yearLed is who led the year: the top artist, and that they lead all time
-// too when Apple says so.
-func yearLed(_ reelInput, th thread) (sentence, bool) {
-	if th.Artist == nil {
-		return sentence{}, false
-	}
-	b := &says{}
-	name := b.nameOf(th.Artist.Entry.Item)
-	if th.Artist.AllTime {
-		return b.sentence(i18n.T("{artist} led the way, and is your most played artist of all time as well.", "artist", name)), true
-	}
-	return b.sentence(i18n.T("{artist} led the way.", "artist", name)), true
-}
-
-// yearSound is what the year sounded like: the top three genres in rank
-// order (the reel's, else the summary's chart), and Apple's two most
-// frequent mood words, quoted as Apple's and as it sends them; either
-// alone.
-func yearSound(in reelInput, _ thread) (sentence, bool) {
+// yearGenres are the year's top three genres in rank order (the reel's,
+// else the summary's chart).
+func yearGenres(in reelInput) (sentence, bool) {
 	entries := in.Reel.Genres
 	if len(entries) == 0 && in.Summary != nil {
 		if ch := chartOf(*in.Summary, services.ReplayGenres); ch != nil {
@@ -392,45 +451,51 @@ func yearSound(in reelInput, _ thread) (sentence, bool) {
 			genres = append(genres, b.name(g.Genre))
 		}
 	}
+	switch len(genres) {
+	case 0:
+		return sentence{}, false
+	case 1:
+		return b.sentence(i18n.T("{genre} was your most played genre.", "genre", genres[0])), true
+	}
+	return b.sentence(i18n.T("{genre} came first, then {rest}.", "genre", genres[0], "rest", i18n.List(genres[1:]))), true
+}
+
+// yearMoods are Apple's two most frequent mood words for the year, quoted
+// as Apple's and as it sends them.
+func yearMoods(in reelInput) (sentence, bool) {
+	b := &says{}
 	var moods []string
 	for _, m := range in.Reel.Moods {
 		if m != "" && len(moods) < 2 {
 			moods = append(moods, b.name(m))
 		}
 	}
-	rest := ""
-	if len(genres) > 1 {
-		rest = i18n.List(genres[1:])
-	}
-	switch {
-	case len(genres) == 1 && len(moods) == 0:
-		return b.sentence(i18n.T("You played {genre} more than any other genre.", "genre", genres[0])), true
-	case len(genres) == 1 && len(moods) == 1:
-		return b.sentence(i18n.T("You played {genre} more than any other genre, and Apple Music tagged your listening “{mood}” most often.",
-			"genre", genres[0], "mood", moods[0])), true
-	case len(genres) == 1:
-		return b.sentence(i18n.T("You played {genre} more than any other genre, and Apple Music tagged your listening “{first}” and “{second}” most often.",
-			"genre", genres[0], "first", moods[0], "second", moods[1])), true
-	case len(genres) > 1 && len(moods) == 0:
-		return b.sentence(i18n.T("You played {genre} most, then {rest}.", "genre", genres[0], "rest", rest)), true
-	case len(genres) > 1 && len(moods) == 1:
-		return b.sentence(i18n.T("You played {genre} most, then {rest}, and Apple Music tagged your listening “{mood}” most often.",
-			"genre", genres[0], "rest", rest, "mood", moods[0])), true
-	case len(genres) > 1:
-		return b.sentence(i18n.T("You played {genre} most, then {rest}, and Apple Music tagged your listening “{first}” and “{second}” most often.",
-			"genre", genres[0], "rest", rest, "first", moods[0], "second", moods[1])), true
-	case len(moods) == 1:
-		return b.sentence(i18n.T("Apple Music tagged your listening “{mood}” most often.", "mood", moods[0])), true
-	case len(moods) == 2:
-		return b.sentence(i18n.T("Apple Music tagged your listening “{first}” and “{second}” most often.",
-			"first", moods[0], "second", moods[1])), true
+	switch len(moods) {
+	case 1:
+		return b.sentence(i18n.T("Apple Music tagged your listening “{mood}”.", "mood", moods[0])), true
+	case 2:
+		return b.sentence(i18n.T("Apple Music tagged your listening “{first}” and “{second}”.", "first", moods[0], "second", moods[1])), true
 	}
 	return sentence{}, false
 }
 
+// yearLed is who led the year, and that they lead all time too when Apple
+// says so.
+func yearLed(th thread) (sentence, bool) {
+	if th.Artist == nil {
+		return sentence{}, false
+	}
+	b := &says{}
+	name := b.nameOf(th.Artist.Entry.Item)
+	if th.Artist.AllTime {
+		return b.sentence(i18n.T("{artist} led the way, and leads all time too.", "artist", name)), true
+	}
+	return b.sentence(i18n.T("{artist} led the way.", "artist", name)), true
+}
+
 // yearPlaylist is where the year's top songs are: the Replay playlist,
 // with its cover.
-func yearPlaylist(in reelInput, th thread) (sentence, bool) {
+func yearPlaylist(in reelInput) (sentence, bool) {
 	pl := in.Reel.Playlist
 	if pl == nil && in.Summary != nil {
 		pl = in.Summary.Playlist
@@ -439,56 +504,114 @@ func yearPlaylist(in reelInput, th thread) (sentence, bool) {
 		return sentence{}, false
 	}
 	b := &says{}
-	return b.sentence(i18n.T("{playlist} holds the songs you played most in {year}.", "playlist", b.nameOf(*pl), "year", yearText(th.Year))), true
+	return b.sentence(i18n.T("{playlist} has your top songs.", "playlist", b.nameOf(*pl))), true
 }
 
-// copyArtist is the top artist: how they came out on top of the artists
-// played, against last year's number one; then the time with them, what
-// Apple says of the listener and them, and their song the listener played
-// most.
+// copyArtist is the top artist: who came out on top, against last year's
+// number one; then the first bodyMax of: the time with them, what Apple
+// says of the listener and them, how many artists they played, and their
+// song the listener played most.
 func copyArtist(in reelInput, th thread) (reelPage, bool) {
 	if th.Artist == nil {
 		return reelPage{}, false
 	}
 	it := &th.Artist.Entry.Item
-	p := reelPage{
-		Kind: pageArtist, Lead: para(artistLead(in, th)),
+	return reelPage{
+		Kind: pageArtist, Lead: para(artistLead(th)),
+		Body: para(upTo(bodyMax,
+			func() (sentence, bool) { return artistTime(th) },
+			func() (sentence, bool) { return artistNote(th) },
+			func() (sentence, bool) { return artistCount(in, th) },
+			func() (sentence, bool) { return artistSong(in, th) },
+		)...),
 		Picture: pictureOf(*it), Accent: it.Color, Item: it, Wash: washItem(it),
-	}
-	var body []sentence
-	for _, s := range []func(reelInput, thread) (sentence, bool){artistTime, artistNote, artistSong} {
-		if t, ok := s(in, th); ok {
-			body = append(body, t)
-		}
-	}
-	p.Body = para(body...)
-	return p, true
+	}, true
 }
 
-// artistLead is how the top artist came out on top of the artists played,
-// the next three artists' pictures before the count, told against last
-// year's number one when Apple has it: the same artist again, or who they
-// took the top spot from. Without a count of two or more, the plain
-// number one.
-func artistLead(in reelInput, th thread) sentence {
-	top := th.Artist.Entry.Item
+// artistLead is who came out on top: again, when they were last year's
+// number one; taking the spot from last year's, when another.
+func artistLead(th thread) sentence {
+	b := &says{}
+	name := b.nameOf(th.Artist.Entry.Item)
+	switch {
+	case th.Again:
+		return b.sentence(i18n.T("{artist} came out on top again.", "artist", name))
+	case th.LastArtist != nil:
+		return b.sentence(i18n.T("{artist} took the top spot from {last}.", "artist", name, "last", b.nameOf(*th.LastArtist)))
+	}
+	return b.sentence(i18n.T("{artist} was the artist you played most.", "artist", name))
+}
+
+// artistTime is the time with the top artist: whole hours from three
+// (rounded down: "more than" unless exact), else the minutes.
+func artistTime(th thread) (sentence, bool) {
+	m := th.Artist.Entry.Minutes
+	if m <= 0 {
+		return sentence{}, false
+	}
+	b := &says{}
+	h, exact := hoursIn(m)
+	switch {
+	case h >= 3 && exact:
+		return b.sentence(i18n.T("{h, plural, one {You spent {hours} hour with them.} other {You spent {hours} hours with them.}}",
+			"h", h, "hours", b.accentFig(num(h), "clock"))), true
+	case h >= 3:
+		return b.sentence(i18n.T("{h, plural, one {You spent more than {hours} hour with them.} other {You spent more than {hours} hours with them.}}",
+			"h", h, "hours", b.accentFig(num(h), "clock"))), true
+	}
+	return b.sentence(i18n.T("{n, plural, one {You spent {minutes} minute with them.} other {You spent {minutes} minutes with them.}}",
+		"n", m, "minutes", b.accentFig(num(m), "clock"))), true
+}
+
+// artistNote is the one thing Apple says of the listener and the top
+// artist, the first it has of: the listener tier (with the years when
+// more than one), loyalty, a return, discovery, else since when. When the
+// lead says "again", a loyalty dated last year would say it twice and a
+// return contradicts it; since when is then told only from before last
+// year.
+func artistNote(th thread) (sentence, bool) {
+	a := th.Artist
+	b := &says{}
+	if a.ListenerTop > 0 {
+		top := b.figure(num(a.ListenerTop), "")
+		if len(a.ListenerYears) > 1 {
+			years := make([]string, len(a.ListenerYears))
+			for i, y := range a.ListenerYears {
+				years[i] = yearText(y)
+			}
+			return b.sentence(i18n.T("{n, plural, one {You were among their top {top} listener in {years}.} other {You were among their top {top} listeners in {years}.}}",
+				"n", a.ListenerTop, "top", top, "years", i18n.List(years))), true
+		}
+		return b.sentence(i18n.T("{n, plural, one {You were among their top {top} listener.} other {You were among their top {top} listeners.}}",
+			"n", a.ListenerTop, "top", top)), true
+	}
+	since := yearText(a.HighlightYear)
+	switch {
+	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0 && !(th.Again && a.HighlightYear >= th.Prior):
+		return b.sentence(i18n.T("They've been a top artist of yours since {year}.", "year", since)), true
+	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0 && !th.Again:
+		return b.sentence(i18n.T("They were last among your top artists in {year}.", "year", since)), true
+	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear == 0 && !th.Again:
+		return b.sentence(i18n.T("They're back among your top artists.")), true
+	case !th.Again && (a.Highlight == services.ReplayHighlightDiscovery || a.FirstYear == th.Year):
+		return b.sentence(i18n.T("You only started playing them this year.")), true
+	case a.FirstYear > 0 && a.FirstYear < th.Year && (!th.Again || a.FirstYear < th.Prior):
+		return b.sentence(i18n.T("You've played them since {year}.", "year", yearText(a.FirstYear))), true
+	}
+	return sentence{}, false
+}
+
+// artistCount is how many artists the listener played, the next three
+// artists' pictures before the count; from two.
+func artistCount(in reelInput, th thread) (sentence, bool) {
 	n := in.Reel.Artists
 	if n == 0 && in.Summary != nil {
 		n = in.Summary.Artists
 	}
-	b := &says{}
-	name := b.nameOf(top)
-	last := th.LastArtist
-	again := last != nil && sameItem(*last, top)
 	if n < 2 {
-		switch {
-		case again:
-			return b.sentence(i18n.T("{artist} stayed at the top for a second year.", "artist", name))
-		case last != nil:
-			return b.sentence(i18n.T("{artist} took the top spot from {last}.", "artist", name, "last", b.nameOf(*last)))
-		}
-		return b.sentence(i18n.T("{artist} was your top artist of {year}.", "artist", name, "year", yearText(th.Year)))
+		return sentence{}, false
 	}
+	top := th.Artist.Entry.Item
 	var next []reelPic
 	if in.Summary != nil {
 		if ch := chartOf(*in.Summary, services.ReplayArtists); ch != nil {
@@ -499,80 +622,10 @@ func artistLead(in reelInput, th thread) sentence {
 			}
 		}
 	}
+	b := &says{}
 	count := b.token(token{Text: num(n), Emph: emInk, Figure: true, Pics: next})
-	switch {
-	case again:
-		return b.sentence(i18n.T("{n, plural, one {{artist} came out on top again, this time of the {count} artist you played.} other {{artist} came out on top again, this time of the {count} artists you played.}}",
-			"n", n, "artist", name, "count", count))
-	case last != nil:
-		return b.sentence(i18n.T("{n, plural, one {{artist} took the top spot from {last}, out of the {count} artist you played.} other {{artist} took the top spot from {last}, out of the {count} artists you played.}}",
-			"n", n, "artist", name, "last", b.nameOf(*last), "count", count))
-	}
-	return b.sentence(i18n.T("{n, plural, one {{artist} came out on top of the {count} artist you played.} other {{artist} came out on top of the {count} artists you played.}}",
-		"n", n, "artist", name, "count", count))
-}
-
-// artistTime is the time the listener kept the top artist's music on: the
-// minutes, and from three hours the whole hours they make (rounded down).
-func artistTime(_ reelInput, th thread) (sentence, bool) {
-	m := th.Artist.Entry.Minutes
-	if m <= 0 {
-		return sentence{}, false
-	}
-	b := &says{}
-	h, exact := hoursIn(m)
-	switch {
-	case h >= 3 && exact:
-		hours := b.accentFig(num(h), "clock")
-		return b.sentence(i18n.T("You kept their music on for exactly {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes.",
-			"h", h, "hours", hours, "minutes", b.figure(num(m), ""))), true
-	case h >= 3:
-		hours := b.accentFig(num(h), "clock")
-		return b.sentence(i18n.T("You kept their music on for more than {h, plural, one {{hours} hour} other {{hours} hours}}, {minutes} minutes in all.",
-			"h", h, "hours", hours, "minutes", b.figure(num(m), ""))), true
-	}
-	mins := b.accentFig(num(m), "clock")
-	return b.sentence(i18n.T("{n, plural, one {You kept their music on for {minutes} minute.} other {You kept their music on for {minutes} minutes.}}",
-		"n", m, "minutes", mins)), true
-}
-
-// artistNote is the one thing Apple says of the listener and the top
-// artist, the first it has of: the listener tier (with the years when
-// more than one), loyalty, a return, discovery, else since when.
-func artistNote(_ reelInput, th thread) (sentence, bool) {
-	a := th.Artist
-	b := &says{}
-	if a.ListenerTop > 0 {
-		top := b.figure(num(a.ListenerTop), "")
-		if len(a.ListenerYears) > 1 {
-			years := make([]string, len(a.ListenerYears))
-			for i, y := range a.ListenerYears {
-				years[i] = yearText(y)
-			}
-			return b.sentence(i18n.T("{n, plural, one {Apple Music counts you among their top {top} listener in {years}.} other {Apple Music counts you among their top {top} listeners in {years}.}}",
-				"n", a.ListenerTop, "top", top, "years", i18n.List(years))), true
-		}
-		return b.sentence(i18n.T("{n, plural, one {Apple Music counts you among their top {top} listener.} other {Apple Music counts you among their top {top} listeners.}}",
-			"n", a.ListenerTop, "top", top)), true
-	}
-	// again: the lead already says they were last year's number one too,
-	// so a loyalty dated last year would say it twice, and a return
-	// contradicts it; since when is then told only from before last year.
-	again := th.LastArtist != nil && sameItem(*th.LastArtist, a.Entry.Item)
-	since := yearText(a.HighlightYear)
-	switch {
-	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0 && !(again && a.HighlightYear >= th.Prior):
-		return b.sentence(i18n.T("They've been one of your top artists since {year}.", "year", since)), true
-	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0 && !again:
-		return b.sentence(i18n.T("They're back among your top artists for the first time since {year}.", "year", since)), true
-	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear == 0 && !again:
-		return b.sentence(i18n.T("They're back among your top artists.")), true
-	case !again && (a.Highlight == services.ReplayHighlightDiscovery || a.FirstYear == th.Year):
-		return b.sentence(i18n.T("You only started playing them this year.")), true
-	case a.FirstYear > 0 && a.FirstYear < th.Year && (!again || a.FirstYear < th.Prior):
-		return b.sentence(i18n.T("You've been playing them since {year}.", "year", yearText(a.FirstYear))), true
-	}
-	return sentence{}, false
+	return b.sentence(i18n.T("{n, plural, one {They came first of the {count} artist you played.} other {They came first of the {count} artists you played.}}",
+		"n", n, "count", count)), true
 }
 
 // artistSong is the top artist's song the listener played most: the
@@ -588,7 +641,7 @@ func artistSong(in reelInput, th thread) (sentence, bool) {
 		return sentence{}, false
 	}
 	b := &says{}
-	return b.sentence(i18n.T("Of their songs, you played {song} most.", "song", b.nameOf(*s))), true
+	return b.sentence(i18n.T("Of theirs, you played {song} most.", "song", b.nameOf(*s))), true
 }
 
 // theirSong is artist's highest song on the summary's song chart (nil for

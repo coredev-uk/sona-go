@@ -523,7 +523,7 @@ func washEchoOf(s *washScene, g reelGeom, pg *reelPage) {
 		return
 	}
 	washEnd(s, g, pg)
-	x, y := g.left+g.fullW-g.pic, g.pageTop+g.lift
+	x, y := g.left+g.fullW-g.pic, g.pictureRect().Y // left-to-right; place mirrors
 	step := round32(0.16 * g.pic)
 	alphas := [...]float32{0.34, 0.25, 0.18, 0.12}
 	for k := len(alphas); k >= 1; k-- { // the farthest first, under the nearer

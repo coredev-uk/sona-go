@@ -41,8 +41,8 @@ func toldPage(page func(reelInput, thread) (reelPage, bool), rl services.ReplayR
 }
 
 // checkReadOut fails on a read-out that would not read as plain
-// sentences: a marker left in, a sentence without its full stop, an
-// exclamation, an em dash, or an empty slot.
+// sentences: a marker left in, a sentence without its full stop or
+// question mark, an exclamation, an em dash, or an empty slot.
 func checkReadOut(t *testing.T, p reelPage) {
 	t.Helper()
 	for _, s := range p.Say() {
@@ -55,8 +55,8 @@ func checkReadOut(t *testing.T, p reelPage) {
 
 func TestReelCopyMonthsVariants(t *testing.T) {
 	top := artistName(1)
-	never := top + " didn't lead a single month, and still came out on top for the year."
-	yearTo := ", even though the year went to " + top + "."
+	never := top + " never led a month, yet topped the year."
+	took := ", but " + top + " took the year."
 	tests := []struct {
 		name   string
 		months []services.ReplayMonthTop
@@ -69,7 +69,7 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "a run by the top artist",
 			months: monthTops(1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8),
 			run:    runOf(1, 1, 5),
-			say:    []string{top + " led every month from January to May, 5 in a row."},
+			say:    []string{top + " led every month from January to May."},
 			led:    []int{1, 2, 3, 4, 5},
 			item:   top,
 		},
@@ -77,7 +77,7 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "a run by another while the top artist led a month",
 			months: monthTops(1, 1, 1, 4, 4, 4, 1, 2, 3, 5, 6, 7, 8),
 			run:    runOf(4, 3, 5),
-			say:    []string{artistName(4) + " led every month from March to May, 3 in a row" + yearTo},
+			say:    []string{artistName(4) + " led March to May" + took},
 			led:    []int{3, 4, 5},
 			item:   artistName(4),
 		},
@@ -85,18 +85,15 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "a run while the top artist led no month",
 			months: monthTops(1, 2, 2, 2, 2, 3, 4, 5, 6, 7, 3, 4, 5),
 			run:    runOf(2, 1, 4),
-			say: []string{
-				artistName(2) + " led every month from January to April, 4 in a row.",
-				never,
-			},
-			led:  []int{1, 2, 3, 4},
-			item: artistName(2),
+			say:    []string{artistName(2) + " led every month from January to April.", never},
+			led:    []int{1, 2, 3, 4},
+			item:   artistName(2),
 		},
 		{
 			name:   "most of the year at the threshold, seven of twelve",
 			months: monthTops(1, 1, 2, 1, 3, 1, 4, 1, 5, 1, 6, 1, 1),
 			run:    runOf(1, 11, 12),
-			say:    []string{top + " led 7 of the 12 months, more than half of them."},
+			say:    []string{top + " led 7 of your 12 months."},
 			led:    []int{1, 3, 5, 7, 9, 11, 12},
 			item:   top,
 		},
@@ -104,7 +101,7 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "six of twelve and a two-month run fall to the artist who led most",
 			months: monthTops(1, 1, 2, 1, 3, 1, 4, 1, 5, 7, 6, 1, 1),
 			run:    runOf(1, 11, 12),
-			say:    []string{top + " led 6 months, more than any other artist."},
+			say:    []string{top + " led 6 months, more than anyone."},
 			led:    []int{1, 3, 5, 7, 11, 12},
 			item:   top,
 		},
@@ -112,7 +109,7 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "most of the year by another",
 			months: monthTops(1, 5, 5, 1, 5, 5, 2, 5, 3, 5, 4, 5, 0),
 			run:    runOf(5, 1, 2),
-			say:    []string{artistName(5) + " led 7 of the 12 months" + yearTo},
+			say:    []string{artistName(5) + " led 7 of 12 months" + took},
 			led:    []int{1, 2, 4, 5, 7, 9, 11},
 			item:   artistName(5),
 		},
@@ -120,7 +117,7 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "a run that is all the artist's months beats most",
 			months: monthTops(1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5),
 			run:    runOf(1, 1, 8),
-			say:    []string{top + " led every month from January to August, 8 in a row."},
+			say:    []string{top + " led every month from January to August."},
 			led:    []int{1, 2, 3, 4, 5, 6, 7, 8},
 			item:   top,
 		},
@@ -128,98 +125,58 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 			name:   "many at the threshold, nine of twelve, beats a run",
 			months: monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 1, 1),
 			run:    runOf(1, 10, 12),
-			say: []string{
-				"Your number one kept changing, with 9 different artists leading your 12 months.",
-				"Of those, " + top + " led 4.",
-			},
+			say:    []string{"9 different artists took turns at number one."},
 		},
 		{
 			name:   "eight of twelve falls to the artist who led most",
 			months: monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 1, 1, 1),
-			say:    []string{top + " led 5 months, more than any other artist."},
+			say:    []string{top + " led 5 months, more than anyone."},
 			led:    []int{1, 9, 10, 11, 12},
 			item:   top,
 		},
 		{
 			name:   "a tie and no run",
 			months: monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4),
-			say: []string{
-				"8 different artists led your 12 months.",
-				"Of those, " + top + " led 2.",
-			},
+			say:    []string{"8 different artists led your 12 months."},
 		},
 		{
 			name:   "many and the top artist led none",
 			months: monthTops(1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0),
-			say: []string{
-				"Your number one kept changing, with 11 different artists leading your 12 months.",
-				never,
-			},
+			say:    []string{"11 different artists took turns at number one.", never},
 		},
 		{
 			name:   "a different artist every month, the top artist one of them",
 			months: monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0),
-			say: []string{
-				"Your number one kept changing, with 12 different artists leading your 12 months.",
-				"Of those, " + top + " led 1.",
-			},
+			say:    []string{"12 different artists took turns at number one."},
 		},
 		{
-			name:   "seven months in a row of data",
+			name:   "seven months of data",
 			months: monthTops(6, 3, 3, 3, 3, 1, 2, 4),
 			run:    runOf(3, 6, 9),
-			say: []string{
-				artistName(3) + " led every month from June to September, 4 in a row" + yearTo,
-				"Apple Music named a top artist for 7 months, from June to December.",
-			},
-			led:  []int{6, 7, 8, 9},
-			item: artistName(3),
+			say:    []string{artistName(3) + " led June to September" + took},
+			led:    []int{6, 7, 8, 9},
+			item:   artistName(3),
 		},
 		{
 			name:   "nine months with a gap",
 			months: monthTops(1, 1, 1, 1, 1, 1, -1, 2, 3, 4, 5),
 			run:    runOf(1, 1, 5),
-			say: []string{
-				top + " led every month from January to May, 5 in a row.",
-				"Apple Music named a top artist for 9 months.",
-			},
-			led:  []int{1, 2, 3, 4, 5},
-			item: top,
+			say:    []string{top + " led every month from January to May."},
+			led:    []int{1, 2, 3, 4, 5},
+			item:   top,
 		},
 		{
 			name:   "three months, each a different artist",
 			months: monthTops(10, 2, 3, 4),
-			say: []string{
-				"Your number one kept changing, with 3 different artists leading your 3 months.",
-				never,
-			},
-		},
-		{
-			name:   "January to November is a whole year",
-			months: monthTops(1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 7),
-			run:    runOf(1, 1, 5),
-			say:    []string{top + " led every month from January to May, 5 in a row."},
-			led:    []int{1, 2, 3, 4, 5},
-			item:   top,
+			say:    []string{"3 different artists took turns at number one.", never},
 		},
 		{
 			name:   "a two-month run is no story",
 			months: monthTops(1, 1, 1, 2, 1, 3, 1, 4, 5, 1, 6, 7),
 			run:    runOf(1, 1, 2),
-			say:    []string{top + " led 5 months, more than any other artist."},
+			say:    []string{top + " led 5 months, more than anyone."},
 			led:    []int{1, 2, 4, 6, 9},
 			item:   top,
-		},
-		{
-			name:   "eleven months with October missing",
-			months: monthTops(1, 1, 1, 1, 1, 1, 2, 3, 4, 5, -1, 6, 7),
-			run:    runOf(1, 1, 5),
-			say: []string{
-				top + " led every month from January to May, 5 in a row.",
-				"Apple Music named a top artist for 11 months.",
-			},
-			led:  []int{1, 2, 3, 4, 5},
-			item: top,
 		},
 	}
 	for _, tc := range tests {
@@ -255,7 +212,9 @@ func TestReelCopyMonthsVariants(t *testing.T) {
 
 func TestReelCopyMonthsCellsSpanTheMonthsWithATopArtist(t *testing.T) {
 	rl := yearReel()
-	rl.Months = monthTops(3, 1, 1, -1, 2, 2)
+	// March, April and June by one artist (most of the four months), July
+	// by another; the two-month run is no story.
+	rl.Months = monthTops(3, 1, 1, -1, 1, 2)
 	rl.Months = append(rl.Months, services.ReplayMonthTop{Month: 12, Song: new(songItem(1))}, services.ReplayMonthTop{Month: 1, Artist: &services.Item{}})
 	rl.Run = runOf(1, 3, 4)
 	p, ok := toldPage(copyMonths, rl, nil)
@@ -275,8 +234,8 @@ func TestReelCopyMonthsCellsSpanTheMonthsWithATopArtist(t *testing.T) {
 	if p.Months[0].Artist == nil || p.Months[0].Artist.Name != artistName(1) {
 		t.Errorf("March's artist %v", p.Months[0].Artist)
 	}
-	if want := "Apple Music named a top artist for 4 months."; !slices.Contains(p.Say(), want) {
-		t.Errorf("says %q, want %q among them", p.Say(), want)
+	if got, want := p.Say(), []string{artistName(1) + " led 3 of your 4 months."}; !slices.Equal(got, want) {
+		t.Errorf("says %q, want %q", got, want)
 	}
 }
 
@@ -295,21 +254,17 @@ func TestReelCopyMonthsFromTheFixture(t *testing.T) {
 	if !ok {
 		t.Fatal("page left out")
 	}
-	want := []string{
-		artistName(1) + " led every month from January to May, 5 in a row.",
-		"Apple Music named a top artist for 11 months.",
-	}
-	if got := p.Say(); !slices.Equal(got, want) {
+	if got, want := p.Say(), []string{artistName(1) + " led every month from January to May."}; !slices.Equal(got, want) {
 		t.Errorf("says %q, want %q", got, want)
 	}
-	if len(p.Months) != 12 || p.Kind != pageMonths || p.Wash == nil {
-		t.Errorf("cells %d, kind %v, wash %v", len(p.Months), p.Kind, p.Wash)
+	if len(p.Months) != 12 || p.Kind != pageMonths || p.Wash == nil || len(p.Body.Sentences) != 0 {
+		t.Errorf("cells %d, kind %v, wash %v, body %q", len(p.Months), p.Kind, p.Wash, p.Body.Plain())
 	}
 }
 
 // streakText is the run's sentence as the fixture's dates give it.
 func streakText(days int, from, to time.Time) string {
-	return fmt.Sprintf("From %s you played music every day, %d days in a row.", i18n.DayRange(from, to), days)
+	return fmt.Sprintf("You listened %d days straight, %s.", days, i18n.DayRange(from, to))
 }
 
 func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
@@ -336,21 +291,15 @@ func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
 		ladders []ladder
 	}{
 		{
-			name: "three kinds from the summary, the one under way left out",
-			edit: func(_ *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary { return s },
-			say: []string{
-				"You passed 7 milestones along the way, up to 10,000 minutes, 1,000 different songs, and 250 different artists.",
-				streak,
-			},
+			name:    "three kinds from the summary, the one under way left out",
+			edit:    func(_ *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary { return s },
+			say:     []string{"You passed 7 milestones this year.", streak},
 			ladders: []ladder{{mins, []int{10000}}, {song, []int{1000}}, {art, []int{250}}},
 		},
 		{
-			name: "the reel's without a summary",
-			edit: func(*services.ReplayReel, *services.ReplaySummary) *services.ReplaySummary { return nil },
-			say: []string{
-				"You passed 7 milestones along the way, up to 50,000 minutes, 1,000 different songs, and 250 different artists.",
-				streak,
-			},
+			name:    "the reel's without a summary",
+			edit:    func(*services.ReplayReel, *services.ReplaySummary) *services.ReplaySummary { return nil },
+			say:     []string{"You passed 7 milestones this year.", streak},
 			ladders: []ladder{{mins, []int{50000}}, {song, []int{1000}}, {art, []int{250}}},
 		},
 		{
@@ -359,29 +308,8 @@ func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
 				s.Milestones = append(append(ms(mins, 5000, 1000, 10000), inProgress), ms(song, 500)...)
 				return s
 			},
-			say: []string{
-				"You passed 7 milestones along the way, up to 10,000 minutes and 500 different songs.",
-				streak,
-			},
+			say:     []string{"You passed 7 milestones this year.", streak},
 			ladders: []ladder{{mins, []int{1000, 5000, 10000}}, {song, []int{500}}},
-		},
-		{
-			name: "minutes and artists",
-			edit: func(_ *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary {
-				s.Milestones = append(ms(art, 250), ms(mins, 10000)...)
-				return s
-			},
-			say:     []string{"You passed 7 milestones along the way, up to 10,000 minutes and 250 different artists.", streak},
-			ladders: []ladder{{mins, []int{10000}}, {art, []int{250}}},
-		},
-		{
-			name: "songs and artists",
-			edit: func(_ *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary {
-				s.Milestones = append(ms(song, 1000), ms(art, 100, 250)...)
-				return s
-			},
-			say:     []string{"You passed 7 milestones along the way, up to 1,000 different songs and 250 different artists.", streak},
-			ladders: []ladder{{song, []int{1000}}, {art, []int{100, 250}}},
 		},
 		{
 			name: "one milestone",
@@ -390,28 +318,8 @@ func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
 				s.Milestones = append(ms(mins, 10000), inProgress)
 				return s
 			},
-			say:     []string{"You passed 1 milestone along the way, at 10,000 minutes.", streak},
+			say:     []string{"You passed 1 milestone this year.", streak},
 			ladders: []ladder{{mins, []int{10000}}},
-		},
-		{
-			name: "one kind, more than the ladder shows",
-			edit: func(rl *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary {
-				rl.MilestoneCount = 3
-				s.Milestones = ms(art, 100, 250)
-				return s
-			},
-			say:     []string{"You passed 3 milestones along the way, up to 250 different artists.", streak},
-			ladders: []ladder{{art, []int{100, 250}}},
-		},
-		{
-			name: "one kind of songs",
-			edit: func(rl *services.ReplayReel, s *services.ReplaySummary) *services.ReplaySummary {
-				rl.MilestoneCount = 2
-				s.Milestones = ms(song, 100, 500)
-				return s
-			},
-			say:     []string{"You passed 2 milestones along the way, up to 500 different songs.", streak},
-			ladders: []ladder{{song, []int{100, 500}}},
 		},
 		{
 			name: "a count below the milestones known",
@@ -419,7 +327,7 @@ func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
 				rl.MilestoneCount = 1
 				return s
 			},
-			say:     []string{"You passed 3 milestones along the way, up to 10,000 minutes, 1,000 different songs, and 250 different artists.", streak},
+			say:     []string{"You passed 3 milestones this year.", streak},
 			ladders: []ladder{{mins, []int{10000}}, {song, []int{1000}}, {art, []int{250}}},
 		},
 		{
@@ -428,7 +336,7 @@ func TestReelCopyMonthsMilestonesVariants(t *testing.T) {
 				rl.MilestoneCount, rl.Milestones, rl.Streak = 4, nil, nil
 				return nil
 			},
-			say: []string{"You passed 4 milestones along the way."},
+			say: []string{"You passed 4 milestones this year."},
 		},
 		{
 			name: "the run of days alone",
@@ -487,11 +395,6 @@ func TestReelCopyMonthsMilestonesNeverTellOneUnderWay(t *testing.T) {
 			t.Errorf("ladder %s holds 50,000, which the summary has under way", l.Kind)
 		}
 	}
-	for _, line := range p.Say() {
-		if strings.Contains(line, "50,000") {
-			t.Errorf("%q tells a milestone under way", line)
-		}
-	}
 }
 
 func TestReelCopyMonthsMilestonesRunOfDays(t *testing.T) {
@@ -506,9 +409,9 @@ func TestReelCopyMonthsMilestonesRunOfDays(t *testing.T) {
 		{"one day is no run", 1, true, ""},
 		{"two days", 2, true, streakText(2, from, at(2))},
 		{"a month's worth", 31, true, streakText(31, from, at(31))},
-		{"longer than any month", 32, true, fmt.Sprintf("From %s you played music every day, 32 days in a row, longer than any month.", i18n.DayRange(from, at(32)))},
-		{"no dates", 20, false, "Your longest run with music every day was 20 days."},
-		{"no dates, longer than any month", 45, false, "Your longest run with music every day was 45 days, longer than any month."},
+		{"longer than any month", 32, true, fmt.Sprintf("You listened 32 days straight, %s, longer than any month.", i18n.DayRange(from, at(32)))},
+		{"no dates", 20, false, "You listened 20 days straight."},
+		{"no dates, longer than any month", 45, false, "You listened 45 days straight, longer than any month."},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -540,19 +443,18 @@ func TestReelCopyMonthsTheYearInThree(t *testing.T) {
 		songBy    string
 		albumBy   string
 		albumSong bool // the album's most played song is the top song
-		want      string
 	}{
-		{"all by the top artist, the album's song the top song", top, top, true, ""},
-		{"all by the top artist", top, top, false, "All three lead back to " + top + "."},
-		{"the song by the top artist", top, artistName(9), false, ""},
-		{"the album by the top artist", artistName(9), top, false, ""},
-		{"the song and album by another", artistName(10), artistName(10), false, ""},
-		{"three different artists", artistName(10), artistName(9), false, ""},
-		{"a song without its artist", "", artistName(9), false, ""},
-		{"a compilation", artistName(10), "Various Artists", false, ""},
-		{"a compilation under the top artist's name", artistName(10), top, false, ""},
-		{"a compilation and a song without its artist", "", "Various Artists", false, ""},
-		{"a compilation and the top artist's song", top, "Various Artists", false, ""},
+		{"all by the top artist, the album's song the top song", top, top, true},
+		{"all by the top artist", top, top, false},
+		{"the song by the top artist", top, artistName(9), false},
+		{"the album by the top artist", artistName(9), top, false},
+		{"the song and album by another", artistName(10), artistName(10), false},
+		{"three different artists", artistName(10), artistName(9), false},
+		{"a song without its artist", "", artistName(9), false},
+		{"a compilation", artistName(10), "Various Artists", false},
+		{"a compilation under the top artist's name", artistName(10), top, false},
+		{"a compilation and a song without its artist", "", "Various Artists", false},
+		{"a compilation and the top artist's song", top, "Various Artists", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -565,26 +467,22 @@ func TestReelCopyMonthsTheYearInThree(t *testing.T) {
 			if tc.albumSong {
 				rl.Album.TopSong = &song
 			}
-			want := tc.want
+			var want string
 			switch tc.name {
-			case "all by the top artist, the album's song the top song":
-				want = "All three lead back to " + top + ", and " + song.Name + " is the song you played most from " + album.Name + "."
-			case "the song by the top artist":
-				want = song.Name + " is by " + top + " too, so two of the three are theirs."
-			case "the album by the top artist":
-				want = album.Name + " is by " + top + " too, so two of the three are theirs."
+			case "all by the top artist, the album's song the top song", "all by the top artist":
+				want = "All three lead back to " + top + "."
+			case "the song by the top artist", "the album by the top artist", "a compilation and the top artist's song":
+				want = "Two of the three are by " + top + "."
 			case "the song and album by another":
-				want = "Both " + album.Name + " and " + song.Name + " are by " + artistName(10) + ", while " + top + " came out on top of your artists."
+				want = album.Name + " and " + song.Name + " are both by " + artistName(10) + "."
 			case "three different artists":
-				want = "Three artists share your year: " + top + ", " + artistName(9) + " with " + album.Name + ", and " + artistName(10) + " with " + song.Name + "."
+				want = "Three artists led your year: " + top + ", " + artistName(9) + ", and " + artistName(10) + "."
 			case "a song without its artist":
 				want = top + ", " + album.Name + ", and " + song.Name + " led your 2025."
 			case "a compilation", "a compilation under the top artist's name":
-				want = top + " led your artists, " + song.Name + " by " + artistName(10) + " your songs, and the compilation " + album.Name + " your albums."
+				want = top + ", " + song.Name + " by " + artistName(10) + ", and the compilation " + album.Name + " led your 2025."
 			case "a compilation and a song without its artist":
-				want = top + " led your artists, " + song.Name + " your songs, and the compilation " + album.Name + " your albums."
-			case "a compilation and the top artist's song":
-				want = song.Name + " is by " + top + " too, so two of the three are theirs."
+				want = top + ", " + song.Name + ", and the compilation " + album.Name + " led your 2025."
 			}
 			p, ok := toldPage(copyThree, rl, nil)
 			if !ok {

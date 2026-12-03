@@ -87,8 +87,10 @@ type layerClock struct {
 // months' artists in calendar order (an empty disc for a month with none);
 // the song's the top songs' covers; the album's the top albums' covers
 // ending on its own; the milestones' the values reached, as figures; the
-// last page's the three pictures. Without the summary the reel's own
-// months stand in for the charts.
+// last page's the three pictures, then the three charts' next places in
+// turn (so a song sharing its album's cover leaves no gap, and three
+// pictures alone do not make a thin scene), threeCap at most. Without the
+// summary the reel's own months stand in for the charts.
 func layersOf(in reelInput, p reelPage) layerSpec {
 	var spec layerSpec
 	if p.Picture != nil {
@@ -156,6 +158,9 @@ func layersOf(in reelInput, p reelPage) layerSpec {
 				b.item(&rl.Album.Entry.Item)
 			}
 		}
+		b.limit = threeCap
+		b.runnersUp(sum, services.ReplayArtists, services.ReplaySongs, services.ReplayAlbums)
+		b.limit = layerCap
 	}
 	spec.Items = b.items
 	return spec
@@ -213,6 +218,37 @@ func (b *layerBag) chart(sum *services.ReplaySummary, kind string, skip *service
 		}
 	}
 	return len(ch.Entries)
+}
+
+// threeCap is how many pieces the last page's transition moves: the
+// year's three and their runners-up, fewer than the other pages' so the
+// three stand out.
+const threeCap = 9
+
+// runnersUp adds the summary's charts of kinds a place at a time, in turn,
+// until the bag is full or the charts run out.
+func (b *layerBag) runnersUp(sum *services.ReplaySummary, kinds ...string) {
+	if sum == nil {
+		return
+	}
+	var charts []*services.ReplayChart
+	for _, k := range kinds {
+		if ch := chartOf(*sum, k); ch != nil {
+			charts = append(charts, ch)
+		}
+	}
+	for i := 0; !b.full(); i++ {
+		more := false
+		for _, ch := range charts {
+			if i < len(ch.Entries) {
+				b.item(&ch.Entries[i].Item)
+				more = true
+			}
+		}
+		if !more {
+			return
+		}
+	}
 }
 
 // months adds each month's item of a kind, in calendar order.

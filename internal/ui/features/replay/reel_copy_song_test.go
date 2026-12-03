@@ -80,10 +80,10 @@ func TestReelCopySongGuess(t *testing.T) {
 	if !ok {
 		t.Fatal("guess left out")
 	}
-	if got, want := saying(t, p), "Which of these did you play most in 2025? Each of them is in your top three."; got != want {
+	if got, want := saying(t, p), "Which of these did you play most in 2025?"; got != want {
 		t.Errorf("guess = %q, want %q", got, want)
 	}
-	if p.Kind != pageGuess || len(p.Choices) != 3 || p.Song != "" || p.Picture != nil || p.Item != nil {
+	if p.Kind != pageGuess || len(p.Choices) != 3 || len(p.Body.Sentences) != 0 || p.Picture != nil || p.Item != nil {
 		t.Errorf("guess page = %+v", p)
 	}
 
@@ -111,30 +111,24 @@ func TestReelCopySongGuess(t *testing.T) {
 	}
 }
 
-func TestReelCopySongAnswer(t *testing.T) {
-	const top = "You played Glass Harbour 212 times, more than any of the other 1,511 songs in your year."
+func TestReelCopySongLead(t *testing.T) {
+	const plain = "Your most played song was Glass Harbour by Northern Rooms."
 	second := songEntry(songCopyIn(), 1).Item
 	for _, c := range []struct {
 		name string
 		edit func(in *reelInput)
 		want string
 	}{
-		{"no pick", func(in *reelInput) {}, top},
-		{"no guess page", func(in *reelInput) { in.Summary = nil; in.Guess = "so2" }, top},
-		{"right", func(in *reelInput) { in.Guess = in.Reel.Song.Entry.Item.ID }, "You guessed right. " + top},
-		{
-			"wrong", func(in *reelInput) { in.Guess = second.ID },
-			"You picked " + second.Name + ", which came in at number 2 with 205 plays. " + top,
-		},
-		{
-			"wrong, one play", func(in *reelInput) { in.Guess = second.ID; songEntry(*in, 1).Plays = 1 },
-			"You picked " + second.Name + ", which came in at number 2 with 1 play. " + top,
-		},
-		{
-			"wrong, no plays", func(in *reelInput) { in.Guess = second.ID; songEntry(*in, 1).Plays = 0 },
-			"You picked " + second.Name + ", which came in at number 2. " + top,
-		},
-		{"pick not among the choices", func(in *reelInput) { in.Guess = "so9" }, top},
+		{"no pick", func(in *reelInput) {}, plain},
+		{"no guess page", func(in *reelInput) { in.Summary = nil; in.Guess = "so2" }, plain},
+		{"right", func(in *reelInput) { in.Guess = in.Reel.Song.Entry.Item.ID }, "You guessed right: Glass Harbour by Northern Rooms."},
+		{"wrong", func(in *reelInput) { in.Guess = second.ID }, "It was Glass Harbour, not " + second.Name + "."},
+		{"pick not among the choices", func(in *reelInput) { in.Guess = "so9" }, plain},
+		{"by the top artist", func(in *reelInput) { in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale" }, "Your most played song was Glass Harbour."},
+		{"right, by the top artist", func(in *reelInput) {
+			in.Guess = in.Reel.Song.Entry.Item.ID
+			in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale"
+		}, "You guessed right: Glass Harbour."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := songCopyIn()
@@ -150,83 +144,47 @@ func TestReelCopySongAnswer(t *testing.T) {
 	}
 }
 
-func TestReelCopySongLead(t *testing.T) {
-	noCount := func(in *reelInput) { in.Reel.Songs = 0; in.Summary.Songs = 0 }
-	for _, c := range []struct {
-		name string
-		edit func(in *reelInput)
-		want string
-	}{
-		{"plays and count", func(*reelInput) {}, "You played Glass Harbour 212 times, more than any of the other 1,511 songs in your year."},
-		{"one play", func(in *reelInput) { in.Reel.Song.Entry.Plays = 1 }, "You played Glass Harbour 1 time, more than any of the other 1,511 songs in your year."},
-		{"two songs", func(in *reelInput) { in.Reel.Songs = 2 }, "You played Glass Harbour 212 times, more than any of the other 1 song in your year."},
-		{"no count", noCount, "You played Glass Harbour 212 times in 2025, more than any other song."},
-		{"no plays", func(in *reelInput) { in.Reel.Song.Entry.Plays = 0 }, "Of the 1,512 songs you played, Glass Harbour came first."},
-		{"neither", func(in *reelInput) { noCount(in); in.Reel.Song.Entry.Plays = 0 }, "Glass Harbour was your top song of 2025."},
-	} {
-		in := songCopyIn()
-		c.edit(&in)
-		p, _ := copySong(in, newThread(in))
-		if got := readOut(t, p.Lead); got != c.want {
-			t.Errorf("%s: lead = %q, want %q", c.name, got, c.want)
-		}
-	}
-
-	in := songCopyIn()
-	p, _ := copySong(in, newThread(in))
-	toks := p.Lead.Sentences[0].Tokens
-	if len(toks) != 3 || toks[1].Emph != emAccent || toks[1].Glyph != "play" || !toks[1].Figure || toks[1].Text != "212" {
-		t.Fatalf("lead tokens = %+v", toks)
-	}
-	// The other songs carry the next three's pictures, never the top one's.
-	if others := toks[2]; others.Text != "1,511" || len(others.Pics) != 3 || others.Pics[0].Src != artOf(songEntry(in, 1).Item, false) || others.Glyph != "" {
-		t.Errorf("the other songs = %+v", others)
-	}
-}
-
 func TestReelCopySongBody(t *testing.T) {
 	const (
+		plays  = "You played it 212 times."
 		peak   = "You played it most in July."
 		byLine = "It's by Northern Rooms."
-		byTop  = "It's by Juniper Vale, the artist you played most this year."
-		again  = "It was your most played song in 2024 too, two years running."
+		byTop  = "It's by Juniper Vale too."
+		again  = "It was number one in 2024 too."
 	)
 	first := time.Date(2025, time.March, 4, 9, 0, 0, 0, time.Local)
-	last := priorOf(songCopyIn(), services.ReplaySongs).Name
-	tookOver := "In 2024 that spot belonged to " + last + "."
-	noComparison := func(in *reelInput) { in.Reel.Comparison = nil }
+	tookOver := priorOf(songCopyIn(), services.ReplaySongs).Name + " held that spot in 2024."
+	second := songEntry(songCopyIn(), 1).Item
 	for _, c := range []struct {
 		name string
 		edit func(in *reelInput)
 		want []string
 	}{
-		{"fixture", func(in *reelInput) {}, []string{byLine, peak, tookOver}},
+		{"fixture", func(in *reelInput) {}, []string{plays, peak}},
+		{"one play", func(in *reelInput) { in.Reel.Song.Entry.Plays = 1 }, []string{"You played it 1 time.", peak}},
+		{"the same song again", func(in *reelInput) { *priorOf(*in, services.ReplaySongs) = in.Reel.Song.Entry.Item }, []string{plays, again}},
+		{"by the top artist", func(in *reelInput) { in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale" }, []string{plays, byTop}},
 		{
-			"the same song again", func(in *reelInput) { *priorOf(*in, services.ReplaySongs) = in.Reel.Song.Entry.Item },
-			[]string{byLine, peak, again},
+			"first played and peak", func(in *reelInput) { in.Reel.Song.Entry.FirstPlayed = first.UnixMilli() },
+			[]string{plays, "You first played it this year on " + dayText(first) + ", most in July."},
 		},
-		{"by the top artist", func(in *reelInput) {
-			noComparison(in)
-			in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale"
-		}, []string{byTop, peak}},
-		{"first played and peak", func(in *reelInput) {
-			noComparison(in)
-			in.Reel.Song.Entry.FirstPlayed = first.UnixMilli()
-		}, []string{byLine, "You first played it this year on " + dayText(first) + ", and played it most in July."}},
 		{"first played only", func(in *reelInput) {
-			noComparison(in)
 			in.Reel.Song.Entry.FirstPlayed = first.UnixMilli()
 			in.Reel.Song.PeakMonth = 0
-		}, []string{byLine, "You first played it this year on " + dayText(first) + "."}},
+		}, []string{plays, "You first played it this year on " + dayText(first) + "."}},
 		{"first played outside the year", func(in *reelInput) {
-			noComparison(in)
 			in.Reel.Song.Entry.FirstPlayed = first.AddDate(-1, 0, 0).UnixMilli()
 			in.Reel.Song.PeakMonth = 0
-		}, []string{byLine}},
+		}, []string{plays, tookOver}},
+		{"after a wrong guess, its artist", func(in *reelInput) { in.Guess = second.ID; in.Reel.Song.PeakMonth = 0 }, []string{plays, byLine}},
+		{"no plays: the count", func(in *reelInput) {
+			in.Reel.Song.Entry.Plays, in.Reel.Song.PeakMonth = 0, 0
+			in.Reel.Comparison = nil
+		}, []string{"It came first of 1,512 songs."}},
 		{"nothing more", func(in *reelInput) {
-			noComparison(in)
-			in.Reel.Song.PeakMonth = 0
-			in.Reel.Song.Entry.Item.Subtitle = ""
+			in.Reel.Song.Entry.Plays, in.Reel.Song.PeakMonth = 0, 0
+			in.Reel.Comparison = nil
+			in.Reel.Songs, in.Summary.Songs = 0, 0
 		}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -240,6 +198,16 @@ func TestReelCopySongBody(t *testing.T) {
 				t.Errorf("body = %q\n want %q", got, want)
 			}
 		})
+	}
+
+	in := songCopyIn()
+	p, _ := copySong(in, newThread(in))
+	if tok := p.Body.Sentences[0].Tokens[0]; tok.Emph != emAccent || tok.Glyph != "play" || tok.Text != "212" {
+		t.Errorf("the plays = %+v", tok)
+	}
+	s, _ := songCount(in, newThread(in))
+	if tok := s.Tokens[0]; len(tok.Pics) != 3 || tok.Pics[0].Src != artOf(songEntry(in, 1).Item, false) {
+		t.Errorf("the count's pictures = %+v", tok.Pics)
 	}
 }
 
@@ -272,43 +240,17 @@ func TestReelCopySongAlbumLead(t *testing.T) {
 		edit func(in *reelInput)
 		want string
 	}{
-		{"out of many", func(in *reelInput) {}, "Of the 118 albums you played, you spent the most time with Low Tide by Willow Street."},
-		{
-			"count from the summary", func(in *reelInput) { in.Reel.Albums = 0; in.Summary.Albums = 2 },
-			"Of the 2 albums you played, you spent the most time with Low Tide by Willow Street.",
-		},
-		{"one album", func(in *reelInput) { in.Reel.Albums = 1; in.Summary = nil }, "You spent more time with Low Tide by Willow Street than with any other album."},
-		{"no count", func(in *reelInput) { in.Reel.Albums = 0; in.Summary.Albums = 0 }, "You spent more time with Low Tide by Willow Street than with any other album."},
-		{"no artist line", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = "" }, "Of the 118 albums you played, you spent the most time with Low Tide."},
-		{
-			"no artist line, no count", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = ""; in.Reel.Albums = 0; in.Summary.Albums = 0 },
-			"You spent more time with Low Tide than with any other album.",
-		},
-		{
-			"by the top artist", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale" },
-			"Of the 118 albums you played, you spent the most time with Low Tide by Juniper Vale.",
-		},
-		{
-			"a compilation", func(in *reelInput) {
-				in.Reel.Album.Entry.Item.Subtitle = "Various Artists"
-				in.Reel.Album.Entry.Item.Album.Compilation = true
-			},
-			"Of the 118 albums you played, you spent the most time with the compilation Low Tide.",
-		},
-		{
-			"a compilation under the top artist's name", func(in *reelInput) {
-				in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale"
-				in.Reel.Album.Entry.Item.Album.Compilation = true
-			},
-			"Of the 118 albums you played, you spent the most time with the compilation Low Tide.",
-		},
-		{
-			"a compilation, one album", func(in *reelInput) {
-				in.Reel.Albums, in.Summary = 1, nil
-				in.Reel.Album.Entry.Item.Album.Compilation = true
-			},
-			"You spent more time with the compilation Low Tide than with any other album.",
-		},
+		{"by its artist", func(in *reelInput) {}, "You spent the most time with Low Tide by Willow Street."},
+		{"no artist line", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = "" }, "You spent the most time with Low Tide."},
+		{"by the top artist", func(in *reelInput) { in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale" }, "You spent the most time with Low Tide by Juniper Vale."},
+		{"a compilation", func(in *reelInput) {
+			in.Reel.Album.Entry.Item.Subtitle = "Various Artists"
+			in.Reel.Album.Entry.Item.Album.Compilation = true
+		}, "You spent the most time with the compilation Low Tide."},
+		{"a compilation under the top artist's name", func(in *reelInput) {
+			in.Reel.Album.Entry.Item.Subtitle = "Juniper Vale"
+			in.Reel.Album.Entry.Item.Album.Compilation = true
+		}, "You spent the most time with the compilation Low Tide."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			in := songCopyIn()
@@ -329,12 +271,12 @@ func TestReelCopySongAlbumTime(t *testing.T) {
 		minutes int
 		want    string
 	}{
-		{1, "It ran for 1 minute of your year."},
-		{150, "It ran for 150 minutes of your year."},
-		{179, "It ran for 179 minutes of your year."},
-		{180, "It ran for exactly 3 hours of your year, 180 minutes."},
-		{2400, "It ran for exactly 40 hours of your year, 2,400 minutes."},
-		{2410, "It ran for more than 40 hours of your year, 2,410 minutes in all."},
+		{1, "You played it for 1 minute."},
+		{150, "You played it for 150 minutes."},
+		{179, "You played it for 179 minutes."},
+		{180, "You played it for 3 hours."},
+		{2400, "You played it for 40 hours."},
+		{2410, "You played it for more than 40 hours."},
 		{0, ""},
 	} {
 		in := songCopyIn()
@@ -357,15 +299,14 @@ func TestReelCopySongAlbumTime(t *testing.T) {
 
 func TestReelCopySongAlbumBody(t *testing.T) {
 	const (
-		mins     = "It ran for exactly 40 hours of your year, 2,400 minutes."
-		onRepeat = "On it, you played Paper Lanterns most."
-		isTop    = "It holds Glass Harbour, the song you played most all year."
-		likeSong = "Your most played song came from them too."
-		alsoTop  = "They're also the artist you played most this year."
-		again    = "You spent the most time with it in 2024 as well."
+		hours    = "You played it for 40 hours."
+		itsSong  = "Its most played song was Paper Lanterns."
+		holds    = "It holds Glass Harbour, your most played song."
+		likeSong = "Your most played song is theirs too."
+		alsoTop  = "They're your most played artist too."
+		again    = "It topped 2024 too."
 	)
-	last := priorOf(songCopyIn(), services.ReplayAlbums).Name
-	tookOver := last + " held that spot in 2024."
+	tookOver := priorOf(songCopyIn(), services.ReplayAlbums).Name + " held that spot in 2024."
 	noComparison := func(in *reelInput) { in.Reel.Comparison = nil }
 	topSongIsTop := func(in *reelInput) {
 		s := in.Reel.Song.Entry.Item
@@ -377,33 +318,30 @@ func TestReelCopySongAlbumBody(t *testing.T) {
 		edit func(in *reelInput)
 		want []string
 	}{
-		{"fixture", func(in *reelInput) {}, []string{mins, onRepeat, tookOver}},
-		{"its song is the top song", topSongIsTop, []string{mins, isTop, tookOver}},
-		{
-			"the same album again", func(in *reelInput) { *priorOf(*in, services.ReplayAlbums) = in.Reel.Album.Entry.Item },
-			[]string{mins, onRepeat, again},
-		},
-		{"by the top artist", func(in *reelInput) { noComparison(in); byJuniper(in) }, []string{mins, onRepeat, alsoTop}},
+		{"fixture", func(in *reelInput) {}, []string{hours, itsSong}},
+		{"its song is the top song", topSongIsTop, []string{hours, holds}},
+		{"the same album again", func(in *reelInput) { *priorOf(*in, services.ReplayAlbums) = in.Reel.Album.Entry.Item }, []string{hours, again}},
+		{"by the top artist", func(in *reelInput) { noComparison(in); byJuniper(in) }, []string{hours, alsoTop}},
 		{"by the top artist, like the top song", func(in *reelInput) {
-			noComparison(in)
 			byJuniper(in)
 			in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale"
-		}, []string{mins, onRepeat, likeSong}},
+		}, []string{hours, likeSong}},
 		{"by the top artist, with the top song", func(in *reelInput) {
-			noComparison(in)
 			byJuniper(in)
 			in.Reel.Song.Entry.Item.Subtitle = "Juniper Vale"
 			topSongIsTop(in)
-		}, []string{mins, isTop}},
-		{"no comparison", noComparison, []string{mins, onRepeat}},
-		{"no minutes", func(in *reelInput) { in.Reel.Album.Entry.Minutes = 0 }, []string{onRepeat, tookOver}},
-		{"no top song", func(in *reelInput) { noComparison(in); in.Reel.Album.TopSong = nil }, []string{mins}},
-		{"top song without a name", func(in *reelInput) { noComparison(in); in.Reel.Album.TopSong.Name = "" }, []string{mins}},
-		{"three at most", func(in *reelInput) { byJuniper(in) }, []string{mins, onRepeat, tookOver}},
+		}, []string{hours, holds}},
+		{"a compilation is no one's", func(in *reelInput) {
+			byJuniper(in)
+			in.Reel.Album.Entry.Item.Album.Compilation = true
+		}, []string{hours, itsSong}},
+		{"no minutes", func(in *reelInput) { in.Reel.Album.Entry.Minutes = 0 }, []string{itsSong, tookOver}},
+		{"no top song: the count", func(in *reelInput) { noComparison(in); in.Reel.Album.TopSong = nil }, []string{hours, "It came first of 118 albums."}},
 		{"nothing more", func(in *reelInput) {
 			noComparison(in)
 			in.Reel.Album.Entry.Minutes = 0
 			in.Reel.Album.TopSong = nil
+			in.Reel.Albums, in.Summary.Albums = 0, 0
 		}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -432,10 +370,6 @@ func TestReelCopySongAlbumPage(t *testing.T) {
 		p.Picture == nil || p.Picture.Pic.Src != album.Art.Large || p.Picture.Motion != "https://example.com/motion.m3u8" {
 		t.Errorf("album page = %+v", p)
 	}
-	if got := saying(t, p); !strings.HasPrefix(got, "Of the 118 albums you played") {
-		t.Errorf("read-out = %q", got)
-	}
-
 	for name, edit := range map[string]func(in *reelInput){
 		"no top album": func(in *reelInput) { in.Reel.Album = nil },
 		"without name": func(in *reelInput) { in.Reel.Album.Entry.Item.Name = "" },

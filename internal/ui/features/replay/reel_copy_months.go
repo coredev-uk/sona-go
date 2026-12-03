@@ -9,7 +9,8 @@ import (
 )
 
 // Month by month, the milestones and the year in three (reel_copy.go has
-// the voice guide and the shared helpers).
+// the voice guide and the shared helpers). Each has a list or cards under
+// its lead, so the lead stands alone unless one sentence earns its place.
 
 // The months page's thresholds, over the k months that have a top artist
 // (12 in a whole year with data every month). Months are named, never
@@ -29,11 +30,6 @@ const (
 	// runMin: Apple's run of months one artist led is told from runMin
 	// months; a shorter one is no pattern, and the other sentences take it.
 	runMin = 3
-	// fullMonths: a year with a top artist in fewer months than this, or
-	// with a month before December missing, says how many months it has.
-	// Replay's year closes before December, so January to November is a
-	// whole year.
-	fullMonths = 11
 )
 
 // ofTwelve is n of 12 months scaled to k months, rounded up.
@@ -71,33 +67,27 @@ func monthCells(months []services.ReplayMonthTop) []monthCell {
 	return cells
 }
 
-// copyMonths is month by month: the twelve months' top artists (from the
-// first month with one to the last), and one sentence on their pattern,
-// chosen in this order:
+// copyMonths is month by month: the months' top artists (from the first
+// month with one to the last), and one sentence on their pattern, chosen
+// in this order:
 //
-//   - most: one artist led at least ofTwelve(mostOf, k) months, which is
-//     always more than half, not all in one run ("Ember Sound led 8 of the
-//     12 months, more than half of them.");
+//   - most: one artist led at least ofTwelve(mostOf, k) months, not all in
+//     one run ("Ember Sound led 8 of your 12 months.");
 //   - many: at least ofTwelve(manyOf, k) different artists led a month
-//     ("Your number one kept changing, with 10 different artists leading
-//     your 12 months.");
+//     ("10 different artists took turns at number one.");
 //   - run: Apple's longest run of months one artist led, from runMin
-//     months ("Ember Sound led every month from January to May, 5 in a
-//     row."); a run that is all of an artist's months beats most, being
-//     the more exact;
+//     months ("Ember Sound led every month from January to May."); a run
+//     that is all of an artist's months beats most, being the more exact;
 //   - else the one artist who led the most months, from two ("led 3
-//     months, more than any other artist"), or, with a tie, how many
-//     artists led the months.
+//     months, more than anyone"), or, with a tie, how many artists led the
+//     months.
 //
-// The run and most sentences add, when the artist they name is not the
-// year's top artist but the top artist led a month too, "even though the
-// year went to The Lantern Choir". When the top artist led no month at all
-// the body says so; after the many sentence it says how many of the
-// months the top artist led. With fewer than fullMonths months that have a
-// top artist, or a month before December without one, the body ends on
-// how many there are. The cells the sentence names
-// (the run's months, or the artist's) are Led. Left out with fewer than
-// monthsMin months that have a top artist.
+// When the artist the sentence names is not the year's top artist but the
+// top artist led a month too, it ends "but The Lantern Choir took the
+// year". When the top artist led no month at all, the body says so; it is
+// the only body. The cells the sentence names (the run's months, or the
+// artist's) are Led, and the artist it names is the page's Item. Left out
+// with fewer than monthsMin months that have a top artist.
 func copyMonths(in reelInput, th thread) (reelPage, bool) {
 	cells := monthCells(in.Reel.Months)
 	var leaders []monthLeader
@@ -156,91 +146,57 @@ func copyMonths(in reelInput, th thread) (reelPage, bool) {
 	b := &says{}
 	var named *services.Item
 	var led []int
-	// relation is how the named artist stands to the year's top artist:
-	// 1 the same, 2 another who led a month, 0 nothing to say.
-	relation := func(a services.Item) int {
-		switch {
-		case top == nil || topMonths == 0:
-			return 0
-		case sameItem(a, *top):
-			return 1
-		}
-		return 2
-	}
-	spread := many
+	// other says the named artist is not the year's top artist, who led a
+	// month too.
+	other := func(a services.Item) bool { return top != nil && topMonths > 0 && !sameItem(a, *top) }
 	switch {
 	case !most && !many && run != nil:
 		named = &run.Artist
 		for m := run.From; m <= run.To; m++ {
 			led = append(led, m)
 		}
-		name, count := b.nameOf(run.Artist), b.figure(num(runLen), "")
-		from, to := b.name(monthText(run.From)), b.name(monthText(run.To))
-		if relation(run.Artist) == 2 {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.} other {{artist} led every month from {from} to {to}, {count} in a row, even though the year went to {top}.}}",
-				"n", runLen, "artist", name, "count", count, "from", from, "to", to, "top", b.nameOf(*top))))
+		name, from, to := b.nameOf(run.Artist), b.name(monthText(run.From)), b.name(monthText(run.To))
+		if other(run.Artist) {
+			p.Lead = para(b.sentence(i18n.T("{artist} led {from} to {to}, but {top} took the year.",
+				"artist", name, "from", from, "to", to, "top", b.nameOf(*top))))
 		} else {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led every month from {from} to {to}, {count} in a row.} other {{artist} led every month from {from} to {to}, {count} in a row.}}",
-				"n", runLen, "artist", name, "count", count, "from", from, "to", to)))
+			p.Lead = para(b.sentence(i18n.T("{artist} led every month from {from} to {to}.", "artist", name, "from", from, "to", to)))
 		}
 	case most:
 		named = &lb.artist
 		led = lb.months
 		n := len(lb.months)
 		name, count, total := b.nameOf(lb.artist), b.figure(num(n), ""), b.figure(num(k), "")
-		if relation(lb.artist) == 2 {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} of the {total} months, even though the year went to {top}.} other {{artist} led {count} of the {total} months, even though the year went to {top}.}}",
-				"n", n, "artist", name, "count", count, "k", k, "total", total, "top", b.nameOf(*top))))
+		if other(lb.artist) {
+			p.Lead = para(b.sentence(i18n.T("{k, plural, one {{artist} led {count} of {total} month, but {top} took the year.} other {{artist} led {count} of {total} months, but {top} took the year.}}",
+				"n", n, "k", k, "artist", name, "count", count, "total", total, "top", b.nameOf(*top))))
 		} else {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} of the {total} months, more than half of them.} other {{artist} led {count} of the {total} months, more than half of them.}}",
-				"n", n, "artist", name, "count", count, "k", k, "total", total)))
+			p.Lead = para(b.sentence(i18n.T("{k, plural, one {{artist} led {count} of your {total} month.} other {{artist} led {count} of your {total} months.}}",
+				"n", n, "k", k, "artist", name, "count", count, "total", total)))
 		}
 	case !many && !tie && len(lb.months) >= 2:
 		named = &lb.artist
 		led = lb.months
 		n := len(lb.months)
 		name, count := b.nameOf(lb.artist), b.figure(num(n), "")
-		if relation(lb.artist) == 2 {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} month, more than any other artist, even though the year went to {top}.} other {{artist} led {count} months, more than any other artist, even though the year went to {top}.}}",
+		if other(lb.artist) {
+			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} month, but {top} took the year.} other {{artist} led {count} months, but {top} took the year.}}",
 				"n", n, "artist", name, "count", count, "top", b.nameOf(*top))))
 		} else {
-			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} month, more than any other artist.} other {{artist} led {count} months, more than any other artist.}}",
+			p.Lead = para(b.sentence(i18n.T("{n, plural, one {{artist} led {count} month, more than anyone.} other {{artist} led {count} months, more than anyone.}}",
 				"n", n, "artist", name, "count", count)))
 		}
-	case spread:
-		p.Lead = para(b.sentence(i18n.T("{n, plural, one {Your number one kept changing, with {count} different artist leading your {k, plural, one {{total} month} other {{total} months}}.} other {Your number one kept changing, with {count} different artists leading your {k, plural, one {{total} month} other {{total} months}}.}}",
-			"n", len(leaders), "count", b.figure(num(len(leaders)), ""), "k", k, "total", b.figure(num(k), ""))))
+	case many:
+		p.Lead = para(b.sentence(i18n.T("{n, plural, one {{count} different artist took turns at number one.} other {{count} different artists took turns at number one.}}",
+			"n", len(leaders), "count", b.figure(num(len(leaders)), ""))))
 	default:
-		many = true
 		p.Lead = para(b.sentence(i18n.T("{n, plural, one {{count} different artist led your {k, plural, one {{total} month} other {{total} months}}.} other {{count} different artists led your {k, plural, one {{total} month} other {{total} months}}.}}",
 			"n", len(leaders), "count", b.figure(num(len(leaders)), ""), "k", k, "total", b.figure(num(k), ""))))
 	}
-
-	var body []sentence
-	switch {
-	case top != nil && topMonths == 0:
+	if top != nil && topMonths == 0 {
 		sb := &says{}
-		body = append(body, sb.sentence(i18n.T("{artist} didn't lead a single month, and still came out on top for the year.",
-			"artist", sb.nameOf(*top))))
-	case top != nil && many:
-		sb := &says{}
-		body = append(body, sb.sentence(i18n.T("{n, plural, one {Of those, {artist} led {count}.} other {Of those, {artist} led {count}.}}",
-			"n", topMonths, "artist", sb.nameOf(*top), "count", sb.figure(num(topMonths), ""))))
+		p.Body = para(sb.sentence(i18n.T("{artist} never led a month, yet topped the year.", "artist", sb.nameOf(*top))))
 	}
-	gap := slices.ContainsFunc(cells, func(c monthCell) bool { return c.Month < 12 && c.Artist == nil }) ||
-		cells[0].Month > 1 || cells[len(cells)-1].Month < fullMonths
-	if !many && (k < fullMonths || gap) {
-		sb := &says{}
-		count := sb.figure(num(k), "")
-		if k == len(cells) {
-			body = append(body, sb.sentence(i18n.T("{n, plural, one {Apple Music named a top artist for {count} month, from {from} to {to}.} other {Apple Music named a top artist for {count} months, from {from} to {to}.}}",
-				"n", k, "count", count, "from", sb.name(monthText(cells[0].Month)), "to", sb.name(monthText(cells[len(cells)-1].Month)))))
-		} else {
-			body = append(body, sb.sentence(i18n.T("{n, plural, one {Apple Music named a top artist for {count} month.} other {Apple Music named a top artist for {count} months.}}",
-				"n", k, "count", count)))
-		}
-	}
-	p.Body = para(body...)
 
 	for i := range cells {
 		c := &cells[i]
@@ -283,9 +239,8 @@ func milestoneLadders(in reelInput) []ladder {
 }
 
 // copyMilestones is the milestones and the longest run of days: how many
-// were reached, with the highest of each kind in the ladders (so the words
-// and the ladders agree), then the run. Either stands alone; the page is
-// left out with neither.
+// were reached (the ladders show which), then the run. Either stands
+// alone; the page is left out with neither.
 func copyMilestones(in reelInput, th thread) (reelPage, bool) {
 	ladders := milestoneLadders(in)
 	reached := 0
@@ -293,10 +248,12 @@ func copyMilestones(in reelInput, th thread) (reelPage, bool) {
 		reached += len(l.Values)
 	}
 	var sents []sentence
-	if s, ok := milestoneCount(max(in.Reel.MilestoneCount, reached), ladders, th); ok {
-		sents = append(sents, s)
+	if n := max(in.Reel.MilestoneCount, reached); n > 0 {
+		b := &says{}
+		sents = append(sents, b.sentence(i18n.T("{n, plural, one {You passed {count} milestone this year.} other {You passed {count} milestones this year.}}",
+			"n", n, "count", b.figure(num(n), "trophy"))))
 	}
-	if s, ok := streakSentence(in.Reel.Streak, th); ok {
+	if s, ok := streakSentence(in.Reel.Streak); ok {
 		sents = append(sents, s)
 	}
 	if len(sents) == 0 {
@@ -305,90 +262,44 @@ func copyMilestones(in reelInput, th thread) (reelPage, bool) {
 	return reelPage{Kind: pageMilestones, Lead: para(sents[0]), Body: para(sents[1:]...), Ladders: ladders}, true
 }
 
-// milestoneCount is "You passed 7 milestones along the way, up to 50,000
-// minutes, 1,000 different songs and 250 different artists.": the count
-// (at least the reached ones known), then the highest of each kind there
-// is.
-func milestoneCount(n int, ladders []ladder, _ thread) (sentence, bool) {
-	if n <= 0 {
-		return sentence{}, false
-	}
-	b := &says{}
-	count := b.figure(num(n), "trophy")
-	hi := map[string]int{}
-	for _, l := range ladders {
-		hi[l.Kind] = l.Values[len(l.Values)-1]
-	}
-	mins, songs, arts := hi[services.ReplayMilestoneMinutes], hi[services.ReplayMilestoneSongs], hi[services.ReplayMilestoneArtists]
-	fig := func(v int) string { return b.figure(num(v), "") }
-	switch {
-	case mins > 0 && songs > 0 && arts > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}, {sn, plural, one {{songs} different song} other {{songs} different songs}}, and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}",
-			"n", n, "count", count, "mn", mins, "minutes", fig(mins), "sn", songs, "songs", fig(songs), "an", arts, "artists", fig(arts))), true
-	case mins > 0 && songs > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}",
-			"n", n, "count", count, "mn", mins, "minutes", fig(mins), "sn", songs, "songs", fig(songs))), true
-	case mins > 0 && arts > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}",
-			"n", n, "count", count, "mn", mins, "minutes", fig(mins), "an", arts, "artists", fig(arts))), true
-	case songs > 0 && arts > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}} and {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}",
-			"n", n, "count", count, "sn", songs, "songs", fig(songs), "an", arts, "artists", fig(arts))), true
-	case mins > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, at {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.} other {You passed {count} milestones along the way, up to {mn, plural, one {{minutes} minute} other {{minutes} minutes}}.}}",
-			"n", n, "count", count, "mn", mins, "minutes", fig(mins))), true
-	case songs > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, at {sn, plural, one {{songs} different song} other {{songs} different songs}}.} other {You passed {count} milestones along the way, up to {sn, plural, one {{songs} different song} other {{songs} different songs}}.}}",
-			"n", n, "count", count, "sn", songs, "songs", fig(songs))), true
-	case arts > 0:
-		return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way, at {an, plural, one {{artists} different artist} other {{artists} different artists}}.} other {You passed {count} milestones along the way, up to {an, plural, one {{artists} different artist} other {{artists} different artists}}.}}",
-			"n", n, "count", count, "an", arts, "artists", fig(arts))), true
-	}
-	return b.sentence(i18n.T("{n, plural, one {You passed {count} milestone along the way.} other {You passed {count} milestones along the way.}}",
-		"n", n, "count", count)), true
-}
-
 // monthDays is the most days a month has: a run longer than it is longer
 // than any month.
 const monthDays = 31
 
 // streakSentence is the longest run of days with listening, from two days:
-// "From March 1 – 20 you played music every day, 20 days in a row."; past
-// monthDays, that it is longer than any month; without the dates, the
-// days alone.
-func streakSentence(st *services.ReplayStreak, _ thread) (sentence, bool) {
+// "You listened 20 days straight, March 1 – 20."; past monthDays, that it
+// is longer than any month; without the dates, the days alone.
+func streakSentence(st *services.ReplayStreak) (sentence, bool) {
 	if st == nil || st.Days < 2 {
 		return sentence{}, false
 	}
 	b := &says{}
+	days := b.figure(num(st.Days), "calendar")
 	long := st.Days > monthDays
 	if st.From > 0 && st.To >= st.From {
 		rng := b.name(i18n.DayRange(time.UnixMilli(st.From), time.UnixMilli(st.To)))
-		days := b.figure(num(st.Days), "calendar")
 		if long {
-			return b.sentence(i18n.T("{n, plural, one {From {range} you played music every day, {days} day in a row, longer than any month.} other {From {range} you played music every day, {days} days in a row, longer than any month.}}",
+			return b.sentence(i18n.T("{n, plural, one {You listened {days} day straight, {range}, longer than any month.} other {You listened {days} days straight, {range}, longer than any month.}}",
 				"n", st.Days, "days", days, "range", rng)), true
 		}
-		return b.sentence(i18n.T("{n, plural, one {From {range} you played music every day, {days} day in a row.} other {From {range} you played music every day, {days} days in a row.}}",
+		return b.sentence(i18n.T("{n, plural, one {You listened {days} day straight, {range}.} other {You listened {days} days straight, {range}.}}",
 			"n", st.Days, "days", days, "range", rng)), true
 	}
-	days := b.figure(num(st.Days), "calendar")
 	if long {
-		return b.sentence(i18n.T("{n, plural, one {Your longest run with music every day was {days} day, longer than any month.} other {Your longest run with music every day was {days} days, longer than any month.}}",
+		return b.sentence(i18n.T("{n, plural, one {You listened {days} day straight, longer than any month.} other {You listened {days} days straight, longer than any month.}}",
 			"n", st.Days, "days", days)), true
 	}
-	return b.sentence(i18n.T("{n, plural, one {Your longest run with music every day was {days} day.} other {Your longest run with music every day was {days} days.}}",
+	return b.sentence(i18n.T("{n, plural, one {You listened {days} day straight.} other {You listened {days} days straight.}}",
 		"n", st.Days, "days", days)), true
 }
 
 // copyThree is the year in three: the top artist, album and song as cards,
 // and one sentence on how they relate, the first that holds of:
 //
-//   - the album and the song are both the top artist's (and the song is the
-//     album's most played, when it is);
+//   - the album and the song are both the top artist's;
 //   - only the song is, or only the album;
-//   - the album is a compilation, which is by no one: each named as what
-//     it led;
+//   - the album is a compilation, which is by no one: the three named, the
+//     song with its artist;
 //   - the song and the album share an artist who is not the top artist;
 //   - three different artists, named;
 //   - else the three named.
@@ -405,34 +316,27 @@ func copyThree(_ reelInput, th thread) (reelPage, bool) {
 		{Label: i18n.T("Top song"), Item: song},
 	}}
 	b := &says{}
+	year := yearText(th.Year)
 	var s sentence
 	switch songBy, albumBy := song.Subtitle, album.Subtitle; {
-	case th.SongByTop && th.AlbumByTop && th.AlbumSongIsTop:
-		s = b.sentence(i18n.T("All three lead back to {artist}, and {song} is the song you played most from {album}.",
-			"artist", b.nameOf(artist), "song", b.nameOf(song), "album", b.nameOf(album)))
 	case th.SongByTop && th.AlbumByTop:
 		s = b.sentence(i18n.T("All three lead back to {artist}.", "artist", b.nameOf(artist)))
-	case th.SongByTop:
-		s = b.sentence(i18n.T("{song} is by {artist} too, so two of the three are theirs.",
-			"song", b.nameOf(song), "artist", b.nameOf(artist)))
-	case th.AlbumByTop:
-		s = b.sentence(i18n.T("{album} is by {artist} too, so two of the three are theirs.",
-			"album", b.nameOf(album), "artist", b.nameOf(artist)))
+	case th.SongByTop || th.AlbumByTop:
+		s = b.sentence(i18n.T("Two of the three are by {artist}.", "artist", b.nameOf(artist)))
 	case compilation(album) && songBy != "":
-		s = b.sentence(i18n.T("{artist} led your artists, {song} by {songBy} your songs, and the compilation {album} your albums.",
-			"artist", b.nameOf(artist), "song", b.nameOf(song), "songBy", b.name(songBy), "album", b.nameOf(album)))
+		s = b.sentence(i18n.T("{artist}, {song} by {songBy}, and the compilation {album} led your {year}.",
+			"artist", b.nameOf(artist), "song", b.nameOf(song), "songBy", b.name(songBy), "album", b.nameOf(album), "year", year))
 	case compilation(album):
-		s = b.sentence(i18n.T("{artist} led your artists, {song} your songs, and the compilation {album} your albums.",
-			"artist", b.nameOf(artist), "song", b.nameOf(song), "album", b.nameOf(album)))
+		s = b.sentence(i18n.T("{artist}, {song}, and the compilation {album} led your {year}.",
+			"artist", b.nameOf(artist), "song", b.nameOf(song), "album", b.nameOf(album), "year", year))
 	case songBy != "" && songBy == albumBy:
-		s = b.sentence(i18n.T("Both {album} and {song} are by {by}, while {artist} came out on top of your artists.",
-			"album", b.nameOf(album), "song", b.nameOf(song), "by", b.name(songBy), "artist", b.nameOf(artist)))
+		s = b.sentence(i18n.T("{album} and {song} are both by {by}.", "album", b.nameOf(album), "song", b.nameOf(song), "by", b.name(songBy)))
 	case songBy != "" && albumBy != "" && songBy != artist.Name && albumBy != artist.Name:
-		s = b.sentence(i18n.T("Three artists share your year: {artist}, {albumBy} with {album}, and {songBy} with {song}.",
-			"artist", b.nameOf(artist), "albumBy", b.name(albumBy), "album", b.nameOf(album), "songBy", b.name(songBy), "song", b.nameOf(song)))
+		s = b.sentence(i18n.T("Three artists led your year: {artist}, {albumBy}, and {songBy}.",
+			"artist", b.nameOf(artist), "albumBy", b.name(albumBy), "songBy", b.name(songBy)))
 	default:
 		s = b.sentence(i18n.T("{artist}, {album}, and {song} led your {year}.",
-			"artist", b.nameOf(artist), "album", b.nameOf(album), "song", b.nameOf(song), "year", yearText(th.Year)))
+			"artist", b.nameOf(artist), "album", b.nameOf(album), "song", b.nameOf(song), "year", year))
 	}
 	p.Lead = para(s)
 	return p, true
