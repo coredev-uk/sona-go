@@ -646,7 +646,7 @@ func moveSpoken(m services.ReplayMove) string {
 // for every row, so the art lines up; on a tile's or the lead's rank line and
 // in the genre run it is as wide as it is.
 func moveCell(c *ui.Context, m services.ReplayMove, column bool) {
-	box := ui.Row(c.Key("move")).Shrink(0).AlignItems(ui.Center).Gap(4).Role(ui.RoleNone)
+	box := ui.Row(c.Key("move")).Shrink(0).AlignItems(ui.Center).Gap(4).AccessHidden(true)
 	if column {
 		box.Width(moveW)
 	}

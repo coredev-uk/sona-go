@@ -98,9 +98,22 @@ func TestA11yRowsAreNamedLinksDescribedByPlaceMovementAndValue(t *testing.T) {
 	if g := tr.Children(genres); len(g) != 5 || g[3].Description != "Number 4 · new · 4,800 minutes" {
 		t.Errorf("genre rows: %v", g)
 	}
-	// The row's controls are elements of their own beside its link.
-	if _, ok := tr.Find(ui.RoleButton, "Play "+artists.Label); ok {
-		t.Log("an artist has a play control") // artists open only
+}
+
+// The movement's glyphs ("3", "–", "NEW") are drawn, not read: a genre's item
+// has its description and no text of its own.
+func TestA11yGenreItemsExposeNoMovementGlyphs(t *testing.T) {
+	r := newRig(t, "/replay?period=year-2025", 1132, 1600)
+	r.until("the page", "Top Genres")
+	tr := access.Read(t, r.tt.Tester)
+	genres, _ := tr.Find(ui.RoleList, "Top Genres")
+	for _, it := range tr.Children(genres) {
+		for _, n := range tr.Children(it) {
+			switch strings.TrimSpace(n.Label + n.Value) {
+			case "–", "NEW", "1", "2", "3", "4", "5":
+				t.Errorf("genre %q exposes %+v", it.Label, n)
+			}
+		}
 	}
 }
 

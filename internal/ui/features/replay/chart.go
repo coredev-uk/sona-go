@@ -26,6 +26,9 @@ type chartState struct {
 	fetched int64
 	init    bool
 	all     []services.ReplayEntry
+	// offset is where Apple's list stands: what More is asked from. It is
+	// past len(all) where an entry could not be shown.
+	offset int
 	// next says more places remain on Apple's side; loading and err are the
 	// request for them.
 	next    bool
@@ -38,7 +41,7 @@ func (st *chartState) reset(sum services.ReplaySummary, ch services.ReplayChart)
 	st.init, st.fetched = true, sum.FetchedAt
 	// Clipped, so that a page appended later is a copy and the summary's own
 	// slice (the cache's) is never written to.
-	st.all, st.next = slices.Clip(ch.Entries), ch.Next
+	st.all, st.next, st.offset = slices.Clip(ch.Entries), ch.Next, ch.NextOffset
 	st.loading, st.err = false, nil
 }
 
@@ -99,6 +102,9 @@ func (r *replay) chart(c *ui.Context, sum services.ReplaySummary, ch services.Re
 	st := kit.Entry(&r.charts, sum.Period.ID+"|"+ch.View)
 	if !st.init || st.fetched != sum.FetchedAt {
 		st.reset(sum, ch)
+		if st.open && st.next {
+			r.more(sum.Period.ID, ch.View, st) // the places it was loading went with the reset
+		}
 	}
 	total := max(ch.Total, len(st.all))
 	limit := r.closedPlaces(st, ch.Kind)
@@ -108,7 +114,7 @@ func (r *replay) chart(c *ui.Context, sum services.ReplaySummary, ch services.Re
 			before := st.open
 			kit.ShowAll(c, total, &st.open)
 			if st.open != before {
-				c.Announce(r.openedText(title, st.open))
+				c.Announce(r.openedText(title, st.open, limit))
 				if st.open && st.next && !st.loading {
 					r.more(sum.Period.ID, ch.View, st)
 				}
@@ -136,12 +142,13 @@ func (r *replay) chart(c *ui.Context, sum services.ReplaySummary, ch services.Re
 }
 
 // openedText is what a screen reader hears when Show all or Show fewer is
-// pressed: the control keeps the focus and changes its name.
-func (r *replay) openedText(title string, open bool) string {
+// pressed: the control keeps the focus and changes its name. closed is how
+// many places the closed chart shows.
+func (r *replay) openedText(title string, open bool, closed int) string {
 	if open {
 		return i18n.T("{title}: showing every place", "title", title)
 	}
-	return i18n.T("{title}: showing the first ten places", "title", title)
+	return i18n.T("{title}: showing the first {n, plural, one {place} other {# places}}", "title", title, "n", closed)
 }
 
 // more loads the next page of a chart (ReplayService.More) off the main
@@ -149,12 +156,12 @@ func (r *replay) openedText(title string, open bool) string {
 // more.
 func (r *replay) more(id, view string, st *chartState) {
 	st.loading, st.err = true, nil
-	offset, fetched := len(st.all), st.fetched
+	offset, fetched, key := st.offset, st.fetched, id+"|"+view
 	go func() {
 		page, err := r.api.More(context.Background(), id, view, offset)
 		r.env.Post(func() {
-			if st.fetched != fetched || len(st.all) != offset {
-				return // the chart was reset or answered while this was away
+			if r.charts[key] != st || st.fetched != fetched || st.offset != offset {
+				return // the period was left, or the chart reset or answered, while this was away
 			}
 			st.loading = false
 			if err != nil {
@@ -162,7 +169,8 @@ func (r *replay) more(id, view string, st *chartState) {
 				return
 			}
 			st.all = append(st.all, page.Entries...)
-			st.next = page.Next && len(page.Entries) > 0
+			st.offset = page.NextOffset
+			st.next = page.Next && page.NextOffset > offset
 			if st.next && st.open {
 				r.more(id, view, st)
 			}

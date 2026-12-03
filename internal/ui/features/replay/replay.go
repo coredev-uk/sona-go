@@ -59,8 +59,8 @@ type sound interface {
 }
 
 // stale is how long a read is fresh: Apple keeps Replay to a weekly rhythm
-// (a year in progress is "updated weekly"), so a minute of cache is plenty
-// and a visit a day later reads it again.
+// (a year in progress is "updated weekly"), so five minutes of cache is
+// plenty and a visit a day later reads it again.
 const stale = 5 * time.Minute
 
 // Query keys: all under "replay", so a change of account drops them all.

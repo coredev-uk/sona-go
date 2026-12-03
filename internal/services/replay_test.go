@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,9 @@ type fakeReplay struct {
 	seen []*url.URL
 	// status, when non-zero, fails every request with it.
 	status int
+	// drop lists resource ids left out of every response's resources: an
+	// entry whose resource did not come.
+	drop []string
 }
 
 func (f *fakeReplay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +76,30 @@ func (f *fakeReplay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"errors":[{"title":"Resource Not Found","status":"404","code":"40400"}]}`))
 		return
 	}
+	if len(f.drop) > 0 {
+		b = dropResources(f.t, b, f.drop)
+	}
 	_, _ = w.Write(b)
+}
+
+// dropResources removes the resources with the ids from a response.
+func dropResources(t *testing.T, b []byte, ids []string) []byte {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := doc["resources"].(map[string]any)
+	for _, group := range res {
+		for _, id := range ids {
+			delete(group.(map[string]any), id)
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // paths are the request paths seen so far (with the view's offset).
@@ -746,5 +773,57 @@ func TestReplayMove(t *testing.T) {
 		if got := entryRows(es); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
 		}
+	}
+}
+
+// An entry whose resource did not come leaves its rank unused, and the next
+// page is asked from where Apple's list stands, not from how many entries
+// were shown: asking from the count would repeat an entry.
+func TestReplayMoreContinuesFromApplesPositionPastADroppedEntry(t *testing.T) {
+	env := newReplayEnv(t, true)
+	env.amp.drop = []string{"2000000002", "2000000005"}
+	sum, err := env.s.Summary(t.Context(), "all-time")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artists := chartOf(t, sum, "top-artists")
+	if got := entryRows(artists.Entries); got != "1 Mira Vale - | 3 Ivy Lane -" {
+		t.Errorf("artists = %s", got)
+	}
+	if artists.NextOffset != 3 {
+		t.Errorf("chart NextOffset = %d, want Apple's 3 (not the 2 shown)", artists.NextOffset)
+	}
+	page, err := env.s.More(t.Context(), "all-time", "top-artists", artists.NextOffset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entryRows(page.Entries); got != "4 Noor Hale - | 6 Lena Park -" {
+		t.Errorf("page = %s", got)
+	}
+	if page.NextOffset != 6 {
+		t.Errorf("page NextOffset = %d, want 6", page.NextOffset)
+	}
+}
+
+// The summary is cached by whether it asked for the milestones under way: the
+// year ending turns the same period into a different request.
+func TestReplaySummaryCacheKeepsLiveAndFinishedApart(t *testing.T) {
+	env := newReplayEnv(t, true)
+	if _, err := env.s.Summary(t.Context(), "year-2026"); err != nil {
+		t.Fatal(err)
+	}
+	// Apple closes the year: the cached copy has the milestones under way.
+	idx, err := env.s.Index(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.YearEnded = !idx.YearEnded
+	pid := applemusic.ReplayYearID(2026)
+	before := len(env.amp.seen)
+	if _, _, err := env.s.summary(t.Context(), pid, idx); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.amp.seen) == before {
+		t.Error("a finished year was served the summary cached for the year in progress")
 	}
 }
