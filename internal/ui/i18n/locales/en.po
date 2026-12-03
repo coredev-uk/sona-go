@@ -10723,8 +10723,8 @@ msgid "{title}: showing every place"
 msgstr "{title}: showing every place"
 
 #: internal/ui/features/replay/chart.go
-msgid "{title}: showing the first ten places"
-msgstr "{title}: showing the first ten places"
+msgid "{title}: showing the first {n, plural, one {place} other {# places}}"
+msgstr "{title}: showing the first {n, plural, one {place} other {# places}}"
 
 #: internal/ui/features/settings/themes.go
 msgid "{token} can't be the spot colour: it only marks what plays"

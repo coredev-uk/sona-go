@@ -170,9 +170,9 @@ func yearSummary() services.ReplaySummary {
 		Minutes: 52340, Songs: 1512, Artists: 402, Albums: 118, Genres: 30, Playlists: 12, Stations: 5,
 		Playlist: &pl,
 		Charts: []services.ReplayChart{
-			{View: "top-artists", Kind: services.ReplayArtists, Total: 20, Entries: entries(1, 12, artistItem, 4120, 0), Next: true},
-			{View: "top-songs", Kind: services.ReplaySongs, Total: 100, Entries: entries(1, 10, songItem, 0, 212), Next: true},
-			{View: "top-albums", Kind: services.ReplayAlbums, Total: 15, Entries: entries(1, 10, albumItem, 2400, 0), Next: true},
+			{View: "top-artists", Kind: services.ReplayArtists, Total: 20, Entries: entries(1, 12, artistItem, 4120, 0), Next: true, NextOffset: 12},
+			{View: "top-songs", Kind: services.ReplaySongs, Total: 100, Entries: entries(1, 10, songItem, 0, 212), Next: true, NextOffset: 10},
+			{View: "top-albums", Kind: services.ReplayAlbums, Total: 15, Entries: entries(1, 10, albumItem, 2400, 0), Next: true, NextOffset: 10},
 			{View: "top-playlists", Kind: services.ReplayPlaylists, Total: 3, Entries: entries(1, 3, func(i int) services.Item { return playlistItem(10+i, fmt.Sprintf("Evening Mix %d", i)) }, 900, 0)},
 			{View: "top-stations", Kind: services.ReplayStations, Total: 2, Entries: entries(1, 2, func(i int) services.Item { return stationItem(i, fmt.Sprintf("Quiet Hours Radio %d", i)) }, 300, 0)},
 			{View: "top-genres", Kind: services.ReplayGenres, Total: 5, Entries: genres()},
@@ -282,10 +282,10 @@ func newFake() *fakeAPI {
 		},
 		errs: map[string]error{},
 		pages: map[string][]services.ReplayChartPage{
-			"year-2025|top-artists": {{Entries: entries(13, 8, artistItem, 3000, 0)}},
+			"year-2025|top-artists": {{Entries: entries(13, 8, artistItem, 3000, 0), NextOffset: 20}},
 			"year-2025|top-songs": {
-				{Entries: entries(11, 45, songItem, 0, 150), Next: true},
-				{Entries: entries(56, 45, songItem, 0, 90)},
+				{Entries: entries(11, 45, songItem, 0, 150), Next: true, NextOffset: 55},
+				{Entries: entries(56, 45, songItem, 0, 90), NextOffset: 100},
 			},
 		},
 		reels: map[int]services.ReplayReel{2025: yearReel()},

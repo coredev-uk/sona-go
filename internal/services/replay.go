@@ -167,7 +167,7 @@ func replayPeriodID(id string, idx ReplayIndex) (applemusic.ReplayID, error) {
 // a finished year has only the ones reached, as on Apple's own page.
 func (s *ReplayService) summary(ctx context.Context, pid applemusic.ReplayID, idx ReplayIndex) (applemusic.MapResponse, cacheInfo, error) {
 	live := pid.Kind != ReplayAllTime && pid.Year == idx.LatestYear && !idx.YearEnded
-	return cachedPage(ctx, s.e, "replay|summary|"+pid.String(), true, replayTTL(pid, idx),
+	return cachedPage(ctx, s.e, fmt.Sprintf("replay|summary|%s|%t", pid, live), true, replayTTL(pid, idx),
 		func(ctx context.Context, _ string) (applemusic.MapResponse, error) {
 			return applemusic.ReplaySummary(ctx, s.e.API, pid, live)
 		}, nil)
@@ -247,7 +247,8 @@ func (s *ReplayService) Summary(ctx context.Context, id string) (ReplaySummary, 
 }
 
 // More returns the entries of chart view (ReplayChart.View) of period id
-// from offset on: offset is how many entries the chart has shown.
+// from offset on: offset is where Apple's list stands (ReplayChart.NextOffset
+// or ReplayChartPage.NextOffset), not how many entries were shown.
 func (s *ReplayService) More(ctx context.Context, id, view string, offset int) (ReplayChartPage, error) {
 	if err := s.signedIn(); err != nil {
 		return ReplayChartPage{}, err
@@ -274,7 +275,7 @@ func (s *ReplayService) More(ctx context.Context, id, view string, offset int) (
 	if err != nil {
 		return ReplayChartPage{}, s.fail(err)
 	}
-	page := ReplayChartPage{Entries: s.entries(r.Resources, r.Data, kind, offset), Next: r.Next != ""}
+	page := ReplayChartPage{Entries: s.entries(r.Resources, r.Data, kind, offset), Next: r.Next != "", NextOffset: offset + len(r.Data)}
 	if prior := s.prior(ctx, pid, idx); prior != nil {
 		prior.apply(view, page.Entries)
 	}
@@ -340,7 +341,7 @@ func (s *ReplayService) charts(res applemusic.Resources, n applemusic.Node, id a
 		total := cmp.Or(rel.ReplayViewCount(), len(rel.Data))
 		out = append(out, ReplayChart{
 			View: view, Kind: kind, Total: total, Entries: entries,
-			Next: rel.Next != "" || total > len(rel.Data),
+			Next: rel.Next != "" || total > len(rel.Data), NextOffset: len(rel.Data),
 		})
 	}
 	return out
