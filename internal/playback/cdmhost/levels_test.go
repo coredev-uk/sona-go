@@ -158,7 +158,7 @@ func TestUploadLevelsAreSentForTheTrack(t *testing.T) {
 	if first[0].Start > 100*time.Millisecond {
 		t.Errorf("levels begin at %v, want the start of the file", first[0].Start)
 	}
-	if l := at(first, windowsOf(first)/2); l[levels.Mid] < 0.9 || l[levels.High] > 0.05 {
+	if l := at(first, windowsOf(first)/2); l[levels.Mid] < 0.4 || l[levels.High] > 0.05 {
 		t.Errorf("the upload's sine measured as %v", l)
 	}
 

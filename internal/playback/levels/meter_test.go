@@ -2,6 +2,7 @@ package levels
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 )
@@ -37,6 +38,63 @@ func tone(hz, amp float64, secs float64, rate int) []float32 {
 	return out
 }
 
+// steady is where a band holding one loudness sits: half way along its
+// range above the base, the range centred on it (minSpan).
+const steady = base + (1-base)/2
+
+// spread is how far a band's level ranges over ws, from its 5th to its 95th
+// percentile.
+func spread(ws []Levels, band int) float32 {
+	v := make([]float32, len(ws))
+	for i, w := range ws {
+		v[i] = w[band]
+	}
+	slices.Sort(v)
+	return v[len(v)*95/100] - v[len(v)*5/100]
+}
+
+// beat is secs of a kick drum over a bass line: 60 Hz at amp throughout, and
+// at kick for 80 ms every half second.
+func beat(amp, kick, secs float64, rate int) []float32 {
+	n := int(secs * float64(rate))
+	out := make([]float32, n*2)
+	for i := range n {
+		a := amp
+		if t := float64(i) / float64(rate); math.Mod(t, 0.5) < 0.08 {
+			a = kick
+		}
+		v := float32(a * math.Sin(2*math.Pi*60*float64(i)/float64(rate)))
+		out[2*i], out[2*i+1] = v, v
+	}
+	return out
+}
+
+// A kick over a bass line moves the bass bar over most of its height, at
+// any loudness: the bars read a band against its recent range, not against
+// a fixed scale on which a mastered track's few decibels of swing would be
+// a pixel or two.
+func TestMeterBeatSwingsTheBar(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		amp, kick float64
+		want      float32 // the least share of the bar's height the bass ranges over
+	}{
+		// The fixed 50 dB scale this replaced moved these by 0.07, 0.22 and 0.38.
+		{"loud master, 4 dB kick", 0.4, 0.63, 0.25},
+		{"quiet track, 12 dB kick", 0.02, 0.08, 0.45},
+		{"kick over a soft line", 0.05, 0.6, 0.45},
+	} {
+		var col collect
+		m := NewMeter(col.emit)
+		feed(m, 1, 0, beat(c.amp, c.kick, 4, 44100), 44100)
+		m.Flush()
+		ws := col.windows()[50:] // past the first second, as the range settles
+		if s := spread(ws, Bass); s < c.want {
+			t.Errorf("%s: the bass bar ranges over %.2f of its height, want at least %.2f", c.name, s, c.want)
+		}
+	}
+}
+
 // feed writes samples to m from position pos, 1024 frames at a time, as the
 // mixer does.
 func feed(m *Meter, track uint64, pos time.Duration, samples []float32, rate int) time.Duration {
@@ -65,8 +123,8 @@ func TestMeterBandsFollowTheTone(t *testing.T) {
 		m.Flush()
 		ws := col.windows()
 		last := ws[len(ws)-1]
-		if last[c.band] < 0.9 {
-			t.Errorf("%v Hz: band %d at %.2f, want above 0.9 (all %v)", c.hz, c.band, last[c.band], last)
+		if math.Abs(float64(last[c.band])-steady) > 0.1 {
+			t.Errorf("%v Hz: band %d at %.2f, want about %.2f (all %v)", c.hz, c.band, last[c.band], steady, last)
 		}
 		for b := range NBands {
 			if b != c.band && last[b] > last[c.band]-0.3 {
@@ -110,9 +168,9 @@ func TestMeterSilenceIsZero(t *testing.T) {
 	}
 }
 
-// A level rises quickly and falls slowly: most of the way up within three
-// windows (60 ms), and down to about half after a tenth of a second.
-func TestMeterAttackIsFastAndReleaseSlow(t *testing.T) {
+// A level rises at once and falls quickly: on the bar within a window, below
+// half a tenth of a second later, and gone within a second of silence.
+func TestMeterAttackAndReleaseAreQuick(t *testing.T) {
 	var col collect
 	m := NewMeter(col.emit)
 	pos := feed(m, 1, 0, make([]float32, 2*4410), 44100) // 100 ms of silence
@@ -125,17 +183,14 @@ func TestMeterAttackIsFastAndReleaseSlow(t *testing.T) {
 	}
 	// Windows 0-4 silence, 5-29 tone, 30-79 silence.
 	top := mid[29]
-	if top < 0.9 {
-		t.Fatalf("the tone reaches %.2f, want above 0.9", top)
+	if top < steady-0.1 {
+		t.Fatalf("the tone reaches %.2f, want about %.2f", top, steady)
 	}
-	if mid[5] < 0.5*top {
+	if mid[5] < 0.8*top {
 		t.Errorf("first window of the tone at %.2f of %.2f: the attack is slow", mid[5], top)
 	}
-	if mid[7] < 0.85*top {
-		t.Errorf("third window of the tone at %.2f of %.2f: the attack is slow", mid[7], top)
-	}
-	if h := mid[34]; h < 0.35*top || h > 0.65*top {
-		t.Errorf("100 ms after the tone the level is %.2f of %.2f, want about half", h, top)
+	if h := mid[34]; h > 0.5*top {
+		t.Errorf("100 ms after the tone the level is %.2f of %.2f, want below half", h, top)
 	}
 	for i := 30; i < len(mid); i++ {
 		if mid[i] > mid[i-1] {
@@ -195,7 +250,7 @@ func TestMeterWindowsAreTwentyMillisecondsAtAnyRate(t *testing.T) {
 			t.Errorf("rate %d: %d windows in a second, want 50", rate, n)
 		}
 		ws := col.windows()
-		if last := ws[len(ws)-1]; last[Mid] < 0.9 || last[Bass] > 0.05 {
+		if last := ws[len(ws)-1]; last[Mid] < steady-0.1 || last[Bass] > 0.05 {
 			t.Errorf("rate %d: 1 kHz measured as %v", rate, last)
 		}
 	}
@@ -213,29 +268,8 @@ func TestMeterMixesChannelsDown(t *testing.T) {
 	m.Write(1, 0, one, 1, 44100)
 	m.Flush()
 	ws := col.windows()
-	if last := ws[len(ws)-1]; last[Bass] < 0.9 {
+	if last := ws[len(ws)-1]; last[Bass] < steady-0.1 {
 		t.Errorf("mono 60 Hz measured as %v", last)
-	}
-}
-
-func TestLevelMapsDecibelsToZeroToOne(t *testing.T) {
-	for _, c := range []struct {
-		band int
-		db   float64
-		want float64
-	}{
-		{Bass, -200, 0},
-		{Bass, -56, 0},
-		{Bass, -31, 0.5},
-		{Bass, -6, 1},
-		{Bass, 0, 1},
-		{High, -60, 0},
-		{High, -39, 0.5},
-		{High, -18, 1},
-	} {
-		if got := Level(c.band, c.db); math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("Level(%d, %v) = %v, want %v", c.band, c.db, got, c.want)
-		}
 	}
 }
 

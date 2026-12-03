@@ -6,24 +6,44 @@ import (
 	"time"
 )
 
-// bandRange is the span of a band's loudness, in dBFS of its RMS over a
-// window, that maps to 0..1. A full-scale sine is -3 dBFS. Loud masters put
-// their bass and mids around -14 to -9 dBFS in a window and a kick or a
-// snare's body up to about -6, so the ceiling sits there and a loud track
-// has its bars well up without standing at the top; the floor is 50 dB
-// below (a quiet passage still moves). The highs hold far less of a mix's
-// energy (hats and cymbals sit near -30 to -20), so their span is lower.
-var bandRange = [NBands]struct{ floor, ceil float64 }{
-	Bass: {-56, -6},
-	Mid:  {-56, -6},
-	High: {-60, -18},
-}
-
-// Smoothing: the time constants with which a band's level follows a rise
-// and a fall, as a VU meter's needle.
+// How a band's loudness becomes a bar. A fixed dBFS range leaves the bars
+// almost still on real music: a mastered track's bass and mids hold within
+// 6 to 10 dB from one 20 ms window to the next, which on a 50 dB scale is a
+// pixel or two. So each band is read against its own recent range, as a
+// visualiser's does, and the bands against one another:
+//
+//   - Range: a band's floor drops at once to a quieter window and rises at
+//     follow dB/s; its peak rises at once to a louder one and falls at the
+//     same rate. The window's level is where it sits between the two (at
+//     least minSpan apart, centred on a steady sound), so a kick over a bass
+//     line spans the whole bar and so does a snare over a compressed wall.
+//   - Presence: the loudest band's recent peak (falling at ceilFall dB/s) is
+//     the ceiling. A band within presenceTop of it counts fully, one
+//     presenceTop+presenceSpan below it not at all, so a band the music
+//     barely uses (a crossover's leakage, a song with no highs) stays low
+//     instead of being stretched up to full height. The highs hold far less
+//     of a mix's energy, so they are read highOffset dB up.
+//   - Base: a present band rests at base and its range moves it from there
+//     to the top, so a playing band never reads as silent.
+//
+// Below silence dBFS a band is 0.
 const (
-	attack  = 15 * time.Millisecond
-	release = 160 * time.Millisecond
+	silence      = -70.0 // dBFS
+	follow       = 15.0  // dB/s
+	ceilFall     = 6.0   // dB/s
+	minSpan      = 6.0   // dB
+	presenceTop  = 6.0   // dB
+	presenceSpan = 24.0  // dB
+	highOffset   = 12.0  // dB
+	base         = 0.15
+)
+
+// Smoothing: the time constants with which a bar follows a rise and a fall.
+// Snappy, as Apple's: a hit is on the bar within a window and gone within a
+// few.
+const (
+	attack  = 10 * time.Millisecond
+	release = 90 * time.Millisecond
 )
 
 // batchWindows is how many windows a Meter gathers before it hands a batch
@@ -38,10 +58,27 @@ const batchWindows = 2
 // starts afresh.
 const gap = Window / 2
 
-// Level maps band's loudness db (dBFS of the RMS over a window) to 0..1.
-func Level(band int, db float64) float64 {
-	r := bandRange[band]
-	return min(max((db-r.floor)/(r.ceil-r.floor), 0), 1)
+// ranger reads one band's loudness against its recent range (see silence).
+type ranger struct {
+	floor, peak float64
+	seen        bool
+}
+
+// level is window loudness a (dB, offset) of a band whose presence against
+// the ceiling is pres, with dt since the last window.
+func (r *ranger) level(a, pres, dt float64) float64 {
+	if !r.seen {
+		r.floor, r.peak, r.seen = a, a, true
+	}
+	r.floor = min(a, r.floor+follow*dt)
+	r.peak = max(a, r.peak-follow*dt)
+	lo, hi := r.floor, r.peak
+	if hi-lo < minSpan {
+		c := (hi + lo) / 2
+		lo, hi = c-minSpan/2, c+minSpan/2
+	}
+	rel := min(max((a-lo)/(hi-lo), 0), 1)
+	return pres * (base + (1-base)*rel)
 }
 
 // biquad is a second-order section (RBJ's cookbook), transposed direct
@@ -93,6 +130,8 @@ type Meter struct {
 	atk    float64 // how far a window moves a band towards a rise and towards a fall
 	rel    float64
 	smooth [NBands]float64 // each band's level, before it is quantised
+	ranges [NBands]ranger  // each band's recent range, for its track
+	ceil   float64         // the loudest band's recent peak (dB, offset)
 
 	active   bool
 	track    uint64
@@ -145,6 +184,10 @@ func (m *Meter) Write(track uint64, pos time.Duration, samples []float32, channe
 	}
 	if d := pos - m.end; !m.active || track != m.track || d > gap || d < -gap {
 		m.flushLocked()
+		if !m.active || track != m.track {
+			// Another track's range says nothing of this one's.
+			m.ranges, m.ceil = [NBands]ranger{}, silence
+		}
 		m.active, m.track, m.origin, m.winStart, m.n, m.sum = true, track, pos, 0, 0, [NBands]float64{}
 	}
 	frames := len(samples) / channels
@@ -179,12 +222,28 @@ func (m *Meter) windowLocked() {
 			Levels: make([]byte, 0, NBands*batchWindows),
 		}
 	}
+	dt := Window.Seconds()
+	var db, adj [NBands]float64
+	top := silence
 	for b := range NBands {
-		db := -200.0
+		db[b] = -200
 		if ms := m.sum[b] / float64(m.win); ms > 0 {
-			db = 10 * math.Log10(ms)
+			db[b] = 10 * math.Log10(ms)
 		}
-		u, s := Level(b, db), m.smooth[b]
+		adj[b] = db[b]
+		if b == High {
+			adj[b] += highOffset
+		}
+		top = max(top, adj[b])
+	}
+	m.ceil = max(top, m.ceil-ceilFall*dt)
+	for b := range NBands {
+		u := 0.0
+		if db[b] >= silence {
+			pres := min(max((adj[b]-(m.ceil-presenceTop-presenceSpan))/presenceSpan, 0), 1)
+			u = m.ranges[b].level(adj[b], pres, dt)
+		}
+		s := m.smooth[b]
 		if u > s {
 			s += (u - s) * m.atk
 		} else {
