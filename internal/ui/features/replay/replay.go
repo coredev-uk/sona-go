@@ -1,0 +1,124 @@
+// Package replay is the Replay page (/replay): what the account played most
+// in a year, a month or all time, as Apple's Replay keeps it (ReplayService,
+// the web player's "music-summaries"), set as Sona's own page and not as
+// Apple's: a numbered chart for each of artists, songs, albums, playlists,
+// stations and genres with where each place stood against the period before
+// (▲3, ▼2, a dash, NEW), the Replay playlist to play, the month by month
+// ledger, last year's top picks beside this year's, and the milestones
+// reached. docs/design.md, "Replay", is its look.
+//
+// The period is in the route (/replay?period=year-2025, or "all-time", or
+// "month-2025-11"), so Back returns to the last one; ItemReplay links
+// (Home's Replay card, any replay.music.apple.com link) open the page at
+// theirs. Without a period the page opens the newest year.
+//
+// Data is four queries over the service behind api: the index of periods,
+// a year's months, one period's summary and, for a chart with more than the
+// summary carried, its further pages (chartState.more).
+package replay
+
+import (
+	"context"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/module"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
+)
+
+// path is the page's route; periodQuery its query.
+const (
+	path        = "/replay"
+	periodQuery = "period"
+)
+
+// api is what the page asks of ReplayService; tests replace it.
+type api interface {
+	Index(ctx context.Context) (services.ReplayIndex, error)
+	Months(ctx context.Context, year int) ([]services.ReplayPeriod, error)
+	Summary(ctx context.Context, id string) (services.ReplaySummary, error)
+	More(ctx context.Context, id, view string, offset int) (services.ReplayChartPage, error)
+}
+
+// stale is how long a read is fresh: Apple keeps Replay to a weekly rhythm
+// (a year in progress is "updated weekly"), so a minute of cache is plenty
+// and a visit a day later reads it again.
+const stale = 5 * time.Minute
+
+// Query keys: all under "replay", so a change of account drops them all.
+var keyReplay = store.Key{"replay"}
+
+func keyIndex() store.Key            { return store.Key{"replay", "index"} }
+func keyMonths(year int) store.Key   { return store.Key{"replay", "months", year} }
+func keySummary(id string) store.Key { return store.Key{"replay", "summary", id} }
+
+// replay is the feature's state.
+type replay struct {
+	env *module.Env
+	api api
+	now func() time.Time
+	// tracks reads a playlist's songs, to shuffle them (kit.TracksOf).
+	tracks func(ctx context.Context, it kit.Item) ([]services.Song, error)
+
+	frame kit.PageFrame
+	head  headState
+	band  bandState
+	// charts is the state of each chart of the period shown (its expansion,
+	// the pages loaded past the summary, its list); shown is the period it
+	// belongs to, and charts start afresh for another.
+	charts map[string]*chartState
+	shown  string
+	month  listState
+	pairs  listState
+	// milestoneWidth is the milestones' grid, for its columns.
+	milestoneWidth kit.WidthTracker
+	// sectionsWidth is the sections' column, for Top Playlists and Top
+	// Stations side by side.
+	sectionsWidth kit.WidthTracker
+}
+
+// New is the Replay module.
+func New(env *module.Env) module.Module {
+	var a api
+	if env.Core != nil {
+		a = services.Service[services.ReplayService](env.Core)
+	}
+	return newReplay(env, a).module()
+}
+
+func newReplay(env *module.Env, a api) *replay {
+	r := &replay{env: env, api: a, now: time.Now}
+	r.tracks = func(ctx context.Context, it kit.Item) ([]services.Song, error) {
+		return kit.TracksOf(ctx, env.Core, it)
+	}
+	return r
+}
+
+func (r *replay) module() module.Module {
+	return module.Module{
+		ID: "replay",
+		Routes: []module.Route{{
+			Pattern: path,
+			Title:   func(*ui.Route) string { return i18n.T("Replay") },
+			Build:   r.page,
+		}},
+		Shortcuts: []module.Shortcut{{
+			ID: "replay.open", Group: "pages", Icon: "chart-no-axes-column",
+			Label:    func() string { return i18n.T("Open Replay") },
+			Keywords: func() string { return i18n.T("replay year most played top artists songs albums listening") },
+			Run:      func() { r.env.Nav.Push(path) },
+		}},
+		Init: r.init,
+	}
+}
+
+// init drops what was read for another account.
+func (r *replay) init() {
+	store.On(r.env.Bus, services.EventAuthChanged, func(services.AuthStatus) {
+		r.env.Queries.Invalidate(keyReplay)
+	})
+}

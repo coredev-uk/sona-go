@@ -543,6 +543,7 @@ func TestEveryShortcutIsInTheMenuBarOrLeftOutOnPurpose(t *testing.T) {
 		"player.lyrics-seek-back":     "a key of Full-Screen Lyrics",
 		"player.lyrics-seek-forward":  "a key of Full-Screen Lyrics",
 		"player.lyrics-start":         "a key of Full-Screen Lyrics",
+		"replay.open":                 "a page reached from the palette and Home's Replay card, with no place in the menus",
 	}
 	for _, s := range a.keys.shortcuts {
 		if _, ok := findEntry(bar, s.ID); ok {

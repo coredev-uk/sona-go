@@ -40,6 +40,7 @@ This is the visual direction for Sona's interface: type, colour, shape, motion a
   - [Link lists](#link-lists)
   - [Concerts](#concerts)
   - [New from Artists You Love](#new-from-artists-you-love)
+  - [Replay](#replay)
   - [Video view](#video-view)
   - [Settings](#settings)
   - [Command palette and shortcut sheet](#command-palette-and-shortcut-sheet)
@@ -1307,6 +1308,61 @@ The page:
 - **No sidebar link.** The list has no link, no unread count and no go-to shortcut of its own: the shelf is how it is found, and the notification centre's "N new releases" entry and a desktop notification's click open the page, which with the tracker off shows the off state. A route saved by an earlier version opens it too.
 - **States.** Off (the tracker is a setting, off by default): the empty frame's title *Release tracking is off*, one sentence naming the setting and *Open Settings*. On with nothing yet: *Nothing new yet* and one sentence saying it looks about once a day. Loading draws the heading and three rows' frame in flat bars. A failed load is the usual error block with Retry. A list found before the tracker was turned off stays readable under "Release tracking is off".
 - No amber on the page.
+
+## Replay
+
+Replay is what the account played most in a year, a month or all time, as Apple keeps it (`docs/apple-music-reference.md`), set as a chart show of the user's own listening and not as Apple's story-first page. It answers: what did I play most, what climbed, what is new, and let me play it again. It is Read with Operate affordances: every entry opens and plays like Home's rows. `/replay?period=year-2025` (or `all-time`, `month-2025-11`; none opens the newest year). It has no sidebar link: Home's Replay card, Discover's Replay hero and any replay.music.apple.com link open it, and the command palette has "Open Replay".
+
+```text
+┌───────────────────────────────────────────────────────────┐
+│ Replay   All Time  2025  2024  2023                        │  title line; wash of the playlist's cover
+│ Whole Year  Jan  Feb  …  Oct  Nov  Dec                     │  the chosen year's months
+│ [cover 200]  52,340 minutes                                │  the opening statement, 32/36
+│              of music in 2025                              │  16/600
+│              1,512 songs · 402 artists · 118 albums · 30 genres │  the catalogue line
+│              Replay Your Top Songs of 2025  100 songs      │
+│              (▶) [⤮ Shuffle] [⋯]                           │
+├───────────────────────────────────────────────────────────┤
+│ Top Artists ──────────────────────────────── Show all 20 ⌄ │
+│ (  art 160  )   2  –   (art) Name                4,023 min │  the A-side: the lead
+│ (   round   )   3  NEW (art) Name                3,926 min │  and the running order
+│ 1 ▼2            …                                          │
+│ The Lantern Choir                                          │
+│ 4,120 minutes                                              │
+│ Top Songs ──────────────────────────────── Show all 100 ⌄  │
+│  1 ▼2 [40] Name  212 plays     6 ▼2 [40] Name  177 plays   │  two columns from 1000px
+│ Top Albums ──────────────────────────────── Show all 15 ⌄  │
+│ [160]  [160]  [160]  [160]  [160]                          │  cover tiles, wrapping
+│ 1 ▼2   2 –    3 NEW  …                                     │
+│ Top Playlists ───────────   Top Stations ─────────────     │  side by side from 900px
+│ Top Genres ────────────────────────────────────────────    │
+│ 1 ▲3 Pop 6,400 min    2 ▼2 Indie Rock 7,200 min    …       │  one run of text
+│ By Month · Remember Last Year? · Milestones                │
+└───────────────────────────────────────────────────────────┘
+```
+
+- **The title line** is the h1 "Replay" and the period switcher on one line: All Time, then the years newest first (`ReplayService.Index`), as one tab list. Where the years do not fit the line (a tiled window, a long history; `fit` estimates the tabs' width and leaves slack) the switcher is a Select with the same choices. A chosen year shows its months under it (`Months`): "Whole Year" ("Year So Far" while the year is running), then each month by its short name. A month Apple has no Replay to show (in progress, too little listening) is disabled with Apple's sentence as its tooltip; opened all the same (a link, Back), its tab keeps the chosen tab's rule, so the page still says where it is. The period is in the route, so Back returns to the last one; a year the route names that the index lacks is added to the switcher in its place, so the page says where it is.
+- **The opening statement** is the page's one type moment: the period's one hard fact set large on the first screen, beside the Replay playlist's cover (200px, 128 under 560px of band; 32px between). It is text, not a heading: the h1 stays "Replay", as Home's greeting is no heading.
+  - **The minutes** at the collection-title size (32/36, 700, ink; no new size or weight): `52,340 minutes`. Its figures are proportional: the number neither updates nor aligns with another.
+  - **What they were** at the section size (16/600): `of music in 2025`; a month `of music in November 2025`; All Time `of music since 2017` (`of music over all time` where Apple gave no first year); the year in progress `of music in 2026 so far`. With no minutes, the period's name takes the large line and this one is left out.
+  - **The catalogue line** (Meta, 12/16, tabular figures, middle dots): `1,512 songs · 402 artists · 118 albums · 30 genres`. A total Apple did not give is left out. A copy Apple could not renew adds "Couldn't refresh · from 3 hr. ago".
+  - **The playlist** (a year and All Time; a month has none): its name at 14/500 as a link to its page with `100 songs` at 13 muted beside it, then the amber play disc, Shuffle and the item menu. Shuffle reads the playlist's songs and plays them shuffled.
+  - **The wash.** The title line, the months and the statement sit on the playlist cover's pre-blurred backdrop under the ground scrim, full bleed, as Home's lead does (`kit.Backdrop`, `kit.BackdropURL`). A month's statement stands without a cover, washed in its number one album's backdrop where it has a Top Albums chart, else on the plain ground. Reduce effects leaves the plain ground.
+- **Charts** are ruled sections (`kit.RuledShelf`, the ruled head of Home, which lives in the kit) 48px apart, in Apple's order, each set as what it ranks, so the page is not six sections of one shape. Ten places show; "Show all N" in the head opens the rest in place and, where the summary held fewer than Apple has, loads the rest with `ReplayService.More` page by page (a skeleton under the places while it does; a failure is an error block in the chart with Try again, the places already loaded kept); "Show fewer" closes it.
+  - **A row** is Home's 56px row: the **rank** (13 muted, tabular, right-aligned), the **movement** column, the art (40, round for an artist), the name (14/500) with the artist under it at 13 muted for songs and albums, and the value at the right end (`4,120 min`, `212 plays`: minutes where Apple counts them, plays on the song chart), then the more button.
+  - **Top Artists is Home's A-side.** The number one is the lead column: its round art at 160px (120 under 900px of chart), the rank and the movement on one line under it, the name at 24/650 and `4,120 minutes` at 16/500 muted. Places 2–10 are the running order beside it (`leadGap` 32 past the plates), rows with a hairline under each; under 900px the lead's art sits beside its words and the order runs under it. "Show all N" lengthens the order.
+  - **Top Songs is a track list** in two columns from 1000px of chart: 1–5 down the left, 6–10 down the right; open, the first half of every place down the left and the rest down the right (column-major, so a column reads in rank order). Since every page that lands would move the halves, the two columns keep their ten places, with the skeleton under them, until the chart has loaded every page (or a page fails, and what loaded shows). One column when narrower, where places arrive page by page.
+  - **Top Albums are cover tiles**, as Home's cover shelves' (160px at the least, growing to fill the row, `kit.CoverColumns`), wrapping: under each cover the rank and the movement on one small line, then the title (14/500), the artist (13 muted) and `2,400 min` (12 muted, tabular). Hover or focus shows the amber play disc on the cover's corner and the more button on its other. Closed, the chart shows nine where the tenth would stand alone on the last row (three a row, a tiled window), and "Show all N" brings it. "Show all N" wraps more rows.
+  - **Top Playlists and Top Stations** sit side by side from 900px, two half-width ruled columns of compact rows (the track row's 44px with 32 art); stacked when narrower, and full width when Apple gave only one of them.
+  - **Top Genres** is one ruled section whose body is the genres in rank order set as a wrapping run of text, each `1 ▲3 Pop 6,400 min` (the rank at 13/600, the genre at 14/500, the value at 13 muted), 40px apart. A genre has no art, no page and no menu, so the run is no Tab stop; assistive technology reads it as a list.
+  - **The movement** is the design's signature: a narrow tabular column between the rank and the art in a row, and beside the rank on a tile's or the lead's rank line and in the genre run, ink-muted: a small triangle and the places moved (▲3, ▼2), a dash for the same place, NEW in the ink tier, nothing when there is no period before to compare with. It is **never amber**: amber means what is playing. The triangles are drawn, not set (the grotesque has no ▲ or ▼, and a fallback face would differ per system). Assistive technology hears it in the place's description: "Number 3 · The Lantern Choir · up 3 places · 4,120 minutes", "same place", "new"; the glyphs are not read.
+  - **Places behave as Home's rows** (Choosing and playing), whatever their shape: a chart is one list and one Tab stop in rank order (the lead is its first place). Up and Down, Left and Right, Home and End move place by place (on the cover tiles Up and Down move by a row of tiles); Enter or a click opens (the artist, song, album, playlist or station page), Space plays where the item plays (an artist only opens), Shift+F10 or the Menu key opens the item menu; hover or focus shows the play control (the wash over a row's art, the amber disc on a tile or the lead) and the more button. Places select and drag as Home's do.
+- **By Month** (a year only) is a ruled ledger of up to twelve lines: the short month name, then the month's top artist, song and album as three links with small art (32px; the artist under a song or album), under a head row that names the columns (Artist, Song, Album at 12 in `--ink-faint` over a hairline, as a track list's header; a song and an album both show a square cover over an artist, so the column is what tells them apart). Under 640px the three stack, with no head. A month with none in a kind leaves its place empty; a month with none at all is absent. The links are one Tab stop and read with the arrows; each says its kind, so the head is not read.
+- **Remember Last Year?** (a year with a year before it) shows three pairs, Top Artist, Top Song and Top Album, each this year's beside the prior year's with the years labelled above their names (art 48px); the kind is centred on its pair, as a month on its line. Under 640px the kind heads its pair.
+- **Milestones** are compact cells under a hairline: the value at 24/650 (tabular) over its kind at 13 muted (`10,000` over `minutes`), then "Reached Aug 18" at 12 muted in Sona's date style (the day and short month, with the year only for All Time; Apple's date is a day without a time, read in UTC so no zone moves it; the full date is the tooltip). A finished year shows only what was reached. The year still running also shows the next milestone of each kind not reached yet, with what is left of it from the year's own totals ("7,660 to go"; "In progress" for a month, whose totals are its own). Where the last row would hold one cell alone, a row holds one fewer (four are two by two, not three and one). Assistive technology reads the value with its kind ("10,000 minutes"). They are text, not links.
+- **States** (Empty, loading and error states): signed out is Home's ledger band, "Replay needs Apple Music" with Sign in; loading is the final layout in flat bars (the statement's cover and lines, Top Artists' ruled head, the round lead and nine rows) with the switcher still usable; an error is the block with Try again inside the page; offline with no copy says so with nothing to retry; a copy Apple could not renew says how old it is; a period with a note is the dashed block "No Replay for November 2025" with Apple's sentence; a period Apple has none for says so; an account with no Replay yet says so in one plain sentence, with no invented percentage.
+- Every Apple name is shown as Apple sends it. Nothing animates per frame and nothing lays out per frame.
+- Not here: the full-window highlight reel and the trends across years.
 
 ## Video view
 

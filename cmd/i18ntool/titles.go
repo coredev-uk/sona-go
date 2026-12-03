@@ -42,7 +42,7 @@ var titleSinks = map[string][]int{
 // titleFields are the struct fields (by type name) that are titles. A
 // field also takes a function returning the title (a route's Title).
 var titleFields = map[string][]string{
-	"ShelfOpts": {"Title"}, "ruledOpts": {"Title"}, "DialogOpts": {"Title"},
+	"ShelfOpts": {"Title"}, "RuledOpts": {"Title"}, "DialogOpts": {"Title"},
 	"ConfirmOptions": {"Title"}, "PaletteSection": {"Title"}, "headOpts": {"title"},
 	"Route": {"Title"}, "NavItem": {"Label"},
 }

@@ -115,6 +115,22 @@ func TestItemLinkOpensConcertsInTheAppAndWebOnlyItemsNowhere(t *testing.T) {
 	}
 }
 
+func TestItemLinkOpensReplayAtItsPeriod(t *testing.T) {
+	replay := func(id string) services.Item {
+		return itemT(func(i *services.Item) { i.Kind, i.ID = services.ItemReplay, id })
+	}
+	for id, want := range map[string]string{
+		"":              "/replay",
+		"all-time":      "/replay?period=all-time",
+		"year-2025":     "/replay?period=year-2025",
+		"month-2025-11": "/replay?period=month-2025-11",
+	} {
+		if got := ItemLink(replay(id)); got != want {
+			t.Errorf("replay %q: %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestItemPresentation(t *testing.T) {
 	if got := ItemSubtitle(itemT(func(i *services.Item) { i.Caption, i.Subtitle = "New release", "Radiohead" })); got != "New release · Radiohead" {
 		t.Errorf("reason and artist: %q", got)

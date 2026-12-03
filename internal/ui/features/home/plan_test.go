@@ -152,21 +152,6 @@ func TestCatalogueLineIsWhatItIsThenApplesReason(t *testing.T) {
 	}
 }
 
-func TestBackdropURLReplacesTheSizeOfAGoArtPath(t *testing.T) {
-	cases := map[string]string{
-		"/art/k1/300x300.jpg":          "/art/k1/backdrop.jpg",
-		"/art/k1/300.jpg":              "/art/k1/backdrop.jpg",
-		"/art/k1/300x300.jpg?v=2":      "/art/k1/backdrop.jpg?v=2",
-		"":                             "",
-		"https://x.test/a/{w}x{h}.jpg": "https://x.test/a/{w}x{h}.jpg",
-	}
-	for in, want := range cases {
-		if got := backdropURL(in); got != want {
-			t.Errorf("backdropURL(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestHoldsSaysWhatAShelfHoldsInTheOrderItMeetsTheKinds(t *testing.T) {
 	var items []services.Item
 	for range 8 {

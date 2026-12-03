@@ -223,6 +223,10 @@ How Sona uses each state:
   - loading and buffering are read once, by the status in its header;
   - a failure is an alert with "Watch in Apple Music" and, where it can help, "Try again" beside it.
 - The Now Playing view's panes are tabs (Lyrics, Up next): one Tab stop, ←/→ and Home/End move and show.
+- Replay (`/replay`):
+  - each chart is one Tab stop with arrow keys inside, in rank order whatever its shape (Top Artists' large number one is its first place, and Top Songs' two columns read 5 then 6): ↑/↓ and ←/→ one place (on Top Albums' cover tiles ↑/↓ a row of tiles), Home and End the ends; Enter opens the place's page and Space plays where the item plays; Top Genres is a list of text with no stop; By Month and Remember Last Year? are one stop each, read the same way, and By Month's column head is not read, since each link says its kind;
+  - the period switcher is a tab list named "Period" (or a pop-up button where the years do not fit) and the months a tab list named "Month": one Tab stop each, ←/→ and Home/End choose, and a month Apple has no Replay for is disabled (opened all the same, by a link or Back, its tab is still the chosen one);
+  - a row's movement is spoken in its description ("up 3 places", "same place", "new"), never as the triangle or the word on screen; "Show all N" announces what it did ("Top Songs: showing every place") because it keeps the focus and changes its name.
 - The shortcut help:
   - `?` opens the shortcut help on every platform, and closes it again; the palette's "Keyboard shortcuts" opens it too;
   - on Linux (GTK) and macOS (AppKit) MyGo v0.9.0 gives Shift with a punctuation key no `Key`, only its position (`InputEvent.Code`), so Sona reads `?` there as Shift and the key where US and UK keyboards have `/` and `?` (`kit.ShiftSlash`, with `kit.SlashByPosition` for the label);

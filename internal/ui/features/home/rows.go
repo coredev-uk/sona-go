@@ -210,7 +210,7 @@ func (h *home) itemRow(c *ui.Context, st *rowsState, ctx kit.ItemsCtx, o rowsOpt
 		art = it.Art.Medium
 	}
 	inline := o.Inline && o.colW >= rowInline && subtitle != ""
-	rule := hairline()
+	rule := kit.Hairline()
 
 	_, src := kit.DragItem(c, kit.DragOpts{
 		Key: st.ids[i], Scope: st, Index: i, Art: h.env.Art, Row: !o.Tile,

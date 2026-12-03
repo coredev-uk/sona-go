@@ -18,3 +18,15 @@ func ShortReleaseDate(t, now time.Time) string {
 	}
 	return mygoi18n.FormatDate(current.Load().format, t, mygoi18n.DateOptions{Skeleton: skeleton})
 }
+
+// ShortMonth writes a month's short name standing alone, "Nov", in the
+// shown language's formats (Replay's month tabs).
+func ShortMonth(m time.Month) string {
+	return skeleton(time.Date(2000, m, 1, 12, 0, 0, 0, time.UTC), "LLL")
+}
+
+// MonthName writes a month's full name standing alone, "November", in the
+// shown language's formats.
+func MonthName(m time.Month) string {
+	return skeleton(time.Date(2000, m, 1, 12, 0, 0, 0, time.UTC), "LLLL")
+}

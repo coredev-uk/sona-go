@@ -301,6 +301,21 @@
 // are https only. Home's concerts shelf is a Section of kind "concerts"
 // with no items, filled by the UI from Concerts.
 //
+// Replay (replay.go): ReplayService.Index lists the periods Apple keeps a
+// Replay for (All Time, then each year, newest first), Months a year's 12
+// months (an empty one carries Apple's note), Summary one period's totals
+// and charts (id "" is the newest year) and More the entries of a chart
+// beyond the first page (All Time's artists: 300, 30 a request). Chart
+// entries are ordinary Items, ranked from 1 in Apple's order; each carries
+// its movement against the year before (a year) or the month before (a
+// month), when that period is in the index and has a Replay, matched by
+// catalog ID (a genre by name). It is the user's own listening, so signed
+// out it fails with auth.ErrNotSignedIn, and a period Apple has no Replay
+// for wraps applemusic.ErrNotFound. Pages are cached in discover_cache as
+// personal entries: 6 hours for All Time and the newest year, a week for
+// past years. An ItemReplay Item (an editorial card or a replay link, see
+// parseAppleLink) is the page; its ID is a period ID, "" for the default.
+//
 // DTO rules: durations and timestamps in integer milliseconds (timestamps
 // as Unix ms, 0 when unknown); artwork and motion artwork only as
 // Go-served URLs (never Apple templates, Apple media URLs or tokens); IDs

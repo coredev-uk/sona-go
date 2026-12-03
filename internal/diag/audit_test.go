@@ -49,7 +49,7 @@ var keptLogKeys = map[string]string{
 	"exit": "error", "flavor": "build flavour", "from": "state", "gstreamer": "version", "host": "Apple's or GitHub's host",
 	"hostIf": "interface number", "interface": "interface number", "kind": "kind of item", "line": "child process stderr line",
 	"locale": "Apple's language code", "message": "text that did not parse: Sona's own UI strings", "method": "protocol method",
-	"mode": "playback mode", "network": "flag", "platform": "platform", "previous": "version", "provider": "scrobbling or lyrics service",
+	"mode": "playback mode", "network": "flag", "period": "Replay period (all-time, a year, a month): a date range, not content", "platform": "platform", "previous": "version", "provider": "scrobbling or lyrics service",
 	"reason": "reason code or text", "release": "version", "rendition": "kind of rendition", "script": "Apple strings chunk",
 	"bundle": "Apple strings chunk", "signal": "D-Bus signal name", "source": "power source", "stage": "start-up stage", "stack": "Go stack",
 	"panic": "panic value", "status": "HTTP status", "storefront": "country code: kept, a bug report needs it", "tag": "release tag",

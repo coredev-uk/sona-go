@@ -1,7 +1,6 @@
 package home
 
 import (
-	"regexp"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -56,18 +55,6 @@ type leadState struct {
 	cap   captioned
 }
 
-// backdropSize is the "<w>x<h>.jpg" a Go-served art path ends in.
-var backdropSize = regexp.MustCompile(`/\d+(?:x\d+)?\.jpg($|\?)`)
-
-// backdropURL is the pre-blurred backdrop of a cover: its art path with the
-// size part replaced by "backdrop.jpg" ("" for no art).
-func backdropURL(art string) string {
-	if art == "" {
-		return ""
-	}
-	return backdropSize.ReplaceAllString(art, "/backdrop.jpg$1")
-}
-
 // leadBand is the top of Home: the page header and the lead, on a wash of the
 // lead's cover (Go's pre-blurred backdrop under the ground scrim), full bleed
 // like a collection header. Without a lead it is the plain header.
@@ -83,7 +70,7 @@ func (h *home) leadBand(c *ui.Context, lead *services.Item, children func()) {
 		art = lead.Art.Large
 	}
 	// The band is the backdrop: what it holds draws over the wash.
-	kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: backdropURL(art), Color: lead.Color, Tone: kit.ToneGround}, children).
+	kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(art), Color: lead.Color, Tone: kit.ToneGround}, children).
 		AlignSelf(ui.Stretch).Shrink(0).Padding(kit.PagePadTop, gutter+bar, 24, gutter).Margin(-kit.PagePadTop, -(gutter + bar), 0, -gutter)
 }
 
@@ -107,11 +94,11 @@ func (h *home) homeLead(c *ui.Context, sec services.Section, ctx kit.ItemsCtx) {
 	wide := width >= sideBySide
 	root.Children(func() {
 		hidden := st.cols > 0 && len(rest) > st.cols*slateRows
-		head := ruledOpts{Title: title}
+		head := kit.RuledOpts{Title: title}
 		if hidden || st.open {
-			head.Actions = func() { showAll(c, len(sec.Items), &st.open) }
+			head.Actions = func() { kit.ShowAll(c, len(sec.Items), &st.open) }
 		}
-		ruledHead(c, head)
+		kit.RuledHead(c, head)
 		var body ui.Element
 		if wide {
 			body = ui.Row(c.Key("body")).Gap(leadGap).AlignItems(ui.Start)
@@ -293,7 +280,7 @@ func (h *home) titleBlock(c *ui.Context, it services.Item, style, link string, c
 // signInLead is shown signed out: where the lead will be, what it needs and
 // the one action.
 func (h *home) signInLead(c *ui.Context) {
-	h.leadNotice(c, "", i18n.T("Recommendations need Apple Music"), func() {
+	kit.LedgerNotice(c, "", i18n.T("Recommendations need Apple Music"), func() {
 		theme.Text(c, i18n.T("Sign in to see picks, mixes and stations chosen for you."), "body").
 			TextColor(theme.C("ink-muted")).MaxWidth(60*9).Margin(4, 0, 0, 0)
 	}, func() {
@@ -306,35 +293,10 @@ func (h *home) signInLead(c *ui.Context) {
 // offlineLead is shown offline with no copy of Home yet: nothing to retry,
 // Sona fetches it when it reconnects.
 func (h *home) offlineLead(c *ui.Context) {
-	h.leadNotice(c, "wifi-off", i18n.T("No recommendations while offline"), func() {
+	kit.LedgerNotice(c, "wifi-off", i18n.T("No recommendations while offline"), func() {
 		theme.Text(c, i18n.T("Sona fetches them as soon as it reconnects."), "body").
 			TextColor(theme.C("ink-muted")).MaxWidth(60*9).Margin(4, 0, 0, 0)
 	}, nil)
-}
-
-// leadNotice holds the lead's place with a ledger band: a rule above and
-// below, the title and what it says on the left, the one action at the right
-// end. It is the lead's size, not a card.
-func (h *home) leadNotice(c *ui.Context, icon, title string, body, action func()) {
-	line := hairline()
-	ui.Column(c.Key("notice")).FillWidth().Role(ui.RoleGroup).Label(title).Children(func() {
-		ui.Box(c.Key("top")).FillWidth().Height(1).Background(line)
-		ui.Row(c.Key("band")).FillWidth().Padding(32, 0).Gap(24).AlignItems(ui.Center).Children(func() {
-			ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Row(c.Key("title")).Gap(8).AlignItems(ui.Center).Children(func() {
-					if icon != "" {
-						theme.Glyph(c, icon, 20, theme.GlyphOpts{Color: theme.C("ink-muted")})
-					}
-					theme.Text(c, title, "page").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-				})
-				body()
-			})
-			if action != nil {
-				ui.Row(c.Key("action")).Shrink(0).Children(action)
-			}
-		})
-		ui.Box(c.Key("bottom")).FillWidth().Height(1).Background(line)
-	})
 }
 
 // skeletonState is the loading lead's widths.
@@ -355,7 +317,7 @@ func (h *home) leadSkeleton(c *ui.Context) {
 	root.Children(func() {
 		ui.Row(c.Key("head")).MinHeight(28).Margin(0, 0, 12, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 			kit.Bar(c, 140, 16)
-			rule(c)
+			kit.Rule(c)
 		})
 		var body ui.Element
 		cover := leadCoverFor(width)
