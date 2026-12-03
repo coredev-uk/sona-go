@@ -983,3 +983,18 @@ func hasShortcut(r *replay, id string) bool {
 	}
 	return false
 }
+
+// A Start that failed holds nothing, so closing the reel sends no Stop.
+func TestReelSoundNoStopAfterAFailedStart(t *testing.T) {
+	reducedMotion(t)
+	r := reelRig(t, 1280, 720, withSound(func(f *fakeSound) { f.state.Available = true; f.startErr = errors.New("no sound") }))
+	r.key(ui.KeyEscape)
+	r.after(time.Second)
+	r.tt.Drain()
+	if r.r.reelOpen() {
+		t.Fatal("Escape left the reel open")
+	}
+	if starts, _, stops, _ := r.snd.calls(); len(starts) != 1 || stops != 0 {
+		t.Errorf("Start %d times, Stop %d times, want one Start and no Stop", len(starts), stops)
+	}
+}

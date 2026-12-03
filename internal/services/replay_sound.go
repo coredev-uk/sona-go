@@ -65,6 +65,7 @@ type reelSession struct {
 
 	// With ReelSoundService.mu held:
 	stopping bool
+	openers  int  // successful Starts not yet matched by a Stop
 	fade     bool // fade out on stop (not at quit or for an update)
 	claimed  bool // the user's music was paused for this reel (or wasn't playing)
 	claiming bool // Start or an unmute is about to pause it: pages wait for that
@@ -87,8 +88,10 @@ type reelPage struct {
 	resume  bool      // start at the page's elapsed time (an unmute), not at 0
 	expired bool      // the page stays silent from now on
 
-	settled    chan struct{} // closed when the page sounds, is silent or is gone
-	gone       chan struct{} // closed when a later page or Stop replaced it
+	settled    chan struct{}   // closed when the page sounds, is silent or is gone
+	gone       chan struct{}   // closed when a later page or Stop replaced it
+	ctx        context.Context // ended with gone
+	cancel     context.CancelFunc
 	settleOnce sync.Once
 	goneOnce   sync.Once
 }
@@ -97,7 +100,7 @@ func (p *reelPage) settle() { p.settleOnce.Do(func() { close(p.settled) }) }
 
 // leave ends the page: a later one or Stop replaced it.
 func (p *reelPage) leave() {
-	p.goneOnce.Do(func() { close(p.gone) })
+	p.goneOnce.Do(func() { close(p.gone); p.cancel() })
 	p.settle()
 }
 
@@ -119,8 +122,9 @@ const ReelHostIdle = 30 * time.Second
 const reelFadeStep = 25 * time.Millisecond
 
 // reelPrefetch is how many of Play's next songs are prepared: the engine
-// keeps three prepared items, the current one among them.
-const reelPrefetch = 2
+// keeps three prepared items, and while a page starts the old preview (still
+// current, fading out), the page's song and the next one fill them.
+const reelPrefetch = 1
 
 func newReelSoundService(e *Env) *ReelSoundService {
 	s := &ReelSoundService{
@@ -180,8 +184,10 @@ func (s *ReelSoundService) emitLocked() {
 // muted it pauses the user's playback if it is playing (Stop never resumes
 // it) and prepares the previews of prefetch: the first page's song, so it is
 // ready when the page shows. A reel already open keeps its state and only
-// prepares prefetch. It fails with CodeUnsupported where the reel can't
-// sound (ReelSoundState.Available).
+// prepares prefetch. Each Start that returns nil holds the reel open until
+// one Stop; a Start that fails (ctx ended while it waited, or CodeUnsupported
+// where the reel can't sound, ReelSoundState.Available) holds nothing and
+// needs no Stop.
 func (s *ReelSoundService) Start(ctx context.Context, prefetch ...string) error {
 	if s.newEng == nil {
 		return unsupported("the highlight reel's sound")
@@ -197,6 +203,10 @@ func (s *ReelSoundService) Start(ctx context.Context, prefetch ...string) error 
 		}
 		s.mu.Lock()
 	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	if s.closed {
 		s.mu.Unlock()
 		return errors.New("services: the reel's sound is closed: Sona is quitting")
@@ -205,6 +215,7 @@ func (s *ReelSoundService) Start(ctx context.Context, prefetch ...string) error 
 	if ss == nil {
 		ss = s.openLocked()
 	}
+	ss.openers++
 	muted := s.o.Settings.Get().Replay.ReelMuted
 	if !muted {
 		for _, id := range prefetch {
@@ -215,6 +226,17 @@ func (s *ReelSoundService) Start(ctx context.Context, prefetch ...string) error 
 	s.mu.Unlock()
 	if !muted {
 		s.claim(ctx, ss)
+	}
+	if err := ctx.Err(); err != nil {
+		// The opening was closed while it waited: it holds no reference.
+		s.mu.Lock()
+		ss.openers--
+		last := ss.openers == 0
+		s.mu.Unlock()
+		if last {
+			s.stop(false)
+		}
+		return err
 	}
 	return nil
 }
@@ -282,7 +304,9 @@ func (s *ReelSoundService) claim(ctx context.Context, ss *reelSession) {
 	s.claimMu.Lock()
 	defer s.claimMu.Unlock()
 	s.mu.Lock()
-	done := ss.claimed || ss.stopping
+	// A reel closed while this waited (ctx ended, or its session is stopping)
+	// pauses nothing.
+	done := ss.claimed || ss.stopping || ctx.Err() != nil
 	if done {
 		ss.claiming = false
 	}
@@ -290,13 +314,35 @@ func (s *ReelSoundService) claim(ctx context.Context, ss *reelSession) {
 	if done {
 		return
 	}
+	wasPlaying := false
 	if playing, _ := s.user(); playing {
-		if err := s.o.Coord.Pause(ctx); err != nil {
+		wasPlaying = true
+		// The pause may wait long for the coordinator (a track loading) and
+		// must then run whole: a cancelled ctx would leave the engine paused
+		// at the host but still Playing here.
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		err := s.o.Coord.Pause(pctx)
+		cancel()
+		if err != nil {
 			s.log.Warn("pausing the user's playback for the reel", "err", err)
+			wasPlaying = false
 		}
 	}
 	s.mu.Lock()
-	ss.claimed, ss.claiming = true, false
+	closed := ctx.Err() != nil || ss.stopping
+	s.mu.Unlock()
+	if wasPlaying && closed {
+		// The reel closed while the pause waited for the coordinator, and it
+		// never sounded: the user's music goes on.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if err := s.o.Coord.Resume(rctx); err != nil {
+			s.log.Warn("resuming the user's playback after a closed reel", "err", err)
+		}
+		cancel()
+	}
+	s.mu.Lock()
+	// A user's music given back is no claim: a later opening pauses it.
+	ss.claimed, ss.claiming = !wasPlaying || !closed, false
 	ss.ver++
 	s.mu.Unlock()
 	ss.poke()
@@ -315,7 +361,7 @@ func (s *ReelSoundService) user() (playing bool, volume float64) {
 // Play says which song this page sounds: songID's preview (a catalog song
 // ID; "" for a silent page) replaces what the last page played, and the
 // previews of next, the songs of the pages that follow (the next one first;
-// two are prepared), are prepared so they start the moment their page asks.
+// only that one is prepared), are prepared so they start the moment their page asks.
 // A song that is already playing (a page that carries the last one on) goes
 // on without a break. The preview starts only if it is ready within
 // ReelSoundLate of this call; else the page stays silent, as it does for a
@@ -335,7 +381,8 @@ func (s *ReelSoundService) Play(ctx context.Context, songID string, next []strin
 		return errors.New("services: the reel's sound isn't started")
 	}
 	now := time.Now()
-	p := &reelPage{song: songID, at: now, try: now, settled: make(chan struct{}), gone: make(chan struct{})}
+	pctx, pcancel := context.WithCancel(context.Background())
+	p := &reelPage{song: songID, at: now, try: now, settled: make(chan struct{}), gone: make(chan struct{}), ctx: pctx, cancel: pcancel}
 	if ss.page != nil {
 		ss.page.leave()
 	}
@@ -362,8 +409,20 @@ func (s *ReelSoundService) Play(ctx context.Context, songID string, next []strin
 // Stop fades the reel's sound out and closes its player, ending its
 // playback host, when the reel closes. The user's music stays paused. It
 // returns once the host has ended, or when ctx ends (the close carries on).
-// Stopping a reel that isn't open does nothing.
+// Each successful Start is matched by one Stop; the reel closes with the
+// last. Stopping a reel that isn't open does nothing.
 func (s *ReelSoundService) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	if cur := s.sess; cur != nil && cur.openers > 1 {
+		// Another opening still holds the session.
+		cur.openers--
+		s.mu.Unlock()
+		return nil
+	}
+	if cur := s.sess; cur != nil {
+		cur.openers = 0
+	}
+	s.mu.Unlock()
 	ss := s.stop(true)
 	if ss == nil {
 		return nil
@@ -629,10 +688,7 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 		return reelAgain // look again: the deadline holds
 	}
 	if err := f.err; err != nil {
-		if !errors.Is(err, applemusic.ErrNotPlayable) && !errors.Is(err, errReelHeld) && !errors.Is(err, context.Canceled) && !s.isHeld() {
-			s.log.Warn("reel preview not prepared", "err", err)
-			s.setError(CodeOf(err))
-		}
+		s.preloadFailed(err, errors.Is(err, errReelHeld))
 		s.expire(p)
 		return reelIdle
 	}
@@ -646,19 +702,35 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 		start = time.Since(p.at)
 	}
 	ctx, cancel := context.WithCancel(ss.ctx)
-	go func() {
-		select {
-		case <-p.gone:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+	defer cancel()
+	defer context.AfterFunc(p.ctx, cancel)()
+	// The engine keeps few prepared songs and may have dropped this one since
+	// it was fetched: prepare it again (instant while it is held) within the
+	// page's time, so Play never downloads it unbounded.
+	pctx, pcancel := context.WithDeadline(ctx, deadline)
+	err := eng.Preload(pctx, p.song)
+	late := pctx.Err() != nil && errors.Is(err, context.DeadlineExceeded)
+	pcancel()
+	select {
+	case <-p.gone:
+		return reelAgain
+	default:
+	}
+	if late {
+		s.log.Debug("preview not ready in time; the page stays silent")
+		s.expire(p)
+		return reelIdle
+	}
+	if err != nil {
+		s.preloadFailed(err, false)
+		s.expire(p)
+		return reelIdle
+	}
 	vctx, vcancel := context.WithTimeout(ctx, 5*time.Second)
 	_ = eng.SetVolume(vctx, 0)
 	vcancel()
 	ss.level = 0
-	err := eng.Play(ctx, p.song, start)
-	cancel()
+	err = eng.Play(ctx, p.song, start)
 	select {
 	case <-p.gone:
 		// Replaced while it started: silence what may have begun.
@@ -669,6 +741,7 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	if err != nil {
 		if !errors.Is(err, applemusic.ErrNotPlayable) && !errors.Is(err, context.Canceled) && !s.isHeld() {
 			s.log.Warn("reel preview did not play", "err", err)
+			s.o.Report(err)
 			s.setError(CodeOf(err))
 		}
 		s.stopEngine(eng)
@@ -682,6 +755,18 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	s.mu.Unlock()
 	p.settle()
 	return reelAgain // fades in
+}
+
+// preloadFailed reports a failed preparation of a preview: to auth triage
+// and as the sound's error, unless it is no failure (no preview, a held
+// host, a cancel).
+func (s *ReelSoundService) preloadFailed(err error, held bool) {
+	if errors.Is(err, applemusic.ErrNotPlayable) || held || errors.Is(err, context.Canceled) || s.isHeld() {
+		return
+	}
+	s.log.Warn("reel preview not prepared", "err", err)
+	s.o.Report(err)
+	s.setError(CodeOf(err))
 }
 
 // expire leaves p silent from now on.
