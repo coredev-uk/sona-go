@@ -16,6 +16,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
+	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
 
 // songsRecorder passes through to the real LibraryService and notes the
@@ -514,5 +515,73 @@ func TestSongsFindFollowsBackAndForward(t *testing.T) {
 	r.tt.Until("the matches again", r.tt.Shows("2 of 14 songs"))
 	if !r.tt.HasText("Find in your songs") {
 		t.Error("the find field is missing")
+	}
+}
+
+// songsFindValue is the text of the find field as assistive technology reads it.
+func songsFindValue(t *testing.T, r *pageRig) string {
+	t.Helper()
+	n, ok := access.Read(t, r.tt.Tester).Find(ui.RoleTextField, "Find in your songs")
+	if !ok {
+		t.Fatal("the find field is missing")
+	}
+	return n.Value
+}
+
+func TestSongsFindFieldFollowsTheURLBackToNoFind(t *testing.T) {
+	r := newSongsRig(t, songsPath, nil)
+	r.tt.Until("the songs", r.tt.Shows("14 songs"))
+	r.router.Push(songsPath + "?q=blue")
+	r.tt.Until("the matches", r.tt.Shows("2 of 14 songs"))
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
+	if got := songsFindValue(t, r); got != "blue" {
+		t.Fatalf("field %q, want blue", got)
+	}
+	r.router.Back()
+	r.tt.Until("every song", r.tt.Shows("14 songs"))
+	if got := songsFindValue(t, r); got != "" {
+		t.Errorf("field %q over the unfiltered list, want empty", got)
+	}
+}
+
+func TestSongsFindFieldFollowsTheURLBackToAFindAfterLeaving(t *testing.T) {
+	r := newSongsRig(t, songsPath, nil)
+	r.tt.Until("the songs", r.tt.Shows("14 songs"))
+	if err := r.tt.Click("Find in your songs"); err != nil {
+		t.Fatal(err)
+	}
+	r.tt.Type("blue")
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
+	r.tt.Until("the matches", r.tt.Shows("2 of 14 songs"))
+	r.router.Push(albumsPath)
+	r.tt.Until("the albums", r.tt.Shows("7 albums"))
+	r.router.Push(songsPath)
+	r.tt.Until("every song", r.tt.Shows("14 songs"))
+	r.router.Back()
+	r.router.Back()
+	r.tt.Until("the matches again", r.tt.Shows("2 of 14 songs"))
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
+	if got := songsFindValue(t, r); got != "blue" {
+		t.Errorf("field %q over the found list, want blue", got)
+	}
+}
+
+func TestSongsFindTypedBeforeLeavingDoesNotOutliveThePage(t *testing.T) {
+	r := newSongsRig(t, songsPath, nil)
+	r.tt.Until("the songs", r.tt.Shows("14 songs"))
+	if err := r.tt.Click("Find in your songs"); err != nil {
+		t.Fatal(err)
+	}
+	r.tt.Type("blue")
+	r.router.Push(albumsPath)
+	r.tt.Until("the albums", r.tt.Shows("7 albums"))
+	r.router.Push(songsPath)
+	r.tt.Until("every song", r.tt.Shows("14 songs"))
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
+	if got := r.router.Location(); strings.Contains(got, "q=") {
+		t.Errorf("a find typed before leaving was written over the fresh page: %q", got)
+	}
+	if got := songsFindValue(t, r); got != "" {
+		t.Errorf("field %q on a fresh page", got)
 	}
 }
