@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/fixture"
@@ -144,7 +145,7 @@ func (r *fieldRig) focusField() {
 func (r *fieldRig) typeAndWait(text string, shows ...string) {
 	r.t.Helper()
 	r.tt.Type(text)
-	r.tt.Advance(hintDelay + time.Millisecond)
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
 	r.tt.Until("the suggestions", r.tt.Shows(shows...))
 }
 
@@ -365,7 +366,7 @@ func TestFieldKeepsPreviousHintsWhileTheNextLoad(t *testing.T) {
 	r.typeAndWait("blu", "Blue Hour")
 	// "blue" is a new term: until its answer arrives the old list stays.
 	r.tt.Type("e")
-	r.tt.Advance(hintDelay + time.Millisecond)
+	r.tt.Advance(kit.TypingRest + time.Millisecond)
 	if !r.tt.HasText("Blue Hour") {
 		t.Error("the list emptied while the next suggestions loaded")
 	}

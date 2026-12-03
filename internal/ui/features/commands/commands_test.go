@@ -227,7 +227,7 @@ func TestPaletteFindsLibraryItemsAfterAPauseAndOpensThem(t *testing.T) {
 	if r.tt.HasText("In Your Library") {
 		t.Error("the library was asked before the typing paused")
 	}
-	r.tt.Advance(libraryDelay + 10*time.Millisecond)
+	r.tt.Advance(kit.TypingRest + 10*time.Millisecond)
 	r.tt.Until("the library section", r.tt.Shows("In Your Library", "Zebra Crossing", "Album · Mia"))
 	if !r.tt.HasText("Search Apple Music for “zebra”") {
 		t.Error("the Apple Music entry is missing under the library's")
@@ -243,7 +243,7 @@ func TestPaletteOpensASongPickedFromTheLibraryAndShiftEnterPlaysIt(t *testing.T)
 	r := newRig(t)
 	r.tt.Key(ui.Ctrl, ui.KeyK)
 	r.tt.Type("quartz")
-	r.tt.Advance(libraryDelay + 10*time.Millisecond)
+	r.tt.Advance(kit.TypingRest + 10*time.Millisecond)
 	r.tt.Until("the song", r.tt.Shows("Quartz Lantern", "Song · Mia"))
 	r.tt.MustClick("Quartz Lantern")
 	r.settle()
@@ -260,7 +260,7 @@ func TestPaletteLeavesOutWhatNoPageCanShow(t *testing.T) {
 	r.routes = []string{"/library/albums"} // no album page, no search
 	r.tt.Key(ui.Ctrl, ui.KeyK)
 	r.tt.Type("zebra")
-	r.tt.Advance(libraryDelay + 10*time.Millisecond)
+	r.tt.Advance(kit.TypingRest + 10*time.Millisecond)
 	r.settle()
 	if r.tt.HasText("Zebra Crossing") || r.tt.HasText("Apple Music") {
 		t.Errorf("entries for pages that do not exist: %q", r.tt.Texts())

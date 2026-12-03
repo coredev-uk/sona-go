@@ -9,7 +9,6 @@ package commands
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -33,11 +32,10 @@ type commands struct {
 	pal  kit.Palette
 	help helpSheet
 
-	// The library lookup follows the typing after a pause: typed is the
-	// trimmed query last seen and since when, term the one searched.
-	typed   string
-	typedAt time.Time
-	term    string
+	// The library lookup follows the typing after a pause: rest follows the
+	// trimmed query, term is the one it settled on and searched.
+	rest kit.Debounce
+	term string
 	// shown keeps the last answer while the next one loads.
 	shown []kit.PaletteEntry
 }
@@ -94,7 +92,7 @@ func (m *commands) togglePalette() {
 		return
 	}
 	m.help.open = false
-	m.typed, m.term, m.shown = "", "", nil // nothing of the last search carries over
+	m.rest, m.term, m.shown = kit.Debounce{}, "", nil // nothing of the last search carries over
 	m.pal.Open()
 }
 

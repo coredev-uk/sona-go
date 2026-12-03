@@ -435,6 +435,7 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 - `kit.QueryError`, `DetailQueryError`, `BackAction`: an error block whose Try again invalidates keys.
 - `store.KeyLibrary…`, `LibraryArtist`, `LibraryAlbum`, `CatalogArtist`, `CatalogAlbum`, `LibrarySearch`: the query keys several features share. Spell them there, as prefix invalidation depends on it.
 - `kit.Bar` (a flat placeholder bar), `kit.ParseHex`, `kit.WidthTracker`, `kit.Entry`, `kit.ReleaseTitle`.
+- **Waiting on typing and on loading** (`kit/delay.go`): `kit.Debounce.Follow(c, typed)` settles typed text once it has rested for `kit.TypingRest` (150 ms) and reports the call that moved it (the top bar's suggestions, the palette's library lookup, the Songs find). `kit.SlowLoad.Show(c, loading)` says whether a loading state shows: not until the load has lasted `kit.LoadingDelay` (200 ms), then until it ends (the Songs table). Each asks for one frame at the end of its wait (`Context.After`), so nothing builds the view on a timer. Tests move the tester's clock with `Advance`.
 - `kit.Fade(e, show)` fades a play button or mark in and out. `kit.HoverRow(row)` gives a list row its hover background and reports whether it is hot. `kit.ToastFailure(what, err)` is the error toast of a failed command.
 
 **Playback helpers** (new files beside what they serve)
@@ -1383,7 +1384,8 @@ Eight pages under the sidebar's Library section, the sync mirror and its sidebar
 - Albums, Playlists and Recently added are a `kit.CoverGrid`; Songs and Favourite songs are a `kit.TrackList`. Both are built in the page's one scroll container (`scrollPage`, which hands the kit its `Pane`). Selection, keyboard navigation, menus and drag are the kit's.
 - A tile or row links to a page only when `env.HasRoute` says it exists.
 - Songs play through `PlaybackService.PlayLibrary(sort, desc, query, start)`, the others through the queue commands.
-- **Songs find.** The Songs header has a `kit.SearchField` ("Find in your songs", in a search landmark) before the Sort select. The words are `?q=` (`listQuery.find`, kept as typed; `listSpec.find` turns it on), so Back, Forward, a link and a restore keep them. Typing writes the URL with `Router.Replace` (one history entry whatever the keystrokes); `syncFind` copies the URL into the field only when the URL changed by something other than the field's own write (`songsPage.sent`).
+- **Songs find.** The Songs header has a `kit.SearchField` ("Find in your songs", in a search landmark) before the Sort select. The words are `?q=` (`listQuery.find`, kept as typed; `listSpec.find` turns it on), so Back, Forward, a link and a restore keep them. The field's text settles through a `kit.Debounce` (`songsPage.rest`): once it has rested for `kit.TypingRest` the page writes the URL with `Router.Replace` (one history entry whatever the keystrokes, and one query per burst of typing, not one per keystroke); `syncFind` copies the URL into the field only when the URL changed by something other than the field's own write (`songsPage.sent`).
+  - **Rows stay while the next query loads.** `songsPage` reads two queries: `cur`, the URL's, and `q`, the one whose rows the table shows. `songsRows` makes `q` the `cur` as soon as `cur`'s first page is in; until then it keeps the last `q` that had rows (`songsView.shown`) and reads it from the store's cache, so the count, Play, the letter rail, the sort arrow and what a row plays all describe the rows on screen. The controls start from `cur`, so a change made meanwhile never undoes another. A `kit.SlowLoad` (`songsView.slow`) makes the skeleton, and the empty count and disabled Play with it, appear only if `cur`'s page is still out after `kit.LoadingDelay`, and then keeps it until an answer lands, whatever queries replace `cur`. `songsView` lives on the page's root element (`ui.Local`), so a page opened again has no rows of an earlier visit to keep. A sort change takes the same path.
   - Go answers it: `ListOptions.Query` keeps the songs whose id the `search_fts` index finds for `matchExpr(query)` (a prefix of every word in the name, artist or album, as Search), in the page's own order and paging. `LibraryService.Songs` takes the query and its Total counts the matches (`Library.SongCount`). `PlayLibrary` takes the same query, so Play, Shuffle and a row play the songs found. A query with no letter or digit lists every song (`listQuery.filtering`).
   - While it filters, the count reads "N of M songs", Play and Shuffle are named "Play the N songs found" and "Shuffle the N songs found", the result is announced, and the letter rail is not built. A result of nothing is not the empty library: a calm "No songs match “…”" with Clear search as its one action (`filteredNone`, past the gate).
   - Escape in the field and its clear button empty it. **No Ctrl+F on the page**: the global `search.focus` (`/`, `Ctrl+F`) keeps it, as on the playlist page (see "Sort and find"); the field is a click or Tab away.
@@ -1398,7 +1400,7 @@ Eight pages under the sidebar's Library section, the sync mirror and its sidebar
 - "No … in your library yet" with the page's hint.
 - Nothing while the first page loads, the account is unknown or restoring, or there are rows.
 
-Loading shows 16 skeleton rows or 12 skeleton tiles.
+Loading shows 16 skeleton rows or 12 skeleton tiles. A page's first read shows them at once. On Songs, a query that changes under rows already shown (a find, a sort) keeps those rows and shows the skeleton only after `kit.LoadingDelay` (see "Songs find").
 
 #### Artists
 
@@ -1648,7 +1650,7 @@ The frame is `kit.Palette` (field, grouped list, hint foot of Move, Run, Close).
 - **Nothing typed**: every shortcut that is not `NoPalette`, whose `When` holds and that is not `Unavailable`. Groups: Pages, Playback, View, Navigation, General (empty groups left out). The places to go come first, so Enter on opening goes somewhere rather than pausing the music.
 - **Typed**:
   - "Commands", ranked by `kit.RankCommands` (label, then keywords), each with its group as a second line since no heading carries it.
-  - "In your library", after a 150 ms pause and from two characters: `SearchService.Library`, 4 per kind, the first 8 of artists, albums, playlists and songs, with a 32 DIP cover and "Kind · subtitle". The last answer stays until the next arrives.
+  - "In your library", after a 150 ms pause (`kit.Debounce`) and from two characters: `SearchService.Library`, 4 per kind, the first 8 of artists, albums, playlists and songs, with a 32 DIP cover and "Kind · subtitle". The last answer stays until the next arrives.
   - "Apple Music" with "Search Apple Music for “term”".
 - A library item opens its page; a song plays alone (`PlaybackService.PlayItems`; a failure is a toast). The Apple Music entry goes to `/search?q=`.
 - An entry whose page no module registered (`Env.HasRoute`) is left out rather than pretending.
@@ -1768,7 +1770,7 @@ The `Search` nav item (icon `search`, primary, order 20), the top bar's search f
 
 A combobox input over `kit.Input` named "Search" (max 520 DIP).
 
-- Suggestions open on focus, click and typing. Hints follow typing after 150 ms (`SearchService.Hints` for Apple Music, `Library(term, 3)` for the library scope; five-minute cache, previous data kept while typing).
+- Suggestions open on focus, click and typing. Hints follow typing after 150 ms (`kit.Debounce`; `SearchService.Hints` for Apple Music, `Library(term, 3)` for the library scope; five-minute cache, previous data kept while typing).
 - The list's runs (completions, top results, recent searches) have headings with an icon. An item row ends in its kind's icon and the active row in a chevron (a play triangle on a song that has no page here, which Enter plays). An empty field lists up to six recent searches.
 - Up/Down/Enter/Escape/Tab and hover work as in a combobox (`combobox.go`: `splitMatch`, `moveActive`).
 - `search.focus` (`/`, `Ctrl+F`) focuses it and selects its text.
@@ -1791,7 +1793,7 @@ A combobox input over `kit.Input` named "Search" (max 520 DIP).
 - The panel and the rows open the result's page (a `RoleLink` named by name and catalogue line). Playing is separate: the best match's amber `kit.PlayButton` disc ("Play {name}") beside the panel, a song row's ghost Play button (`itemRow`, shown on hover and focus, after the link in the Tab order), and the action menu.
 - Only a result with no page here plays as a whole (`RoleButton` "{name}, Play": a library upload, a station that plays when opened), with the disc drawn into the panel.
 - Artists are one row of round portraits (104 DIPs at least). The other groups are denser cover shelves (136 DIPs at least), each under a hairline. Songs are a `TrackList` (the Album column from 720 DIPs; as on the album and playlist pages, activating a row plays and the artist and album cells link). "See all" appears when a group has more.
-- Loading is the same layout in skeleton. Nothing found offers the other scope as its one action.
+- Loading is the same layout in skeleton, and only a first search draws it: a new term keeps the last results on screen until its own arrive (`catalogState`, `libraryState`), and the term reaches the route on Enter or a pick, never per keystroke. Nothing found offers the other scope as its one action.
 - The group page (`group.go`) loads pages as its end comes within a screen. The profile page (`profile.go`) shows a listener and the playlists they share.
 
 #### Recent searches
