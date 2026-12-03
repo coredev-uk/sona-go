@@ -144,9 +144,9 @@ func newThread(in reelInput) thread {
 	th.Again = th.Artist != nil && th.LastArtist != nil && sameItem(*th.LastArtist, th.Artist.Entry.Item)
 	if choices := guessChoices(in); len(choices) > 0 && th.Song != nil {
 		th.Guess = guessSkip
-		switch {
-		case in.Guess == "":
-		case in.Guess == th.Song.Entry.Item.ID:
+		switch in.Guess {
+		case "":
+		case th.Song.Entry.Item.ID:
 			th.Guess = guessRight
 		default:
 			th.Guess = guessWrong
@@ -187,30 +187,30 @@ func reelPages(in reelInput) []reelPage {
 	return out
 }
 
-// carryMax is how many pages in a row one preview may play under: a
-// preview is 30 seconds, and the sound keeps playing without a break while
-// the next page names the same song.
-const carryMax = 2
-
-// assignSongs sets each page's preview (reelPage.Song): the song is about
-// the page, or the page is silent. Songs come from the summary's song
-// chart; before the song page, never the year's top song or one of the
-// guess's three choices, which would give the answer away.
+// assignSongs sets each page's preview (reelPage.Song) from the summary's
+// song chart, so the song is about the page and the deck has variety.
 //
-//   - Welcome and the year: the listener's most played song by the year's
-//     top artist (the year says they led the way); one preview across both.
-//   - Top artist: their next most played song; with no other, the opening
-//     song carries on while it has played under fewer than carryMax pages,
-//     else the page is silent.
-//   - Month by month: a song not used yet by the artist the lead names, or
-//     (when it names none) by the latest month's top artist.
+// Locked pages keep their song, whoever its artist: the top artist's page
+// plays their most played song; the song page the top song; the album page
+// its most played song (when that is the top song, the song page's preview
+// carries on: the only time one plays under two pages), else a chart song
+// from the album. Every other page plays an artist the deck has not heard:
+// not one an earlier page played, and not one a locked page still to come
+// plays.
+//
+//   - Welcome and the year: one preview across both, by an artist with no
+//     page of their own (not the top artist, nor the top song's or album's).
+//   - Month by month: one of the months' leaders, the artist the lead names
+//     first, then the latest months' leaders; else any unheard artist.
 //   - The guess: silent.
-//   - Top song: the top song.
-//   - Top album: its most played song (when that is the top song, the song
-//     page's carries on); without one, a chart song from the album.
-//   - Milestones: the album's song carries on if it has played under one
-//     page only; else silent.
-//   - The year in three: the year's top song again, as the close.
+//   - Milestones and the year in three: any unheard artist.
+//
+// The open pages take the highest such song on the chart; with no unheard
+// artist left, the highest song not played yet; with none, they are
+// silent. No song plays on two pages but the album's carry-over, and no
+// page before the guess plays the top song or one of its three choices,
+// which would give the answer away. Artists are told apart by their
+// catalogue IDs where the chart gives them, else by name (artistKeys).
 func assignSongs(pages []reelPage, in reelInput, th thread) {
 	var chart []services.Item
 	if in.Summary != nil {
@@ -220,87 +220,201 @@ func assignSongs(pages []reelPage, in reelInput, th thread) {
 			}
 		}
 	}
+	guessAt := slices.IndexFunc(pages, func(p reelPage) bool { return p.Kind == pageGuess })
 	hidden := map[string]bool{}
-	if th.Song != nil {
+	if guessAt >= 0 {
 		hidden[catalogID(th.Song.Entry.Item)] = true
-	}
-	if slices.ContainsFunc(pages, func(p reelPage) bool { return p.Kind == pageGuess }) {
 		for _, it := range guessChoices(in) {
 			hidden[catalogID(it)] = true
 		}
 	}
-	used := map[string]bool{}
-	// by is the first chart song matching ok, not hidden, not used.
-	by := func(ok func(services.Item) bool) string {
-		for _, it := range chart {
-			if id := catalogID(it); id != "" && !hidden[id] && !used[id] && ok(it) {
-				return id
+	// allowed says page i may play song id as far as the guess goes.
+	allowed := func(i int, id string) bool { return id != "" && (i >= guessAt || !hidden[id]) }
+
+	// The locked pages' songs, and the artists each holds: the song and the
+	// album first, so the artist's page takes another of theirs when the
+	// album's song is theirs too.
+	locked := map[int]services.Item{}
+	holds := map[int][]string{}
+	lockedIDs := map[string]bool{}
+	lock := func(i int, it *services.Item) {
+		if it != nil {
+			locked[i] = *it
+			holds[i] = append(holds[i], artistKeys(*it)...)
+			lockedIDs[catalogID(*it)] = true
+		}
+	}
+	// first is the highest chart song page i may play that matches ok and
+	// no other locked page plays.
+	first := func(i int, ok func(services.Item) bool) *services.Item {
+		for j := range chart {
+			if id := catalogID(chart[j]); allowed(i, id) && !lockedIDs[id] && ok(chart[j]) {
+				return &chart[j]
 			}
 		}
-		return ""
+		return nil
 	}
-	// run is how many pages in a row before i play id.
-	run := func(i int, id string) int {
-		n := 0
-		for j := i - 1; j >= 0 && id != "" && pages[j].Song == id; j-- {
-			n++
-		}
-		return n
-	}
-	var top services.Item
-	if th.Artist != nil {
-		top = th.Artist.Entry.Item
-	}
-	byTop := func(it services.Item) bool { return th.Artist != nil && byArtist(it, top) }
-	opening := by(byTop)
-	for i := range pages {
-		p := &pages[i]
+	for i, p := range pages {
 		switch p.Kind {
-		case pageWelcome, pageYear:
-			p.Song = opening
-		case pageArtist:
-			used[opening] = true
-			if id := by(byTop); id != "" {
-				p.Song = id
-			} else if run(i, opening) < carryMax {
-				p.Song = opening
+		case pageSong:
+			lock(i, &th.Song.Entry.Item)
+		case pageAlbum:
+			holds[i] = artistKeys(th.Album.Entry.Item)
+			it := th.Album.TopSong
+			if it == nil {
+				it = first(i, func(s services.Item) bool { return onAlbum(s, th.Album.Entry.Item) })
 			}
-		case pageMonths:
-			named := p.Item
-			if named == nil {
-				for j := len(p.Months) - 1; j >= 0; j-- {
-					if p.Months[j].Artist != nil {
-						named = p.Months[j].Artist
-						break
-					}
+			lock(i, it)
+		}
+	}
+	if i := slices.IndexFunc(pages, func(p reelPage) bool { return p.Kind == pageArtist }); i >= 0 {
+		top := th.Artist.Entry.Item
+		holds[i] = artistKeys(top)
+		lock(i, first(i, func(s services.Item) bool { return byArtist(s, top) }))
+	}
+
+	heard := map[string]bool{}
+	played := map[string]bool{}
+	// unheard says the song's artist is neither heard nor held by a locked
+	// page after i (nor in also).
+	unheard := func(i int, it services.Item, also []string) bool {
+		for _, k := range artistKeys(it) {
+			if heard[k] || slices.Contains(also, k) {
+				return false
+			}
+			for j, ks := range holds {
+				if j > i && slices.Contains(ks, k) {
+					return false
 				}
 			}
-			if named != nil {
-				artist := *named
-				p.Song = by(func(it services.Item) bool { return byArtist(it, artist) })
-			}
-		case pageSong:
-			p.Song = catalogID(th.Song.Entry.Item)
-		case pageAlbum:
-			switch {
-			case th.Album.TopSong != nil:
-				p.Song = catalogID(*th.Album.TopSong)
-			default:
-				album := th.Album.Entry.Item
-				clear(hidden)
-				p.Song = by(func(it services.Item) bool { return onAlbum(it, album) })
-			}
-		case pageMilestones:
-			if i > 0 && pages[i-1].Kind == pageAlbum && run(i, pages[i-1].Song) < carryMax {
-				p.Song = pages[i-1].Song
-			}
-		case pageThree:
-			if th.Song != nil {
-				p.Song = catalogID(th.Song.Entry.Item)
+		}
+		return true
+	}
+	// open is the highest chart song page i may take that matches ok: not
+	// played, not a locked page's, by an unheard artist.
+	open := func(i int, also []string, ok func(services.Item) bool) (services.Item, bool) {
+		for _, it := range chart {
+			if id := catalogID(it); allowed(i, id) && !played[id] && !lockedIDs[id] && unheard(i, it, also) && ok(it) {
+				return it, true
 			}
 		}
-		used[p.Song] = true
+		return services.Item{}, false
 	}
+	// fallback is the highest chart song page i may take not played yet.
+	fallback := func(i int) (services.Item, bool) {
+		for _, it := range chart {
+			if id := catalogID(it); allowed(i, id) && !played[id] && !lockedIDs[id] {
+				return it, true
+			}
+		}
+		return services.Item{}, false
+	}
+	anySong := func(services.Item) bool { return true }
+	var opening *services.Item
+	for i := range pages {
+		p := &pages[i]
+		var it services.Item
+		ok := false
+		switch p.Kind {
+		case pageArtist, pageSong, pageAlbum:
+			it, ok = locked[i]
+		case pageWelcome, pageYear:
+			if opening == nil {
+				var own []string
+				if th.Artist != nil {
+					own = append(own, artistKeys(th.Artist.Entry.Item)...)
+				}
+				if th.Song != nil {
+					own = append(own, artistKeys(th.Song.Entry.Item)...)
+				}
+				if th.Album != nil {
+					own = append(own, artistKeys(th.Album.Entry.Item)...)
+				}
+				it, ok = open(i, own, anySong)
+				if !ok {
+					it, _ = fallback(i)
+				}
+				opening = &it
+			}
+			it, ok = *opening, catalogID(*opening) != ""
+		case pageMonths:
+			for _, leader := range monthLeaders(*p) {
+				if it, ok = open(i, nil, func(s services.Item) bool { return byArtist(s, leader) }); ok {
+					break
+				}
+			}
+			if !ok {
+				it, ok = open(i, nil, anySong)
+			}
+			if !ok {
+				it, ok = fallback(i)
+			}
+		case pageMilestones, pageThree:
+			if it, ok = open(i, nil, anySong); !ok {
+				it, ok = fallback(i)
+			}
+		}
+		if !ok {
+			continue
+		}
+		p.Song = catalogID(it)
+		played[p.Song] = true
+		for _, k := range artistKeys(it) {
+			heard[k] = true
+		}
+	}
+}
+
+// monthLeaders are the months page's leaders in the order their songs are
+// tried: the artist the lead names, then the latest months' leaders.
+func monthLeaders(p reelPage) []services.Item {
+	var out []services.Item
+	add := func(a *services.Item) {
+		if a != nil && !slices.ContainsFunc(out, func(b services.Item) bool { return sameItem(*a, b) }) {
+			out = append(out, *a)
+		}
+	}
+	add(p.Item)
+	for j := len(p.Months) - 1; j >= 0; j-- {
+		add(p.Months[j].Artist)
+	}
+	return out
+}
+
+// artistKeys are what tell an item's artist apart: the catalogue IDs where
+// Apple gives them, else (and also) the name. A compilation has none.
+func artistKeys(it services.Item) []string {
+	var out []string
+	add := func(prefix, v string) {
+		if v != "" {
+			out = append(out, prefix+v)
+		}
+	}
+	ids := func(as []services.Artist) {
+		for _, a := range as {
+			add("id:", a.ID)
+			add("id:", a.CatalogID)
+		}
+	}
+	switch {
+	case it.Kind == services.ItemArtist:
+		add("id:", it.ID)
+		if it.Artist != nil {
+			add("id:", it.Artist.CatalogID)
+		}
+		add("name:", it.Name)
+		return out
+	case compilation(it):
+		return nil
+	case it.Song != nil:
+		add("id:", it.Song.ArtistID)
+		ids(it.Song.Artists)
+	case it.Album != nil:
+		add("id:", it.Album.ArtistID)
+		ids(it.Album.Artists)
+	}
+	add("name:", it.Subtitle)
+	return out
 }
 
 // onAlbum says the chart song it is from album: by the album's ID, else
@@ -587,7 +701,7 @@ func artistNote(th thread) (sentence, bool) {
 	}
 	since := yearText(a.HighlightYear)
 	switch {
-	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0 && !(th.Again && a.HighlightYear >= th.Prior):
+	case a.Highlight == services.ReplayHighlightLoyalty && a.HighlightYear > 0 && (!th.Again || a.HighlightYear < th.Prior):
 		return b.sentence(i18n.T("They've been a top artist of yours since {year}.", "year", since)), true
 	case a.Highlight == services.ReplayHighlightThrowback && a.HighlightYear > 0 && !th.Again:
 		return b.sentence(i18n.T("They were last among your top artists in {year}.", "year", since)), true

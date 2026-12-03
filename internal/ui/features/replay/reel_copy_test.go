@@ -531,21 +531,22 @@ func itemIDs(items []services.Item) []string {
 	return out
 }
 
-// songsReel is the fixture year with a song chart of ten whose artists are
-// by (ar<n> IDs, nothing by name): so1 is the top song, and so1 to so3 are
-// the guess's choices. The top album's most played song is so3.
+// songsReel is the fixture year with a song chart of len(by) songs, so<n>
+// by by[n-1] (its ID, and "Band <ID>" as its line): so1 is the top song,
+// so1 to so3 are the guess's choices, and so3 is the top album's most
+// played song, the album by its artist.
 func songsReel(by ...string) reelInput {
 	in := copyReel()
 	songs := chartOf(*in.Summary, services.ReplaySongs)
+	songs.Entries = songs.Entries[:len(by)]
 	for i := range songs.Entries {
 		it := &songs.Entries[i].Item
-		it.Subtitle = "Someone Else"
-		it.Song.ArtistID = ""
-		if i < len(by) {
-			it.Song.ArtistID = by[i]
-		}
+		it.Subtitle, it.Song.ArtistID = "Band "+by[i], by[i]
 	}
 	in.Reel.Song.Entry.Item = songs.Entries[0].Item
+	top := songs.Entries[2].Item
+	in.Reel.Album.TopSong = &top
+	in.Reel.Album.Entry.Item.Subtitle, in.Reel.Album.Entry.Item.Album.ArtistID = top.Subtitle, top.Song.ArtistID
 	return in
 }
 
@@ -560,69 +561,79 @@ func songsOf(pages []reelPage) map[pageKind]string {
 
 func TestReelPagesSongs(t *testing.T) {
 	all := []pageKind{pageWelcome, pageYear, pageArtist, pageMonths, pageGuess, pageSong, pageAlbum, pageMilestones, pageThree}
+	noSummary := copyReel()
+	noSummary.Summary = nil
 	tests := []struct {
 		name string
 		in   reelInput
 		edit func(in *reelInput)
-		want []string // by page, in all's order
+		want []string // by page, in all's order ("-": not in the deck)
 	}{
 		{
-			// The top artist's songs: so1 (the top song), so2 (a choice),
-			// so4, so5 and so9. The months' run is theirs too.
-			name: "every page about its song",
-			in:   songsReel("ar1", "ar1", "ar2", "ar1", "ar1", "ar7", "ar7", "ar9", "ar1", "ar5"),
-			want: []string{"so4", "so4", "so5", "so9", "", "so1", "so3", "so3", "so1"},
+			// The welcome takes the first artist with no page of their own
+			// (ar7); the months' named leader (ar1) is heard, so the latest
+			// month's (ar12); the milestones and the three new artists.
+			name: "every open page a new artist",
+			in:   songsReel("ar1", "ar2", "ar5", "ar1", "ar7", "ar8", "ar12", "ar9", "ar1", "ar4"),
+			want: []string{"so5", "so5", "so4", "so7", "", "so1", "so3", "so2", "so6"},
 		},
 		{
-			// One other song by them: it opens, and the artist page would
-			// be its third page.
-			name: "the artist's only song does not play a third page",
-			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar5"),
-			want: []string{"so4", "so4", "", "", "", "so1", "so3", "so3", "so1"},
+			// The welcome skips the top artist (so4, so6) and the album's
+			// (so5); the months find no unheard leader and take any new
+			// artist; the three, with none left, the highest not played.
+			name: "the pages with an artist of their own, and the fallback",
+			in:   songsReel("ar1", "ar2", "ar5", "ar1", "ar5", "ar1", "ar9", "ar4"),
+			want: []string{"so7", "so7", "so4", "so8", "", "so1", "so3", "so2", "so5"},
 		},
 		{
-			name: "nothing by the top artist",
-			in:   songsReel("ar1", "ar2", "ar3", "ar4", "ar5"),
-			want: []string{"", "", "", "", "", "so1", "so3", "so3", "so1"},
+			// The top song is ar2's: the welcome skips ar2 too. The months,
+			// with no unheard artist left, take the highest song not played.
+			name: "the welcome skips the top song's artist",
+			in:   songsReel("ar2", "ar4", "ar3", "ar1", "ar2", "ar6"),
+			want: []string{"so6", "so6", "so4", "so5", "", "so1", "so3", "so2", ""},
 		},
 		{
-			// The months keep changing: the latest month's artist (ar12).
-			name: "the months without one artist",
-			in:   songsReel("ar1", "ar2", "ar3", "ar4", "ar5", "ar6", "ar12"),
-			edit: func(in *reelInput) {
-				in.Reel.Months, in.Reel.Run = monthTops(1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), nil
-			},
-			want: []string{"", "", "", "so7", "", "so1", "so3", "so3", "so1"},
+			// The run's artist (ar6) opened the deck: the months take the
+			// latest month's leader (ar12).
+			name: "the months skip a heard leader",
+			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar6", "ar12"),
+			edit: func(in *reelInput) { in.Reel.Months, in.Reel.Run = monthTops(1, 1, 6, 6, 6, 1, 12), runOf(6, 2, 4) },
+			want: []string{"so5", "so5", "so4", "so6", "", "so1", "so3", "so2", ""},
 		},
 		{
-			// The album's song is the top song, playing from the song page:
-			// it carries on, and the milestones would be its third page.
+			name: "the months' named leader unheard",
+			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar9", "ar6", "ar12"),
+			edit: func(in *reelInput) { in.Reel.Months, in.Reel.Run = monthTops(1, 1, 6, 6, 6, 1, 12), runOf(6, 2, 4) },
+			want: []string{"so5", "so5", "so4", "so6", "", "so1", "so3", "so2", "so7"},
+		},
+		{
+			// Every song is the top artist's: the open pages before the
+			// guess are silent, and after it take what is left.
+			name: "nothing left: silent",
+			in:   songsReel("ar1", "ar1", "ar1", "ar1"),
+			want: []string{"", "", "so4", "", "", "so1", "so3", "so2", ""},
+		},
+		{
+			// The album's song is the top song: it carries on from the
+			// song page, the only song on two pages.
 			name: "the album's song is the top song",
-			in:   songsReel("ar1", "ar2", "ar3", "ar1"),
+			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar5", "ar6"),
 			edit: func(in *reelInput) { in.Reel.Album.TopSong = new(in.Reel.Song.Entry.Item) },
-			want: []string{"so4", "so4", "", "", "", "so1", "so1", "", "so1"},
+			want: []string{"so5", "so5", "so4", "so6", "", "so1", "so1", "so2", "so3"},
 		},
 		{
-			// No top song for the album: a chart song from it.
 			name: "a chart song from the album",
-			in:   songsReel("ar1", "ar2", "ar3"),
+			in:   songsReel("ar1", "ar2", "ar3", "ar1", "ar5", "ar8", "ar7"),
 			edit: func(in *reelInput) {
 				in.Reel.Album.TopSong = nil
-				chartOf(*in.Summary, services.ReplaySongs).Entries[7].Item.Song.AlbumID = in.Reel.Album.Entry.Item.ID
+				chartOf(*in.Summary, services.ReplaySongs).Entries[5].Item.Song.AlbumID = in.Reel.Album.Entry.Item.ID
 			},
-			want: []string{"", "", "", "", "", "so1", "so8", "so8", "so1"},
-		},
-		{
-			name: "the album and no song of it",
-			in:   songsReel("ar1", "ar2", "ar3"),
-			edit: func(in *reelInput) { in.Reel.Album.TopSong = nil },
-			want: []string{"", "", "", "", "", "so1", "", "", "so1"},
+			want: []string{"so5", "so5", "so4", "so7", "", "so1", "so6", "so2", "so3"},
 		},
 		{
 			name: "no summary",
-			in:   songsReel(),
-			edit: func(in *reelInput) { in.Summary = nil },
-			want: []string{"", "", "", "", "-", "so1", "so3", "so3", "so1"},
+			in:   noSummary,
+			want: []string{"", "", "", "", "-", "so1", "so3", "", ""},
 		},
 	}
 	for _, tc := range tests {
@@ -653,7 +664,8 @@ func TestReelPagesSongs(t *testing.T) {
 
 // TestReelPagesSongsNeverGiveTheGuessAway holds for every arrangement of the
 // chart's artists: no page before the guess plays the top song or one of
-// the choices, and no song plays under three pages in a row.
+// the choices, and no song plays on two pages but the welcome's into the
+// year and the top song's into the album.
 func TestReelPagesSongsNeverGiveTheGuessAway(t *testing.T) {
 	for seed := range 6 {
 		var by []string
@@ -667,7 +679,8 @@ func TestReelPagesSongsNeverGiveTheGuessAway(t *testing.T) {
 			choices[catalogID(it)] = true
 		}
 		guessed := false
-		for i, p := range pages {
+		seen := map[string]pageKind{}
+		for _, p := range pages {
 			if p.Kind == pageGuess {
 				guessed = true
 				if p.Song != "" {
@@ -677,9 +690,11 @@ func TestReelPagesSongsNeverGiveTheGuessAway(t *testing.T) {
 			if !guessed && choices[p.Song] {
 				t.Errorf("%v: page %d plays choice %q before the guess", by, p.Kind, p.Song)
 			}
-			if i >= 2 && p.Song != "" && pages[i-1].Song == p.Song && pages[i-2].Song == p.Song {
-				t.Errorf("%v: %q plays a third page in a row on page %d", by, p.Song, p.Kind)
+			carried := (seen[p.Song] == pageWelcome && p.Kind == pageYear) || (seen[p.Song] == pageSong && p.Kind == pageAlbum)
+			if k, ok := seen[p.Song]; ok && p.Song != "" && !carried {
+				t.Errorf("%v: %q plays on pages %d and %d", by, p.Song, k, p.Kind)
 			}
+			seen[p.Song] = p.Kind
 		}
 	}
 }

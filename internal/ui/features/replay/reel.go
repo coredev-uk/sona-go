@@ -100,8 +100,10 @@ type reelState struct {
 	ptrSeen      bool
 	stripFocused bool
 
-	// choices are the guess page's buttons this build, for Up and Down.
-	choices []ui.Element
+	// choices are the guess page's buttons this build, for Up and Down;
+	// guessHot is the choice under the pointer or the focus, "" for none.
+	choices  []ui.Element
+	guessHot string
 
 	menus   *kit.ActionMenus
 	count   *countShape

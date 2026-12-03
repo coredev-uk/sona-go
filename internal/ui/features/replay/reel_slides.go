@@ -722,22 +722,28 @@ func (r *replay) welcomePage(c *ui.Context, g reelGeom, e *entrance, pg reelPage
 	})
 }
 
-// guessPage is the guess before the top song: the question, then the year's
-// three most played songs (in an order that is not their ranks) as buttons
-// across the page, each its cover, title and artist, with its key (1, 2, 3)
-// as a keycap apart under them, so it never reads as a rank. A pick, a
-// click or the key, opens the song page, which answers it; Next or Space
-// moves on without one. Nothing here moves by itself, so reduced motion
-// changes nothing.
+// guessPage is the guess before the top song, the reel's one page to answer:
+// the question, a line saying so, then the year's three most played songs
+// (in an order that is not their ranks) as buttons across the page, each its
+// cover, title and artist, with its key (1, 2, 3) as a keycap apart under
+// them, so it never reads as a rank. The pointer over a choice, or the
+// keyboard's focus on it, rings its cover and holds the other two back, so
+// the three read as things to pick. A pick, a click or the key, opens the
+// song page, which answers it; Next or Space moves on without one. Nothing
+// here moves by itself, so reduced motion changes nothing but the fades.
 func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) {
 	d := &r.reel
 	gap := round32(48 * g.s)
 	colW := float32(math.Floor(float64((g.fullW - gap*2) / 3)))
-	pic := min(colW, round32(0.32*g.vh))
+	pic := min(colW, round32(0.3*g.vh))
 	note := g.bodyStyle(ui.Color{})
 	tk := theme.Current()
+	ring := max(round32(3*g.s), 2)
+	hot := ""
 	ui.Column(c.Key("guess")).FillWidth().FillHeight().Justify(ui.Center).PassThrough().Children(func() {
 		top := r.words(c, g, e, pg, g.colW, true)
+		e.line(g.text(c, "hint", i18n.T("Pick one, or wait for the answer."), note.size, reelNoteLH, 500, "ink-muted", 2).
+			Margin(round32(12*g.s), 0, 0, 0))
 		row := ui.Row(c.Key("choices")).Gap(gap).Margin(top, 0, 0, 0).AlignItems(ui.Start).PassThrough()
 		row.Children(func() {
 			for i, it := range pg.Choices {
@@ -750,10 +756,20 @@ func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) 
 					desc = i18n.T("{artist}, key {n}", "artist", it.Subtitle, "n", key)
 				}
 				b := ui.ButtonBase(c.Key("choice:" + it.ID)).Width(colW).Shrink(0).Radius(tk.Radius["sm"]).Label(it.Name).
-					Description(desc).Justify(ui.Start)
+					Description(desc).Justify(ui.Start).Cursor(ui.CursorPointer)
+				on := b.Hovered() || b.FocusVisible()
+				if on {
+					hot = it.ID
+				}
 				b.Children(func() {
-					ui.Column(c.Key("card")).Width(colW).Gap(round32(4 * g.s)).Children(func() {
-						kit.Artwork(c.Key("art"), r.env.Art, artOf(it, true), pic, kit.ArtOpts{Edge: true}).Margin(0, 0, round32(14*g.s), 0)
+					card := ui.Column(c.Key("card")).Width(colW).Gap(round32(4 * g.s))
+					fadeTo(card, "back", d.guessHot == "" || d.guessHot == it.ID, 1, 0.5)
+					card.Children(func() {
+						ui.Box(c.Key("cover")).Size(pic, pic).Margin(0, 0, round32(14*g.s), 0).Children(func() {
+							kit.Artwork(c.Key("art"), r.env.Art, artOf(it, true), pic, kit.ArtOpts{Edge: true})
+							kit.Fade(ui.Box(c.Key("ring")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+								Radius(tk.Radius["sm"]).Border(ring, theme.C("ink")).IgnoreInput(true), on)
+						})
 						g.text(c, "name", it.Name, note.size, 1.25, 700, "ink", 2).Role(ui.RoleNone)
 						if it.Subtitle != "" {
 							g.text(c, "by", it.Subtitle, note.size, 1.25, 500, "ink-muted", 1).Role(ui.RoleNone)
@@ -771,6 +787,26 @@ func (r *replay) guessPage(c *ui.Context, g reelGeom, e *entrance, pg reelPage) 
 			}
 		})
 	})
+	// The choice under the pointer is known only once its button is built,
+	// so the other two are held back from the next build.
+	if hot != d.guessHot {
+		d.guessHot = hot
+		c.Invalidate()
+	}
+}
+
+// fadeTo eases e's opacity to full where on and to off otherwise, over the
+// press time (at once under reduced motion).
+func fadeTo(e ui.Element, key string, on bool, full, off float32) {
+	to := off
+	if on {
+		to = full
+	}
+	if theme.ReducedMotion() {
+		e.Opacity(to)
+		return
+	}
+	e.Opacity(e.Animate(key, to, theme.Current().Motion["press"].Duration))
 }
 
 // monthsPage is the words, then the months in calendar order across the

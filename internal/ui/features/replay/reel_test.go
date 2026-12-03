@@ -321,11 +321,11 @@ func TestReelMinutesCountUpOnce(t *testing.T) {
 	r.after(shiftFor + countFor)
 	r.step()
 	r.key(ui.KeyLeft)
-	if d.countAt != from {
+	if !d.countAt.Equal(from) {
 		t.Error("the figure counted again on coming back")
 	}
 	r.key(ui.KeyHome)
-	if d.countAt == from {
+	if d.countAt.Equal(from) {
 		t.Error("starting again did not count again")
 	}
 }

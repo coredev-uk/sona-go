@@ -5496,6 +5496,10 @@ msgstr "Phone call"
 msgid "Piano"
 msgstr "Piano"
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Pick one, or wait for the answer."
+msgstr "Pick one, or wait for the answer."
+
 #: internal/ui/features/home/page.go
 msgid "Picked for you {fetched}"
 msgstr "Picked for you {fetched}"

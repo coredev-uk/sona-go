@@ -5496,6 +5496,10 @@ msgstr ""
 msgid "Piano"
 msgstr ""
 
+#: internal/ui/features/replay/reel_slides.go
+msgid "Pick one, or wait for the answer."
+msgstr ""
+
 #: internal/ui/features/home/page.go
 msgid "Picked for you {fetched}"
 msgstr ""
