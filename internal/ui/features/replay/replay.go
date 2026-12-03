@@ -9,8 +9,9 @@
 //
 // The period is in the route (/replay?period=year-2025, or "all-time", or
 // "month-2025-11"), so Back returns to the last one; ItemReplay links
-// (Home's Replay card, any replay.music.apple.com link) open the page at
-// theirs. Without a period the page opens the newest year. With reel=1 on a
+// (Home's Replay card, any replay.music.apple.com link shown in the app;
+// not one Sona is launched with, which app.ParseURL does not know) open the
+// page at theirs. Without a period the page opens the newest year. With reel=1 on a
 // year (/replay?period=year-2025&reel=1) the year's highlight reel, a timed
 // story of slides, covers the window as the module's Layer (reel.go;
 // docs/design.md, "Highlight Reel").
