@@ -3742,12 +3742,23 @@ msgstr ""
 msgid "Keep connected"
 msgstr ""
 
+#: internal/ui/features/settings/find.go
+#: internal/ui/features/settings/motionartwork.go
+#: internal/ui/features/settings/motiondiag.go
+#: internal/ui/features/settings/settingsfile.go
+msgid "Keep motion on battery"
+msgstr ""
+
 #: internal/ui/features/onboarding/desktop.go
 msgid "Keep playing"
 msgstr ""
 
 #: internal/ui/features/settings/desktop.go
 msgid "Keep playing in the background"
+msgstr ""
+
+#: internal/ui/features/settings/motionartwork.go
+msgid "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
 msgstr ""
 
 #: internal/ui/features/settings/summaries.go
@@ -5160,12 +5171,20 @@ msgid "On This Computer"
 msgstr ""
 
 #: internal/ui/features/settings/motiondiag.go
+msgid "On UPS battery: motion artwork keeps playing"
+msgstr ""
+
+#: internal/ui/features/settings/motiondiag.go
 msgid "On UPS battery: motion artwork pauses"
 msgstr ""
 
 #: internal/ui/features/player/nowplaying_view.go
 #: internal/ui/features/radio/station.go
 msgid "On air"
+msgstr ""
+
+#: internal/ui/features/settings/motiondiag.go
+msgid "On battery: motion artwork keeps playing"
 msgstr ""
 
 #: internal/ui/features/settings/motiondiag.go
@@ -9821,6 +9840,10 @@ msgstr ""
 
 #: internal/ui/kit/overlays_palette.go
 msgid "or"
+msgstr ""
+
+#: internal/ui/features/settings/find.go
+msgid "power, laptop, pause, animation, lyrics"
 msgstr ""
 
 #: internal/ui/features/private/private.go

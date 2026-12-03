@@ -236,6 +236,11 @@ func settingIndex(shortcuts []module.BoundShortcut) []settingEntry {
 			ID: "motion-artwork", Section: secAppearance, Group: appearance, Title: i18n.T("Motion artwork"),
 			Keywords: i18n.T("video, animated covers"),
 		},
+		{
+			ID: "motion-on-battery", Section: secAppearance, Group: appearance, Title: i18n.T("Keep motion on battery"),
+			Keywords: i18n.T("power, laptop, pause, animation, lyrics"),
+			When:     func(c findContext) bool { return c.caps != nil && c.caps.PowerState },
+		},
 
 		{ID: "scrobble-lastfm", Section: secConnections, Group: scrobbling, Title: i18n.T("Last.fm")},
 		{ID: "scrobble-listenbrainz", Section: secConnections, Group: scrobbling, Title: i18n.T("ListenBrainz")},

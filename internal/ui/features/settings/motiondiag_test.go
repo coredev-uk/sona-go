@@ -87,6 +87,54 @@ func TestDecoderHelpNamesWhatEachSystemNeeds(t *testing.T) {
 	}
 }
 
+// With Keep motion on battery on, battery power is not why motion is off, and
+// Diagnostics says the real power source and that the pause is off.
+func TestKeepMotionOnBatteryIsShownAndIsNotTheReasonMotionIsOff(t *testing.T) {
+	kept := playingReport()
+	kept.OnBattery, kept.KeepOnBattery = true, true
+	st := idleStatus()
+	st.Power = services.PowerState{Followed: true, Source: "battery", OnBattery: true, UPower: true}
+	g := motionGroup(kept, st, diagNow)
+	if r := rowOf(t, g, "Keep motion on battery"); r.value != "On" {
+		t.Errorf("setting row: %+v", r)
+	}
+	if r := rowOf(t, g, "Power"); r.value != "On battery: motion artwork keeps playing" || r.status != statusOK {
+		t.Errorf("power: %+v", r)
+	}
+	if r := rowOf(t, g, "Motion artwork"); r.value != "Plays where Apple has it" || r.status != statusOK {
+		t.Errorf("verdict: %+v", r)
+	}
+	st.Power.Source = "ups"
+	if r := rowOf(t, motionGroup(kept, st, diagNow), "Power"); r.value != "On UPS battery: motion artwork keeps playing" || r.status != statusOK {
+		t.Errorf("ups: %+v", r)
+	}
+
+	// Stopped for another reason on battery: not "Paused on battery".
+	off := kept
+	off.Allowed = false
+	if v := rowOf(t, motionGroup(off, st, diagNow), "Motion artwork").value; strings.Contains(v, "battery") {
+		t.Errorf("battery named as the reason with the pause off: %q", v)
+	}
+	off.ReduceEffects = true
+	if v := rowOf(t, motionGroup(off, st, diagNow), "Motion artwork").value; v != "Off while Reduce effects is on" {
+		t.Errorf("reduce effects: %q", v)
+	}
+
+	// Off: the pause is named, as it was.
+	paused := playingReport()
+	paused.Allowed, paused.OnBattery = false, true
+	g = motionGroup(paused, st, diagNow)
+	if r := rowOf(t, g, "Keep motion on battery"); r.value != "Off" {
+		t.Errorf("setting row off: %+v", r)
+	}
+	if v := rowOf(t, g, "Motion artwork").value; v != "Paused on battery" {
+		t.Errorf("verdict: %q", v)
+	}
+	if r := rowOf(t, g, "Power"); r.value != "On UPS battery: motion artwork pauses" || r.status != statusWarning {
+		t.Errorf("power: %+v", r)
+	}
+}
+
 func TestPowerRowExplainsUPowerAndIgnoredPeripherals(t *testing.T) {
 	st := idleStatus()
 	st.Power = services.PowerState{Followed: true, Source: "mains", UPower: true, Ignored: 2}

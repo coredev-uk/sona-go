@@ -27,7 +27,7 @@ func (o *onboarding) appearanceStep(c *ui.Context) {
 		switch {
 		case reduce:
 			motionHint = i18n.T("Off while Reduce effects is on.")
-		case followsBattery:
+		case followsBattery && !s.MotionArtwork.KeepOnBattery:
 			motionHint = i18n.T("Plays the looping covers some albums have. Paused on battery power.")
 		}
 		list(c, "appearance", []func(){

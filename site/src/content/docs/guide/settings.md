@@ -93,7 +93,8 @@ See [Playback](/guide/playback/) for the equaliser and the output in use.
 | Accent | Chooses the colour that marks what plays. Each theme keeps its own by default. |
 | Your own themes | Opens the folder where your theme files go. |
 | Reduce effects | Uses solid surfaces instead of artwork colour washes (and, on a Mac or Windows 11, instead of the see-through sidebar) and turns animation off. Smoother on software rendering. |
-| Motion artwork | Plays the looping covers some albums and playlists have. Off while Reduce effects is on. Pauses on battery power where Sona can read the power state. |
+| Motion artwork | Plays the looping covers some albums and playlists have. Off while Reduce effects is on. Pauses on battery power where Sona can read the power state, unless Keep motion on battery is on. |
+| Keep motion on battery | Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery. Off by default; shown where Sona can read the power state, and off while Reduce effects is on. |
 
 ## Connections
 

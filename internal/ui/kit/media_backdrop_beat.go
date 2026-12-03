@@ -97,11 +97,11 @@ func (e *beatEnv) pose(r ui.Rect) (s, dx, dy float32) {
 }
 
 // beatOn reports whether a wash may follow the music now: its policy lets
-// ambient motion run (the window shows, Reduce effects, reduced motion and
-// battery all say no) and a GPU draws the window. On the CPU a moving wash
-// is a whole window rasterised and presented per frame (30 a second took
-// 29% of a core: AnimationFrames), a price for decoration; there the wash
-// keeps to its slow drift.
+// ambient motion run (the window shows; Reduce effects, reduced motion and
+// battery, unless the user keeps motion on battery, all say no) and a GPU
+// draws the window. On the CPU a moving wash is a whole window rasterised and
+// presented per frame (30 a second took 29% of a core: AnimationFrames), a
+// price for decoration; there the wash keeps to its slow drift.
 func beatOn(pt *ui.Painter, p *MotionPolicy) bool {
 	return p.Ambient() && accelerated(pt)
 }

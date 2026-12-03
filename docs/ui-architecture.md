@@ -547,9 +547,10 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 
 **Plates** (`media_plates.go`) is a layer of whole pictures under a page, the highlight reel's backgrounds: each `Plate` a cover at its own square size (decoded at it, so a plate the size of an `Artwork` on screen shares its bitmap) or, with `Blur`, the cover's pre-blurred backdrop stretched over its box, at its opacity, all painted by one Draw, cropped to the box. The caller places it and masks it (`Masks`, `MaskLinearGradient`) to dissolve it where words stand. A picture not yet decoded draws nothing, never a placeholder, and fades in when it arrives after the layer showed. The layer fades in and out over 300 ms from `In` and `Out` (`Hold` builds it and asks for its pictures without drawing), drifts linearly to and fro from the clock (`PlateDrift`, a repaint per device pixel moved, `AmbientFrames` at the most) and, with `Scrim`, lays the ground over its box at the least opacity that keeps whatever is under it no lighter than a Backdrop's scrim allows all through the fade. `PrefetchPlates` asks for a layer's pictures ahead at the same sizes. Reduce effects draws nothing.
 
-**MotionPolicy** (`NewMotionPolicy(bus, post, MotionOptions{Files, Setting, Power, Art})`, which the app builds as `Env.Motion`) says whether motion may play.
+**MotionPolicy** (`NewMotionPolicy(bus, post, MotionOptions{Files, Setting, KeepOnBattery, Power, Art})`, which the app builds as `Env.Motion`) says whether motion may play.
 
 - It checks the setting, Reduce effects, reduced motion, battery (`services.EventPower`) and a decoder (`media.Codec`).
+- Battery pauses both `Allowed` (motion artwork) and `Ambient` (the washes' drift and beat), unless `MotionOptions.KeepOnBattery` says the user keeps motion on battery (`config.MotionArtwork.KeepOnBattery`; the app keeps it current from "settings:changed" as it does `Setting`, so a change applies at the next paint). It is read at each call, so toggling it needs no rebuild; `onBattery` stays the real source and `Report` carries both (`OnBattery`, `KeepOnBattery`).
 - The decoder is probed on a goroutine the first time `Allowed` is asked, so GStreamer's start-up and plugin scan on Linux never run on the main thread; motion stays off until it answers. It is "avc" at once on macOS and Windows, where `ui/video` cannot be asked, and a system with no video framework turns motion off at the first open.
 - `SetVisible` (window hidden), `Cover` (Now Playing, full-screen lyrics, a modal) and the cover's own `InView` pause playing videos.
 - It owns the decoders. It opens them off the main thread (`media.OpenMotion`: the file straight from `motion.Cache.Local`, no HTTP) and closes those whose view stopped building them (a sweep, as there is no unmount).
@@ -1315,10 +1316,10 @@ The account menu, Settings, the setup, the player bar and an album page use thos
 - The list and the rows are two queries, `["addons","list"]` and `["addons","rows"]`, fresh for 2 seconds so that coming back to the page reads the folder again.
 - Goldens: `settings-addons-light`, `settings-addons-dark`, `settings-addons-approval-light`.
 
-**Motion** has no feature package. The policy, the power mirror and the provider are `kit.MotionPolicy` (`Env.Motion`: the setting, Reduce effects, reduced motion, `power:changed` and the decoder probe) and the app's motion code, whose `Report()` feeds the bug-report bundle (`MotionService.Report`).
+**Motion** has no feature package. The policy, the power mirror and the provider are `kit.MotionPolicy` (`Env.Motion`: the setting, Keep motion on battery, Reduce effects, reduced motion, `power:changed` and the decoder probe) and the app's motion code, whose `Report()` feeds the bug-report bundle (`MotionService.Report`).
 
 - Settings → Diagnostics builds its motion group from `Report()` once `MotionPolicy.Probed()` is true. Before the decoder probe answers, an empty codec would read as "cannot decode", so the page shows no group.
-- The Power row (followed, unreadable, source, ignored, UPower) and the download and cache rows come from `MotionService.Status()`.
+- The Power row (followed, unreadable, source, ignored, UPower) and the download and cache rows come from `MotionService.Status()`. The real source is always shown; the "Keep motion on battery" row and the wording of the Power row and of the verdict come from `Report().KeepOnBattery`.
 
 ### Music videos (`features/video`)
 

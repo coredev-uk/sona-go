@@ -986,7 +986,7 @@ On macOS and Windows the player is muted and looping, with no cgo and no GStream
 
 #### When it pauses
 
-Videos pause when covered, when the window is hidden, and under reduce-effects, reduced motion or battery power. The power source comes from UPower's devices, not its OnBattery (`internal/power`): an online AC adapter means mains, and peripherals' batteries never count.
+Videos pause when covered, when the window is hidden, and under reduce-effects, reduced motion or battery power (unless the user keeps motion on battery: `config.MotionArtwork.KeepOnBattery`, Settings → Appearance, which makes `MotionPolicy` count the computer as on mains power for motion artwork and ambient motion alike; Go pauses nothing on battery, it only reports the source). The power source comes from UPower's devices, not its OnBattery (`internal/power`): an online AC adapter means mains, and peripherals' batteries never count.
 
 #### Apple's Album Motion Guidelines
 
@@ -1004,7 +1004,7 @@ The guidelines are at help.apple.com/itc/albummotionguide. Apple's two deliverab
 
 - **Continuity with the still**: the still shows until the first frame is decoded (`OpenMotion` decodes it before the cover sees the player). The video then fades in over it from frame 0 in the same box, size, crop and radius. The player loops from the file's own frames, decoding the next pass while the last frames show.
 - **Measured** on macOS 2026-11-06 with Apple's 1080p album loops: a rewind and its first frame take about 6 ms against a 33 ms frame, so the loop shows no gap, black frame or fade to the still. Not measured with libav on Linux `[INFERENCE]`.
-- **Stops**: reduce effects, reduced motion, the Motion artwork setting and battery power stop playback (the still stays), as Apple warns about flashing.
+- **Stops**: reduce effects, reduced motion, the Motion artwork setting and battery power (unless the user keeps motion on battery) stop playback (the still stays), as Apple warns about flashing.
 
 ### Memory
 

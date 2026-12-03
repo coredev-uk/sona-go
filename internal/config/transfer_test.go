@@ -30,7 +30,7 @@ func custom() Settings {
 	s.Audio.SoundCheck = true
 	s.Audio.OutputDevice = "alsa_output.usb-dac"
 	s.Audio.Equalizer = Equalizer{Enabled: true, Preset: "custom", Custom: []float64{3, 2, 1, 0, 0, 0, 0, 1, 2, 3}, Preamp: -2}
-	s.MotionArtwork.Enabled = false
+	s.MotionArtwork = MotionArtwork{Enabled: false, KeepOnBattery: true}
 	s.Queue.ReplaceConfirm = ReplaceConfirm
 	s.Storage.ArtCacheMiB = 2048
 	s.Onboarding.Completed = true
@@ -331,5 +331,36 @@ func TestDeveloperToolsIsOffByDefaultAndTravelsInAnExport(t *testing.T) {
 	im.Apply(&to)
 	if !to.DeveloperTools {
 		t.Error("developerTools did not come back from the export")
+	}
+}
+
+// Keep motion on battery is off by default (motion pauses on battery, as it
+// always has), and an export carries it with the rest of the motion setting;
+// importing it names the row it changed.
+func TestKeepMotionOnBatteryIsOffByDefaultAndTravelsInAnExport(t *testing.T) {
+	d := Defaults()
+	if d.MotionArtwork.KeepOnBattery || !d.MotionArtwork.Enabled {
+		t.Fatalf("defaults %+v: motion is on and pauses on battery", d.MotionArtwork)
+	}
+	from := Defaults()
+	from.MotionArtwork.KeepOnBattery = true
+	b, err := Export(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"keepOnBattery": true`) {
+		t.Errorf("export lacks keepOnBattery:\n%s", b)
+	}
+	im, err := ParseExport(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := Defaults()
+	im.Apply(&to)
+	if !to.MotionArtwork.KeepOnBattery || !to.MotionArtwork.Enabled {
+		t.Errorf("after import %+v: keepOnBattery came back, Enabled stayed on", to.MotionArtwork)
+	}
+	if c := Changes(Defaults(), to); !slices.Equal(c, []string{"motionArtwork.keepOnBattery"}) {
+		t.Errorf("Changes = %v", c)
 	}
 }

@@ -109,15 +109,17 @@ type App struct {
 	// firstPaint runs once, on the first frame drawn.
 	firstPaint func()
 
-	// Motion artwork: the Motion artwork setting as last seen, the release
-	// of the policy's Cover while something covers the page, and what has
-	// been sent to MotionService.Report (nil without services). Main thread.
-	motionOn   bool
-	uncover    func()
-	sendReport func(services.MotionReport)
-	reportAt   time.Time
-	reported   bool
-	lastReport services.MotionReport
+	// Motion artwork: the Motion artwork and Keep motion on battery settings
+	// as last seen, the release of the policy's Cover while something covers
+	// the page, and what has been sent to MotionService.Report (nil without
+	// services). Main thread.
+	motionOn      bool
+	keepOnBattery bool
+	uncover       func()
+	sendReport    func(services.MotionReport)
+	reportAt      time.Time
+	reported      bool
+	lastReport    services.MotionReport
 	// heardState, heardID and heardSince are the state and item the bars
 	// last asked about and when they began (levelsAt). Main thread.
 	heardState, heardID string
@@ -624,7 +626,7 @@ func (a *App) followSettings() {
 	apply := func(s config.Settings) {
 		kit.ApplyAppearance(s)
 		a.keys.rebind(s.Shortcuts)
-		a.motionOn = s.MotionArtwork.Enabled
+		a.motionOn, a.keepOnBattery = s.MotionArtwork.Enabled, s.MotionArtwork.KeepOnBattery
 		a.resume = s.Desktop.ResumeLastRoute
 	}
 	apply(a.opts.Settings.Get())

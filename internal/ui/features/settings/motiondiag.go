@@ -14,7 +14,7 @@ import (
 // state (MotionService.Status). v0.2.0's MotionState.
 type motionState struct {
 	allowed, setting, reduceEffects, reducedMotion bool
-	onBattery                                      bool
+	onBattery, keepOnBattery                       bool
 	// power is Go's power decision; nil until MotionService.Status answers.
 	power *services.PowerState
 	// h264 and hevc: the decoder can play Apple's renditions in that codec.
@@ -26,7 +26,7 @@ type motionState struct {
 func motionStateOf(r services.MotionReport, st *services.MotionStatus) motionState {
 	m := motionState{
 		allowed: r.Allowed, setting: r.Setting, reduceEffects: r.ReduceEffects, reducedMotion: r.ReducedMotion,
-		onBattery: r.OnBattery, h264: r.H264 != "", hevc: r.HEVC != "",
+		onBattery: r.OnBattery, keepOnBattery: r.KeepOnBattery, h264: r.H264 != "", hevc: r.HEVC != "",
 	}
 	if st != nil {
 		p := st.Power
@@ -56,7 +56,7 @@ func motionVerdict(s motionState) diagRow {
 		why = i18n.T("Off while Reduce effects is on")
 	case s.reducedMotion:
 		why = i18n.T("Off: your system asks apps to reduce motion")
-	case s.onBattery:
+	case s.onBattery && !s.keepOnBattery:
 		why = i18n.T("Paused on battery")
 	default:
 		why = i18n.T("Off: Sona can't decode Apple's videos")
@@ -68,8 +68,9 @@ func motionVerdict(s motionState) diagRow {
 	return row
 }
 
-// powerRow is the power source Go decided, and why.
-func powerRow(p *services.PowerState) diagRow {
+// powerRow is the power source Go decided, and why; keepOnBattery is the
+// setting that stops battery power from pausing motion.
+func powerRow(p *services.PowerState, keepOnBattery bool) diagRow {
 	label := i18n.T("Power")
 	if p == nil {
 		return diagRow{label: label, value: i18n.T("Checking…")}
@@ -100,8 +101,14 @@ func powerRow(p *services.PowerState) diagRow {
 	case "ac":
 		return diagRow{label: label, value: i18n.T("Mains power (AC adapter connected)"), status: statusOK, detail: detail}
 	case "battery":
+		if keepOnBattery {
+			return diagRow{label: label, value: i18n.T("On battery: motion artwork keeps playing"), status: statusOK, detail: detail}
+		}
 		return diagRow{label: label, value: i18n.T("On battery: motion artwork pauses"), status: statusWarning, detail: detail}
 	case "ups":
+		if keepOnBattery {
+			return diagRow{label: label, value: i18n.T("On UPS battery: motion artwork keeps playing"), status: statusOK, detail: detail}
+		}
 		return diagRow{label: label, value: i18n.T("On UPS battery: motion artwork pauses"), status: statusWarning, detail: detail}
 	}
 	return diagRow{label: label, value: i18n.T("Mains power (no battery powers this computer)"), status: statusOK, detail: detail}
@@ -203,7 +210,8 @@ func motionGroup(r services.MotionReport, st *services.MotionStatus, now time.Ti
 		{label: i18n.T("Setting"), value: onOff(s.setting)},
 		{label: i18n.T("Reduce effects"), value: onOff(s.reduceEffects)},
 		reduced,
-		powerRow(s.power),
+		{label: i18n.T("Keep motion on battery"), value: onOff(s.keepOnBattery)},
+		powerRow(s.power, s.keepOnBattery),
 		h264,
 		hevc,
 		{label: i18n.T("Window"), value: window},
