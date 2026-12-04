@@ -399,7 +399,7 @@ func TestUnixSocketOnlyWhenNamed(t *testing.T) {
 // The exception is a socket, not its folder: the sockets beside the one
 // named (the session bus in the same runtime folder, another of Discord's)
 // and in the folders below it stay out of reach. This is the Discord add-on's
-// case (docs/security-review.md, "Add-ons").
+// case (docs/security-review.md, "Discord IPC sockets").
 func TestOnlyTheNamedSocketNotItsNeighbours(t *testing.T) {
 	dir, err := os.MkdirTemp("", "sbx")
 	if err != nil {

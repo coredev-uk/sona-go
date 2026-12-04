@@ -1058,7 +1058,7 @@ jobs:
       # Discord presence over a named pipe (internal/discord/ipc_windows.go):
       # a pipe this test serves carries the handshake and the activity, and
       # one whose server is another user's gets nothing (docs/security-review.md,
-      # F4).
+      # "Discord IPC sockets").
       - name: Discord pipe tests
         run: go test -count=1 -timeout 5m -v ./internal/discord/
 

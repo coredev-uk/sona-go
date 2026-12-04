@@ -46,8 +46,8 @@ import (
 // (the session bus) before Landlock ABI 9, which ReachesSockets and
 // Diagnostics report; the .deb and .rpm ship an AppArmor profile that
 // lifts the restriction for Sona's binary (build/linux/apparmor/sona).
-// The CDM is loaded only under the seccomp filter (opInit, F3 in
-// docs/security-review.md).
+// The CDM is loaded only under the seccomp filter (opInit; docs/security-review.md,
+// "Linux sandbox").
 type Sandbox struct {
 	NetNS      bool   // runs in its own network namespace
 	MountNS    bool   // runs in its own mount namespace with the filesystem view above

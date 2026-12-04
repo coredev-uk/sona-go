@@ -534,7 +534,7 @@ func TestChildEnvDropsSessionAndSecrets(t *testing.T) {
 	}
 }
 
-// F3: without the seccomp filter the CDM is never loaded, and the parent
+// Without the seccomp filter the CDM is never loaded, and the parent
 // gets ErrSandbox through the reply code.
 func TestCDMRefusedWithoutSeccomp(t *testing.T) {
 	cdm := filepath.Join(t.TempDir(), "libwidevinecdm.so")

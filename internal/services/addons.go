@@ -1203,8 +1203,8 @@ func (s *AddonsService) bundled() []addons.Entry {
 }
 
 // shareDiscord is the one sandbox exception (docs/security-review.md,
-// "Add-ons"): the `discord` add-on is shown the endpoints of Discord's IPC
-// that Sona finds now, by F4's checks (discord.Sockets), and told which they
+// "Discord IPC sockets"): the `discord` add-on is shown the endpoints of Discord's IPC
+// that Sona finds now, by the same ownership checks (discord.Sockets), and told which they
 // are. It is not given the network, and no other socket.
 func (r *addonRunner) shareDiscord(spec *addons.Spec) {
 	socks := discord.Sockets()
