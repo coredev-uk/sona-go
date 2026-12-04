@@ -82,7 +82,7 @@ func TestMoveRetargetsTheNextSong(t *testing.T) {
 		ctx := t.Context()
 		must(t, h.c.SetQueue(ctx, items("s60", "b", "c", "d"), 0, ""))
 		synctest.Wait()
-		time.Sleep(46 * time.Second) // within the lead of s60's end
+		time.Sleep(46 * time.Second) // within the lead of s60's end (45 s)
 		synctest.Wait()
 		if p := h.eng.preloadList(); !slices.Equal(p, []string{"b"}) {
 			t.Fatalf("preloads %v, want [b]", p)

@@ -483,15 +483,15 @@ func TestPreloadTiming(t *testing.T) {
 		must(t, h.c.SetQueue(ctx, items("s60", "b", "c"), 0, ""))
 		synctest.Wait()
 		// No events arrive while playing; the deadline is extrapolated.
-		time.Sleep(44 * time.Second)
+		time.Sleep(14 * time.Second)
 		synctest.Wait()
 		if p := h.eng.preloadList(); len(p) != 0 {
-			t.Fatalf("preloaded %v 16 s before the end", p)
+			t.Fatalf("preloaded %v 46 s before the end", p)
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		if p := h.eng.preloadList(); !slices.Equal(p, []string{"b"}) {
-			t.Fatalf("preloads %v, want [b] 14 s before the end", p)
+			t.Fatalf("preloads %v, want [b] 44 s before the end", p)
 		}
 		// Pausing stops the clock: on b, pause at 10 s, wait, no preload.
 		h.eng.end()
@@ -503,7 +503,7 @@ func TestPreloadTiming(t *testing.T) {
 		if p := h.eng.preloadList(); len(p) != 1 {
 			t.Fatalf("preloaded while paused: %v", p)
 		}
-		// Seeking into the last 15 s preloads at once.
+		// Seeking into the last 45 s preloads at once.
 		must(t, h.c.Resume(ctx))
 		must(t, h.c.Seek(ctx, 90*time.Second))
 		synctest.Wait()

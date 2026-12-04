@@ -2,11 +2,13 @@
 
 package gst
 
-import "math"
+import "time"
 
 // The mixer joins the decoded tracks of the lanes into the one stream the
 // output plays: sample-exact one after the other (gapless), or overlapped
-// with an equal-power crossfade. It knows nothing of GStreamer; lanes are
+// with a crossfade (fadeGains) that lands on the music: it starts where the
+// outgoing track's audible content ends and skips the incoming track's
+// leading silence (scan.go). It knows nothing of GStreamer; lanes are
 // pcmReaders and the output is the dst slices fill writes, so its timeline
 // arithmetic is testable on its own.
 
@@ -23,7 +25,10 @@ type pcmReader interface {
 	// waiting briefly for decoded audio. eos reports the track's end (with
 	// no frames); no frames and no eos means none arrived in time.
 	peek(max int) (frames []float32, eos bool)
-	// advance consumes n frames of the last peek.
+	// poll is peek for reading ahead: it waits less, as the output must
+	// not stall for audio that is not due yet.
+	poll(max int) (frames []float32, eos bool)
+	// advance consumes n frames of the last peek or poll.
 	advance(n int)
 }
 
@@ -34,10 +39,17 @@ type track struct {
 	gain   float32 // Sound Check gain (linear), 1 = unity
 	start  int64   // track position of its first frame
 	length int64   // frames from start to the track's end; 0 if unknown
-	read   int64   // frames consumed
+	read   int64   // frames consumed (played, or skipped at the start)
 	eos    bool
 	// applied is the gain last applied; a change ramps over one block.
 	applied float32
+	// Read-ahead (scan.go): decoded frames taken from r before their
+	// playback, where r ended (aheadEOS), and what they show of the
+	// track's end and start.
+	ahead    fifo
+	aheadEOS bool
+	tail     tailScan
+	head     headScan
 }
 
 // mark says that output frame frame plays frame pos of track gen.
@@ -55,11 +67,22 @@ type mixer struct {
 	fading  bool
 	fadePos int64
 	fadeLen int64
+	// began describes the crossfade that started, until the pipeline logs it.
+	began *fadeLog
 
 	trackGain bool  // apply tracks' Sound Check gain
 	out       int64 // frames written since the timeline started
 	marks     []mark
 	drained   bool // cur ended with nothing to follow
+}
+
+// fadeLog describes a crossfade at its start, for the debug log.
+type fadeLog struct {
+	planned, got int64 // frames asked for and played
+	late         int64 // frames by which the start was past the planned one
+	trimmed      int64 // frames the outgoing track's silent end cut off its window
+	skipped      int64 // frames of the incoming track's silent start skipped
+	tail, head   bool  // whether the end and the start were measured in time
 }
 
 // load starts a new timeline with t.
@@ -92,12 +115,55 @@ func (m *mixer) gainOf(t *track) float32 {
 }
 
 // fadeStart is the frame of cur at which the crossfade into next begins,
-// or -1 when they join without one.
+// or -1 when they join without one: one fade before where cur's music ends
+// (cur.end), which is its length unless the end of the track was read
+// ahead in time and ends in silence.
 func (m *mixer) fadeStart() int64 {
 	if m.next == nil || m.fade == 0 || m.cur.length <= 0 {
 		return -1
 	}
-	return max(m.cur.length-m.fade, 0)
+	return max(m.cur.end(m.fade)-m.fade, 0)
+}
+
+// scan reads ahead (scan.go) what the crossfade into next is placed by: the
+// end of cur once it is within a fade, the longest trim of silence and a
+// margin of the end, and the start of next as soon as it is queued. A
+// gapless join reads nothing ahead.
+func (m *mixer) scan() {
+	cur, next := m.cur, m.next
+	if cur == nil || next == nil || m.fade == 0 || m.fading || m.drained {
+		return
+	}
+	deadline := time.Now().Add(scanTime)
+	if cur.length > 0 && !cur.tail.known && cur.length-cur.read <= m.fade+maxTailTrim+scanMargin {
+		cur.scanTail(scanBudget, deadline)
+	}
+	if !next.head.done {
+		next.scanHead(scanBudget, deadline)
+	}
+}
+
+// startFade begins the crossfade into next at output frame at: it skips the
+// silence its music starts after and fits the fade to where cur's music ends.
+func (m *mixer) startFade(at int64) {
+	cur, next := m.cur, m.next
+	next.scanHead(scanBudget, time.Now().Add(scanTime)) // a last look, if the scan was starved
+	skipped := int64(0)
+	if next.head.done {
+		skipped, next.head.skip = next.head.skip, 0
+		next.advance(int(skipped))
+		next.read += skipped
+	}
+	end := cur.end(m.fade)
+	m.fading, m.fadePos = true, 0
+	m.fadeLen = min(m.fade, max(end-cur.read, 1))
+	m.marks = append(m.marks, mark{at, next.gen, next.start + next.read})
+	m.began = &fadeLog{
+		planned: m.fade, got: m.fadeLen,
+		late:    max(cur.read-max(end-m.fade, 0), 0),
+		trimmed: max(cur.length-end, 0), skipped: skipped,
+		tail: cur.tail.known, head: next.head.done,
+	}
 }
 
 // promote makes next the current track.
@@ -120,6 +186,7 @@ func (m *mixer) switchTo(at int64) {
 // nothing queued).
 func (m *mixer) fill(dst []float32) (n int, done bool) {
 	want := len(dst) / Channels
+	m.scan()
 	for n < want && m.cur != nil && !m.drained {
 		cur := m.cur
 		if m.fading {
@@ -134,7 +201,7 @@ func (m *mixer) fill(dst []float32) (n int, done bool) {
 		if fs := m.fadeStart(); fs >= 0 {
 			if cur.read >= fs {
 				// Start the crossfade once the next track has audio.
-				f, eosNext := m.next.r.peek(1)
+				f, eosNext := m.next.peek(1)
 				switch {
 				case eosNext:
 					m.next, m.fade = nil, 0 // nothing to fade into
@@ -144,9 +211,7 @@ func (m *mixer) fill(dst []float32) (n int, done bool) {
 						return n, false // wait for it: the next one is due
 					}
 				default:
-					m.fading, m.fadePos = true, 0
-					m.fadeLen = min(m.fade, max(cur.length-cur.read, 1))
-					m.marks = append(m.marks, mark{m.out + int64(n), m.next.gen, m.next.start})
+					m.startFade(m.out + int64(n))
 					continue
 				}
 			} else {
@@ -158,13 +223,13 @@ func (m *mixer) fill(dst []float32) (n int, done bool) {
 				m.drained = true
 				return n, true
 			}
-			if f, eos := m.next.r.peek(1); len(f) == 0 && !eos {
+			if f, eos := m.next.peek(1); len(f) == 0 && !eos {
 				return n, false // the next track has no audio yet
 			}
 			m.switchTo(m.out + int64(n))
 			continue
 		}
-		f, eos := cur.r.peek(limit)
+		f, eos := cur.peek(limit)
 		if eos {
 			cur.eos = true
 			continue
@@ -177,7 +242,7 @@ func (m *mixer) fill(dst []float32) (n int, done bool) {
 		g0, g1 := cur.applied, m.gainOf(cur)
 		scale(out, f, g0, g1)
 		cur.applied = g1
-		cur.r.advance(k)
+		cur.advance(k)
 		cur.read += int64(k)
 		n += k
 	}
@@ -197,7 +262,7 @@ func (m *mixer) mixFade(dst []float32, at int64) (n int, ok bool) {
 			return n, true
 		}
 		limit := int(min(int64(want-n), m.fadeLen-m.fadePos))
-		fb, eosB := b.r.peek(limit)
+		fb, eosB := b.peek(limit)
 		if eosB {
 			// The new track is shorter than the crossfade.
 			b.eos = true
@@ -211,7 +276,7 @@ func (m *mixer) mixFade(dst []float32, at int64) (n int, ok bool) {
 		var fa []float32
 		if !a.eos {
 			var eosA bool
-			fa, eosA = a.r.peek(k)
+			fa, eosA = a.peek(k)
 			if eosA {
 				a.eos = true
 			} else if len(fa) == 0 {
@@ -223,21 +288,20 @@ func (m *mixer) mixFade(dst []float32, at int64) (n int, ok bool) {
 		out := dst[n*Channels : (n+k)*Channels]
 		ga, gb := m.gainOf(a), m.gainOf(b)
 		for i := range k {
-			x := (float64(m.fadePos) + float64(i)) / float64(m.fadeLen)
-			s, c := math.Sincos(x * math.Pi / 2)
+			o, s := fadeGains((float64(m.fadePos) + float64(i)) / float64(m.fadeLen))
 			in := float32(s) * gb
 			o0, o1 := fb[i*Channels]*in, fb[i*Channels+1]*in
 			if fa != nil {
-				gout := float32(c) * ga
+				gout := float32(o) * ga
 				o0 += fa[i*Channels] * gout
 				o1 += fa[i*Channels+1] * gout
 			}
 			out[i*Channels], out[i*Channels+1] = o0, o1
 		}
-		b.r.advance(k)
+		b.advance(k)
 		b.read += int64(k)
 		if fa != nil {
-			a.r.advance(k)
+			a.advance(k)
 			a.read += int64(k)
 		}
 		m.fadePos += int64(k)

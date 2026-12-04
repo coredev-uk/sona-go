@@ -58,7 +58,7 @@ type Options struct {
 	OnActivity  func(Activity)
 	Rand        *rand.Rand    // shuffle source; nil uses a random seed
 	MaxFailures int           // consecutive failed items before stopping; 0 means 3
-	PreloadLead time.Duration // preload the next item this long before the end; 0 means 15 s
+	PreloadLead time.Duration // preload the next item this long before the end; 0 means 45 s (more than the host's 30 s of queued audio, so that it is prepared when the current item is fed)
 	SaveDelay   time.Duration // debounce for Store writes; 0 means 2 s
 	// Stations feeds station and AutoPlay slots; nil disables both.
 	Stations StationSource
@@ -190,7 +190,7 @@ func New(opts Options) (*Coordinator, error) {
 		onPlayed:  opts.OnPlayed,
 		rng:       opts.Rand,
 		maxFail:   cmp.Or(opts.MaxFailures, 3),
-		lead:      cmp.Or(opts.PreloadLead, 15*time.Second),
+		lead:      cmp.Or(opts.PreloadLead, 45*time.Second),
 		saveDelay: cmp.Or(opts.SaveDelay, 2*time.Second),
 		stations:  opts.Stations,
 		refillAt:  cmp.Or(opts.RefillAt, 2),
