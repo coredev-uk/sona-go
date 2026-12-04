@@ -120,7 +120,9 @@ func (p *player) nowPlaying(c *ui.Context) {
 	// The wash is the root itself, so what the view holds draws over it: an
 	// Absolute sibling paints above the content, and its scrim covers the
 	// whole view once the cover's backdrop has loaded.
-	root := kit.Backdrop(c.Key("now-playing"), p.env.Art, washOf(cur), func() {
+	wash := washOf(cur)
+	wash.Beat = p.env.Motion
+	root := kit.Backdrop(c.Key("now-playing"), p.env.Art, wash, func() {
 		ui.Row(c.Key("center")).FillWidth().FillHeight().Grow(1).Basis(0).MinHeight(0).Justify(ui.Center).AlignItems(ui.Stretch).Children(func() {
 			var body ui.Element
 			if lay.stacked {

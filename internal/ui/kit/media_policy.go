@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/media"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -21,6 +22,11 @@ type MotionOptions struct {
 	// Setting is Settings → Appearance → Motion artwork
 	// (config.Settings.MotionArtwork.Enabled); nil: on.
 	Setting func() bool
+	// KeepOnBattery is Settings → Appearance → Keep motion on battery
+	// (config.Settings.MotionArtwork.KeepOnBattery): while it says true the
+	// computer counts as on mains power for every gate (Allowed and
+	// Ambient); nil: false, motion pauses on battery.
+	KeepOnBattery func() bool
 	// Power is the power source now (MotionService.Power), read once to
 	// seed what "power:changed" keeps current; nil: mains power.
 	Power func() services.PowerState
@@ -31,7 +37,30 @@ type MotionOptions struct {
 	// Log is told how motion went (never a file path or a title); nil:
 	// nowhere.
 	Log func(msg string, args ...any)
+	// Levels says what is heard at time now (EqualiserBars and a Backdrop
+	// with a Beat ask while they paint, with the frame's time): the band
+	// loudness of the item playing
+	// at the position the playback has reached, or that nothing is heard yet,
+	// or nothing known (app.levelsAt over the engine's Holder and the
+	// playback mirror). Called on the main thread, up to 60 times a second,
+	// it must be quick, take no lock it may wait on and not allocate. Nil:
+	// nothing is ever known, and the bars move on their own.
+	Levels func(now time.Time) (levels.Levels, Heard)
 }
+
+// Heard is what the bars know of the audio at a frame (MotionOptions.Levels).
+type Heard uint8
+
+const (
+	// HeardUnknown: nothing measures what plays; the bars move on their own.
+	HeardUnknown Heard = iota
+	// HeardNothing: the track is loading, or has just started and its levels
+	// are on their way; the bars wait, low and still, rather than move before
+	// there is sound.
+	HeardNothing
+	// HeardLevels: the levels are those of what is heard.
+	HeardLevels
+)
 
 // MotionPolicy decides whether motion artwork may play, and owns what plays:
 // the covers' and tiles' decoders, which it opens off the main thread and
@@ -40,7 +69,8 @@ type MotionOptions struct {
 // Motion plays only when asked for and nothing argues against it: the setting
 // is on, Reduce effects and the desktop's reduced motion are off, the
 // computer is not on battery (Go's "power:changed", UPower's devices, not its
-// OnBattery) and the platform has a decoder (media.Codec; a system whose video
+// OnBattery; MotionOptions.KeepOnBattery turns this one off, for Ambient too)
+// and the platform has a decoder (media.Codec; a system whose video
 // framework turns out to be missing ends motion for the session). A playing video
 // also pauses while it is out of view, while the window is hidden
 // (SetVisible) and while the page is covered (Cover): under Now Playing,
@@ -132,7 +162,8 @@ func (p *MotionPolicy) Close() {
 }
 
 // Allowed reports whether motion may play at all now: the setting, reduce
-// effects, reduced motion, power and a decoder. Covers and tiles draw nothing
+// effects, reduced motion, power (unless the user keeps motion on battery)
+// and a decoder. Covers and tiles draw nothing
 // but their stills when it is false, which it is until the decoder probe has
 // answered (the first call starts it on a goroutine and the answer redraws).
 func (p *MotionPolicy) Allowed() bool {
@@ -142,8 +173,18 @@ func (p *MotionPolicy) Allowed() bool {
 	if p.opts.Setting != nil && !p.opts.Setting() {
 		return false
 	}
-	return !theme.ReduceEffects() && !theme.ReducedMotion() && !p.onBattery
+	return !theme.ReduceEffects() && !theme.ReducedMotion() && !p.paused()
 }
+
+// keepsOnBattery reports whether the user keeps motion going on battery.
+func (p *MotionPolicy) keepsOnBattery() bool {
+	return p.opts.KeepOnBattery != nil && p.opts.KeepOnBattery()
+}
+
+// paused reports whether battery power stops motion now: the computer is on
+// battery and the user has not turned the pause off. onBattery stays the
+// real power source (Report says it as it is).
+func (p *MotionPolicy) paused() bool { return p.onBattery && !p.keepsOnBattery() }
 
 // Probed reports whether the decoder probe has answered, starting it the
 // first time (Allowed does too). Until then Report's codec fields are blank
@@ -180,11 +221,11 @@ func (p *MotionPolicy) Visible() bool { return p != nil && !p.hidden.Load() }
 
 // Ambient reports whether quiet motion of a view's own may run (the wash's
 // drift behind full-screen lyrics): the window shows, Reduce effects and
-// reduced motion are off and the computer is not on battery. It needs
-// neither the motion artwork setting nor a decoder, which Allowed does. A
-// nil policy allows nothing.
+// reduced motion are off and the computer is not on battery (or the user
+// keeps motion on battery). It needs neither the motion artwork setting nor a
+// decoder, which Allowed does. A nil policy allows nothing.
 func (p *MotionPolicy) Ambient() bool {
-	return p != nil && p.Visible() && !theme.ReduceEffects() && !theme.ReducedMotion() && !p.onBattery
+	return p != nil && p.Visible() && !theme.ReduceEffects() && !theme.ReducedMotion() && !p.paused()
 }
 
 // Cover marks the page as covered (Now Playing, full-screen lyrics, a modal
@@ -202,6 +243,16 @@ func (p *MotionPolicy) Cover() (release func()) {
 // Covered reports whether something covers the page.
 func (p *MotionPolicy) Covered() bool { return p != nil && p.covers > 0 }
 
+// Levels is what is heard at time now (EqualiserBars asks with the time of
+// the frame it paints): with HeardLevels the bass, mids and highs, each 0 to
+// 1. Nil, or a policy with no Levels option, knows nothing (HeardUnknown).
+func (p *MotionPolicy) Levels(now time.Time) (levels.Levels, Heard) {
+	if p == nil || p.opts.Levels == nil {
+		return levels.Levels{}, HeardUnknown
+	}
+	return p.opts.Levels(now)
+}
+
 // Report is the native side of motion artwork as Diagnostics sends it
 // (MotionService.Report): what decides whether motion plays, which codec
 // the decoder has and how the newest video went.
@@ -213,6 +264,7 @@ func (p *MotionPolicy) Report() services.MotionReport {
 	r.Allowed = p.Allowed()
 	r.Setting = p.opts.Setting == nil || p.opts.Setting()
 	r.OnBattery = p.onBattery
+	r.KeepOnBattery = p.keepsOnBattery()
 	p.mu.Lock()
 	for s := range p.slots {
 		if s.live {

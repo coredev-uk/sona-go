@@ -4,7 +4,8 @@ package services
 const EventPower = "power:changed"
 
 // PowerState is the computer's power source as Sona decides it from
-// UPower's devices (internal/power): motion artwork stops on battery.
+// UPower's devices (internal/power): motion pauses on battery unless the
+// user keeps it going (config.MotionArtwork.KeepOnBattery).
 type PowerState struct {
 	// Followed: Sona reads the power source (UPower on Linux). False
 	// where the platform has no monitor or UPower is not running; the
@@ -59,6 +60,9 @@ type MotionReport struct {
 	ReduceEffects bool `json:"reduceEffects"`
 	ReducedMotion bool `json:"reducedMotion"`
 	OnBattery     bool `json:"onBattery"`
+	// KeepOnBattery: the user turned the battery pause off (OnBattery is
+	// still the real power source, which no longer stops motion).
+	KeepOnBattery bool `json:"keepOnBattery"`
 	// H264 and HEVC are HTMLMediaElement.canPlayType's answers for
 	// Apple's renditions ("probably", "maybe" or "").
 	H264 string `json:"h264"`

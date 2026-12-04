@@ -15,11 +15,17 @@ type QueueItem struct {
 	Source    Source `json:"source"`
 	CatalogID string `json:"catalogId"`
 	LibraryID string `json:"libraryId"`
-	Name      string `json:"name"`
-	Artist    string `json:"artistName"`
-	Album     string `json:"albumName"`
-	AlbumID   string `json:"albumId"` // in Source; "" when unknown
-	ArtistID  string `json:"artistId"`
+	// PlaybackID is the ID the playback engine knows the slot's item by
+	// (coordinator.Item.ID): what the engine's per-item data, such as the
+	// loudness of the bands the now-playing bars show, is keyed by. It may
+	// differ from ID: a music video's carries a prefix, and a song queued by
+	// its catalogue ID has its library ID as ID once it is in the library.
+	PlaybackID string `json:"playbackId"`
+	Name       string `json:"name"`
+	Artist     string `json:"artistName"`
+	Album      string `json:"albumName"`
+	AlbumID    string `json:"albumId"` // in Source; "" when unknown
+	ArtistID   string `json:"artistId"`
 	// Artists are every credited artist where the slot's songs were fetched
 	// from the catalogue (Song.Artists); empty for one played from the
 	// library or a stored row, which the UI resolves through

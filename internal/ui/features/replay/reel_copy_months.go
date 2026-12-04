@@ -170,6 +170,9 @@ func copyMonths(in reelInput, th thread) (reelPage, bool) {
 		if other(lb.artist) {
 			p.Lead = para(b.sentence(i18n.T("{k, plural, one {{artist} led {count} of {total} month, but {top} took the year.} other {{artist} led {count} of {total} months, but {top} took the year.}}",
 				"n", n, "k", k, "artist", name, "count", count, "total", total, "top", b.nameOf(*top))))
+		} else if n == k {
+			p.Lead = para(b.sentence(i18n.T("{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}",
+				"k", k, "artist", name, "total", total)))
 		} else {
 			p.Lead = para(b.sentence(i18n.T("{k, plural, one {{artist} led {count} of your {total} month.} other {{artist} led {count} of your {total} months.}}",
 				"n", n, "k", k, "artist", name, "count", count, "total", total)))

@@ -10,7 +10,7 @@ import (
 
 // appearance is Settings → Appearance (AppearanceSection.tsx): the colours
 // (the mode, the theme gallery, the folder of the user's own themes), then
-// Reduce effects and Motion artwork. Each control saves at once; kit's
+// Reduce effects, Motion artwork and Keep motion on battery. Each control saves at once; kit's
 // UpdateSettings applies the theme, the mode and Reduce effects as it does,
 // so the window follows before Go has answered.
 func (s *settings) appearance(c *ui.Context) {
@@ -36,6 +36,7 @@ func (s *settings) appearance(c *ui.Context) {
 				s.save(func(n *config.Settings) { n.ReduceEffects = on })
 			})
 			s.motionArtwork(c, st.Data, off)
+			s.keepMotionOnBattery(c, st.Data, off)
 		})
 	})
 }

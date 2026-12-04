@@ -983,6 +983,18 @@ func TestAppearanceWithoutPowerStateDoesNotPromiseToPause(t *testing.T) {
 	}
 }
 
+func TestAppearanceDoesNotPromiseToPauseWhenMotionIsKeptOnBattery(t *testing.T) {
+	r := newRig(t, 900, 800)
+	if _, err := r.h.Settings.Update(func(s *config.Settings) { s.MotionArtwork.KeepOnBattery = true }); err != nil {
+		t.Fatal(err)
+	}
+	r.open("appearance")
+	r.tt.Until("the rows", r.tt.Shows("Motion artwork", "Plays the looping covers some albums have."))
+	if r.tt.HasText("Paused on battery power.") {
+		t.Errorf("texts %q", r.tt.Texts())
+	}
+}
+
 func TestDesktopSavesStartingAtLoginAndWhatClosingTheWindowDoes(t *testing.T) {
 	r := newRig(t, 900, 800)
 	r.open("desktop")

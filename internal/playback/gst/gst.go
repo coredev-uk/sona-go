@@ -39,6 +39,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unsafe"
+
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
 // Decoders tried in order when Options leaves Decoder empty.
@@ -102,6 +104,10 @@ type Options struct {
 	// (osxaudiosink) or a WASAPI endpoint ID (wasapi2sink); one that is
 	// gone plays to the default until it is back.
 	Device string
+	// Levels measures the audio that plays into bands of loudness for the
+	// bars of the now-playing mark (Pipeline.Levels, FilePipeline.Levels).
+	// Off, nothing is measured.
+	Levels bool
 }
 
 // Device is an audio output.
@@ -171,8 +177,12 @@ type Pipeline struct {
 	opts    Options
 	events  chan Event
 	quit    chan struct{}
-	wg      sync.WaitGroup
-	once    sync.Once
+	// meter measures the mixer's output (Options.Levels; nil when off, and
+	// only the mixer goroutine uses it) and hands each batch to levels.
+	meter  *levels.Meter
+	levels chan levels.Batch
+	wg     sync.WaitGroup
+	once   sync.Once
 	lifecycle
 
 	// mu guards the mixer and what it plays; the mixer goroutine holds it
@@ -210,8 +220,9 @@ type Pipeline struct {
 var ErrClosed = errors.New("gst: pipeline closed")
 
 const (
-	chunkFrames = 1024                  // frames per output buffer
-	pullWait    = 10 * time.Millisecond // a lane read's wait for decoded audio
+	chunkFrames   = 1024                  // frames per output buffer
+	levelsBacklog = 64                    // batches of levels that wait for the receiver before the newest are dropped: about two seconds
+	pullWait      = 10 * time.Millisecond // a lane read's wait for decoded audio
 	// Output rebuilds tolerated in rebuildWindow before an output failure
 	// is reported as fatal.
 	maxRebuilds   = 3
@@ -339,6 +350,7 @@ func build(sink string, o Options) (*Pipeline, error) {
 		}
 		p.lanes[i] = &lane{l: l}
 	}
+	p.meter, p.levels = newMeter(o.Levels)
 	p.wg.Add(2)
 	go p.watch()
 	go p.run()
@@ -352,6 +364,12 @@ func (p *Pipeline) Sink() string    { return p.sink }
 // Events delivers bus events until Close. Warnings are dropped when the
 // receiver lags; other events are never dropped while capacity remains.
 func (p *Pipeline) Events() <-chan Event { return p.events }
+
+// Levels delivers the batches of band loudness of the audio the mixer
+// produces (Options.Levels), stamped with the track and its position, until
+// Close closes it. A batch is dropped when the receiver lags. Nil when
+// Options.Levels was off.
+func (p *Pipeline) Levels() <-chan levels.Batch { return p.levels }
 
 func (p *Pipeline) send(ev Event) { sendEvent(p.events, p.quit, ev) }
 
@@ -784,10 +802,28 @@ func (p *Pipeline) run() {
 		var out C.sona_pcm
 		C.sona_gst_out_alloc(p.p, chunkFrames, &out)
 		dst := unsafe.Slice((*float32)(unsafe.Pointer(out.data)), chunkFrames*Channels)
+		out0 := p.mix.out
 		n, done := p.mix.fill(dst)
-		pts := duration(p.mix.out)
+		pts := duration(out0)
+		var spans [4]span
+		var heard []span
+		if p.meter != nil && n > 0 {
+			heard = p.mix.spans(spans[:0], out0, n)
+		}
 		p.mix.commit(n)
 		p.mu.Unlock()
+		if p.meter != nil {
+			// What the mixer produced, as it goes to the output (before the
+			// volume and the equaliser, which belong to the listener, not the
+			// track) and by the position of the track it plays, so that the
+			// bars can pick the window of what is heard whenever it is.
+			for _, s := range heard {
+				p.meter.Write(s.gen, duration(s.pos), dst[s.off*Channels:(s.off+s.n)*Channels], Channels, Rate)
+			}
+			if n == 0 || done {
+				p.meter.Flush()
+			}
+		}
 		if n > 0 {
 			C.sona_gst_out_push(p.p, C.uint64_t(epoch), &out, C.size_t(n), C.int64_t(pts.Nanoseconds()))
 		} else {
@@ -982,5 +1018,8 @@ func (p *Pipeline) Close() {
 			C.sona_lane_free(l.l)
 		}
 		C.sona_gst_free_pipeline(p.p)
+		if p.levels != nil {
+			close(p.levels)
+		}
 	})
 }

@@ -81,6 +81,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	in := Defaults()
 	in.Theme = ThemeDark
 	in.ReduceEffects = true
+	in.MotionArtwork.KeepOnBattery = true
 	in.Volume = 0.35
 	in.AudioQuality = Quality64
 	in.EngineIdleMinutes = 3
@@ -119,6 +120,24 @@ func TestLoadPartialKeepsDefaultsAndNormalizes(t *testing.T) {
 	want.Volume = 1
 	if !reflect.DeepEqual(s, want) {
 		t.Fatalf("got %+v, want %+v", s, want)
+	}
+}
+
+// A file that names only the new key keeps the rest of the motion setting at
+// its defaults, and the key is off in a file without it.
+func TestKeepMotionOnBatteryLoadsAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"volume": 0.5}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LoadSettings(path); err != nil || s.MotionArtwork.KeepOnBattery || !s.MotionArtwork.Enabled {
+		t.Fatalf("a file without the key: %+v, err %v", s.MotionArtwork, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"motionArtwork": {"keepOnBattery": true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LoadSettings(path); err != nil || !s.MotionArtwork.KeepOnBattery || !s.MotionArtwork.Enabled {
+		t.Fatalf("a file with the key: %+v, err %v", s.MotionArtwork, err)
 	}
 }
 

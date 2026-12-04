@@ -39,7 +39,7 @@ Press Shift+L, or choose Full screen under the lyrics in Now Playing, to give th
 - Press Space to play or pause, ↑ and ↓ to go to the previous or next line, ← and → to go back or ahead 5 seconds, and Home for the start of the song. Escape or Shift+L leaves.
 - The screen stays on while the music plays, so a TV left on doesn't go dark. The view is dark in a light theme too.
 - A song with no lyrics shows its cover large, with the title and the artist.
-- With reduce motion on, lines jump to their place instead of gliding and the background holds still. The background also holds still on battery.
+- With reduce motion on, lines jump to their place instead of gliding and the background holds still. The background also holds still on battery, unless you turn on Keep motion on battery in Settings → Appearance.
 
 ## Open Now Playing
 

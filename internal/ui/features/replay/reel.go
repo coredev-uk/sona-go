@@ -3,6 +3,7 @@ package replay
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,8 +68,13 @@ type reelState struct {
 	// reel=1.
 	year  int
 	asked bool
-	// open: the layer was built open last frame.
-	open bool
+	// open: the layer was built open last frame; deckYear the year the deck
+	// belongs to (a reel of another year starts afresh).
+	open     bool
+	deckYear int
+	// bare is the last answer to whether a year's reel has nothing to tell
+	// (it is told again only when the reel or the copy changes).
+	bare bareKey
 
 	// The deck: its pages (told again when what they are told from
 	// changes: told), the one shown and its generation (each arrival of a
@@ -121,6 +127,16 @@ type reelState struct {
 	count   *countShape
 	paras   map[paraKey]*paraShape
 	accents map[string]ui.Color
+}
+
+// bareKey is whether the reel read for a year has no page to tell, and what
+// it was read from.
+type bareKey struct {
+	year int
+	at   int64
+	rev  uint64
+	none bool
+	set  bool
 }
 
 // pagesKey is what the pages are told from: when it changes they are told
@@ -200,8 +216,8 @@ func (d *reelState) done(now time.Time) bool {
 
 // reset forgets the deck: the next opening starts at the welcome.
 func (d *reelState) reset() {
-	year, menus := d.year, d.menus
-	*d = reelState{year: year, menus: menus}
+	year, menus, bare := d.year, d.menus, d.bare
+	*d = reelState{year: year, menus: menus, bare: bare}
 }
 
 // start leaves the welcome for the story's first page.
@@ -226,14 +242,20 @@ func (d *reelState) next(now time.Time) {
 }
 
 // prev goes back a page, without a transition, never back to the welcome
-// once the story started.
+// once the story started; on the first page it does nothing.
 func (d *reelState) prev(now time.Time) {
 	lo := 0
 	if d.started {
 		lo = d.first()
 	}
-	d.goTo(max(d.at-1, lo), now, false)
+	if d.at > lo {
+		d.goTo(d.at-1, now, false)
+	}
 }
+
+// hold pauses or resumes the deck, the strip's button: unlike toggle it
+// never moves on from the guess.
+func (d *reelState) hold() { d.paused = !d.paused }
 
 // toggle pauses or resumes the deck; on the welcome it starts it, and on the
 // guess it moves on without an answer.
@@ -284,6 +306,12 @@ func reelRoute(loc string, on bool) string {
 	return u.String()
 }
 
+// asksPath reports whether the route is the Replay page.
+func asksPath(loc string) bool {
+	u, err := url.Parse(loc)
+	return err == nil && u.Path == path
+}
+
 // asksReel reports whether the route is the Replay page with the reel.
 func asksReel(loc string) bool {
 	u, err := url.Parse(loc)
@@ -324,7 +352,7 @@ func (r *replay) reelFor(year int) {
 	res := store.Use(r.env.Queries, keyReel(year),
 		func(ctx context.Context) (services.ReplayReel, error) { return r.api.Reel(ctx, year) },
 		store.Options{Stale: stale})
-	none := res.HasData && len(reelPages(reelInput{Reel: res.Data})) == 0
+	none := res.HasData && r.reelBare(year, res.Data)
 	if res.Err != nil && !res.HasData {
 		switch services.CodeOf(res.Err) {
 		case services.CodeNotFound:
@@ -344,6 +372,23 @@ func (r *replay) reelFor(year int) {
 		return
 	}
 	r.reel.year = year
+}
+
+// reelBare reports whether the reel has nothing to tell, which the page
+// asks on every build: it tells the pages again only when the reel changed.
+func (r *replay) reelBare(year int, rl services.ReplayReel) bool {
+	b := &r.reel.bare
+	if rev := i18n.Revision(); !b.set || b.year != year || b.at != rl.FetchedAt || b.rev != rev {
+		*b = bareKey{year: year, at: rl.FetchedAt, rev: rev, none: len(reelPages(reelInput{Reel: rl})) == 0, set: true}
+	}
+	return b.none
+}
+
+// reelRuns reports whether the deck moves on by itself: started, not
+// paused, motion allowed and nothing holding it.
+func (r *replay) reelRuns() bool {
+	d := &r.reel
+	return d.started && !d.paused && !d.reduced && !r.reelHeld()
 }
 
 // reelHeld reports what pauses the deck besides the visitor: the window
@@ -376,9 +421,13 @@ func (r *replay) reelLayer(c *ui.Context) {
 		}
 		return
 	}
-	if !d.open {
+	if !d.open || d.deckYear != d.year {
+		if d.open {
+			// The reel of another year opens over this one: its sound stops.
+			r.pageShown(nil)
+		}
 		d.reset()
-		d.open, d.wake = true, c.Now()
+		d.open, d.deckYear, d.wake = true, d.year, c.Now()
 	}
 	if d.menus == nil {
 		d.menus = kit.NewActionMenus(r.env.Actions, nil)
@@ -415,13 +464,22 @@ func (r *replay) reelView(c *ui.Context, year int) {
 			k.summary, k.hasSummary = sum.Data.FetchedAt, true
 		}
 		if d.pages == nil || k != d.told {
-			fresh := d.pages == nil
+			fresh, was := d.pages == nil, d.kind()
 			d.pages, d.told = reelPages(*in), k
+			d.at = min(d.at, max(len(d.pages)-1, 0))
 			if fresh {
 				d.goTo(0, now, false)
 				d.started = d.kind() != pageWelcome
+			} else if d.kind() != was {
+				// The pages changed under the visitor: stay on the same kind
+				// of page if there is one, else on the nearest index; either
+				// way it arrives afresh.
+				at := slices.IndexFunc(d.pages, func(p reelPage) bool { return p.Kind == was })
+				if at < 0 {
+					at = d.at
+				}
+				d.goTo(at, now, false)
 			}
-			d.at = min(d.at, max(len(d.pages)-1, 0))
 		}
 	}
 	gen := d.gen
@@ -546,7 +604,7 @@ func (r *replay) reelView(c *ui.Context, year int) {
 			r.sound()
 		}
 	}
-	if in != nil && len(d.pages) > 0 && d.said != d.gen {
+	if in != nil && len(d.pages) > 0 && d.said != d.gen && d.told.guess == d.guess {
 		d.said = d.gen
 		r.pageShown(&d.pages[d.at])
 		c.Announce(strings.Join(d.pages[d.at].Say(), " "))
@@ -714,13 +772,17 @@ func (v *reelVoice) run(ctx context.Context, prefetch string) {
 	if prefetch != "" {
 		pre = []string{prefetch}
 	}
-	_ = v.snd.Start(ctx, pre...)
+	// Each Start that succeeds is matched by one Stop; a failed one holds
+	// nothing.
+	started := v.snd.Start(ctx, pre...) == nil
 	for {
 		v.mu.Lock()
 		if v.closed {
 			v.mu.Unlock()
 			// The close carries on to its end whatever else happens.
-			_ = v.snd.Stop(context.Background())
+			if started {
+				_ = v.snd.Stop(context.Background())
+			}
 			return
 		}
 		if !v.asked {
@@ -751,7 +813,8 @@ func (r *replay) reelKeys(c *ui.Context, root ui.Element, deck bool) {
 	now := c.Now()
 	pressed := func(id string, def string) bool {
 		keys := r.env.KeysOf(id)
-		if keys == nil {
+		if r.env.Shortcuts == nil {
+			// No registry (a test's Env): the defaults.
 			keys = []string{def}
 		}
 		hit := false
@@ -840,7 +903,16 @@ func (r *replay) reelShortcuts() []module.Shortcut {
 			ID: scReel, Group: "pages", Icon: "maximize-2",
 			Label:    func() string { return i18n.T("Play Highlight Reel") },
 			Keywords: func() string { return i18n.T("replay year highlights story recap reel") },
-			Run:      func() { r.env.Nav.Push(path + "?" + reelQuery + "=1") },
+			Run: func() {
+				// From the Replay page the route is replaced, so Back never
+				// reopens a reel; from elsewhere the reel is a page of its own.
+				route := path + "?" + reelQuery + "=1"
+				if loc := r.env.Nav.Location(); asksPath(loc) {
+					r.env.Nav.Replace(route)
+					return
+				}
+				r.env.Nav.Push(route)
+			},
 		},
 		{
 			ID: scReelPrev, Group: "view", Keys: []string{"ArrowLeft"}, Icon: "chevron-left", Scope: reelScope, NoPalette: true,
@@ -1018,7 +1090,7 @@ func (r *replay) reelStrip(c *ui.Context, rl *services.ReplayReel, g reelGeom, c
 					if kit.Button(c.Key("pause"), name, kit.ButtonOpts{
 						Variant: kit.Outline, Size: kit.SizeLG, Icon: icon, Keys: r.env.KeysOf(scReelPause),
 					}).Clicked() {
-						d.toggle(now)
+						d.hold()
 					}
 					if kit.IconButton(c.Key("next"), "chevron-right", i18n.T("Next page"), kit.ButtonOpts{
 						Variant: kit.Ghost, Size: kit.SizeLG, Disabled: d.at >= len(d.pages)-1, Keys: r.env.KeysOf(scReelNext),

@@ -116,10 +116,13 @@ type ReplayChart struct {
 	Kind string `json:"kind"` // ReplayArtists, ReplaySongs, …
 	// Total is how many entries the chart has in all (Apple's meta.count);
 	// Entries is the first of them, best first, and Next says more remain
-	// (ReplayService.More).
-	Total   int           `json:"total"`
-	Entries []ReplayEntry `json:"entries"`
-	Next    bool          `json:"next"`
+	// (ReplayService.More). NextOffset is where Apple's list goes on, which
+	// is past Entries where an entry could not be shown: what More is asked
+	// for next.
+	Total      int           `json:"total"`
+	Entries    []ReplayEntry `json:"entries"`
+	Next       bool          `json:"next"`
+	NextOffset int           `json:"nextOffset"`
 }
 
 // ReplayEntry is one place on a chart.
@@ -153,6 +156,8 @@ type ReplayMove struct {
 type ReplayChartPage struct {
 	Entries []ReplayEntry `json:"entries"`
 	Next    bool          `json:"next"`
+	// NextOffset is where Apple's list goes on (ReplayChart.NextOffset).
+	NextOffset int `json:"nextOffset"`
 }
 
 // ReplayMonthTop is one month's number one artist, song and album; each is

@@ -440,6 +440,12 @@ const seekHit = 12
 // seekStrip is the seek slider along the bar's whole top edge, out of the
 // flow. Dragging shows where it will go and seeks once, when the pointer lets
 // go (or a key moved it). A live station has none: its edge is a line.
+//
+// The right group (volumeControls) is built after it, for the Tab order, and
+// its box runs the bar's height, over the edge: the slider is raised above it
+// (ZIndex moves the pointer, not Tab or the reading order), or the pointer
+// over the group would reach its box and the slider would take neither a
+// press nor a hover there.
 func (p *player) seekStrip(c *ui.Context, s services.PlaybackState) {
 	if s.Current != nil && s.Current.Live {
 		p.seek.holding = false
@@ -450,7 +456,7 @@ func (p *player) seekStrip(c *ui.Context, s services.PlaybackState) {
 	pos, dur := p.position(s, idle)
 	can := !idle && dur > 0 && s.Controls.Seek
 	look := seekLook{fill: "amber", playing: s.State == store.StatePlaying, live: p.env.Play.Position, motion: p.env.Motion}
-	p.seek.slider(c, "seek", pos, dur, can, look, p.seekTo).Absolute().Left(0).Right(0).Top(0).Height(seekHit)
+	p.seek.slider(c, "seek", pos, dur, can, look, p.seekTo).Absolute().Left(0).Right(0).Top(0).Height(seekHit).ZIndex(1)
 }
 
 // seekTo seeks the song to at.

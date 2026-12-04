@@ -3742,12 +3742,23 @@ msgstr ""
 msgid "Keep connected"
 msgstr ""
 
+#: internal/ui/features/settings/find.go
+#: internal/ui/features/settings/motionartwork.go
+#: internal/ui/features/settings/motiondiag.go
+#: internal/ui/features/settings/settingsfile.go
+msgid "Keep motion on battery"
+msgstr ""
+
 #: internal/ui/features/onboarding/desktop.go
 msgid "Keep playing"
 msgstr ""
 
 #: internal/ui/features/settings/desktop.go
 msgid "Keep playing in the background"
+msgstr ""
+
+#: internal/ui/features/settings/motionartwork.go
+msgid "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
 msgstr ""
 
 #: internal/ui/features/settings/summaries.go
@@ -5160,12 +5171,20 @@ msgid "On This Computer"
 msgstr ""
 
 #: internal/ui/features/settings/motiondiag.go
+msgid "On UPS battery: motion artwork keeps playing"
+msgstr ""
+
+#: internal/ui/features/settings/motiondiag.go
 msgid "On UPS battery: motion artwork pauses"
 msgstr ""
 
 #: internal/ui/features/player/nowplaying_view.go
 #: internal/ui/features/radio/station.go
 msgid "On air"
+msgstr ""
+
+#: internal/ui/features/settings/motiondiag.go
+msgid "On battery: motion artwork keeps playing"
 msgstr ""
 
 #: internal/ui/features/settings/motiondiag.go
@@ -5512,6 +5531,10 @@ msgstr ""
 #. Equaliser preset
 #: internal/ui/features/equalizer/curve.go
 msgid "Piano"
+msgstr ""
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Pick one, or go on for the answer."
 msgstr ""
 
 #: internal/ui/features/replay/reel_slides.go
@@ -9819,6 +9842,10 @@ msgstr ""
 msgid "or"
 msgstr ""
 
+#: internal/ui/features/settings/find.go
+msgid "power, laptop, pause, animation, lyrics"
+msgstr ""
+
 #: internal/ui/features/private/private.go
 msgid "private incognito history scrobble discord listening"
 msgstr ""
@@ -10266,6 +10293,10 @@ msgstr ""
 
 #: internal/ui/i18n/relative.go
 msgid "{hours, plural, one {# hr. ago} other {# hr. ago}}"
+msgstr ""
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}"
 msgstr ""
 
 #: internal/ui/features/replay/reel_copy_months.go
@@ -10723,7 +10754,7 @@ msgid "{title}: showing every place"
 msgstr ""
 
 #: internal/ui/features/replay/chart.go
-msgid "{title}: showing the first ten places"
+msgid "{title}: showing the first {n, plural, one {place} other {# places}}"
 msgstr ""
 
 #: internal/ui/features/settings/themes.go

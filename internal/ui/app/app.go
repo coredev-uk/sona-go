@@ -54,6 +54,10 @@ type Options struct {
 	// Video is where the playing music video's pictures come from (the
 	// engine's *video.Surface); nil: no video plays.
 	Video media.FrameSource
+	// Levels is where the band loudness of the playing item comes from, for
+	// the now-playing bars (the engine's *levels.Holder); nil: the bars move
+	// on their own.
+	Levels media.LevelSource
 	// Poster, when set, replaces Window.Update as how work gets to the
 	// main thread (tests).
 	Poster store.Poster
@@ -105,15 +109,21 @@ type App struct {
 	// firstPaint runs once, on the first frame drawn.
 	firstPaint func()
 
-	// Motion artwork: the Motion artwork setting as last seen, the release
-	// of the policy's Cover while something covers the page, and what has
-	// been sent to MotionService.Report (nil without services). Main thread.
-	motionOn   bool
-	uncover    func()
-	sendReport func(services.MotionReport)
-	reportAt   time.Time
-	reported   bool
-	lastReport services.MotionReport
+	// Motion artwork: the Motion artwork and Keep motion on battery settings
+	// as last seen, the release of the policy's Cover while something covers
+	// the page, and what has been sent to MotionService.Report (nil without
+	// services). Main thread.
+	motionOn      bool
+	keepOnBattery bool
+	uncover       func()
+	sendReport    func(services.MotionReport)
+	reportAt      time.Time
+	reported      bool
+	lastReport    services.MotionReport
+	// heardState, heardID and heardSince are the state and item the bars
+	// last asked about and when they began (levelsAt). Main thread.
+	heardState, heardID string
+	heardSince          time.Time
 
 	mods   []module.Module
 	routes []module.Route
@@ -616,7 +626,7 @@ func (a *App) followSettings() {
 	apply := func(s config.Settings) {
 		kit.ApplyAppearance(s)
 		a.keys.rebind(s.Shortcuts)
-		a.motionOn = s.MotionArtwork.Enabled
+		a.motionOn, a.keepOnBattery = s.MotionArtwork.Enabled, s.MotionArtwork.KeepOnBattery
 		a.resume = s.Desktop.ResumeLastRoute
 	}
 	apply(a.opts.Settings.Get())

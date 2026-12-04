@@ -144,6 +144,7 @@ type mediaMotionEnv struct {
 	bus     *store.Bus
 	mt      *mainThread
 	setting *atomic.Bool
+	keep    *atomic.Bool // Keep motion on battery
 }
 
 func newMediaMotionEnv(t *testing.T) *mediaMotionEnv {
@@ -154,10 +155,10 @@ func newMediaMotionEnv(t *testing.T) *mediaMotionEnv {
 		theme.SetReduceEffects(false)
 		theme.SetReducedMotion(false)
 	})
-	e := &mediaMotionEnv{f: &mediaFakeOpen{t: t}, bus: store.NewBus(nil), mt: newMainThread(), setting: &atomic.Bool{}}
+	e := &mediaMotionEnv{f: &mediaFakeOpen{t: t}, bus: store.NewBus(nil), mt: newMainThread(), setting: &atomic.Bool{}, keep: &atomic.Bool{}}
 	e.bus.SetPoster(nil)
 	e.setting.Store(true)
-	e.p = NewMotionPolicy(e.bus, e.mt.post, MotionOptions{Files: mediaMotionFiles{}, Setting: e.setting.Load})
+	e.p = NewMotionPolicy(e.bus, e.mt.post, MotionOptions{Files: mediaMotionFiles{}, Setting: e.setting.Load, KeepOnBattery: e.keep.Load})
 	e.p.open = e.f.open
 	e.p.setCodec("avc")
 	t.Cleanup(e.p.Close)
@@ -240,6 +241,69 @@ func TestMotionPolicyAmbientMotionStopsWhereMotionStops(t *testing.T) {
 	}
 }
 
+// Keep motion on battery makes the computer count as on mains power for
+// every gate, motion artwork and ambient motion alike, as soon as it is
+// turned on or off: nothing is rebuilt. Reduce effects and reduced motion
+// still stop motion, and Report still says the real power source.
+func TestMotionPolicyKeepsMotionOnBatteryWhenAsked(t *testing.T) {
+	e := newMediaMotionEnv(t)
+	e.bus.Emit(services.EventPower, services.PowerState{Followed: true, OnBattery: true, Source: "battery"})
+	if e.p.Allowed() || e.p.Ambient() {
+		t.Fatal("motion runs on battery with the pause on")
+	}
+	if r := e.p.Report(); !r.OnBattery || r.KeepOnBattery || r.Allowed {
+		t.Errorf("report %+v: on battery, not kept, not allowed", r)
+	}
+
+	e.keep.Store(true)
+	if !e.p.Allowed() {
+		t.Error("motion artwork paused on battery with Keep motion on battery on")
+	}
+	if !e.p.Ambient() {
+		t.Error("ambient motion paused on battery with Keep motion on battery on")
+	}
+	if r := e.p.Report(); !r.OnBattery || !r.KeepOnBattery || !r.Allowed {
+		t.Errorf("report %+v: still on battery, kept, allowed", r)
+	}
+
+	// The rest still argues against it.
+	e.setting.Store(false)
+	if e.p.Allowed() {
+		t.Error("allowed with the motion artwork setting off")
+	}
+	if !e.p.Ambient() {
+		t.Error("the motion artwork setting stopped ambient motion")
+	}
+	e.setting.Store(true)
+	theme.SetReduceEffects(true)
+	if e.p.Allowed() || e.p.Ambient() {
+		t.Error("motion runs under reduce effects on battery")
+	}
+	theme.SetReduceEffects(false)
+	theme.SetReducedMotion(true)
+	if e.p.Allowed() || e.p.Ambient() {
+		t.Error("motion runs under reduced motion on battery")
+	}
+	theme.SetReducedMotion(false)
+	e.p.SetVisible(false)
+	if e.p.Ambient() {
+		t.Error("ambient motion with the window hidden")
+	}
+	e.p.SetVisible(true)
+
+	// Off again: the pause is back, with nothing rebuilt.
+	e.keep.Store(false)
+	if e.p.Allowed() || e.p.Ambient() {
+		t.Error("motion kept running on battery after Keep motion on battery was turned off")
+	}
+	// On mains power the setting changes nothing.
+	e.bus.Emit(services.EventPower, services.PowerState{Followed: true, Source: "ac"})
+	e.keep.Store(true)
+	if !e.p.Allowed() || !e.p.Ambient() {
+		t.Error("motion stopped on mains power with Keep motion on battery on")
+	}
+}
+
 func TestMotionPolicyStartsFromThePowerSnapshotAndNeedsFiles(t *testing.T) {
 	theme.SetMode(theme.ModeLight)
 	defer theme.SetMode(theme.ModeSystem)
@@ -248,6 +312,16 @@ func TestMotionPolicyStartsFromThePowerSnapshotAndNeedsFiles(t *testing.T) {
 	defer p.Close()
 	if p.Allowed() {
 		t.Error("allowed on battery at the start")
+	}
+	// Kept on battery from the start, too.
+	k := NewMotionPolicy(nil, nil, MotionOptions{
+		Files: mediaMotionFiles{}, Power: func() services.PowerState { return services.PowerState{OnBattery: true} },
+		KeepOnBattery: func() bool { return true },
+	})
+	k.setCodec("avc")
+	defer k.Close()
+	if !k.Allowed() || !k.Ambient() {
+		t.Error("not allowed on battery at the start with Keep motion on battery on")
 	}
 	// No motion cache, no motion.
 	q := NewMotionPolicy(nil, nil, MotionOptions{})
@@ -450,6 +524,25 @@ func TestMotionCoverShowsOnlyTheStillWhereMotionIsNotAllowed(t *testing.T) {
 	mediaFrames(t, tt, e.mt)
 	if n := len(e.f.opened()); n != 0 {
 		t.Errorf("%d decoders opened with no motion URL", n)
+	}
+}
+
+// On battery the cover plays all the same when the user keeps motion on
+// battery.
+func TestMotionCoverPlaysOnBatteryWhenKept(t *testing.T) {
+	e := newMediaMotionEnv(t)
+	e.bus.Emit(services.EventPower, services.PowerState{Followed: true, OnBattery: true, Source: "battery"})
+	e.keep.Store(true)
+	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
+	mediaSettle(t, tt, e, 1)
+	tt.Frame()
+	tt.Advance(motionFade + 50*time.Millisecond)
+	tt.Frame()
+	if !mediaIsMoving(tt) {
+		t.Errorf("the video is not drawn on battery with Keep motion on battery on: centre %v", at(tt, 60, 60))
+	}
+	if r := e.p.Report(); r.Playing != 1 || !r.OnBattery || !r.KeepOnBattery {
+		t.Errorf("report %+v", r)
 	}
 }
 

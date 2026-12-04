@@ -3742,6 +3742,13 @@ msgstr "Jump to {letter}"
 msgid "Keep connected"
 msgstr "Keep connected"
 
+#: internal/ui/features/settings/find.go
+#: internal/ui/features/settings/motionartwork.go
+#: internal/ui/features/settings/motiondiag.go
+#: internal/ui/features/settings/settingsfile.go
+msgid "Keep motion on battery"
+msgstr "Keep motion on battery"
+
 #: internal/ui/features/onboarding/desktop.go
 msgid "Keep playing"
 msgstr "Keep playing"
@@ -3749,6 +3756,10 @@ msgstr "Keep playing"
 #: internal/ui/features/settings/desktop.go
 msgid "Keep playing in the background"
 msgstr "Keep playing in the background"
+
+#: internal/ui/features/settings/motionartwork.go
+msgid "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
+msgstr "Keeps motion artwork and the moving backgrounds, like the one behind Full-Screen Lyrics, going on battery power. Uses more battery."
 
 #: internal/ui/features/settings/summaries.go
 msgid "Keeps playing when closed"
@@ -5160,6 +5171,10 @@ msgid "On This Computer"
 msgstr "On This Computer"
 
 #: internal/ui/features/settings/motiondiag.go
+msgid "On UPS battery: motion artwork keeps playing"
+msgstr "On UPS battery: motion artwork keeps playing"
+
+#: internal/ui/features/settings/motiondiag.go
 msgid "On UPS battery: motion artwork pauses"
 msgstr "On UPS battery: motion artwork pauses"
 
@@ -5167,6 +5182,10 @@ msgstr "On UPS battery: motion artwork pauses"
 #: internal/ui/features/radio/station.go
 msgid "On air"
 msgstr "On air"
+
+#: internal/ui/features/settings/motiondiag.go
+msgid "On battery: motion artwork keeps playing"
+msgstr "On battery: motion artwork keeps playing"
 
 #: internal/ui/features/settings/motiondiag.go
 msgid "On battery: motion artwork pauses"
@@ -5513,6 +5532,10 @@ msgstr "Phone call"
 #: internal/ui/features/equalizer/curve.go
 msgid "Piano"
 msgstr "Piano"
+
+#: internal/ui/features/replay/reel_slides.go
+msgid "Pick one, or go on for the answer."
+msgstr "Pick one, or go on for the answer."
 
 #: internal/ui/features/replay/reel_slides.go
 msgid "Pick one, or wait for the answer."
@@ -9819,6 +9842,10 @@ msgstr "on {weekday}"
 msgid "or"
 msgstr "or"
 
+#: internal/ui/features/settings/find.go
+msgid "power, laptop, pause, animation, lyrics"
+msgstr "power, laptop, pause, animation, lyrics"
+
 #: internal/ui/features/private/private.go
 msgid "private incognito history scrobble discord listening"
 msgstr "private incognito history scrobble discord listening"
@@ -10267,6 +10294,10 @@ msgstr "{hidden, plural, one {Its playlist is listed in another section} other {
 #: internal/ui/i18n/relative.go
 msgid "{hours, plural, one {# hr. ago} other {# hr. ago}}"
 msgstr "{hours, plural, one {# hr. ago} other {# hr. ago}}"
+
+#: internal/ui/features/replay/reel_copy_months.go
+msgid "{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}"
+msgstr "{k, plural, one {{artist} led your only month.} other {{artist} led every one of your {total} months.}}"
 
 #: internal/ui/features/replay/reel_copy_months.go
 msgid "{k, plural, one {{artist} led {count} of your {total} month.} other {{artist} led {count} of your {total} months.}}"
@@ -10723,8 +10754,8 @@ msgid "{title}: showing every place"
 msgstr "{title}: showing every place"
 
 #: internal/ui/features/replay/chart.go
-msgid "{title}: showing the first ten places"
-msgstr "{title}: showing the first ten places"
+msgid "{title}: showing the first {n, plural, one {place} other {# places}}"
+msgstr "{title}: showing the first {n, plural, one {place} other {# places}}"
 
 #: internal/ui/features/settings/themes.go
 msgid "{token} can't be the spot colour: it only marks what plays"

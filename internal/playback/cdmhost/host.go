@@ -24,6 +24,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/playback/cdm"
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
 // Options configures Start.
@@ -54,6 +55,13 @@ type Options struct {
 	// block. Pictures that are not valid I420 of at most MaxVideoSize are
 	// dropped before it.
 	OnVideoFrame func(VideoFrame)
+	// OnLevels, when set, asks the child to measure the audio it plays and
+	// receives each batch of its band loudness (levels.Batch: three bytes per
+	// 20 ms window, stamped with the track and its position), from the
+	// goroutine reading the child: it must not block. Batches that are not
+	// valid (levels.Batch.Valid) are dropped before it. Nil: nothing is
+	// measured.
+	OnLevels func(levels.Batch)
 	// cdmOnly starts a child that loads only the CDM (envCDMOnly).
 	cdmOnly bool
 	// realtime replaces how the child's audio threads are raised (tests).
@@ -70,6 +78,8 @@ type Host struct {
 	// parent is the parent's part of the sandbox (sandbox_<os>.go).
 	parent  parentSandbox
 	onFrame func(VideoFrame)
+	// onLevels receives the child's batches of band loudness (nil: none asked for).
+	onLevels func(levels.Batch)
 	// kill terminates the child; nil means cmd.Process.Kill (killChild).
 	kill func() error
 
@@ -156,7 +166,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		return nil, err
 	}
 	eq := o.Equalizer
-	r, err := h.call(ctx, request{Op: opInit, CDMPath: o.CDMPath, Clear: o.Clear, Sink: o.Sink, Device: o.Device, EQ: &eq})
+	r, err := h.call(ctx, request{Op: opInit, CDMPath: o.CDMPath, Clear: o.Clear, Sink: o.Sink, Device: o.Device, EQ: &eq, Levels: o.OnLevels != nil})
 	h.info = h.initInfo(r)
 	if err != nil {
 		_ = h.Close()
@@ -194,20 +204,21 @@ func spawn(o Options) (*Host, error) {
 		return nil, fmt.Errorf("cdmhost: start %s: %w", exe, err)
 	}
 	h := &Host{
-		log:     log.With("component", "cdmhost", "pid", p.cmd.Process.Pid),
-		cmd:     p.cmd,
-		kill:    p.kill,
-		parent:  parent,
-		stdin:   p.stdin,
-		enc:     gob.NewEncoder(p.stdin),
-		pending: map[uint64]chan reply{},
-		evWake:  make(chan struct{}, 1),
-		events:  make(chan Event, 16),
-		done:    make(chan struct{}),
-		rtEnv:   defaultRTEnv,
-		rt:      realtimeInitial,
-		rtAsked: map[int]bool{},
-		onFrame: o.OnVideoFrame,
+		log:      log.With("component", "cdmhost", "pid", p.cmd.Process.Pid),
+		cmd:      p.cmd,
+		kill:     p.kill,
+		parent:   parent,
+		stdin:    p.stdin,
+		enc:      gob.NewEncoder(p.stdin),
+		pending:  map[uint64]chan reply{},
+		evWake:   make(chan struct{}, 1),
+		events:   make(chan Event, 16),
+		done:     make(chan struct{}),
+		rtEnv:    defaultRTEnv,
+		rt:       realtimeInitial,
+		rtAsked:  map[int]bool{},
+		onFrame:  o.OnVideoFrame,
+		onLevels: o.OnLevels,
 	}
 	if o.realtime != nil {
 		h.rtEnv = *o.realtime
@@ -422,6 +433,10 @@ loop:
 		case f.Video != nil:
 			if h.onFrame != nil && f.Video.valid() {
 				h.onFrame(*f.Video)
+			}
+		case f.Levels != nil:
+			if h.onLevels != nil && f.Levels.Valid() {
+				h.onLevels(*f.Levels)
 			}
 		}
 	}

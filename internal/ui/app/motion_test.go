@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
@@ -208,5 +209,41 @@ func TestMotionReportLandsInTheDiagnosticsBundle(t *testing.T) {
 	}
 	if !regexp.MustCompile(`"webView":\s*\{`).MatchString(b.Text) || !regexp.MustCompile(`"visible":\s*false`).MatchString(b.Text) {
 		t.Errorf("the bundle has no motion report from the shell:\n%s", b.Text)
+	}
+}
+
+// Keep motion on battery reaches the policy live: the saved setting at the
+// start, then each change Go announces, with no restart.
+func TestKeepMotionOnBatteryFollowsTheSettingLive(t *testing.T) {
+	h := uitest.New(t)
+	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Art: h.Art, Now: h.Clock.Now},
+		[]module.Factory{pageModule("a", pageDef{"/p", "P", module.NavPrimary, 1})})
+	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(a.env.Motion.Close)
+	a.firstPaint = nil
+	a.connect()
+	h.Tester(t, a.view, 1132, 800).Frame()
+
+	set := func(on bool) {
+		t.Helper()
+		next, err := h.Settings.Update(func(s *config.Settings) { s.MotionArtwork.KeepOnBattery = on })
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Bus.Emit(services.EventSettingsChanged, next)
+		h.Main.Drain()
+	}
+	h.Bus.Emit(services.EventPower, services.PowerState{Followed: true, OnBattery: true, Source: "battery"})
+	h.Main.Drain()
+	if a.env.Motion.Ambient() {
+		t.Fatal("ambient motion on battery by default")
+	}
+	set(true)
+	if !a.env.Motion.Ambient() {
+		t.Error("ambient motion still paused on battery after Keep motion on battery was turned on")
+	}
+	set(false)
+	if a.env.Motion.Ambient() {
+		t.Error("ambient motion kept running on battery after Keep motion on battery was turned off")
 	}
 }

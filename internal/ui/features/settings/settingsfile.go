@@ -43,6 +43,8 @@ func listedRow(key string) string {
 		return i18n.T("Reduce effects")
 	case "motionArtwork.enabled":
 		return i18n.T("Motion artwork")
+	case "motionArtwork.keepOnBattery":
+		return i18n.T("Keep motion on battery")
 	case "audioQuality":
 		return i18n.T("Audio quality")
 	case "engineIdleMinutes":

@@ -31,6 +31,40 @@ type reelEngine struct {
 	mu       sync.Mutex
 	preloads []string
 	closed   bool
+
+	// With cache > 0 the engine keeps that many prepared songs, dropping the
+	// least recently used one that isn't the current song, as native.Engine
+	// does, and counts what it downloads.
+	cache     int
+	held      []string // least recently used first
+	downloads map[string]int
+	misses    []string // songs Play found dropped
+}
+
+// touch marks id prepared and most recently used, downloading it when it
+// wasn't held. It reports whether it was.
+func (e *reelEngine) touch(id string) (was bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cache == 0 {
+		return true
+	}
+	if i := slices.Index(e.held, id); i >= 0 {
+		e.held = slices.Delete(e.held, i, i+1)
+		was = true
+	} else {
+		if e.downloads == nil {
+			e.downloads = map[string]int{}
+		}
+		e.downloads[id]++
+	}
+	e.held = append(e.held, id)
+	cur := e.Engine.Status().ItemID
+	for len(e.held) > e.cache {
+		i := slices.IndexFunc(e.held, func(h string) bool { return h != cur && h != id })
+		e.held = slices.Delete(e.held, i, i+1)
+	}
+	return was
 }
 
 func (e *reelEngine) Preload(ctx context.Context, id string) error {
@@ -38,6 +72,7 @@ func (e *reelEngine) Preload(ctx context.Context, id string) error {
 	e.preloads = append(e.preloads, id)
 	e.mu.Unlock()
 	_ = e.Engine.Preload(ctx, id)
+	e.touch(id)
 	e.rig.mu.Lock()
 	gate, none := e.rig.gates[id], e.rig.noPreview[id]
 	e.rig.mu.Unlock()
@@ -60,6 +95,11 @@ func (e *reelEngine) Play(ctx context.Context, id string, start time.Duration) e
 	e.rig.mu.Unlock()
 	if none {
 		return fmt.Errorf("native: %s has no preview: %w", id, applemusic.ErrNotPlayable)
+	}
+	if !e.touch(id) {
+		e.mu.Lock()
+		e.misses = append(e.misses, id)
+		e.mu.Unlock()
 	}
 	return e.Engine.Play(ctx, id, start)
 }
@@ -114,6 +154,24 @@ type reelRig struct {
 	gates     map[string]chan struct{}
 	noPreview map[string]bool
 	reported  []string // item IDs that reached a reporter or a snapshot
+
+	pausing      chan struct{} // receives once the user's engine is asked to pause
+	pauseRelease chan struct{}
+	pauseErr     chan error // the ctx error the pause ended with
+}
+
+// gatedPause is a user engine whose Pause waits to be released, as a
+// coordinator busy loading a track makes a pause wait.
+type gatedPause struct {
+	*fakeengine.Engine
+	r *reelRig
+}
+
+func (g *gatedPause) Pause(ctx context.Context) error {
+	g.r.pausing <- struct{}{}
+	<-g.r.pauseRelease
+	g.r.pauseErr <- ctx.Err()
+	return g.Engine.Pause(ctx)
 }
 
 type reelOpts struct {
@@ -121,6 +179,8 @@ type reelOpts struct {
 	muted       bool
 	private     bool
 	userIdle    bool // the user's music isn't playing
+	cache       int  // the reel engine's prepared songs (0: no limit)
+	pauseGate   bool // the user's engine's Pause waits for rig.pauseRelease
 	settings    *config.Store
 }
 
@@ -141,13 +201,18 @@ func newReelRig(t *testing.T, o reelOpts) *reelRig {
 		}
 	}
 	r.user = fakeengine.New()
+	var userEng playback.Engine = r.user
+	if o.pauseGate {
+		r.pausing, r.pauseRelease, r.pauseErr = make(chan struct{}, 4), make(chan struct{}), make(chan error, 4)
+		userEng = &gatedPause{Engine: r.user, r: r}
+	}
 	note := func(id string) {
 		r.mu.Lock()
 		r.reported = append(r.reported, id)
 		r.mu.Unlock()
 	}
 	coord, err := coordinator.New(coordinator.Options{
-		Engine:     r.user,
+		Engine:     userEng,
 		OnPlayed:   func(it coordinator.Item, _ time.Duration, _ bool) { note(it.ID) },
 		OnActivity: func(a coordinator.Activity) { note(a.Item.ID) },
 	})
@@ -182,7 +247,7 @@ func newReelRig(t *testing.T, o reelOpts) *reelRig {
 	var newEng func() playback.Engine
 	if !o.unavailable {
 		newEng = func() playback.Engine {
-			e := &reelEngine{Engine: fakeengine.New(), rig: r}
+			e := &reelEngine{Engine: fakeengine.New(), rig: r, cache: o.cache}
 			e.Length = 30 * time.Second
 			r.mu.Lock()
 			r.engines = append(r.engines, e)
@@ -609,4 +674,109 @@ func TestReelSoundReleasesItsHost(t *testing.T) {
 		t.Error("Start after quit opened a reel")
 	}
 	eventually(t, "every goroutine to end", func() bool { return runtime.NumGoroutine() <= before })
+}
+
+// The engine keeps three prepared songs. Stepping through many pages, each
+// asking with two songs ahead, no song is downloaded twice and every page
+// finds its song still prepared when it plays.
+func TestReelSoundPrefetchFitsTheEnginesCache(t *testing.T) {
+	r := newReelRig(t, reelOpts{userIdle: true, cache: 3})
+	songs := []string{"A", "B", "C", "D", "E", "F", "G"}
+	r.start()
+	var e *reelEngine
+	for i, song := range songs {
+		r.play(song, songs[min(i+1, len(songs)):min(i+3, len(songs))]...)
+		e = r.engine(0)
+		eventually(t, song+" heard", func() bool { return r.s.State().Playing == song })
+		if i+1 < len(songs) {
+			next := songs[i+1]
+			eventually(t, next+" prepared ahead", func() bool {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return slices.Contains(e.held, next)
+			})
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.misses) > 0 {
+		t.Errorf("Play found %v dropped from the engine's cache", e.misses)
+	}
+	for _, song := range songs {
+		if n := e.downloads[song]; n != 1 {
+			t.Errorf("%s downloaded %d times, want once", song, n)
+		}
+	}
+}
+
+// A reel closed while Start waits to pause the user's music still has the
+// pause run whole (a cancelled context would leave the engine paused at the
+// host but playing here), then gives the user's music back, since the reel
+// never sounded. Start holds nothing then and needs no Stop.
+func TestReelSoundStartClosedWhilePausing(t *testing.T) {
+	r := newReelRig(t, reelOpts{pauseGate: true})
+	ctx, cancel := context.WithCancel(t.Context())
+	first := make(chan error, 1)
+	go func() { first <- r.s.Start(ctx) }()
+	<-r.pausing
+	cancel()
+	close(r.pauseRelease)
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed Start = %v, want context.Canceled", err)
+	}
+	if err := <-r.pauseErr; err != nil {
+		t.Errorf("the pause ran with %v, want a context that outlives the closed reel", err)
+	}
+	eventually(t, "the user's music resumed", func() bool { return r.userState() == playback.StatePlaying })
+	eventually(t, "the reel closed", func() bool { return !r.s.State().Open })
+}
+
+// Openings share the session by reference count: a Start that failed
+// because its reel closed drops its own reference, so it cannot end a newer
+// opening's session, and the session ends with the last Stop.
+func TestReelSoundOpeningsAreCounted(t *testing.T) {
+	r := newReelRig(t, reelOpts{pauseGate: true})
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	first := make(chan error, 1)
+	go func() { first <- r.s.Start(ctx1) }()
+	<-r.pausing
+	second := make(chan error, 1)
+	go func() { second <- r.s.Start(t.Context()) }()
+	eventually(t, "the second opening joined", func() bool {
+		r.s.mu.Lock()
+		defer r.s.mu.Unlock()
+		return r.s.sess.openers == 2
+	})
+	cancel1()
+	close(r.pauseRelease)
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed Start = %v, want context.Canceled", err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if st := r.s.State(); !st.Open {
+		t.Fatalf("the newer opening's session ended: %+v", st)
+	}
+	r.play("A")
+	eventually(t, "A heard", func() bool { return r.s.State().Playing == "A" })
+	if err := r.s.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.s.State(); st.Open {
+		t.Errorf("state %+v, want the reel closed by the last Stop", st)
+	}
+}
+
+// A Start whose reel is already closed pauses nothing.
+func TestReelSoundStartClosedPausesNothing(t *testing.T) {
+	r := newReelRig(t, reelOpts{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.s.Start(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start = %v, want context.Canceled", err)
+	}
+	if calls := r.userCalls(); len(calls) != 0 {
+		t.Errorf("the user's engine got %v, want nothing", calls)
+	}
 }

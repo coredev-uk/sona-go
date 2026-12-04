@@ -170,8 +170,9 @@ func ReplayMonths(ctx context.Context, c *Client, year int, timezone string) (Ma
 
 // ReplayViews are the views a summary of kind is asked for, in no
 // particular order (the response's meta.views.order has Apple's). live
-// says the period is in the current calendar year, which swaps the
-// milestones view for the one that includes milestones under way.
+// says the period is the newest year Apple has not closed (or one of its
+// months), which swaps the milestones view for the one that includes
+// milestones under way.
 func ReplayViews(kind string, live bool) []string {
 	milestones := ReplayMilestones
 	if live {

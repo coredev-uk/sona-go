@@ -275,6 +275,30 @@ func (m *mixer) at(f int64) (gen uint64, pos int64, ok bool) {
 	return 0, 0, false
 }
 
+// span is k frames of output, from frame off of a buffer, that play frames
+// of track gen from position pos (in frames).
+type span struct {
+	gen    uint64
+	pos    int64
+	off, n int
+}
+
+// spans appends to dst the tracks that output frames [from, from+n) play: a
+// span for each mark in them (one, but where tracks join or fade).
+func (m *mixer) spans(dst []span, from int64, n int) []span {
+	end := from + int64(n)
+	for i, mk := range m.marks {
+		lo, hi := max(mk.frame, from), end
+		if i+1 < len(m.marks) {
+			hi = min(hi, m.marks[i+1].frame)
+		}
+		if lo < hi {
+			dst = append(dst, span{gen: mk.gen, pos: mk.pos + lo - mk.frame, off: int(lo - from), n: int(hi - lo)})
+		}
+	}
+	return dst
+}
+
 // prune forgets marks before output frame f, keeping the one in force.
 func (m *mixer) prune(f int64) {
 	i := 0

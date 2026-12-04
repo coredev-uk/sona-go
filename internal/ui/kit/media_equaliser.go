@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
@@ -26,13 +27,16 @@ const (
 	eqSettle = 300 * time.Millisecond
 )
 
-// eqMode is what the bars are doing: moving, standing at rest or dropped.
+// eqMode is what the bars are doing: moving, following the audio, standing
+// at rest or dropped.
 type eqMode uint8
 
 const (
-	eqLive eqMode = iota // playing, moving
-	eqRest               // playing, still: covered or motion reduced
-	eqDown               // paused
+	eqLive  eqMode = iota // playing, moving on their own
+	eqMeter               // playing, following the loudness of the audio (levels)
+	eqWait                // playing or loading, before any sound: low and still
+	eqRest                // playing, still: covered or motion reduced
+	eqDown                // paused
 )
 
 // eqState is what the bars keep from paint to paint: the mode they last
@@ -47,10 +51,11 @@ type eqState struct {
 
 // eqBars are the bars' height at rest, as a scale of eqHeight (index.css:
 // 60%, 100%, 40%), and how long each takes to go up and back down while the
-// track plays. The periods are not multiples of one another, so the three
-// bars drift in and out of step and the pattern takes minutes to come round
-// again, though each bar's own movement is smooth and regular: no randomness,
-// so nothing flickers.
+// track plays and no levels are known. The periods are not multiples of one
+// another, so the three bars drift in and out of step and the pattern takes
+// minutes to come round again, though each bar's own movement is smooth and
+// regular: no randomness, so nothing flickers. The bars are, left to right,
+// the bass, the mids and the highs (levels.Bass, levels.Mid, levels.High).
 var eqBars = [3]struct {
 	rest   float32
 	period time.Duration
@@ -71,6 +76,10 @@ func eqLevel(period, t time.Duration) float32 {
 	return eqLowest + (1-eqLowest)*float32(s)
 }
 
+// eqMetered is how tall a bar is for a loudness of l (0 to 1), as a scale of
+// eqHeight: eqLowest, as a moving bar's least, to 1.
+func eqMetered(l float32) float32 { return eqLowest + (1-eqLowest)*min(max(l, 0), 1) }
+
 // eqEase is an ease-out: quick to leave, slow to land, as a bar that drops
 // and settles.
 func eqEase(u float32) float32 {
@@ -79,20 +88,35 @@ func eqEase(u float32) float32 {
 }
 
 // EqualiserBars is the now-playing mark: three amber bars (60, 100 and 40% of
-// 12 DIPs at rest, 4 wide, 3 apart), moving while the track plays. Each bar
-// rises and falls between a quarter of the height and all of it on a period
-// of its own, quick through the middle and slow at the turns. Paused, the
-// bars drop to 2 DIP stubs over eqSettle from wherever they stood, and rise
-// back into their movement as the track plays again. They hold still at rest
-// height while playing under Now Playing or full-screen lyrics (an unseen
-// loop still costs every frame) or with motion reduced, where a pause drops
-// them at once. The bars are painted at up to 60 a second (AmbientFrames) by
-// painting this element alone again: the view is not built nor laid out for
-// it, so a long list around it costs nothing per frame, and an element that
-// is off screen is not painted, so it asks for no frame. Settled and paused,
-// they ask for none. It replaces a row's index wherever the playing track
-// appears. It is an image named "Now playing" or "Paused".
-// p says whether the page is covered (nil: never).
+// 12 DIPs at rest, 4 wide, 3 apart), moving while the track plays. They are a
+// level meter: left to right the loudness of the bass, the mids and the highs
+// of what is heard, each rising at once and falling quickly (the measurement
+// is the audio engine's: internal/playback/levels), between a quarter of the
+// height and all of it. The order is the meter's, not the text's, so it is
+// the same in right-to-left languages. Before there is sound (the track
+// loading, or just started with its first levels on their way: HeardNothing)
+// the bars wait, level and still at a quarter of the height, and follow the
+// levels the moment they arrive. Where nothing measures what plays (the
+// engine cannot, a lane it cannot follow: HeardUnknown) each bar rises and
+// falls on a period of its own instead, quick through the middle and slow at
+// the turns.
+// Paused, the bars drop to 2 DIP stubs over eqSettle from wherever they
+// stood, and rise back into their movement as the track plays again. They
+// hold still at rest height while playing under Now Playing or full-screen
+// lyrics (an unseen loop still costs every frame) or with motion reduced,
+// where a pause drops them at once. The bars are painted at up to 60 a
+// second (AmbientFrames) by painting this element alone again: the view is
+// not built nor laid out for it, so a long list around it costs nothing per
+// frame, and an element that is off screen is not painted, so it asks for
+// no frame; the levels are read while painting, from the engine's own store
+// of them, and never go through the playback state or the event bus. Settled
+// and paused, they ask for none. It replaces a row's index wherever the
+// playing track appears, and playing is true only for the row of the item
+// that is playing: the levels are those of the item the playback has
+// current, so the bars of any other row would show its. It is an image named
+// "Now playing" or "Paused".
+// p says whether the page is covered (nil: never) and where the levels come
+// from (nil: nowhere).
 func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 	still := p.Covered() || theme.ReducedMotion()
 	mode := eqDown
@@ -110,8 +134,27 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 	st := ui.Local(box, "eq", func() eqState { return eqState{mode: mode} })
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		at := pt.Now()
-		if st.mode != mode {
-			st.mode, st.since, st.from = mode, at, st.last
+		// What the bars do now: following the audio's loudness where it is
+		// known for this frame, waiting where nothing is heard yet (loading,
+		// the first levels on their way), else moving on their own.
+		shown := mode
+		var heard levels.Levels
+		if mode == eqLive {
+			switch l, h := p.Levels(at); h {
+			case HeardLevels:
+				shown, heard = eqMeter, l
+			case HeardNothing:
+				shown = eqWait
+			}
+		}
+		switch {
+		case st.mode == shown:
+		case st.since.IsZero() && st.mode == mode && shown == eqMeter:
+			// Painted for the first time (a row built, scrolled into view) while
+			// the audio's levels are known: start there, not from nothing.
+			st.mode = shown
+		default:
+			st.mode, st.since, st.from = shown, at, st.last
 		}
 		k := float32(1) // how far the bars are from where the mode began to where it puts them
 		if d := at.Sub(st.since); !still && !st.since.IsZero() && d < eqSettle {
@@ -121,16 +164,20 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 		bottom := r.Y + r.H
 		for i, b := range eqBars {
 			to := float32(eqFloor)
-			switch mode {
+			switch shown {
 			case eqLive:
 				to = eqLevel(b.period, now)
+			case eqMeter:
+				to = eqMetered(heard[i])
+			case eqWait:
+				to = eqLowest
 			case eqRest:
 				to = b.rest
 			}
 			level := st.from[i] + (to-st.from[i])*k
 			st.last[i] = level
 			x := r.X + float32(i)*(eqBarW+eqGap)
-			if k == 1 && mode != eqLive {
+			if k == 1 && shown != eqLive && shown != eqMeter {
 				h := eqHeight * level
 				pt.Fill(ui.Rect{X: x, Y: bottom - h, W: eqBarW, H: h}, amber, eqRadius)
 				continue
@@ -144,7 +191,9 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 				pt.Fill(ui.Rect{X: x, Y: bottom - eqHeight, W: eqBarW, H: eqHeight}, amber, eqRadius)
 			})
 		}
-		if mode == eqLive || k < 1 {
+		// Waiting asks for frames too: the levels that end the wait arrive
+		// without a build.
+		if shown == eqLive || shown == eqMeter || shown == eqWait || k < 1 {
 			AmbientFrames(pt)
 		}
 	})

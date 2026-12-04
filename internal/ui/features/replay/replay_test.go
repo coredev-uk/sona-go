@@ -468,3 +468,76 @@ func TestPlaylistsAndStationsArePairedWhenWide(t *testing.T) {
 		}
 	}
 }
+
+// Where an entry could not be shown, Apple's list stands past the places
+// shown: the next page is asked from there, or the entry would repeat.
+func TestShowAllAsksFromApplesPositionNotFromTheCountShown(t *testing.T) {
+	r := newRig(t, "/replay?period=year-2025", 1132, 1000, withAPI(func(f *fakeAPI) {
+		s := f.sums["year-2025"]
+		s.Charts = slices.Clone(s.Charts)
+		s.Charts[0].NextOffset = 13 // twelve shown, one dropped before them
+		f.sums["year-2025"] = s
+	}))
+	r.until("the charts", "Top Artists", "Show all 20")
+	r.click("Show all 20")
+	r.tt.Until("every place", func() bool { return rows(t, r, "Top Artists") == 20 })
+	if calls := r.api.seen(); !has(calls, "more year-2025 top-artists 13") || has(calls, "more year-2025 top-artists 12") {
+		t.Errorf("asked %q", calls)
+	}
+}
+
+// A summary read again resets an open chart; it carries on loading the rest
+// instead of showing "Loading more" for good.
+func TestAnOpenChartCarriesOnLoadingWhenItsSummaryIsReadAgain(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, "/replay?period=year-2025", 1132, 1500, withAPI(func(f *fakeAPI) {
+		f.moreHold = release
+		// The first answer is the page held back behind; the chart asked
+		// again from the summary's ten is given all the rest at once.
+		f.pages["year-2025|top-songs"] = []services.ReplayChartPage{
+			{Entries: entries(11, 45, songItem, 0, 150), Next: true, NextOffset: 55},
+			{Entries: entries(11, 90, songItem, 0, 150), NextOffset: 100},
+		}
+	}))
+	r.until("the charts", "Show all 100")
+	r.click("Show all 100")
+	r.tt.Until("the second page asked for", func() bool { return has(r.api.seen(), "more year-2025 top-songs 55") })
+	r.api.mu.Lock()
+	s := r.api.sums["year-2025"]
+	s.FetchedAt++
+	r.api.sums["year-2025"] = s
+	r.api.mu.Unlock()
+	r.h.Env.Queries.Invalidate(keySummary("year-2025"))
+	r.tt.Until("the chart asked for its rest again", func() bool {
+		n := 0
+		for _, c := range r.api.seen() {
+			if c == "more year-2025 top-songs 10" {
+				n++
+			}
+		}
+		return n == 2
+	})
+	close(release)
+	r.tt.Until("all hundred", func() bool { return rows(t, r, "Top Songs") == 100 })
+}
+
+// A page that lands after its period was left neither shows nor asks for the
+// one after it.
+func TestALeftPeriodsPagesStopLoading(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, "/replay?period=year-2025", 1132, 1500, withAPI(func(f *fakeAPI) {
+		f.moreHold = release
+		f.pages["year-2025|top-songs"][1].Next = true
+	}))
+	r.until("the charts", "Show all 100")
+	r.click("Show all 100")
+	r.tt.Until("the second page asked for", func() bool { return has(r.api.seen(), "more year-2025 top-songs 55") })
+	r.click("2024")
+	r.until("2024", "of music in 2024")
+	close(release)
+	time.Sleep(100 * time.Millisecond)
+	r.tt.Drain()
+	if calls := r.api.seen(); has(calls, "more year-2025 top-songs 100") {
+		t.Errorf("the left period went on loading: %q", calls)
+	}
+}
