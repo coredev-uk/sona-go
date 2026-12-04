@@ -21,6 +21,8 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 
 A change that touches several kinds runs the union. A file the script can't place (a path unknown to it, a `//go:build` with only negated operating systems such as `!windows`, a file that was deleted and has no platform in its name) is shared code. A file list the API can't give (a force-push, more than about 2900 files) runs everything. The compile and lint of the other platforms are in the check on every commit, so a shared change can't break the Windows or macOS build unseen, but their tests and runtime checks run only for their own files, in the nightly and on dispatch: a shared change that breaks only the Mac's tests is caught by the nightly. A `_unix` file runs the Linux tests (as the table says); the macOS type-check and lint cover its build for the Mac.
 
+A `//go:build` that builds on Linux as well as elsewhere is shared code too, so it runs the Linux tests only: most of the playback engine is `linux || (cgo && (darwin || windows))`, and the Linux tests cover it. Only a file that does not build on Linux runs the Windows or macOS job.
+
 Where a change adds a kind of file, add it to `changes.sh` and a case to `changes_test.sh`.
 
 ## Workflows
