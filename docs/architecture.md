@@ -512,7 +512,20 @@ With Settings → Playback → Sound → Spatial Audio on (`config.Audio.Spatial
 
 #### Gapless and crossfade
 
-Each track's lane segment trims the AAC encoder's priming (2112 samples) and its padding. Apple's init segments carry no `elst` or iTunSMPB, and the playlist duration counts the priming but not the end padding. A track queued with `Host.Next` therefore joins the current one sample-exact, or with an equal-power crossfade (Settings → Playback, 1–12 s, never between consecutive tracks of the same album).
+Each track's lane segment trims the AAC encoder's priming (2112 samples) and its padding. Apple's init segments carry no `elst` or iTunSMPB, and the playlist duration counts the priming but not the end padding. webPlayback's `assets[].metadata` has a `gapless` key, but it is a flag (`false` on every asset sampled, including an album that plays gapless in Apple's apps), not an encoder delay or padding, so it is not read; Apple's APIs carry no fade, intro or outro timing at all (Music's AutoMix is on-device analysis). A track queued with `Host.Next` therefore joins the current one sample-exact, or with a crossfade (Settings → Playback, 1–12 s, never between consecutive tracks of the same album).
+
+**Curve** (`gst.fadeGains`, `mixer.go`). With x the position in the fade (0 to 1), the outgoing track plays at (1−x)² and the incoming at √(1−out²). The outgoing track drops into the background at once and the drop slows: −1.8 dB at 10 %, −6.2 dB at 30 %, −12 dB at the middle, −21 dB at 70 %, −40 dB at 90 %, then the cut at the end, where it is inaudible. The incoming track takes the power the outgoing one leaves (−4.6 dB at 10 %, −1.2 dB at 30 %, within 0.3 dB of full from the middle). The sum of powers is constant (in² + out² = 1) for uncorrelated material, so there is no dip or bump (the unit tests hold it to 0.001 dB; through the mixer, noise tracks stay within 1.5 dB). Each leg is multiplied by its track's Sound Check gain, as before. This replaces the symmetric sin/cos pair, whose outgoing leg stayed at −3 dB halfway and fell fastest at the very end.
+
+**Placement** (`scan.go`). The song's own audio, not its nominal length, says where the music is. While a crossfade is queued the mixer reads ahead, in the child, what the lanes have decoded: the outgoing track's end once it is within the fade, the longest trim (10 s) and a 2 s margin of its end, and the incoming track's first 2 s as soon as it is queued. Both are measured in 20 ms windows of mean power across the channels.
+
+- The fade ends at the end of the last window of the outgoing track above −50 dBFS, and starts one fade before that. The trailing silence or the last whisper of a fade-out is not overlapped, and it may cut at most 10 s from the end (a longer silence is not worth waiting for).
+- The incoming track starts at its first window above −60 dBFS, up to 2 s in. The skipped frames count as read, so the reported position is the track position of what is heard.
+- A fade is never planned shorter than the end allows: when the end is not known in time (the lane has not decoded the end yet, or the next track was queued late) it falls back to the nominal timing, or starts at once and is as long as what is left of the music; the child logs that at debug (`gst: crossfade shortened`, with the planned and played lengths, the lateness, and what the silence cut).
+- Gapless joins (same album, or crossfade off) read nothing ahead and keep the sample-exact join.
+
+The read-ahead buffer is at most 24 s of decoded audio (12 s fade, 10 s trim, 2 s margin), 8.4 MB, in the child; it is counted in `Pipeline.Queued` so that the underrun watch does not take a drained lane queue for a stall.
+
+**Queuing early enough.** The lane queue (`MaxQueue`) holds 30 s of access units, so the feed of the current track is done about 30 s before its audible end (it was 12 s). The engine (`native/next.go`) prepares the armed next item (playback info, licence, first segment: the network work) as soon as Preload has fetched it or the current item is fed, and hands `Host.Next` over only when the current item is fed, with at least 6 s to spare for the longest case (a 12 s fade that also skips 10 s of silence). The coordinator preloads 45 s before the end (it was 15 s). The engine logs at debug how long before the end the next item was queued.
 
 #### Output resilience
 
@@ -950,7 +963,7 @@ Apple has no change feed and no cheap change signal (`docs/apple-music-reference
 
 ### Playback
 
-The CDM host starts lazily, the next item is preloaded about 15 s before the end, and the host shuts down after the idle timeout (one child start and licence, under a second, on the next play). Progress is computed from state and timestamps, not streamed time events.
+The CDM host starts lazily, the next item is preloaded about 45 s before the end, and the host shuts down after the idle timeout (one child start and licence, under a second, on the next play). Progress is computed from state and timestamps, not streamed time events.
 
 Indicative figures:
 

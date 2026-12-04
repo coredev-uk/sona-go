@@ -52,6 +52,7 @@ type fakeHost struct {
 	autoEnd  bool            // emit EventEnded on EndOfTrack
 	starve   bool            // fragments never reach the output: no EventStarted
 	endGate  <-chan struct{} // when set, autoEnd waits for it to close
+	feedGate <-chan struct{} // when set, Feed waits for it to close (see holdFeeds)
 	audio    fakeAudio       // volume, equaliser, device and file calls (audio_test.go)
 	video    fakeVideo       // LoadVideo, FeedVideo, EndOfVideo (video_test.go)
 }
@@ -161,7 +162,17 @@ func (f *fakeHost) Load(_ context.Context, track uint64, m cdmhost.Media, start 
 	return f.alive()
 }
 
-func (f *fakeHost) Feed(_ context.Context, track uint64, data []byte) error {
+func (f *fakeHost) Feed(ctx context.Context, track uint64, data []byte) error {
+	f.mu.Lock()
+	gate := f.feedGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	return f.feed(track, data, nil)
 }
 
@@ -424,6 +435,7 @@ type harness struct {
 	libs    []string // the CDM library each host was started with
 	autoEnd bool
 	endGate chan struct{} // see holdEnds
+	feeds   chan struct{} // see holdFeeds
 	starve  bool          // hosts started from now on never report first audio (under mu)
 }
 
@@ -469,6 +481,9 @@ func newHarness(t *testing.T, idle time.Duration, autoEnd bool) *harness {
 		defer h.mu.Unlock()
 		f := newFake(100 + len(h.hosts))
 		f.autoEnd, f.endGate, f.starve = h.autoEnd, h.endGate, h.starve
+		if h.feeds != nil {
+			f.feedGate = h.feeds
+		}
 		h.hosts = append(h.hosts, f)
 		h.libs = append(h.libs, lib)
 		return f, nil
@@ -489,6 +504,16 @@ func (h *harness) holdEnds() (release func()) {
 	gate := make(chan struct{})
 	h.mu.Lock()
 	h.endGate = gate
+	h.mu.Unlock()
+	return sync.OnceFunc(func() { close(gate) })
+}
+
+// holdFeeds makes the Feed calls of hosts started from now on wait until
+// release is called: the current item is not fed to its end meanwhile.
+func (h *harness) holdFeeds() (release func()) {
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.feeds = gate
 	h.mu.Unlock()
 	return sync.OnceFunc(func() { close(gate) })
 }

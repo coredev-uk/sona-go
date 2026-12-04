@@ -92,6 +92,59 @@ func TestCrossfadeIntoNextAndSeekRequeues(t *testing.T) {
 	})
 }
 
+// TestNextIsPreparedBeforeTheCurrentIsFed: once Preload has fetched the armed
+// next item the engine prepares it for the host at once; it is queued in
+// the host (Host.Next) only when the current item is fed to its end.
+func TestNextIsPreparedBeforeTheCurrentIsFed(t *testing.T) {
+	h := newHarness(t, -1, false)
+	release := h.holdFeeds()
+	defer release()
+	played := make(chan error, 1)
+	go func() { played <- h.e.Play(ctx(t), "A", 0) }()
+	eventually(t, "A loaded in the host", func() bool {
+		f := h.host(0)
+		if f == nil {
+			return false
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.loads) == 1
+	})
+	h.e.SetNext(playback.Next{ID: "B"})
+	pending := func() (p *item) {
+		h.e.mu.Lock()
+		defer h.e.mu.Unlock()
+		if it := h.e.cur; it != nil {
+			p = it.pending
+		}
+		return p
+	}
+	if pending() != nil {
+		t.Fatal("the next item was prepared before Preload or the end of the feed")
+	}
+	if err := h.e.Preload(ctx(t), "B"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "B prepared", func() bool {
+		p := pending()
+		if p == nil {
+			return false
+		}
+		h.e.mu.Lock()
+		defer h.e.mu.Unlock()
+		return p.ready
+	})
+	f := h.host(0)
+	if n := len(f.nextCalls()); n != 0 {
+		t.Fatalf("B was queued in the host (%d Next calls) before A was fed", n)
+	}
+	release()
+	if err := <-played; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "B queued once A is fed", func() bool { return len(f.nextCalls()) == 1 })
+}
+
 func drainEvents(e *Engine) {
 	for {
 		select {

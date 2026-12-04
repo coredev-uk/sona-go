@@ -438,7 +438,7 @@ func (s *server) ensurePipeline() error {
 	if s.cdmOnly {
 		return errors.New("cdmhost: this child only loads the CDM; it has no audio pipeline")
 	}
-	p, err := gst.New(gst.Options{Sink: s.sink, Device: s.device, Levels: s.levels})
+	p, err := gst.New(gst.Options{Sink: s.sink, Device: s.device, Levels: s.levels, Log: s.log})
 	if err != nil {
 		return err
 	}

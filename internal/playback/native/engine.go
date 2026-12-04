@@ -198,14 +198,21 @@ type Engine struct {
 	hostGen    int
 	track      uint64        // last track generation handed to the host
 	next       playback.Next // armed to follow cur seamlessly
-	crossfade  time.Duration // into an armed next that is not Gapless
-	cur        *item
-	cache      map[string]*media
-	sessions   map[string]*media // CDM session → media, for renewals
-	idleT      *time.Timer
-	restarts   []time.Time
-	held       int // HoldHost calls not yet released
-	events     chan playback.Event
+	// warm is the item Preload last prepared and the item that was playing
+	// then: the armed next one is prepared at once, not when the current is
+	// fed (next.go).
+	warm struct {
+		it *item
+		id string
+	}
+	crossfade time.Duration // into an armed next that is not Gapless
+	cur       *item
+	cache     map[string]*media
+	sessions  map[string]*media // CDM session → media, for renewals
+	idleT     *time.Timer
+	restarts  []time.Time
+	held      int // HoldHost calls not yet released
+	events    chan playback.Event
 
 	retry  []time.Duration // waits between fetch attempts
 	bg     context.Context // background work (prefetches); cancelled by Close
@@ -283,8 +290,12 @@ type item struct {
 	// pending is the armed next item, being prepared for or queued in the
 	// host to follow this one (next.go).
 	pending *item
-	cancel  context.CancelFunc
-	waiters []chan error // Play/Resume calls waiting for tok to start, fail or pause
+	// For a pending item (next.go): ctx is its preparation's; ready says m
+	// is prepared and queuing that its Host.Next has started.
+	ctx            context.Context
+	ready, queuing bool
+	cancel         context.CancelFunc
+	waiters        []chan error // Play/Resume calls waiting for tok to start, fail or pause
 }
 
 // waiter registers a wait for the item's next start; with mu held.
@@ -588,6 +599,8 @@ func (e *Engine) Preload(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("native: preload %s: %w", id, err)
 	}
+	e.warm.it, e.warm.id = e.cur, id
+	e.armLocked() // when it is the armed next item, prepare it before the current one is fed
 	return nil
 }
 
