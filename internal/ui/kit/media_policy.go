@@ -105,6 +105,10 @@ type MotionPolicy struct {
 	mu    sync.Mutex // the registry and the clock, which the sweep reads
 	now   func() time.Time
 	slots map[*motionSlot]struct{}
+
+	// beat is the music's envelope, shared by every drawing that follows it
+	// (BackdropOpts.Beat), on the main thread.
+	beat beatEnv
 }
 
 // NewMotionPolicy returns the policy, following "power:changed" on bus. Call
