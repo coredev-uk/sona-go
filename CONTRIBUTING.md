@@ -21,7 +21,7 @@ git clone https://github.com/coredev-uk/sona-go.git
 cd sona-go
 devenv shell        # the first run downloads the toolchain
 dev                 # build and run Sona, rebuilding on every change
-check               # vet, type-checks, lint
+check               # lint (vet included), type-check, formatting
 tests               # go test -race
 ```
 

@@ -105,7 +105,7 @@ Every recipe runs in a POSIX shell, so it reads the same on every system: `sh` o
 | `docs` | Runs the documentation site with live reload: `cd site && npm ci && npm run dev`. |
 | `gen` | `sqlc generate`. Commit the result. |
 | `fmt` | gofumpt on every tracked Go file except `internal/db/dbq` (`build/gofumpt.sh -w`). |
-| `check` | The static checks, gofumpt formatting included: what CI's "Vet and type-check" job runs. |
+| `check` | The static checks, gofumpt formatting included: what CI's "Lint" jobs run. |
 | `tests` | `go test -race ./...` and the tests of dev-only code. |
 | `release` | `build/linux/release/release.sh`: every Linux package, built and smoke-tested in a container. |
 | `play-spike` | `go run ./cmd/playspike`: the DRM path regression (needs `MUSIC_USER_TOKEN`). `play-spike -preview` needs none. |
@@ -143,7 +143,7 @@ What differs from Linux:
 - `dev` and `gallery` build `bin\devloop.exe`, and devloop builds `bin\sona-dev.exe`.
 - `build` writes `bin\sona.exe`, a GUI executable (`-H windowsgui`).
 - `tests` runs without `dbus-run-session`: there is no D-Bus.
-- `check` vets and lints the Windows build, plus the cgo-off Windows vet and the macOS type-check that Linux runs. The Linux-only files are checked by `check` on Linux and by CI.
+- `check` lints the Windows build with cgo, plus the cgo-off Windows and macOS lint and the macOS type-check that Linux runs. The Linux-only files are checked by `check` on Linux and by CI.
 - just doesn't load `.env`, as devenv does; `dev` and `gallery` still get it, from devloop (see [dev and gallery](#dev-and-gallery)).
 
 ### dev and gallery
@@ -185,14 +185,13 @@ There is no inspector in the binary and MyGo runs in production mode. `build/ldf
 
 `check` is the static half of the checks ([testing.md](testing.md)):
 
-- `go vet`, plus `go vet -tags dev,sqlite_fts5` and `-tags probe,sqlite_fts5`, so development and probe builds type-check too.
-- The Windows and macOS type-checks.
-- `golangci-lint run ./...`, on the whole tree, and again for each other build: `--build-tags dev,sqlite_fts5`, `probe,sqlite_fts5`, `e2e,sqlite_fts5`, and `GOOS=windows` and `GOOS=darwin` with `CGO_ENABLED=0`, since a package lints only in the build that compiles it. CI runs all six on every run.
+- `golangci-lint run ./...`, on the whole tree, and again for each other build: `--build-tags dev,sqlite_fts5`, `probe,sqlite_fts5`, `e2e,sqlite_fts5`, and `GOOS=windows` and `GOOS=darwin` with `CGO_ENABLED=0`, since a package lints only in the build that compiles it (so development and probe builds, and the Windows and macOS builds, type-check too). golangci-lint's `govet` linter runs `go vet`'s analyzers, so there is no separate `go vet`. CI runs all six on every run, in parallel jobs.
+- The macOS type-check from source (`cmd/typecheck`).
 - `go tool mygo vet internal/ui`, for build values kept past their frame.
 - The catalogue check (`i18ntool extract -check`) and the path-case check (`cmd/pathcase`).
 - `build/gofumpt.sh`: every tracked Go file formatted, with the gofumpt that `go.mod` pins (`go tool gofumpt`). `fmt` is the same script with `-w`.
 
-CI's "Vet and type-check" job runs these same commands ([maintainers/ci-workflows.md](maintainers/ci-workflows.md)), so what fails `check` fails the pull request. A command added to `check` goes into `.github/workflows/ci.yml` too.
+CI's "Lint" jobs (four of them, side by side, so the check stays within CI's five-minute budget) run these same commands ([maintainers/ci-workflows.md](maintainers/ci-workflows.md)), so what fails `check` fails the pull request. A command added to `check` goes into `.github/workflows/ci.yml` too, and the other way round.
 
 `tests` runs `go test -race ./...`, including the `ui.Tester` tests. On Linux it runs inside `dbus-run-session`, so no test reaches your session bus. Extra arguments go to `go test`.
 
