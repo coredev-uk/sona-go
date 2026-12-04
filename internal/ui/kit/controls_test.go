@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/auth"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
+	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
 
 // controlsTester runs view, in light, in a window w×h under 20 DIPs of
@@ -209,13 +211,46 @@ func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 	tt = controlsTester(t, 500, 100, func(c *ui.Context) {
 		Badges(c, BadgesOpts{Explicit: true, Traits: services.Traits{Atmos: true, Spatial: true, HiResLossless: true, Lossless: true, AppleDigitalMaster: true}, Extra: []string{"4K"}})
 	})
-	for _, want := range []string{"Explicit", "Dolby Atmos", "Hi-Res Lossless", "Apple Digital Master", "4K"} {
+	for _, want := range []string{"Explicit", "Hi-Res Lossless", "Apple Digital Master", "4K"} {
 		controlsFind(t, tt, want)
 	}
 	for _, text := range tt.Texts() {
 		if text == "Spatial Audio" || text == "Lossless" {
 			t.Errorf("Badges shows %q beside the more specific label", text)
 		}
+	}
+}
+
+// A release mastered in Atmos shows the Dolby Atmos logo as an image named
+// "Dolby Atmos", not the words; one that is only Spatial keeps its words.
+func TestBadgesShowTheAtmosLogoOnlyForAtmos(t *testing.T) {
+	logo := func(traits services.Traits) (hasLogo bool, texts []string) {
+		tt := controlsTester(t, 500, 100, func(c *ui.Context) { Badges(c, BadgesOpts{Traits: traits}) })
+		tree := access.Read(t, tt)
+		_, hasLogo = tree.Find(ui.RoleImage, "Dolby Atmos")
+		if _, ok := tree.Find(ui.RoleText, "Dolby Atmos"); ok {
+			texts = append(texts, "Dolby Atmos")
+		}
+		if _, ok := tree.Find(ui.RoleText, "Spatial Audio"); ok {
+			texts = append(texts, "Spatial Audio")
+		}
+		return hasLogo, texts
+	}
+	has, texts := logo(services.Traits{Atmos: true, Spatial: true, Lossless: true})
+	if !has {
+		t.Error("no Dolby Atmos logo for an Atmos release")
+	}
+	for _, x := range texts {
+		if x == "Dolby Atmos" || x == "Spatial Audio" {
+			t.Errorf("the words %q show beside the logo", x)
+		}
+	}
+	has, texts = logo(services.Traits{Spatial: true})
+	if has {
+		t.Error("the Dolby Atmos logo shows for a release that is only Spatial")
+	}
+	if !slices.Contains(texts, "Spatial Audio") {
+		t.Errorf("a Spatial release lost its words: %q", texts)
 	}
 }
 
