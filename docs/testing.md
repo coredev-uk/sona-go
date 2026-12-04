@@ -34,11 +34,9 @@ The detail behind the [Test Your Change](https://sona.coredev.uk/contributing/te
 Run these before sending a change. The devenv `check` and `tests` scripts run all of it.
 
 ```sh
-go vet ./...
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...   # see platforms.md
-go run ./cmd/typecheck -os darwin -arch arm64 ./...
+go run ./cmd/typecheck -os darwin -arch arm64 ./...   # see platforms.md
 go test -race ./...    # CI's pull requests skip -race for internal/ui's page and app packages (see maintainers/ci-workflows.md)
-golangci-lint run ./...   # the whole tree; must print 0 issues; devenv pins the version CI installs
+golangci-lint run ./...   # the whole tree; must print 0 issues; devenv pins the version CI installs; its govet linter is go vet's analyzer set, so there is no separate `go vet`
 # a package lints only in the build that compiles it, so lint each build too (CI does; cgo off for Windows and macOS, as the type-checks):
 golangci-lint run --build-tags dev,sqlite_fts5 ./...
 golangci-lint run --build-tags probe,sqlite_fts5 ./...
@@ -52,7 +50,7 @@ go tool govulncheck -show verbose -tags sqlite_fts5 ./...   # reachable vulnerab
 sh build/gofumpt.sh   # lists the tracked Go files gofumpt (go.mod's, `go tool gofumpt`) would change, and fails; `fmt` fixes them
 ```
 
-CI (`.github/workflows/ci.yml`, the "Vet and type-check" job) runs what `check` runs, so a change that fails `check` fails there too: the vets, the type-checks, `golangci-lint`, `go tool mygo vet internal/ui`, the catalogue check, the path-case check and the gofumpt check. `golangci-lint` runs on the whole tree on every run, a push to main included, in each of the six builds above (the host, dev, probe, e2e, Windows and macOS). `govulncheck` is the one CI runs that `check` doesn't: on pull requests, the nightly and releases (not on a push to main), it needs the network and today's vulnerability database (policy: `maintainers/ci-workflows.md`).
+CI (`.github/workflows/ci.yml`, the "Lint" and "Vulnerability scan" jobs) runs what `check` runs, so a change that fails `check` fails there too: `golangci-lint` (which includes `go vet`'s analyzers), the macOS type-check, the path-case check, `go tool mygo vet internal/ui`, the catalogue check and the gofumpt check. `golangci-lint` runs on the whole tree on every commit that is not docs-only, a push to main included, in each of the six builds above (the host, dev, probe, e2e, Windows and macOS), in parallel jobs. The tests are not on every commit: CI runs the Linux tests for shared code and Linux files, the Windows job for Windows files and the macOS job for macOS files (`maintainers/ci-workflows.md`, "What runs when"), and all of them in the nightly; run `tests` yourself for a change CI would skip. `govulncheck` is the one CI runs that `check` doesn't: on pull requests, the nightly and releases (not on a push to main), it needs the network and today's vulnerability database (policy: `maintainers/ci-workflows.md`).
 
 ### Real-CDM tests
 

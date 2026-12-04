@@ -73,36 +73,33 @@ gen:
 fmt:
     sh build/gofumpt.sh -w
 
-[doc("The static checks: vet, type-checks, lint, mygo vet, catalogues, path case, gofumpt")]
+[doc("The static checks: lint (go vet's analyzers included) for six builds, macOS type-check, path case, mygo vet, catalogues, gofumpt")]
 [script]
 check:
-    # CI's "Vet and type-check" job (.github/workflows/ci.yml) runs these
-    # same commands: a change to one list changes the other.
-    go vet ./...
-    # Development builds (devloop's restore, the instance names, probe
-    # builds) type-check too.
-    go vet -tags dev,sqlite_fts5 ./...
-    go vet -tags probe,sqlite_fts5 ./...
-    # Every package must still type-check on the other platforms
-    # (docs/platforms.md, "Type-check and cross-build").
-    GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
-    go run ./cmd/typecheck -os darwin -arch arm64 ./...
-    # The whole tree, once for each build, as CI does: a package lints only in
-    # the build that compiles it, so a finding in Windows-only, macOS-only or
-    # tag-gated code shows only there. Cgo off for the other platforms, as
-    # the type-checks above.
+    # CI's "Lint" jobs (.github/workflows/ci.yml) run these same commands,
+    # in parallel: a change to one list changes the other.
+    #
+    # The whole tree, once for each build: a package lints only in the build
+    # that compiles it, so a finding in Windows-only, macOS-only or tag-gated
+    # code shows only there. Development builds (devloop's restore, the
+    # instance names) and probe builds type-check here too. Cgo off for the
+    # other platforms: every package must still type-check there
+    # (docs/platforms.md, "Type-check and cross-build"). golangci-lint's
+    # `govet` runs go vet's analyzers (its defaults are `go vet`'s set, plus
+    # `inline`), so there is no separate `go vet` of these builds.
     golangci-lint run ./...
     golangci-lint run --build-tags dev,sqlite_fts5 ./...
     golangci-lint run --build-tags probe,sqlite_fts5 ./...
     golangci-lint run --build-tags e2e,sqlite_fts5 ./...
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 golangci-lint run ./...
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 golangci-lint run ./...
+    go run ./cmd/typecheck -os darwin -arch arm64 ./...
+    go run ./cmd/pathcase
     # Build values kept past their frame (MyGo's lifetime check).
     go tool mygo vet internal/ui
     # Both message catalogues match the source (docs/translations.md,
     # "Add or change a UI string").
     go run ./cmd/i18ntool extract -check
-    go run ./cmd/pathcase
     # Every tracked Go file is formatted the way `fmt` leaves it (#409);
     # build/gofumpt.sh is the list of files and gofumpt's version (go.mod's).
     sh build/gofumpt.sh

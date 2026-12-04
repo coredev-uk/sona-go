@@ -2,13 +2,19 @@ name: Set up Linux
 description: >-
   The system packages (their .debs cached, so a run unpacks them instead of
   downloading), Go from go.mod, and Go's module and build caches restored from
-  the last run on main (never across an update of the runner image or of the
-  CI image, SONA_CI_IMAGE: the image's Pango and fonts decide what a cached
-  pass means). In the CI image (a `container:` job; set SONA_CI_IMAGE to its
+  the last run on main: the newest cache of the same kind, whatever its run
+  (an exact key never exists: the run ID ends it, so every restore is the
+  newest entry of a prefix), and never across an update of the runner image
+  or of the CI image (SONA_CI_IMAGE: the image's Pango and fonts decide what
+  a cached test pass means) unless `across-images` says the job runs no
+  tests. In the CI image (a `container:` job; set SONA_CI_IMAGE to its
   digest) Go and the packages are already there: use `packages: none`, or a
   short list of what the image lacks (`orca`; the step is root there and its
   .debs are cached per image). The caller saves the Go caches last, with
-  actions/cache/save, key and path from this action's outputs.
+  actions/cache/save, key and path from this action's outputs, when `save` is
+  true: a run on main saves a kind's cache at most once per `period`
+  (docs/maintainers/ci-workflows.md, "Caches"), so a push to main restores a
+  warm cache and rarely pays the minute a save takes.
 inputs:
   packages:
     description: Package list to install (packages-<this>.txt beside this file; "none" installs nothing)
@@ -16,6 +22,21 @@ inputs:
   flavor:
     description: Name of the Go build cache (one per kind of build, so a restore never carries another's objects)
     required: true
+  extra-paths:
+    description: Further paths saved and restored with Go's caches (one per line), e.g. golangci-lint's analysis cache
+    default: ""
+  across-images:
+    description: >-
+      "true" lets the restore fall back to a cache of another CI image or
+      runner image. Only for a job that runs no tests: Go's build objects are
+      keyed by content and valid anywhere, a cached test pass is not.
+    default: "false"
+  period:
+    description: >-
+      How often a run on main saves this kind of cache again while the
+      restored one still matches go.mod: "day" or "week". A cache from before
+      the period, from another go.mod or from nothing is always replaced.
+    default: day
 outputs:
   cache-key:
     description: Key to save the Go caches under
@@ -24,8 +45,8 @@ outputs:
     description: Paths the Go caches live in
     value: ${{ steps.keys.outputs.path }}
   save:
-    description: "true where a run may save caches: pushes to main and dispatches (pull requests only restore)"
-    value: ${{ steps.keys.outputs.save }}
+    description: "true where this run should save the caches: a run on main whose restored cache is older than the period (pull requests and other branches only restore)"
+    value: ${{ steps.save.outputs.save }}
 runs:
   using: composite
   steps:
@@ -36,24 +57,35 @@ runs:
         FLAVOR: ${{ inputs.flavor }}
         CI_IMAGE: ${{ env.SONA_CI_IMAGE }}
         PACKAGES: ${{ inputs.packages }}
-        EVENT: ${{ github.event_name }}
-        REF: ${{ github.ref }}
+        EXTRA_PATHS: ${{ inputs.extra-paths }}
+        ACROSS_IMAGES: ${{ inputs.across-images }}
+        PERIOD: ${{ inputs.period }}
         RUN_ID: ${{ github.run_id }}
         GO_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
         PKG_HASH: ${{ inputs.packages != 'none' && hashFiles(format('.github/actions/setup-linux/packages-{0}.txt', inputs.packages)) || 'none' }}
       run: |
         IMAGE_ID=${CI_IMAGE:+ci${CI_IMAGE:0:12}}
         IMAGE_ID=${IMAGE_ID:-${ImageVersion:-unknown}}
+        case $PERIOD in
+        week) stamp=$(date -u +%GW%V) ;;
+        *) stamp=$(date -u +%Y%m%d) ;;
+        esac
+        kind="go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH"
         {
-          echo "key=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-${IMAGE_ID}-$GO_HASH-$RUN_ID"
-          echo "restore=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-${IMAGE_ID}-$GO_HASH-"
-          echo "fallback=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-${IMAGE_ID}-"
+          echo "key=$kind-${IMAGE_ID}-$GO_HASH-$stamp-$RUN_ID"
+          # Newest first: GitHub takes the first prefix that has an entry, the
+          # most recent of it. The same go.mod, then another go.mod (Go
+          # rebuilds what changed), then another image where that is allowed.
+          echo "restore=$kind-${IMAGE_ID}-$GO_HASH-"
+          echo "fallback=$kind-${IMAGE_ID}-"
+          if [ "$ACROSS_IMAGES" = true ]; then echo "across=$kind-"; else echo "across="; fi
+          echo "fresh=$kind-${IMAGE_ID}-$GO_HASH-$stamp-"
           echo "path<<EOF"
           echo "$HOME/.cache/go-build"
           echo "$HOME/go/pkg/mod"
+          if [ -n "$EXTRA_PATHS" ]; then echo "$EXTRA_PATHS"; fi
           echo "EOF"
           echo "apt=apt-$PACKAGES-$RUNNER_OS-$RUNNER_ARCH-${IMAGE_ID}-$PKG_HASH"
-          if [ "$REF" = refs/heads/main ] || [ "$EVENT" = workflow_dispatch ]; then echo save=true; else echo save=false; fi
         } >>"$GITHUB_OUTPUT"
 
     - name: Restore the .debs
@@ -65,6 +97,7 @@ runs:
         key: ${{ steps.keys.outputs.apt }}
 
     - name: Restore Go's caches
+      id: go
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.keys.outputs.path }}
@@ -72,6 +105,27 @@ runs:
         restore-keys: |
           ${{ steps.keys.outputs.restore }}
           ${{ steps.keys.outputs.fallback }}
+          ${{ steps.keys.outputs.across }}
+
+    # Only a run on main saves, and only when what it restored is older than
+    # the period (or nothing matched, or go.mod or the image changed): the key
+    # carries the date, so a restore that starts with `fresh` was saved this
+    # period. A pull request, or a dispatch from a branch, only restores.
+    - name: Decide whether to save Go's caches
+      id: save
+      shell: bash
+      env:
+        REF: ${{ github.ref }}
+        MATCHED: ${{ steps.go.outputs.cache-matched-key }}
+        FRESH: ${{ steps.keys.outputs.fresh }}
+      run: |
+        if [ "$REF" = refs/heads/main ] && [[ $MATCHED != "$FRESH"* ]]; then
+          echo save=true >>"$GITHUB_OUTPUT"
+          echo "Go's caches will be saved (restored: ${MATCHED:-nothing})"
+        else
+          echo save=false >>"$GITHUB_OUTPUT"
+          echo "Go's caches are not saved (ref $REF, restored: ${MATCHED:-nothing})"
+        fi
 
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       if: ${{ env.SONA_CI_IMAGE == '' }}
@@ -151,7 +205,7 @@ runs:
         root chown -R "$(id -u):$(id -g)" ~/apt-archives
 
     - name: Save the .debs
-      if: ${{ inputs.packages != 'none' && steps.apt.outputs.cache-hit != 'true' && steps.keys.outputs.save == 'true' }}
+      if: ${{ inputs.packages != 'none' && steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/apt-archives

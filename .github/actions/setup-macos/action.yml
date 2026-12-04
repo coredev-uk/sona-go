@@ -3,7 +3,8 @@ description: >-
   Go from go.mod, Go's module and build caches restored from the last run on
   main, and the official GStreamer framework (setup-macos-gstreamer). The
   caller saves the Go caches last, with actions/cache/save, key and path from
-  this action's outputs. The GStreamer environment for cgo is exported to later
+  this action's outputs, when `save` is true: a run on main saves at most once
+  a day (as setup-linux does). The GStreamer environment for cgo is exported to later
   steps.
 inputs:
   flavor:
@@ -16,6 +17,9 @@ outputs:
   cache-path:
     description: Paths the Go caches live in
     value: ${{ steps.keys.outputs.path }}
+  save:
+    description: "true where this run should save the caches: a run on main whose restored cache is not from today (pull requests and other branches only restore)"
+    value: ${{ steps.save.outputs.save }}
 runs:
   using: composite
   steps:
@@ -27,8 +31,10 @@ runs:
         RUN_ID: ${{ github.run_id }}
         GO_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
       run: |
+        stamp=$(date -u +%Y%m%d)
         {
-          echo "key=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-$GO_HASH-$RUN_ID"
+          echo "key=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-$GO_HASH-$stamp-$RUN_ID"
+          echo "fresh=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-$GO_HASH-$stamp-"
           echo "restore=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-$GO_HASH-"
           echo "fallback=go-$FLAVOR-$RUNNER_OS-$RUNNER_ARCH-"
           echo "path<<EOF"
@@ -38,6 +44,7 @@ runs:
         } >>"$GITHUB_OUTPUT"
 
     - name: Restore Go's caches
+      id: go
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.keys.outputs.path }}
@@ -45,6 +52,20 @@ runs:
         restore-keys: |
           ${{ steps.keys.outputs.restore }}
           ${{ steps.keys.outputs.fallback }}
+
+    - name: Decide whether to save Go's caches
+      id: save
+      shell: bash
+      env:
+        REF: ${{ github.ref }}
+        MATCHED: ${{ steps.go.outputs.cache-matched-key }}
+        FRESH: ${{ steps.keys.outputs.fresh }}
+      run: |
+        if [ "$REF" = refs/heads/main ] && [[ $MATCHED != "$FRESH"* ]]; then
+          echo save=true >>"$GITHUB_OUTPUT"
+        else
+          echo save=false >>"$GITHUB_OUTPUT"
+        fi
 
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:

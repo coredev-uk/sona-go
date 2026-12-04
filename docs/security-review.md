@@ -299,7 +299,7 @@ Whether the sandbox is used is decided once per process, on the first host start
 
 - The macOS build is type-checked from Linux (`go run ./cmd/typecheck -os darwin -arch arm64 ./...`). The profile text and the decision are unit-tested there (`TestSeatbeltProfile`, `TestSeatbeltChoice`).
 - `TestSeatbeltConfinesChild` (macOS only) starts a real child and a probe under the profile: no TCP connect, no write to the home folder, no listing of the keychain folder, but temporary files.
-- `ci.yml`'s "macOS build and test" job runs it. It runs when dispatched, and on pushes and pull requests once the repository is public.
+- `ci.yml`'s "macOS build and test" job runs it. It runs when dispatched, in the nightly, and once the repository is public on the pushes and pull requests that touch macOS files (`docs/maintainers/ci-workflows.md`, "What runs when").
 - A hand run on a real Mac belongs to the first native release's verification. Open questions for that run:
   - that Seatbelt's "later rule wins" holds for the write exceptions and for the CDM folder inside Sona's hidden folder
   - that Core Audio, GStreamer's registry and the CDM work under the profile
@@ -823,7 +823,7 @@ nix run nixpkgs#gitleaks -- dir --config .gitleaks.toml --redact .
 
 ### Vulnerability scanning
 
-**What it does.** CI runs `govulncheck` (pinned in `go.mod` as a `tool`) over every package with `-tags sqlite_fts5`, in the "Vet and type-check" job (`.github/workflows/ci.yml`), on pull requests, the nightly and releases.
+**What it does.** CI runs `govulncheck` (pinned in `go.mod` as a `tool`) over every package with `-tags sqlite_fts5`, in the "Vulnerability scan" job (`.github/workflows/ci.yml`), on pull requests, the nightly and releases.
 
 **Threats.** A known vulnerability in the Go standard library or a required module that Sona's code can reach.
 

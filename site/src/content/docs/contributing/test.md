@@ -11,7 +11,7 @@ Run these in the [devenv environment](/contributing/setup/), or as `just <comman
 devenv shell -- check
 ```
 
-`check` runs the static half: `go vet` (also for the `dev` and `probe` builds), the Windows and macOS type-checks, `golangci-lint` on the whole tree, `mygo vet internal/ui`, the translation catalogue check, the path-case check and the gofumpt checks. Fix what it reports. CI runs the same commands on every pull request, so what fails `check` fails there too.
+`check` runs the static half: `golangci-lint` on the whole tree (which includes `go vet`'s analyzers) for the host, `dev`, `probe`, `e2e`, Windows and macOS builds, the macOS type-check, `mygo vet internal/ui`, the translation catalogue check, the path-case check and the gofumpt checks. Fix what it reports. CI runs the same commands on every pull request, so what fails `check` fails there too.
 
 ## Run the tests
 
