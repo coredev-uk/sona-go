@@ -1,19 +1,19 @@
-# Proposal: Stream Deck control, at parity with CiderDeck
+# Proposal: Stream Deck control
 
-Sona gets a Stream Deck plugin that does what Cider's official one ([CiderDeck](https://github.com/ciderapp/CiderDeck), read at `f1901da`, 23 actions) does where Sona has the feature. The plugin talks to the `sona` command line's protocol; Sona opens no network port for it.
+Sona gets a Stream Deck plugin covering the actions a music player's deck usually offers, where Sona has the feature. The plugin talks to the `sona` command line's protocol; Sona opens no network port for it.
 
 ## Decisions
 
-- **No local HTTP or WebSocket server.** CiderDeck talks to Cider's RPC server on `127.0.0.1:10767` with a paired app token. A TCP listener can't tell which local user connects (the command socket checks peer credentials, `internal/app/socket.go`). Any web page can open `ws://127.0.0.1` (WebSockets skip CORS), so it would need pairing, Origin and Host checks and DNS-rebinding defences. It would also be a third protocol beside v1 and add-on v2. Cider needs one because its state lives in a web renderer; Sona's lives in Go behind a transport that already exists.
+- **No local HTTP or WebSocket server.** A TCP listener can't tell which local user connects (the command socket checks peer credentials, `internal/app/socket.go`). Any web page can open `ws://127.0.0.1` (WebSockets skip CORS), so it would need pairing, Origin and Host checks and DNS-rebinding defences. It would also be a third protocol beside v1 and add-on v2. Sona's state lives in Go behind a transport that already exists.
 - **No process per key press.** Running `sona toggle` for each press works, but the dial sends many ticks a second, each start costs a process on Windows (and a console flash unless hidden), and the tiles still need a status stream.
 - **Not the plugin on the socket directly.** Linux uses D-Bus, and Node's `net` on Windows speaks named pipes, not the AF_UNIX socket Sona listens on [INFERENCE: libuv's Windows pipes; not tried]. The plugin would reimplement both transports and version handling.
 - **Not an add-on.** Sona starts add-ons; the Stream Deck app starts its plugin. Add-ons also can't switch private listening, by design.
 - **Instead:** the plugin (`@elgato/streamdeck`, Node) starts one long-lived `sona connect` and speaks JSON lines with it over stdin/stdout, with add-on protocol v2's framing (`call`, `subscribe`, events). `sona connect` forwards to the running Sona over the CLI's transport (D-Bus on Linux, `sona.sock` elsewhere). Whoever can run `sona` already has the CLI's rights, so there is no pairing.
-- **Repository:** the plugin lives in its own repository (`coredev-uk/sona-streamdeck`), as CiderDeck does, to keep Node out of this repository's toolchain. The contract is `site/src/content/docs/reference/cli.md` and `internal/cli/schema.go`.
+- **Repository:** the plugin lives in its own repository (`coredev-uk/sona-streamdeck`), to keep Node out of this repository's toolchain. The contract is `site/src/content/docs/reference/cli.md` and `internal/cli/schema.go`.
 
 ## Parity
 
-| CiderDeck action | Sona |
+| Action | Sona |
 | --- | --- |
 | Play/pause, next, previous (option: always previous) | `toggle`, `next`, `prev [--force]` |
 | Volume up and down, dial volume | `volume ±N` |
@@ -31,7 +31,7 @@ Sona gets a Stream Deck plugin that does what Cider's official one ([CiderDeck](
 
 ## Spatial Audio
 
-CiderDeck's Atmos tile switches Cider 4's playback of Apple's immersive assets. Sona can do the same for most songs, as a feature of its own (its own branch and issue), after which the plugin gains the tile.
+An Atmos tile switches playback of Apple's immersive assets. Sona's Spatial Audio setting does this, so the plugin can gain the tile.
 
 `playspike -probe-lossless` on 21 Atmos songs (gb storefront, CDM 4.10.3112.0, 2026-11-17): 13 (62%) get a Widevine key `c24` that the binaural AAC, the downmix AAC and both Atmos E-AC-3 variants share; the other 8 are FairPlay-only in every variant. ALAC (`c23`) is refused (`-1002`) on all 13. Whether a song is licensable is per song, not per label.
 
