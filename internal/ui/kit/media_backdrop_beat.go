@@ -1,41 +1,56 @@
 package kit
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
 // How far the music moves a Backdrop (BackdropOpts.Beat), each band at its
-// full loudness. All of it is the picture's pose (scale and offset), which
-// the scrim over it never follows: the scrim is the contrast floor of the
-// text, so it stays where it is and the wash never lightens. The pose
-// changes little (the edges of the 110% picture stay far out of sight) and
-// never faster than the bass envelope below.
+// full loudness. The pose (scale and offset) and a glow of the picture's own
+// colours change; the scrim over them never does, and nothing is drawn over
+// it: the scrim is the contrast floor of the text. The picture's pose stays
+// inside its margin (beatGuard) and nothing changes faster than the bass
+// envelope below.
 const (
-	// beatScale is the bass's: the wash swells by 2% on a kick, from its
+	// beatScale is the bass's: the wash swells by 5.5% on a kick, from its
 	// centre.
-	beatScale = 0.02
+	beatScale = 0.055
 	// beatPushX is the mids': the picture slides towards the end edge by
-	// 0.6% of the box's width.
-	beatPushX = 0.006
-	// beatLiftY is the highs': the picture rises by 0.5% of the box's
+	// 3% of the box's width.
+	beatPushX = 0.03
+	// beatLiftY is the highs': the picture rises by 2.5% of the box's
 	// height.
-	beatLiftY = 0.005
+	beatLiftY = 0.025
+	// beatGlow is the bass's other effect: on a kick the picture is drawn
+	// a second time, under the scrim, in a lighter (or deeper) version of
+	// its own colours at up to 70%, so the fraction of the wash that the
+	// scrim passes (14% in dark, 8% in light) visibly brightens (or
+	// deepens) and settles. 70% keeps the largest change of any pixel under
+	// a tenth of the full range, below what a general flash is (WCAG
+	// 2.3.1), however often it comes.
+	beatGlow = 0.7
+	// beatGuard is how much of the box (its width and height) the picture
+	// keeps beyond its edges, however it is posed: the blur leaves the
+	// picture's own edges darker, and they must not show.
+	beatGuard = 0.02
 )
 
 // beatTau are the time constants of each band's envelope (bass, mids,
 // highs), up and down: the loudness already rises in 10 ms and falls in
 // 90 ms (the meter's own), and these ease it again so that the wash swells
-// and settles instead of flickering. The bass is the quickest, 60 ms up and
-// 240 ms down, a beat at 120 a minute breathing in and out; the mids and the
+// and settles instead of flickering. The bass is the quickest, 70 ms up and
+// 300 ms down, a beat at 120 a minute breathing in and out; the mids and the
 // highs are slower still, so they read as the wash drifting with the
 // music, not as a second pulse.
 var beatTau = [levels.NBands]struct{ up, down time.Duration }{
-	{60 * time.Millisecond, 240 * time.Millisecond},
+	{70 * time.Millisecond, 300 * time.Millisecond},
 	{160 * time.Millisecond, 500 * time.Millisecond},
 	{240 * time.Millisecond, 800 * time.Millisecond},
 }
@@ -96,6 +111,60 @@ func (e *beatEnv) pose(r ui.Rect) (s, dx, dy float32) {
 	return 1 + beatScale*e.l[0], beatPushX * r.W * e.l[1], -beatLiftY * r.H * e.l[2]
 }
 
+// glowing reports whether the beat's second drawing is lighter than the
+// picture, as it is where the scrim is dark (and deeper where it is light).
+func glowing(scrim ui.Color) bool { return theme.Luminance(scrim) < 0.4 }
+
+// glow is the opacity of the picture's second, lighter (or deeper) drawing:
+// 0 at rest.
+func (e *beatEnv) glow() float32 { return beatGlow * e.l[0] }
+
+// beatReach is how far the picture, at scale s, may be moved from the middle
+// of its box in each direction (in DIPs) before its edge, drawn at
+// backdropZoom, comes within beatGuard of the box's: the scale and the zoom
+// are margin, and the guard is left over.
+func beatReach(r ui.Rect, s float32) (x, y float32) {
+	k := max((backdropZoom-1)/2*s+(s-1)/2-beatGuard, 0)
+	return r.W * k, r.H * k
+}
+
+// pulseOf is a colour channel (0 to 1) as the beat's second drawing shows it:
+// 1-(1-c)^3 (lighter) or c^3 (deeper).
+func pulseOf(c float64, lighter bool) float64 {
+	if lighter {
+		return 1 - (1-c)*(1-c)*(1-c)
+	}
+	return c * c * c
+}
+
+// pulse is the cover's picture as the beat's second drawing shows it: each
+// colour brought towards white (lighter) or black (deeper) as 1-(1-c)^3 or
+// c^3, so that its hues stay and the lighter picture is never brighter than
+// white nor the deeper never darker than black, the covers the contrast
+// floor of the text is worked out against. It is made from the pixels the
+// cover keeps (a 64 px picture) the first time a kick asks, on the main
+// thread, and nil where they are not kept.
+func (cv *cover) pulse(lighter bool) *ui.Bitmap {
+	i := 0
+	if lighter {
+		i = 1
+	}
+	if cv.pulses[i] != nil || cv.tiny == nil {
+		return cv.pulses[i]
+	}
+	b := cv.tiny.Bounds()
+	out := image.NewRGBA(b)
+	cube := func(v uint32) uint8 { return uint8(pulseOf(float64(v)/0xffff, lighter)*255 + 0.5) }
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := cv.tiny.At(x, y).RGBA()
+			out.SetRGBA(x, y, color.RGBA{cube(r), cube(g), cube(bl), 255})
+		}
+	}
+	cv.pulses[i] = ui.NewBitmap(out)
+	return cv.pulses[i]
+}
+
 // beatOn reports whether a wash may follow the music now: its policy lets
 // ambient motion run (the window shows; Reduce effects, reduced motion and
 // battery, unless the user keeps motion on battery, all say no) and a GPU
@@ -137,4 +206,28 @@ func (e *beatEnv) paint(pt *ui.Painter, p *MotionPolicy, now time.Time) {
 	if !e.atRest() {
 		AmbientFrames(pt)
 	}
+}
+
+// followBeat eases the policy's envelope to the levels of the frame pt is
+// painting and asks for the frames it needs (see paint). Every drawing that
+// follows the music reads the one envelope, so that they agree to the pixel:
+// the wash and what is painted to match it. Called twice in a frame it moves
+// nothing the second time. Nil for a nil policy.
+func (p *MotionPolicy) followBeat(pt *ui.Painter) *beatEnv {
+	if p == nil {
+		return nil
+	}
+	p.beat.paint(pt, p, pt.Now())
+	return &p.beat
+}
+
+// BeatGlow is the opacity of the Backdrop's second drawing now, for what is
+// painted to match the wash and must follow it (Wash.AtGlow): call it in the
+// Draw that paints, which then asks for frames as the wash does. 0 where the
+// wash does not follow the music (nil policy included).
+func (p *MotionPolicy) BeatGlow(pt *ui.Painter) float32 {
+	if e := p.followBeat(pt); e != nil {
+		return e.glow()
+	}
+	return 0
 }

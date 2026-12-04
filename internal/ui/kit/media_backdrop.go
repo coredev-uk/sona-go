@@ -55,21 +55,28 @@ type BackdropOpts struct {
 	// a few times a second, not at the display's rate. The caller sets it only
 	// where MotionPolicy.Ambient allows.
 	Drift *BackdropDrift
-	// Beat, when set, has the wash follow the music: the bass swells it by
-	// up to 2% from its centre, the mids slide it by up to 0.6% of its
-	// width and the highs lift it by up to 0.5% of its height, each band
-	// through an envelope that eases its loudness (60 ms up and 240 ms down
-	// for the bass, slower for the others: see beatTau), so the wash
-	// breathes and never flickers. The scrim does not move, so the text
-	// keeps its contrast. The loudness is read from the policy's Levels
-	// while painting; the wash paints itself alone at up to 60 frames a
-	// second (AmbientFrames) while there are levels and until the
-	// envelope has settled, and is never rebuilt for it. With no sound, a
-	// pause or a track nothing measures, it is the wash it was, and asks
-	// for no frames. It follows only where MotionPolicy.Ambient allows (so
-	// the caller may set it wherever the view shows) and a GPU draws the
-	// window: on the CPU each frame would present the whole window. Nil:
-	// the wash does not follow the music.
+	// Beat, when set, has the wash follow the music, so that it is seen: the
+	// bass swells the picture by up to 5.5% from its centre and draws it a
+	// second time over itself, lighter under a dark scrim and deeper under
+	// a light one, at up to 70% (so the part of the wash the scrim passes
+	// brightens or deepens and settles); the mids slide it by up to 3% of
+	// its width and the highs lift it by up to 2.5% of its height, never
+	// nearer an edge of the box than the picture's margin allows. Each band
+	// goes through an envelope that eases its loudness (70 ms up and 300 ms
+	// down for the bass, slower for the others: see beatTau), so the wash
+	// breathes and never flickers. The scrim is never lowered and nothing
+	// is drawn over it, and the glow stops at white or black, the covers the
+	// text's contrast is worked out against, so the text keeps its contrast.
+	// The loudness is read from the policy's Levels while painting; the wash
+	// paints itself alone at up to 60 frames a second (AmbientFrames) while
+	// there are levels and until the envelope has settled, and is never
+	// rebuilt for it. With no sound, a pause or a track nothing measures, it
+	// is the wash it was, and asks for no frames. It follows only where
+	// MotionPolicy.Ambient allows (so the caller may set it wherever the
+	// view shows) and a GPU draws the window: on the CPU each frame would
+	// present the whole window. What is painted to match the wash reads the
+	// same glow (MotionPolicy.BeatGlow, Wash.AtGlow). Nil: the wash does
+	// not follow the music.
 	Beat *MotionPolicy
 }
 
@@ -114,7 +121,6 @@ const backdropFade = 300 * time.Millisecond
 type backdropState struct {
 	cur, prev *cover // the image shown, and the one it fades over
 	gen       int    // counts the images shown: each fades in from nothing
-	beat      beatEnv
 }
 
 // Backdrop is a box whose background is a wash of the cover behind children:
@@ -174,14 +180,16 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 	}
 	scrim := theme.C(tone).Alpha(scrimAlpha)
 	cur, prev, drift, beat := st.cur, st.prev, o.Drift, o.Beat
-	if beat == nil {
-		st.beat = beatEnv{}
-	}
+	// The beat's second drawing is lighter where the scrim is dark and
+	// deeper where it is light: towards the cover the contrast floor is
+	// worked out against, white under a dark scrim and black under a light.
+	lighter := glowing(theme.C(tone))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if hasColour {
 			p.Fill(r, colour, 0)
 		}
 		img := r
+		var glow float32
 		if drift != nil || beat != nil {
 			s, dx, dy := float32(1), float32(0), float32(0)
 			if drift != nil {
@@ -190,9 +198,12 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 				p.After(next)
 			}
 			if beat != nil && (cur != nil || prev != nil) {
-				st.beat.paint(p, beat, p.Now())
-				bs, bx, by := st.beat.pose(r)
+				e := beat.followBeat(p)
+				bs, bx, by := e.pose(r)
 				s, dx, dy = s*bs, dx+bx, dy+by
+				mx, my := beatReach(r, s)
+				dx, dy = min(max(dx, -mx), mx), min(max(dy, -my), my)
+				glow = e.glow()
 			}
 			img = ui.Rect{X: r.X + r.W*(1-s)/2 + dx, Y: r.Y + r.H*(1-s)/2 + dy, W: r.W * s, H: r.H * s}
 		}
@@ -202,6 +213,11 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 			}
 			if cur != nil {
 				drawBackdropImage(p, img, cur, fade)
+				if glow >= 1.0/255 {
+					if gb := cur.pulse(lighter); gb != nil {
+						drawBackdropBitmap(p, img, gb, glow*fade)
+					}
+				}
 			}
 		})
 		p.Fill(r, scrim, 0)
@@ -213,10 +229,18 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 // it (cropped to r's shape) at opacity a.
 func drawBackdropImage(p *ui.Painter, r ui.Rect, cv *cover, a float32) {
 	bmp := cv.bitmap()
-	if bmp == nil || a <= 0 || r.W <= 0 || r.H <= 0 {
+	if bmp == nil {
 		return
 	}
 	cv.drawn()
+	drawBackdropBitmap(p, r, bmp, a)
+}
+
+// drawBackdropBitmap is drawBackdropImage for a bitmap of the cover's shape.
+func drawBackdropBitmap(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, a float32) {
+	if a <= 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
 	w, h := bmp.Size()
 	if w == 0 || h == 0 {
 		return
@@ -260,6 +284,9 @@ func (l *ArtLoader) WashOf(o BackdropOpts) Wash {
 		tone = "ground"
 	}
 	w := Wash{base: theme.C(tone), scrim: theme.Current().Scalar["backdrop-scrim"]}
+	if o.Scrim > 0 {
+		w.scrim = o.Scrim
+	}
 	if theme.ReduceEffects() {
 		return w // the Backdrop draws nothing
 	}
@@ -275,11 +302,24 @@ func (l *ArtLoader) WashOf(o BackdropOpts) Wash {
 // At is the colour the Backdrop shows at (x, y) when laid over box (both in
 // window DIPs): the image under the scrim as it draws it, the tone's own
 // colour where it draws nothing (no image or colour yet, or reduce effects).
-func (w Wash) At(box ui.Rect, x, y float32) ui.Color {
+func (w Wash) At(box ui.Rect, x, y float32) ui.Color { return w.AtGlow(box, x, y, 0) }
+
+// AtGlow is At for a wash whose beat has its second drawing at opacity glow
+// (MotionPolicy.BeatGlow): what is painted to match the wash follows it, so
+// that its edge does not show while the wash breathes.
+func (w Wash) AtGlow(box ui.Rect, x, y, glow float32) ui.Color {
 	under := w.under
 	switch {
 	case w.tiny != nil && box.W > 0 && box.H > 0:
 		under = sampleBackdrop(w.tiny, box, x, y)
+		if glow > 0 {
+			lighter := glowing(w.base)
+			mix := func(c uint8) uint8 {
+				f := float64(c) / 255
+				return uint8((f+(pulseOf(f, lighter)-f)*float64(glow))*255 + 0.5)
+			}
+			under = ui.Color{R: mix(under.R), G: mix(under.G), B: mix(under.B), A: 255}
+		}
 	case !w.hasCol:
 		return w.base
 	}

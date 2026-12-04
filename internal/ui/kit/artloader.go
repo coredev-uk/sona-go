@@ -125,6 +125,9 @@ type cover struct {
 	// tiny is a backdrop's pixels, kept (64 px square) for WashAt: the
 	// bitmap lets go of its own once the GPU has them.
 	tiny image.Image
+	// pulses are the backdrop's picture deeper and lighter, for the beat
+	// (cover.pulse), made when first asked.
+	pulses [2]*ui.Bitmap
 	// cost is what the cover weighs while ready, counted in ArtLoader.bytes.
 	cost    int64
 	fails   int

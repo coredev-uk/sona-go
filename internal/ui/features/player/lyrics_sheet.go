@@ -248,8 +248,9 @@ type sheetIn struct {
 	// clickable makes synced lines buttons that seek (Now Playing's).
 	clickable bool
 	// wash is the colour of what the sheet sits on at a point of the window
-	// (the cover's wash), which its fades go to; nil: the ground.
-	wash func(x, y float32) ui.Color
+	// (the cover's wash, with its beat's glow at the given opacity), which
+	// its fades go to; nil: the ground.
+	wash func(x, y, glow float32) ui.Color
 }
 
 // washOf is the cover's wash behind Now Playing and Full-Screen Lyrics.
@@ -260,13 +261,13 @@ func washOf(cur *services.QueueItem) kit.BackdropOpts {
 // washAt is the colour of the wash at a point of the window, for the view
 // whose root is root: what the sheet's fades go to. It reads the wash now,
 // so a painter may call it later; nil when there is no song.
-func (p *player) washAt(c *ui.Context, root ui.Handle) func(x, y float32) ui.Color {
+func (p *player) washAt(c *ui.Context, root ui.Handle) func(x, y, glow float32) ui.Color {
 	cur := p.env.Play.State().Current
 	if cur == nil {
 		return nil
 	}
 	w, box := p.env.Art.WashOf(washOf(cur)), root.Bounds(c)
-	return func(x, y float32) ui.Color { return w.At(box, x, y) }
+	return func(x, y, glow float32) ui.Color { return w.AtGlow(box, x, y, glow) }
 }
 
 // fadeStep is the width of a piece of a fade, in DIPs: the wash's picture is
@@ -275,8 +276,9 @@ const fadeStep = 16
 
 // paintFade paints a sheet's fade into r: opaque at the sheet's edge (the
 // top of r when top, else the bottom), clear at the other, in the colour of
-// the wash there (the ground without one).
-func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y float32) ui.Color, top bool) {
+// the wash there (the ground without one), as the wash is while the music
+// lights it (glow).
+func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y, glow float32) ui.Color, top bool, glow float32) {
 	edge := r.Y + r.H
 	if top {
 		edge = r.Y
@@ -289,7 +291,7 @@ func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y float32) ui.Color, top b
 		x0, x1 := r.X+round32(r.W*float32(i)/float32(n)), r.X+round32(r.W*float32(i+1)/float32(n))
 		solid := theme.C("ground")
 		if wash != nil {
-			solid = wash((x0+x1)/2, edge)
+			solid = wash((x0+x1)/2, edge, glow)
 		}
 		from, to := solid, solid.Alpha(0)
 		if !top {
@@ -297,6 +299,15 @@ func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y float32) ui.Color, top b
 		}
 		p.FillGradient(ui.Rect{X: x0, Y: r.Y, W: x1 - x0, H: r.H}, ui.LinearGradient{From: from, To: to, Angle: 180}, 0)
 	}
+}
+
+// fadeGlow is the opacity of the wash's glow under a fade now: 0 for a fade
+// with no wash to match.
+func fadeGlow(pt *ui.Painter, motion *kit.MotionPolicy, washed bool) float32 {
+	if !washed {
+		return 0
+	}
+	return motion.BeatGlow(pt)
 }
 
 func round32(v float32) float32 { return float32(math.Round(float64(v))) }
@@ -366,12 +377,14 @@ func (p *player) lyricsScroller(c *ui.Context, sh *lyricsSheet, l *services.Lyri
 	// along the edge.
 	if view.H > 0 {
 		fade := min(look.fadeDIP, view.H/3)
-		wash := in.wash
-		ui.Box(c.Key("fade:top")).Absolute().Top(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
-			paintFade(p, r, wash, true)
+		// They follow the wash's beat (the glow under its scrim), asking for
+		// the frames it does, or their edge would show as it breathes.
+		wash, motion := in.wash, p.env.Motion
+		ui.Box(c.Key("fade:top")).Absolute().Top(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+			paintFade(pt, r, wash, true, fadeGlow(pt, motion, wash != nil))
 		})
-		ui.Box(c.Key("fade:bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(p *ui.Painter, r ui.Rect) {
-			paintFade(p, r, wash, false)
+		ui.Box(c.Key("fade:bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+			paintFade(pt, r, wash, false, fadeGlow(pt, motion, wash != nil))
 		})
 	}
 	return sheet
