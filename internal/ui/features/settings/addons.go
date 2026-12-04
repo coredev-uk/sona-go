@@ -18,7 +18,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// Settings → Add-ons (docs/addons.md, docs/design.md "Settings"): a roster.
+// Settings → Add-ons (site/src/content/docs/reference/addons.md, docs/design.md "Settings"): a roster.
 // Sona's own add-ons come first, as status only (their accounts and switches
 // are in Connections); then the installed ones, one ledger row each with its
 // state in words and its switch. A row opens its permissions, settings and

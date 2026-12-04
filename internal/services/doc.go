@@ -64,8 +64,8 @@
 //   - Text Go shows itself, outside the UI (notification buttons,
 //     file chooser titles and filters, the sleep inhibitor's reason), is
 //     an l10n.Message shown through Deps.Language.Printer() when it is
-//     shown, so it follows the Language setting (docs/translations.md, "Go's
-//     own text").
+//     shown, so it follows the Language setting (site/src/content/docs/contributing/translations.md,
+//     "Go's own text").
 //   - applemusic: one file per Apple domain; new amp-api endpoints are
 //     one-liners with applemusic.AMP / AMPResource / AMPResources and
 //     AMPQuery{Views, Include, Extend, With, Fields, Limit, Offset, Extra}
@@ -120,7 +120,7 @@
 // checks and applies a file, keeping the last good theme when an edit is
 // refused (site/src/content/docs/reference/theme-format.md).
 //
-// Add-ons (addons.go, addonhost.go; docs/addons.md) are programs Sona runs
+// Add-ons (addons.go, addonhost.go; site/src/content/docs/reference/addons.md) are programs Sona runs
 // beside itself, or WebAssembly modules it runs inside itself. AddonsService
 // lists the folders of the user's add-ons
 // directory (internal/addons validates each manifest and its executable),

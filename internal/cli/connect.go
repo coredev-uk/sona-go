@@ -12,7 +12,7 @@ import (
 
 // `sona connect` is a long-lived bridge for the person's own programs that
 // drive Sona (a Stream Deck plugin, a scripted panel): add-on protocol v2's
-// frames on its standard input and output (docs/addons.md), with the
+// frames on its standard input and output (site/src/content/docs/reference/addons.md), with the
 // command line's rights, over the command line's transport. The running
 // Sona sees only v1 commands; the session, its topics and its limits live
 // here.

@@ -25,7 +25,7 @@ type Paths struct {
 }
 
 // AddonsDir is the folder of the user's add-ons, one folder each
-// (docs/addons.md). Ensure creates it with mode 0700: an add-on is code Sona
+// (site/src/content/docs/reference/addons.md). Ensure creates it with mode 0700: an add-on is code Sona
 // runs, so only its user may add one.
 func (p Paths) AddonsDir() string { return filepath.Join(p.Config, "addons") }
 

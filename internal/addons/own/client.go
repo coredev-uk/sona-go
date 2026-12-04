@@ -1,10 +1,10 @@
 // Package own is the add-on side of Sona's own add-ons (Last.fm,
 // ListenBrainz and Discord; #302): the client of protocol v2 that
 // `sona --addon <id>` runs, speaking over its standard input and output to
-// the supervisor like any other add-on (docs/addons.md).
+// the supervisor like any other add-on (site/src/content/docs/reference/addons.md).
 //
 // The code is the signed Sona executable itself. It gets no more of the
-// channel than a third-party add-on does, apart from what docs/addons.md
+// channel than a third-party add-on does, apart from what site/src/content/docs/reference/addons.md
 // lists for bundled add-ons (Sona's requests of it, and the build
 // credentials in hello's answer).
 package own

@@ -315,7 +315,7 @@ Go sends codes, never text. `i18n.ErrorText(code)` words a `services.ErrorCode` 
 - Both sit in `internal/ui/i18n/locales/` with `en.po`, which Go embeds (package `locales`; `internal/i18n/applestrings` imports it).
 - `i18ntool match` proposes mappings, `match -apply` moves reviewed ones in, and `import` converts Apple's bundles for review (gitignored).
 - Sona fetches Apple's text at run time; nothing of it is committed.
-- `docs/translations.md` has the workflow.
+- `site/src/content/docs/contributing/translations.md` has the workflow.
 
 ## Theme tokens
 
@@ -771,7 +771,7 @@ The `inspect` module is in every build (`app/modules.go`). It offers **Inspect**
 
 - Views take what they need from a struct (the feature's state), so a test builds the struct and drives `tt` against its view. Call `theme.Apply(c)` first, and `theme.SetMode` for light or dark.
 - Off the main thread, tests give `store.Client`, `store.Bus` and `kit.ArtLoader` a Poster that queues funcs and run them on the test goroutine, as the app runs them on the main thread (`-race` is part of `tests`). Store tests move a fake clock (`Client.now`) instead of sleeping.
-- A test never sleeps for the UI: it advances the tester's clock, which stands still until `Advance` but starts at the wall clock (line a pulse up with `tt.Now()`). Goroutines are waited for, not slept for: a post (`MainThread.Wait`, `Until`), a channel the fake closes, `ArtLoader.Pending()`, or a `testing/synctest` bubble with `Session.Quiesce`. Deadlines only guard against a hang (`docs/testing.md`, "Timing in tests").
+- A test never sleeps for the UI: it advances the tester's clock, which stands still until `Advance` but starts at the wall clock (line a pulse up with `tt.Now()`). Goroutines are waited for, not slept for: a post (`MainThread.Wait`, `Until`), a channel the fake closes, `ArtLoader.Pending()`, or a `testing/synctest` bubble with `Session.Quiesce`. Deadlines only guard against a hang (`site/src/content/docs/contributing/test-reference.md`, "Timing in tests").
 
 ### `uitest`
 
@@ -802,7 +802,7 @@ Other helpers: `uitest.Transport` (a recording fake of the playback commands, ov
 
 ### `uitest/overlay`
 
-`internal/ui/uitest/overlay` asserts where one mark lies against what it sits on, beside `uitest` for the same reason as `access`. `overlay.Same(t, what, overlay, target)` fails unless the overlay's bounds equal its target's; `OnArtwork` finds the target in the picture (the box of the fixture cover's saturated pixels) instead of the layout; `Inside`, `InsetBottomLeft`, `Centred` and `WholePixels` check a disc in its corner, a glyph in its button and every edge on a device pixel. Each overlay that sits on artwork (a track row's wash, a tile's play disc, a home row's wash, the sidebar's shuffle button) has a test running them at scale 1 and 2; `docs/testing.md`, "Overlay checks and the marks contact sheet", lists them and the contact sheet of 4× crops of every small mark.
+`internal/ui/uitest/overlay` asserts where one mark lies against what it sits on, beside `uitest` for the same reason as `access`. `overlay.Same(t, what, overlay, target)` fails unless the overlay's bounds equal its target's; `OnArtwork` finds the target in the picture (the box of the fixture cover's saturated pixels) instead of the layout; `Inside`, `InsetBottomLeft`, `Centred` and `WholePixels` check a disc in its corner, a glyph in its button and every edge on a device pixel. Each overlay that sits on artwork (a track row's wash, a tile's play disc, a home row's wash, the sidebar's shuffle button) has a test running them at scale 1 and 2; `site/src/content/docs/contributing/test-reference.md`, "Overlay checks" and "The marks contact sheet", lists them and the contact sheet of 4× crops of every small mark.
 
 ### Golden images
 
@@ -854,7 +854,7 @@ In a dev build, `SONA_DEV_INSTANCE=<name>` (letters, digits and underscores kept
 - The restore file moves to `sona-<name>/dev-restore.json`.
 - `.instance_<name>` is appended to the single-instance D-Bus name (`dev.coredev.Sona`) and to the MPRIS name (`org.mpris.MediaPlayer2.sona`). Each worktree then has its own primary instance; `sona status` and the other commands reach the one the same variable names; `playerctl -p sona.instance_<name>` reaches the right player.
 - A production build ignores the variable.
-- Data, settings and the cache are not separated: give each worktree its own XDG dirs (`docs/development.md`, "Live playback and the session bus").
+- Data, settings and the cache are not separated: give each worktree its own XDG dirs (`site/src/content/docs/contributing/build-and-run.md`, "Keep your session and library safe").
 
 ### Live tokens and catalogues
 
@@ -1296,7 +1296,7 @@ The account menu, Settings, the setup, the player bar and an album page use thos
 
 **Add-ons** (`features/addons`)
 
-- It shows what running add-ons add (docs/addons.md). Settings → Add-ons is the settings feature's; the two never import each other.
+- It shows what running add-ons add (site/src/content/docs/reference/addons.md). Settings → Add-ons is the settings feature's; the two never import each other.
 - It reads `AddonsService.Contributions` off the main thread at start, on `addons:changed` and when the language changes. One read runs at a time; a change meanwhile asks for one more.
 - **Item actions.** `ActionRegistry.ReplacePrefix("addon.", …)` swaps every add-on action in one step. Each is in `kit.GroupAddon`, after Sona's own and before the developer's. The entry reads "{label} · {add-on name}". An action for two kinds is registered once per kind, as `<action id>/<kind>`.
 - **Commands.** `Env.AddonCommands` feeds the palette's "Add-ons" group (`module.AddonsGroup`). They have no keys and are not in the shortcut help or Settings → Shortcuts.

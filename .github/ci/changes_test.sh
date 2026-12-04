@@ -41,9 +41,9 @@ PR="EVENT=pull_request"
 PUSH="EVENT=push"
 
 # What runs: check, linux, windows, macos (the keys changes.sh prints)
-case_ "docs only" "$PR" "docs/testing.md site/src/x.mdx README.md" ""
+case_ "docs only" "$PR" "docs/architecture.md site/src/x.mdx README.md" ""
 case_ "markdown anywhere" "$PR" "internal/ui/README.md CHANGELOG.md" ""
-case_ "docs only push" "$PUSH" "docs/development.md" ""
+case_ "docs only push" "$PUSH" "site/src/content/docs/guide/install.md" ""
 case_ "shared code" "$PR" "internal/ui/app/app.go" "check linux"
 case_ "shared test data" "$PR" "internal/ui/app/testdata/shell.png" "check linux"
 case_ "docs and code" "$PR" "docs/x.md internal/services/a.go" "check linux"

@@ -1,4 +1,4 @@
-// Package addons is what the running add-ons (docs/addons.md) add to Sona's
+// Package addons is what the running add-ons (site/src/content/docs/reference/addons.md) add to Sona's
 // own surfaces: their item actions in the menus of a song, album, artist or
 // playlist, and their commands in the command palette. Sona draws all of it,
 // as plain text under the add-on's name; choosing one invokes the add-on off
@@ -28,7 +28,7 @@ import (
 )
 
 // How long an invocation may take and how often one add-on may show a toast
-// (the limits docs/addons.md names).
+// (the limits site/src/content/docs/reference/addons.md names).
 const (
 	invokeTimeout = 10 * time.Second
 	toastEvery    = time.Second

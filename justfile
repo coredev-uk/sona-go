@@ -1,7 +1,7 @@
 # Sona's developer commands, for Linux, macOS and Windows: `just <recipe>`
 # (`just` alone lists them). devenv's scripts are `just <recipe>` too
 # (devenv.nix), so this file is the one definition of each command;
-# docs/development.md ("Developer commands") describes them.
+# site/src/content/docs/contributing/commands.md describes them.
 #
 # Every recipe runs in a POSIX shell, so its text is the same on every
 # system: sh on Linux and macOS, Git for Windows' sh on Windows (also when
@@ -10,13 +10,13 @@
 # `dbus` and the recipes that need Linux.
 #
 # The Go environment comes from outside: devenv on Linux and macOS, the cgo
-# environment of docs/platforms.md on Windows. Packaging stays in
+# environment of site/src/content/docs/contributing/platforms.md on Windows. Packaging stays in
 # Taskfile.yml.
 
 set positional-arguments
 
 # Git for Windows' default location. Elsewhere: `just --shell <sh.exe>
-# --shell-arg -cu` (docs/development.md, "On Windows").
+# --shell-arg -cu` (site/src/content/docs/contributing/setup.md, "On Windows").
 [windows]
 set shell := ["C:/Program Files/Git/bin/sh.exe", "-cu"]
 
@@ -84,7 +84,7 @@ check:
     # code shows only there. Development builds (devloop's restore, the
     # instance names) and probe builds type-check here too. Cgo off for the
     # other platforms: every package must still type-check there
-    # (docs/platforms.md, "Type-check and cross-build"). golangci-lint's
+    # (site/src/content/docs/contributing/platforms.md, "Type-check and cross-build"). golangci-lint's
     # `govet` runs go vet's analyzers (its defaults are `go vet`'s set, plus
     # `inline`), so there is no separate `go vet` of these builds.
     golangci-lint run ./...
@@ -97,8 +97,8 @@ check:
     go run ./cmd/pathcase
     # Build values kept past their frame (MyGo's lifetime check).
     go tool mygo vet internal/ui
-    # Both message catalogues match the source (docs/translations.md,
-    # "Add or change a UI string").
+    # Both message catalogues match the source (site/src/content/docs/contributing/translations.md,
+    # "Add or change a string").
     go run ./cmd/i18ntool extract -check
     # Every tracked Go file is formatted the way `fmt` leaves it (#409);
     # build/gofumpt.sh is the list of files and gofumpt's version (go.mod's).
@@ -109,7 +109,7 @@ check:
 [script]
 tests *args:
     # go test's 10 minute default is a wall-clock limit a busy machine can pass
-    # in the UI packages (docs/testing.md, "Timing in tests"): 30 minutes only
+    # in the UI packages (site/src/content/docs/contributing/test-reference.md, "Timing in tests"): 30 minutes only
     # guards against a hang. An argument of yours comes later and wins.
     {{ dbus }}go test -race -timeout 30m ./... "$@"
     {{ dbus }}go test -race -timeout 30m -tags dev,sqlite_fts5 ./internal/devinstance ./internal/ui/devstate ./internal/ui/app ./internal/ui/features/song ./internal/ui/features/discover ./internal/app ./internal/mpris
@@ -124,14 +124,14 @@ play-spike *args:
 
 # In `headless` on a profile whose covers are cached or reachable (the e2e
 # fixture's are not, outside e2e).
-[doc("The Albums scroll probe in the app's own process (docs/performance.md)")]
+[doc("The Albums scroll probe in the app's own process (site/src/content/docs/contributing/performance.md)")]
 [script]
 probe *args:
     go build -tags probe,sqlite_fts5 -o bin/sona-probe{{ exe }} ./cmd/sona
     SONA_PRIVATE=1 exec bin/sona-probe{{ exe }} -probe "$@"
 
-# Private XDG dirs, D-Bus, AT-SPI and stub portals (docs/testing.md, "UI tests
-# and the end-to-end smoke").
+# Private XDG dirs, D-Bus, AT-SPI and stub portals (site/src/content/docs/contributing/test.md, "The end-to-end
+# smoke").
 [doc("Runs a command in a private headless sway session: headless -- <cmd> (Linux)")]
 headless *args: (_linux "headless")
     bash e2e/headless.sh "$@"

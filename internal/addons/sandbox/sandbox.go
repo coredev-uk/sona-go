@@ -1,10 +1,10 @@
 // Package sandbox starts an out-of-process add-on confined by the operating
-// system (docs/addons.md, "The sandbox"; the threat model is "Add-ons" in
+// system (site/src/content/docs/reference/addons.md, "The sandbox"; the threat model is "Add-ons" in
 // docs/security-review.md). What an add-on can reach is a Policy, and the
 // confinement is not optional: where a system cannot set it up, Start fails
 // with an *Error saying why and runs nothing. The one way around is
 // Spec.Unsandboxed, which only the supervisor sets, for Sona's own bundled
-// add-ons (docs/addons.md, "When the sandbox can't start").
+// add-ons (site/src/content/docs/reference/addons.md, "When the sandbox can't be set up").
 //
 // Per OS:
 //

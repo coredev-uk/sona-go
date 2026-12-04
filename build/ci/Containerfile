@@ -8,8 +8,8 @@
 #
 # The playback job stays on the bare runner (it changes a host sysctl).
 #
-# To run what CI runs on a Mac (golden updates, docs/testing.md, "Golden
-# images"): podman run --rm -v "$PWD":/src -w /src ghcr.io/coredev-uk/sona-ci:<tag> go test ./internal/ui/... -update
+# To run what CI runs on a Mac (golden updates, site/src/content/docs/contributing/test.md, "Update
+# golden images"): podman run --rm -v "$PWD":/src -w /src ghcr.io/coredev-uk/sona-ci:<tag> go test ./internal/ui/... -update
 #
 # The base image is named by digest, so a rebuild starts from the bytes this
 # file names, whatever the registry's tag points at by then; Renovate moves the

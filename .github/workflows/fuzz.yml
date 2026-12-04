@@ -1,4 +1,4 @@
-# Fuzzes the parsers of untrusted bytes (docs/testing.md, "Fuzzing"): every
+# Fuzzes the parsers of untrusted bytes (site/src/content/docs/contributing/test-reference.md, "Fuzzing"): every
 # Go fuzz target of the repository, each for a couple of minutes, weekly.
 # ci.yml runs the targets' seed corpora (testdata/fuzz/<Target>) as ordinary
 # tests on every change; this is the part that searches for new inputs.

@@ -1,0 +1,139 @@
+---
+title: Performance
+description: Measure the UI's frame cost, start-up, artwork fetch times and memory.
+---
+
+How to measure the UI's frame cost, start-up and memory. Run every measurement headless and private ([Build and Run](/contributing/build-and-run/#keep-your-session-and-library-safe)).
+
+## Measure UI performance
+
+MyGo draws every frame itself, so frame cost is measured in the process, not in a browser.
+
+### Read frame times
+
+| Setting | Effect |
+| --- | --- |
+| `MYGO_FRAME_STATS=all` | MyGo logs one line per presented frame: `mygo: frame N took … ms: build …, layout …, paint …, present …`. |
+| `MYGO_FRAME_STATS=8` | Logs only the frames slower than 8 ms. A scroll through Albums or Home should not log any on a desktop GPU. |
+| `SONA_INSPECTOR=1` | Opens MyGo's inspector beside the content (element boxes, styles, frame times). |
+
+`startup: first paint` in `<state>/sona.log` is the time from process start to the first presented frame. Compare several starts, not one.
+
+### Build the probe
+
+```sh
+go build -tags probe,sqlite_fts5 -o bin/sona-probe ./cmd/sona
+```
+
+The probe build links MyGo's automation plugin (`cmd/sona/automation_probe.go`). It is never a release build, and never built with `mygo_noinspector`, which drops the plugin. The plugin listens only when `MYGO_AUTOMATION=<socket path>` is set, and drives the app through its accessibility tree and input events, as a touchpad or a screen reader would.
+
+Two tools use it and print the same table:
+
+- **`-probe`** measures the Albums scroll in the app's own process and quits. `-startup` quits once the covers are on screen. The probe starts the app again with `MYGO_FRAME_STATS=all` and a private automation socket, takes the frame lines off the log, and scrolls through wheel events over that socket.
+
+  ```sh
+  bin/sona-probe -probe [-speed 2000] [-max 20000] [-runs 3] [-idle 10s] [-interval ms]
+  ```
+
+- **`uiprobe`** does the same from outside, against a probe build you started with `MYGO_AUTOMATION=… MYGO_FRAME_STATS=all`. The frame lines are then in `sona.log`; the pid and the process start come from its `startup: process start` line.
+
+  ```sh
+  go run ./cmd/uiprobe -socket $MYGO_AUTOMATION -log $XDG_STATE_HOME/sona/sona.log
+  go run ./cmd/uiprobe -firstpaint run1/sona.log run2/sona.log …   # min, median, max of startup: first paint
+  ```
+
+### What the scroll does
+
+The measurement lives in `internal/ui/probe/measure`:
+
+1. Wait until the tiles in view show pictures: a decoded cover has far more colours than the placeholder. This is the start-up line's "covers on screen".
+2. Wait until no frame has been drawn for 500 ms and the process tree is idle.
+3. Take the display's frame interval (below).
+4. Scroll down and back up at `-speed` DIPs per second over `-max` DIPs (the page's end if nearer), `-runs` times.
+5. Watch the process at rest for `-idle`.
+
+The frame interval comes from the first source that answers:
+
+- `-interval`;
+- the refresh rate of the output the window is on, asked of sway over `SWAYSOCK`. wlroots' headless output reports 0 until the sway config sets a mode, `output HEADLESS-1 mode --custom 2560x1440@60Hz`, so without it the probe measures;
+- a measurement from idle frames: the pointer moving on and off a sidebar link draws one small frame per refresh. Never from frames that redraw the grid, which would hide dropped frames.
+
+A value more than 10% from 16.67 ms is warned about. A frame exists only when something changed, so a gap of more than 1.5 intervals between two frames counts the intervals it spans as dropped frames.
+
+The table has:
+
+- the gap p50 and p95, dropped frames and frames over 50 ms;
+- the CPU of the process and its children while scrolling and at rest;
+- MyGo's CPU time per frame (build, layout and paint) and present time;
+- RSS and PSS at rest.
+
+The first row is a control: the same wheel stream over the top bar, where nothing scrolls, which is what the input path costs. Per-pass lines go to stderr; the median of the passes is the table.
+
+The probe always ends: if the covers are not drawn within 60 s (offline, an empty artwork cache) it prints what it has and fails with status 1 without scrolling; an unanswered automation request times out after a minute; an app that does not shut down within 15 s is stopped with status 1. `uiprobe` fails the same way.
+
+### Run the probe
+
+Run it headless, as every automated run: private XDG dirs, `dbus-run-session` and `SONA_PRIVATE=1`. The `headless` command wraps the compositor. Use a sway headless output with the window floated at the size the baseline used (a `for_window` rule in the sway config does the same):
+
+```sh
+swaymsg '[app_id="dev.coredev.Sona"] floating enable, resize set 1132 1253, move position 0 0'
+```
+
+The scroll covers `min(-max, the page)` DIPs, so compare against a library of the same size.
+
+### Compare runs
+
+- Compare before and after on the same machine, with the same library (about 650 albums makes a useful grid), window size and `-speed`.
+- Confirm on a desktop session. The headless session draws on the CPU (llvmpipe, `frames: drawn in memory` in the output), so its CPU figures are not a desktop GPU's and its frame times only show relative change.
+- `MYGO_FRAME_STATS=all` itself costs a log line and a few counters per frame.
+- `-probe` counts its own wheel driver in the CPU figures; `uiprobe` does not (its driver is another process).
+
+## Measure artwork fetch times
+
+A cover that is slow to appear is slow in one of three places. Measure each on its own with a throwaway program that is not committed:
+
+| Place | How to measure |
+| --- | --- |
+| **The CDN** | Take artwork URLs from the library's first pages (`applemusic.Client.LibraryPlaylistsPage`, `LibraryAlbumsPage`, read-only, with the user token from `.env`), fill `{w}x{h}` and time `GET` to the last byte, with `Accept: image/jpeg,image/png;q=0.9,*/*;q=0.8` and `artwork.DefaultUserAgent`. Request each size once per artwork: a repeat is a cache hit. `X-Cache` says `hit-fresh` or `miss` at the CDN's edge, but an origin render shows in the time. Use 8 or more artworks per size and report the median and how many took over 150 ms. Never print playlist names or URLs. |
+| **The queue** in front of the downloads (`Cache.fetchSem`, 16 at once) | Start a fresh `artwork.Cache` (empty directory), ask for 60 album covers at once and time one more cover (a generated playlist cover and a mosaic) asked after 50 ms, against the same cover with nothing else loading. |
+| **Composing** (a playlist's 2×2 mosaic) | Time `Cache.Get` of an `artwork.Mosaic` of four albums on an empty cache directory, then again for the disk hit. The difference to the slowest of its four tiles is the compose cost. |
+
+A mosaic waits for the slowest of its four parallel tile fetches. Generated playlist covers are asked at the sizes 64, 256, 512, 1200 and 2048 px, so a box between them is scaled from a cached size.
+
+## Measure memory
+
+Memory is measured per process, never as one figure. The app and the playback host child (the Widevine CDM, GStreamer) are two rows in Activity Monitor and in `top`, and "400 MB" means different fixes depending on which holds it.
+
+### Read the diagnostics bundle
+
+Settings → Diagnostics → Copy diagnostics has a **Memory** section (`internal/services/system_memory.go`, `internal/procmem`). For the app and the running host it shows:
+
+- the resident size and the footprint the platform's own tools show (macOS: `proc_pid_rusage`'s physical footprint, Activity Monitor's Memory column; Linux: the proportional set size);
+- the Go runtime's account of the app: heap in use, idle and returned to the OS.
+
+A report that pastes this section tells which process holds the memory, and whether it is Go's heap (Sona can shrink it) or native memory (the GPU's buffers, GStreamer, the CDM).
+
+### Script a run with memprobe
+
+`cmd/memprobe` measures the same on Linux, with a scripted run against a probe build. The probe build writes the Go heap profile and the runtime's figures into `SONA_MEMPROFILE_DIR` on `SIGUSR1` (`internal/memprobe`); the host child cannot write files, so it logs its figures into `sona.log`. memprobe signals the whole process tree, reads each process's `/proc/<pid>/smaps` (RSS, PSS, anonymous memory, the mappings that hold the most) and prints one JSON line per process:
+
+```sh
+SONA_MEMPROFILE_DIR=$PWD/prof MYGO_AUTOMATION=$PWD/a.sock SONA_PREVIEW=1 SONA_PRIVATE=1 bin/sona-probe &
+go run ./cmd/memprobe -pid $! -socket $PWD/a.sock -dir $PWD/prof -o $PWD/keep \
+    link:Discover wait:20s press:"Play Perfecth" wait:15s press:"Open now playing" wait:15s measure:now-playing
+go tool pprof -sample_index=inuse_space -top bin/sona-probe keep/now-playing/<pid>.heap.pb.gz
+```
+
+Steps: `wait:<duration>`; `link:`, `button:`, `toggle:`, `tab:` and `press:<label>` through the accessibility tree; `wheel:<dy>` and `scroll:<n>x<dy>`; `measure:<name>`; `dump` (the tree's labels); `shot:<file>`.
+
+Run it like every automated run: `headless -- …` with private XDG dirs and `SONA_PRIVATE=1`, audio to your own PipeWire null sink (`PIPEWIRE_REMOTE` and `PULSE_SERVER` as absolute paths to the real sockets reach it from the sandboxed child; a symlink in the private runtime directory does not) and a copy of a real library for the Albums scrolls.
+
+### Heap returned after artwork bursts
+
+Opening a page with many covers decodes and resizes hundreds of buffers in a burst, and the Go heap's idle pages stay resident for minutes because the runtime paces against the peak. `internal/artwork` runs `debug.FreeOSMemory` once, 5 s after the last in-flight artwork operation ends: one collection per burst, never per frame. Read it as `HeapReleased` close to `HeapIdle` in the memprobe figures a few seconds after a page has loaded.
+
+### Make two runs comparable
+
+- **The GL driver.** libglvnd picks NVIDIA's EGL on some runs and Mesa's on others (NVIDIA's mapped 60 to 70 MB more). Pin Mesa's with `__EGL_VENDOR_LIBRARY_FILENAMES=…/50_mesa.json GALLIUM_DRIVER=llvmpipe MYGO_GPU=1`: the headless session then draws on llvmpipe, whose textures are ordinary process memory, a stand-in for a unified-memory GPU. Run each scenario three times: PSS moves by ±15 MB with what Mesa touched.
+- **The scale.** The headless output is 1x. `swaymsg output HEADLESS-1 scale 2` before starting the app gives the 2x of a Retina Mac, where a cover is four times the bytes.
+- **Linux is not macOS.** Mesa's libraries (50 MB), GTK and the GL texture cache are Linux-only costs. On macOS MyGo draws with Metal, drops every image texture once the window has been idle for 2 s and keeps up to three window-sized frames while it animates. What carries over is Go's heap, the artwork and bitmap caches, the GStreamer pipelines and the CDM host; the rest needs a Mac, and the diagnostics bundle is how to get its numbers.

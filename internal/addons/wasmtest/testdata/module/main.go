@@ -1,7 +1,7 @@
 // Command module is the WebAssembly add-on Sona's tests run. It is built for
 // GOOS=wasip1 by package wasmtest, which is the only thing that builds it:
 // it sits in testdata so no other build sees it. It speaks protocol v2 over
-// stdin and stdout, as docs/addons.md says, and logs to stderr.
+// stdin and stdout, as site/src/content/docs/reference/addons.md says, and logs to stderr.
 //
 // It uses nothing but os and strings, by hand: a module without fmt and
 // encoding/json is half the size, and a test compiles it under the race

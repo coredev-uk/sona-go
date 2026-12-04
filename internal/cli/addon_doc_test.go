@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// docs/addons.md is the protocol's documentation and its JSON schema. These
+// site/src/content/docs/reference/addons.md is the protocol's documentation and its JSON schema. These
 // tests keep the two true to each other and to the code: every example in
 // the page validates against the schema, every frame the session sends
 // does too, and the page names every code, permission, topic and command.
 
-const addonsDoc = "../../docs/addons.md"
+const addonsDoc = "../../site/src/content/docs/reference/addons.md"
 
 // docBlocks returns the fenced blocks of the page whose info string starts
 // with "json ": kind ("schema" or "example") and the name after it.

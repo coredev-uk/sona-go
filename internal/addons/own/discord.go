@@ -20,7 +20,7 @@ import (
 //
 // It knows of the music only what any add-on is told: the `status` and
 // `now-playing` topics, which say nothing of a private listen or a preview
-// (docs/addons.md, "Privacy"). Such a listen is an idle status, and so clears
+// (site/src/content/docs/reference/addons.md, "Privacy: private mode and previews"). Such a listen is an idle status, and so clears
 // the activity.
 
 // discordSetup is what the Discord add-on does once hello is answered:

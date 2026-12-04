@@ -124,7 +124,7 @@ Shows or sets Spatial Audio: `sona spatial [on|off|toggle|status]`. The default 
 
 ### `sona connect`
 
-Keeps running and speaks Sona's add-on protocol, one JSON object a line, on its standard input and output: `sona connect`. It is for a program of yours that controls Sona, such as a Stream Deck plugin, which starts it once and keeps it ([the add-on reference](https://github.com/coredev-uk/sona-go/blob/main/docs/addons.md), "`sona connect`").
+Keeps running and speaks Sona's add-on protocol, one JSON object a line, on its standard input and output: `sona connect`. It is for a program of yours that controls Sona, such as a Stream Deck plugin, which starts it once and keeps it ([the add-on reference](/reference/addons/#sona-connect-the-same-protocol-for-your-own-programs)).
 
 - It has the command line's rights: every command (with `call`), and the `status`, `now-playing` and `queue` topics.
 - It exits with status 0 when the program closes its input, and with status 3 when Sona quits (after a `shutdown` event) or isn't running.
@@ -133,7 +133,7 @@ Keeps running and speaks Sona's add-on protocol, one JSON object a line, on its 
 
 _Linux_ for a native add-on; a WebAssembly add-on runs on _Linux_, _macOS_ and _Windows_.
 
-Runs an add-on from a folder without installing it, and prints its log until you press Ctrl+C: `sona addons dev <folder>`. It is for people who write add-ons ([the add-on reference](https://github.com/coredev-uk/sona-go/blob/main/docs/addons.md)). [Sample add-ons](https://github.com/coredev-uk/sona-addons) to run with it are in their own repository.
+Runs an add-on from a folder without installing it, and prints its log until you press Ctrl+C: `sona addons dev <folder>`. It is for people who write add-ons ([the add-on reference](/reference/addons/)). [Sample add-ons](https://github.com/coredev-uk/sona-addons) to run with it are in their own repository.
 
 - Sona asks you to confirm in its window. The question names the add-on, the folder and the permissions its manifest asks for. Without a "Run" there, nothing runs.
 - Nothing is saved. The permissions hold for the run. The add-on gets none of your saved values or secrets.
