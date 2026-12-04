@@ -8,6 +8,8 @@ also contains code from other projects, under their own licences:
 | `internal/playback/widevine/content_decryption_module.h`, `content_decryption_module_export.h` (the CDM interface, unmodified) | Chromium, © The Chromium Authors                               | BSD-3-Clause, [internal/playback/widevine/LICENSE.chromium](internal/playback/widevine/LICENSE.chromium) |
 | `internal/ui/theme/icons/*.svg` (the UI's icons, unmodified)                                                                      | [Lucide](https://lucide.dev) 1.66.0, © Lucide Contributors     | ISC (and MIT for Feather's), [internal/ui/theme/icons/LICENSE](internal/ui/theme/icons/LICENSE) |
 | `internal/ui/theme/icons/marks/dolby-atmos.svg` (the Dolby Atmos wordmark, reduced to one colour) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Dolby_Atmos_(logo).svg), the logo of Dolby Laboratories | Public domain as a text logo there (`PD-textlogo`); a Dolby trademark (below) |
+| `internal/ui/theme/icons/marks/dolby-double-d.svg` (the double-D alone, from the same file) | The same | The same |
+| `internal/ui/theme/icons/marks/apple-digital-master.svg` (the Apple Digital Master badge, in one colour) | Apple Inc., macOS's Music app (`Assets.car`, `product_header_ADM.svg`) | © Apple Inc., Apple's trademark (below); not licensed to Sona |
 | `internal/ui/theme/fonts/*.ttf` (the interface font, unmodified)                                                                 | [Schibsted Grotesk](https://github.com/google/fonts/tree/main/ofl/schibstedgrotesk), © 2023 The Schibsted-Grotesk Project Authors | SIL OFL 1.1, [internal/ui/theme/fonts/OFL.txt](internal/ui/theme/fonts/OFL.txt) |
 
 The Linux release packages install `LICENSE` and `LICENSE.chromium` under
@@ -31,9 +33,16 @@ it from Google at runtime ([Privacy and Security](https://sona.coredev.uk/privac
 ## Dolby Atmos logo (trademark)
 
 - Source: https://commons.wikimedia.org/wiki/File:Dolby_Atmos_(logo).svg (Wikimedia Commons, tagged `PD-textlogo`: text and simple shapes, ineligible for copyright)
-- Used for: the label on albums and songs Apple lists as mastered in Dolby Atmos, drawn in one colour from its vector paths
-- Embedded in: `internal/ui/theme/icons/marks/dolby-atmos.svg`
+- Used for: the label on albums and songs Apple lists as mastered in Dolby Atmos, and the double-D alone beside a song playing as its Spatial Audio mix, drawn in one colour from its vector paths
+- Embedded in: `internal/ui/theme/icons/marks/dolby-atmos.svg`, `dolby-double-d.svg`
 - Dolby, Dolby Atmos and the double-D symbol are trademarks of Dolby Laboratories Licensing Corporation. Sona is not affiliated with or endorsed by Dolby.
+
+## Apple Digital Master badge (trademark)
+
+- Source: macOS's Music app, the vector `product_header_ADM.svg` of `audioBadgeAppleDigitalMasterTemplate` in its `Assets.car`
+- Used for: the label on albums and songs Apple lists as Apple Digital Masters, drawn in one colour
+- Embedded in: `internal/ui/theme/icons/marks/apple-digital-master.svg`
+- © Apple Inc. Apple, Apple Digital Master and the badge are trademarks of Apple Inc. Apple licenses the badge to approved mastering houses; Sona has no licence from Apple and is not affiliated with or endorsed by Apple.
 
 ## Schibsted Grotesk (SIL OFL 1.1)
 

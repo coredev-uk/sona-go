@@ -5777,7 +5777,7 @@ msgid "Playing from <0>{playingFrom}</0>"
 msgstr ""
 
 #: internal/ui/kit/controls_badge.go
-msgid "Playing in Spatial Audio, Apple's headphone mix of this song"
+msgid "Playing in Spatial Audio, from this song's Dolby Atmos mix"
 msgstr ""
 
 #: internal/ui/features/radio/commands.go
@@ -7841,11 +7841,6 @@ msgstr ""
 
 #: internal/ui/features/player/nowplaying_room.go
 msgid "Space plays and pauses, Up and Down go to the previous or next line, Left and Right go back or ahead 5 seconds, Home goes to the start, Escape leaves."
-msgstr ""
-
-#: internal/ui/kit/controls_badge.go
-msgctxt "a song playing as its Spatial Audio rendition, as a short badge"
-msgid "Spatial"
 msgstr ""
 
 #: internal/ui/features/onboarding/playback.go

@@ -512,7 +512,7 @@ The `Bottom` slot: the transport deck of `docs/design.md` (Shell). It draws `sto
 | --- | --- | --- |
 | Seek strip | `seekStrip`, `ui.SliderBase` | Along the bar's top edge, out of the flow; a live station has a plain `line` instead |
 | Title line | `kit.Artwork` cover | artist · album, independent links when ported; album links to `/album/{id}` without the song marked. Also live marker, sign-in/Widevine/error notices, "Preview" mark |
-| Spatial tag | `kit.SpatialMark` | While `PlaybackState.Spatial`; clipped wrapper that shrinks first. `SpatialMiss` shows `kit.SpatialMissNote` in Now Playing only |
+| Spatial tag (Dolby's double-D) | `kit.SpatialMark` | While `PlaybackState.Spatial`; clipped wrapper that shrinks first. `SpatialMiss` shows `kit.SpatialMissNote` in Now Playing only |
 | Transport | `prevButton`, `playButton`, `nextButton` (`bar.go`) | Then volume in `volumeControls` (out of the flow at the right edge); `kit.VolumeWheel` over the mute+slider row. The mini player has no volume |
 | Sleep timer | `sleep_timer.go` | 15/30/45/60/120 min, end of song or queue (`PlaybackService.SetSleep`); the timer is Go's (`PlaybackState.Sleep`) |
 | Rating | `rating_buttons.go`, `kit.RatingButtons` | Favourite (and Suggest Less outside the compact bar) via `Env.ItemStates`, optimistic then Go's answer. Nothing for live radio, music videos, non-Apple-Music songs |

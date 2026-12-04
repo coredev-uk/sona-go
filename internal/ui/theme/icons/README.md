@@ -18,7 +18,8 @@ former names (for example `loader-2 loader-circle`).
 ## Marks
 
 `marks/` holds logos that are not Lucide icons, in one colour so they take
-the text colour like an icon (`theme.DolbyAtmos`).
+the text colour like an icon (`theme.DolbyAtmos`, `theme.DolbyDoubleD`,
+`theme.AppleDigitalMaster`).
 
 - `marks/dolby-atmos.svg`: the Dolby Atmos wordmark with the double-D.
   Source: https://commons.wikimedia.org/wiki/File:Dolby_Atmos_(logo).svg
@@ -28,6 +29,19 @@ the text colour like an icon (`theme.DolbyAtmos`).
   Dolby, Dolby Atmos and the double-D symbol are trademarks of Dolby
   Laboratories Licensing Corporation. Use it only for what is mastered in
   Dolby Atmos.
+- `marks/dolby-double-d.svg`: the double-D alone, the first two subpaths of
+  `dolby-atmos.svg` unchanged, with a viewBox around them. Same source and
+  trademark; the player shows it while a song plays as its Spatial Audio
+  (Dolby Atmos) mix.
+- `marks/apple-digital-master.svg`: Apple's Apple Digital Master badge (its
+  symbol, then "Apple" over "Digital Master"), as macOS's Music app draws it
+  in album headers: the vector `product_header_ADM.svg` of the template image
+  `audioBadgeAppleDigitalMasterTemplate` in Music.app's `Assets.car`, written
+  out as SVG by CoreSVG, its one path kept as it is and filled with
+  `currentColor`. Apple, Apple Digital Master and the badge are Apple's
+  trademarks; Apple licenses the badge to approved mastering houses, and
+  Sona has no such licence. Use it only for what Apple lists as an Apple
+  Digital Master.
 
 ## Rule
 
