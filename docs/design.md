@@ -741,6 +741,7 @@ What happened without the person asking, and what is going on that they may need
   - The direction is the one the system reports, so "natural" scrolling follows the fingers: scrolling up, or fingers moving down or to the right, raise it (the other way right to left, where the slider fills from the right).
   - It stops at 0 and 100%. From 0 (muted) it raises the volume, as the slider does, and the icon follows. The momentum of a swipe after the fingers lift changes nothing.
   - The page never scrolls under it, and Ctrl with the wheel is left to zoom. The mini player has no volume.
+  - **What the position means** (`playback.VolumeGain`): dB-linear, 0 dB (the song at its own level, the default) at 80%, +6 dB at 100% (behind the output's true-peak limiter), −18 dB at 50%, silent at 0. The slider shows no mark at 80%.
 
 ### Title bar
 

@@ -5,7 +5,7 @@
 //
 //	lane ×2: appsrc (AAC access units) ! avdec_aac ! audioconvert ! audioresample ! appsink
 //	mixer:   joins the lanes' decoded tracks gaplessly or with a crossfade
-//	output:  appsrc (PCM) ! tail (equaliser, volume; tail.c) ! sink
+//	output:  appsrc (PCM) ! tail (equaliser, volume, limiter; tail.c) ! sink
 //
 // The sink is pipewiresink on Linux, osxaudiosink on macOS and wasapi2sink
 // on Windows (Sinks, output_<os>.go).
@@ -41,6 +41,7 @@ import (
 	"unsafe"
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
+	"github.com/coredev-uk/sona-go/internal/playback/limiter"
 )
 
 // Decoders tried in order when Options leaves Decoder empty.
@@ -964,7 +965,10 @@ func (p *Pipeline) Position() (gen uint64, pos time.Duration, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	f := frames(t)
+	// What the sink plays now left the mixer as long ago as the output's
+	// limiter delays it (and the last of it is drained after the mixer's
+	// end).
+	f := max(frames(t)-int64(limiter.Latency(Rate)), 0)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if f > p.mix.out {

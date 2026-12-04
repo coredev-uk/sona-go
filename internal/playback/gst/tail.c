@@ -1,5 +1,7 @@
 #include "tail.h"
 
+#include "limiter.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,12 +56,16 @@ static void apply_locked(sona_tail* t, GstElement* bin) {
 
 GstElement* sona_tail_build(sona_tail* t, char* err, size_t errlen) {
   GstElement* bin = gst_bin_new("tail");
-  const char* factories[] = {"audioconvert", "volume", "equalizer-10bands", "audioconvert", "audioresample", "volume"};
-  const char* names[] = {"conv-in", "pregain", "eq", "conv-out", "resample", "vol"};
+  // The limiter (limiter.c, Sona's own element) is last, so that it sees the
+  // signal as it will leave: after the equaliser and the volume, which may
+  // both add gain. It works on float, so the volume runs on float too and a
+  // converter after it hands the sink the format it wants.
+  const char* factories[] = {"audioconvert", "volume", "equalizer-10bands", "audioconvert", "audioresample", "volume", NULL, "audioconvert"};
+  const char* names[] = {"conv-in", "pregain", "eq", "conv-out", "resample", "vol", "limiter", "conv-sink"};
   GstElement* prev = NULL;
   GstElement* first = NULL;
-  for (int i = 0; i < 6; i++) {
-    GstElement* el = gst_element_factory_make(factories[i], names[i]);
+  for (int i = 0; i < 8; i++) {
+    GstElement* el = factories[i] ? gst_element_factory_make(factories[i], names[i]) : sona_limiter_make(names[i]);
     if (!el) {
       if (i == 2) continue;  // no equaliser: play without one
       snprintf(err, errlen, "GStreamer element %s is not installed", factories[i]);
@@ -249,4 +255,37 @@ void sona_tail_meter(GstElement* bin, uintptr_t handle) {
   gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, meter_probe, m, meter_free);
   gst_object_unref(pad);
   gst_object_unref(e);
+}
+
+// sonaTap is implemented in Go (tap.go): it is handed each buffer's
+// interleaved float audio.
+extern void sonaTap(uintptr_t handle, float* samples, size_t frames, int channels);
+
+static GstPadProbeReturn tap_probe(GstPad* pad, GstPadProbeInfo* info, gpointer user) {
+  GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
+  GstCaps* caps = gst_pad_get_current_caps(pad);
+  if (!buf || !caps) {
+    if (caps) gst_caps_unref(caps);
+    return GST_PAD_PROBE_OK;
+  }
+  const GstStructure* s = gst_caps_get_structure(caps, 0);
+  const char* format = gst_structure_get_string(s, "format");
+  int channels = 0;
+  gst_structure_get_int(s, "channels", &channels);
+  gboolean f32 = format && !strcmp(format, "F32LE");
+  gst_caps_unref(caps);
+  GstMapInfo map;
+  if (!f32 || channels <= 0 || !gst_buffer_map(buf, &map, GST_MAP_READ)) return GST_PAD_PROBE_OK;
+  sonaTap((uintptr_t)user, (float*)map.data, map.size / (sizeof(float) * (size_t)channels), channels);
+  gst_buffer_unmap(buf, &map);
+  return GST_PAD_PROBE_OK;
+}
+
+void sona_tail_tap(sona_tail* t, uintptr_t handle) {
+  GstElement* bin = g_weak_ref_get(&t->bin);
+  if (!bin) return;
+  GstPad* pad = gst_element_get_static_pad(bin, "src");
+  gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, tap_probe, (gpointer)handle, NULL);
+  gst_object_unref(pad);
+  gst_object_unref(bin);
 }
