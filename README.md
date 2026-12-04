@@ -17,7 +17,7 @@ A native Apple Music client for Linux, macOS and Windows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/hero-dark.webp">
-  <img src="site/src/assets/hero-light.webp" alt="Three Sona windows stacked and offset: Moon Music by Coldplay at the back, The Slow Rush by Tame Impala in the middle, and Now Playing in front with the cover of Taylor Swift's Cruel Summer beside its time-synced lyrics.">
+  <img src="site/src/assets/hero-light.webp" alt="Three Sona windows stacked and offset, each in a different theme. Dark: the album page of Currents by Tame Impala in Sona's dark theme with its purple colour wash at the back, an artist page in Solarized dark in the middle, and Now Playing in Nord with Cruel Summer's cover beside its time-synced lyrics in front. Light: Currents in Sona's light theme, an artist page in Gruvbox light, and Now Playing in Tokyo Night light."">
 </picture>
 
 ## Contributing
