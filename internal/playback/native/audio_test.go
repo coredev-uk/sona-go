@@ -32,6 +32,7 @@ type fakeAudio struct {
 	fileEnded bool
 	fileDur   time.Duration // reported with EventStarted
 	gains     []float64     // Sound Check gain of each Load/LoadFile
+	matches   []float64     // loudness match of each Load
 	trackGain []bool        // SetTrackGain calls
 }
 
@@ -110,6 +111,7 @@ func (f *fakeHost) audioSnapshot() fakeAudio {
 	a.devices = append([]string(nil), a.devices...)
 	a.fileLoads = append([]fileLoad(nil), a.fileLoads...)
 	a.gains = append([]float64(nil), a.gains...)
+	a.matches = append([]float64(nil), a.matches...)
 	a.trackGain = append([]bool(nil), a.trackGain...)
 	a.file = append([]byte(nil), a.file...)
 	return a

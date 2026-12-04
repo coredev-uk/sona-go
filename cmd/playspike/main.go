@@ -27,6 +27,9 @@
 //	playspike -probe-lossless SONG_ID          Widevine licences for every enhancedHls variant
 //	playspike -spatial SONG_ID [-variant audio-stereo-256-binaural] [-listen 2m]
 //	                                           an enhancedHls AAC rendition (Spatial Audio's binaural render) through the CDM host
+//	playspike -spatial-ab SONG_ID -spatial-mode atmos [-seek 60] [-listen 60s]
+//	                                           the song through the engine under one Spatial Audio mode, for comparing the mixes by ear
+//	playspike -spatial-loudness SONG_ID        the loudness Apple measured for each rendition (tlou), and Sound Check's gain for it
 //	playspike -spatial-toggle SONG_ID[,SONG_ID…] [-toggle-at 40s]
 //	                                           turn Spatial Audio on and off while each song plays: the mix and position after each switch, and why a song stays stereo
 //	playspike -probe-video VIDEO_ID            Widevine licences for every rendition of a music video
@@ -80,7 +83,9 @@ func main() {
 	spatialToggle := flag.String("spatial-toggle", "", "comma-separated catalog song IDs: play each in stereo from -toggle-at, turn Spatial Audio on while it plays and then off, and print the mix and position after each change and why a song stays in stereo (SpatialMiss)")
 	toggleAt := flag.Duration("toggle-at", 40*time.Second, "with -spatial-toggle: where in each song the toggles happen")
 	crossfade := flag.Duration("crossfade", 0, "with -spatial-flow: crossfade into each next song over this long (0 joins them gaplessly)")
-	spatialSetting := flag.Bool("spatial-setting", true, "with -spatial-flow: the Spatial Audio setting; -spatial-setting=false plays the stereo streams, to compare")
+	spatialMode := flag.String("spatial-mode", "headphones", "with -spatial-flow: the Spatial Audio setting: off (the stereo streams, to compare), automatic (the mix for the output in use), headphones (Apple's binaural render) or speakers (Apple's stereo fold-down)")
+	spatialAB := flag.String("spatial-ab", "", "catalog song ID: play it through the engine under -spatial-mode (off, automatic, headphones, speakers or atmos) to the default output (-device chooses another), seeking to -seek and pausing once, then on for -listen, to compare the mixes by ear: run it once per mode")
+	spatialLoudness := flag.String("spatial-loudness", "", "catalog song ID: print the loudness (tlou) Apple measured for every rendition of its enhancedHls master and each one's Sound Check gain, to compare the binaural and downmix renders with the stereo stream (nothing is licensed or played)")
 	renewWait := flag.Duration("renew-wait", 0, "with -spatial-flow: keep playing the first song (looping it) this long after the checks, for the licence renewals (the CDM asks at 13 minutes)")
 	station := flag.String("station", "", "play a stream station (ra.…: live radio, or a local broadcaster) for -listen, printing what its stream says is on air as it changes")
 	probeVideo := flag.String("probe-video", "", "catalog music video ID: request a Widevine licence for every rendition of its master playlist and print the results")
@@ -104,7 +109,7 @@ func main() {
 		os.Exit(2)
 	}
 	// The default, -preview and -activity modes end with the licence verdict.
-	verdict := *probeLossless == "" && *spatial == "" && *spatialFlow == "" && *spatialToggle == "" && *probeVideo == "" && *videoID == "" && *soak <= 0 && *station == ""
+	verdict := *probeLossless == "" && *spatial == "" && *spatialAB == "" && *spatialLoudness == "" && *spatialFlow == "" && *spatialToggle == "" && *probeVideo == "" && *videoID == "" && *soak <= 0 && *station == ""
 	if *preview {
 		// No CDM: a computer that never downloaded one plays previews.
 		err = runPreview(log, *storefront, *songID, *term, *nextID, *nextTerm, *listen)
@@ -139,8 +144,18 @@ func main() {
 		err = runSpatial(log, *envFile, *spatial, *spatialVariant, *listen, lib)
 	case *spatialToggle != "":
 		err = runSpatialToggle(log, *envFile, strings.Split(*spatialToggle, ","), *toggleAt, lib, q)
+	case *spatialAB != "":
+		var mode playback.SpatialMode
+		if mode, err = parseSpatialMode(*spatialMode); err == nil {
+			err = runSpatialAB(log, *envFile, *spatialAB, mode, time.Duration(*seekTo*float64(time.Second)), *listen, lib, q)
+		}
+	case *spatialLoudness != "":
+		err = runSpatialLoudness(*envFile, *spatialLoudness)
 	case *spatialFlow != "":
-		err = runSpatialFlow(log, *envFile, strings.Split(*spatialFlow, ","), *spatialSetting, *crossfade, *renewWait, lib, q)
+		var mode playback.SpatialMode
+		if mode, err = parseSpatialMode(*spatialMode); err == nil {
+			err = runSpatialFlow(log, *envFile, strings.Split(*spatialFlow, ","), mode, *crossfade, *renewWait, lib, q)
+		}
 	case *probeLossless != "":
 		err = runProbeLossless(log, *envFile, *probeLossless, lib)
 	case *station != "":

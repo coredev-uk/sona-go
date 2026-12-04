@@ -42,7 +42,7 @@ type Engine struct {
 	calls   []string
 	plays   []string
 	curves  []equalizer.Curve
-	spatial []bool
+	spatial []playback.SpatialMode
 }
 
 var _ playback.Engine = (*Engine)(nil)
@@ -175,14 +175,14 @@ func (e *Engine) SetEqualizer(_ context.Context, c equalizer.Curve) error {
 }
 
 // SetSpatial records the Spatial Audio setting.
-func (e *Engine) SetSpatial(on bool) {
+func (e *Engine) SetSpatial(mode playback.SpatialMode) {
 	e.mu.Lock()
-	e.spatial = append(e.spatial, on)
+	e.spatial = append(e.spatial, mode)
 	e.mu.Unlock()
 }
 
 // SpatialSettings are the Spatial Audio settings set so far, in order.
-func (e *Engine) SpatialSettings() []bool {
+func (e *Engine) SpatialSettings() []playback.SpatialMode {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.spatial)

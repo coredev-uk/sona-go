@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"unsafe"
+
+	"github.com/coredev-uk/sona-go/internal/playback"
 )
 
 // routeEpoch never moves: PipeWire moves a stream that follows the default
@@ -33,7 +35,7 @@ func AudioSinks() ([]Device, error) {
 	defer C.sona_gst_free_devices(list, n)
 	out := make([]Device, 0, int(n))
 	for _, d := range unsafe.Slice(list, int(n)) {
-		out = append(out, Device{Name: C.GoString(d.name), Description: C.GoString(d.description), Default: d.is_default != 0})
+		out = append(out, Device{Name: C.GoString(d.name), Description: C.GoString(d.description), Default: d.is_default != 0, Kind: playback.OutputKindFromPipeWire(C.GoString(d.form), C.GoString(d.icon))})
 	}
 	return out, nil
 }

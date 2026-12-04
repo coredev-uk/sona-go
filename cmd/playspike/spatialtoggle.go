@@ -29,7 +29,7 @@ func runSpatialToggle(log *slog.Logger, envFile string, ids []string, at time.Du
 	}
 	eng := native.New(native.Options{Client: api, CDM: native.CDMPath(lib), Logger: log, IdleTimeout: -1, Quality: quality, Storefront: func() string { return sf.ID }, Sink: outputSink})
 	defer func() { _ = eng.Close() }()
-	eng.SetSpatial(false)
+	eng.SetSpatial(playback.SpatialOff)
 	if err := eng.SetOutputDevice(ctx, outputDevice); err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func runSpatialToggle(log *slog.Logger, envFile string, ids []string, at time.Du
 		step("stereo, setting off", "id", id, "spatial", s.Spatial, "miss", s.SpatialMiss, "position", before.Round(100*time.Millisecond))
 
 		t0 := time.Now()
-		eng.SetSpatial(true)
+		eng.SetSpatial(playback.SpatialAutomatic)
 		s = settle(15*time.Second, func(s playback.Status) bool { return s.Spatial || s.SpatialMiss != "" })
 		step("setting on", "id", id, "spatial", s.Spatial, "miss", s.SpatialMiss, "took", time.Since(t0).Round(10*time.Millisecond))
 		time.Sleep(3 * time.Second)
@@ -84,7 +84,7 @@ func runSpatialToggle(log *slog.Logger, envFile string, ids []string, at time.Du
 
 		before, _ = position()
 		t1 := time.Now()
-		eng.SetSpatial(false)
+		eng.SetSpatial(playback.SpatialOff)
 		s = settle(15*time.Second, func(s playback.Status) bool { return !s.Spatial })
 		step("setting off", "id", id, "spatial", s.Spatial, "miss", s.SpatialMiss, "took", time.Since(t1).Round(10*time.Millisecond))
 		time.Sleep(3 * time.Second)

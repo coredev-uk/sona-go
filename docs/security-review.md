@@ -14,6 +14,7 @@ To report a vulnerability, follow [SECURITY.md](../SECURITY.md). The CI threat m
   - [Windows sandbox](#windows-sandbox)
   - [Native add-ons](#native-add-ons)
   - [Music videos](#music-videos)
+  - [Dolby Atmos through the system renderer (macOS)](#dolby-atmos-through-the-system-renderer-macos)
   - [Band levels of what plays](#band-levels-of-what-plays)
   - [Apple's translations](#apples-translations)
   - [Lyrics from other services](#lyrics-from-other-services)
@@ -522,6 +523,21 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 - `TestVideoFrameValid` and `TestI420Size` (`cdmhost/videotime_test.go`: wrong sizes, short and long data, over the limit).
 - The surface tests (`internal/playback/video/surface_test.go`).
 - The engine test that only the loaded video's pictures reach the surface (`internal/playback/native/video_test.go`).
+
+### Dolby Atmos through the system renderer (macOS)
+
+**What it does.** With Spatial Audio set to Dolby Atmos on macOS, the CDM host child decrypts the Atmos (E-AC-3) rendition as it decrypts AAC and hands the still-compressed access units to an `AVSampleBufferAudioRenderer` in the same process (`gst/surround_darwin.m`), which decodes and spatializes them for the output ([architecture.md](architecture.md) §4, "Spatial Audio"; an approved decision).
+
+**Threats.** Decrypted audio reaching somewhere other than the system's audio output: disk, the pipe, another process.
+
+**Controls.**
+
+- The renderer runs in the child, under the same Seatbelt profile (no network, no file writes, no keychain); no new process, helper or XPC service of Sona's is involved.
+- The access units go from the child's decrypt straight to the renderer in memory; the child writes none of them anywhere and sends none over the pipe (the parent gets position, state and, from a second silent decode in the child, the three band levels of "Band levels of what plays").
+- The path refuses to load under a non-system sink (`fakesink`, a test or probe sink).
+- Other platforms report it unsupported (`Capabilities.SpatialAtmos` false) and play the stereo renditions.
+
+**Residual risk.** As with any player, a same-user process can read decrypted media from the child's memory, and macOS's audio stack, which Music uses too, handles the stream once it is handed to the renderer.
 
 ### Band levels of what plays
 

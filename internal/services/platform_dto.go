@@ -115,7 +115,10 @@ type PlaybackCapabilities struct {
 	Equalizer  bool `json:"equalizer"`
 	SoundCheck bool `json:"soundCheck"`
 	// Spatial: the engine plays Spatial Audio (Audio.SpatialAudio).
-	Spatial      bool `json:"spatial"`
+	Spatial bool `json:"spatial"`
+	// SpatialAtmos: it can also play a song's Dolby Atmos stream for the
+	// system's own spatial renderer (Audio.SpatialOutput "atmos"); macOS only.
+	SpatialAtmos bool `json:"spatialAtmos"`
 	Crossfade    bool `json:"crossfade"`
 	OutputDevice bool `json:"outputDevice"`
 	// PrivateListening: Sona sends every play report itself, so private

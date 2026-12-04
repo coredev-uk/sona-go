@@ -20,7 +20,7 @@ import (
 // item (gapless, or crossfaded over fade). It prints what each song plays
 // (spatial or the stereo stream) and how the changes line up. Decrypted
 // audio goes only to the sink.
-func runSpatialFlow(log *slog.Logger, envFile string, ids []string, setting bool, fade, renewWait time.Duration, lib string, quality applemusic.Quality) error {
+func runSpatialFlow(log *slog.Logger, envFile string, ids []string, mode playback.SpatialMode, fade, renewWait time.Duration, lib string, quality applemusic.Quality) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	api, sf, err := signIn(ctx, envFile)
@@ -29,7 +29,7 @@ func runSpatialFlow(log *slog.Logger, envFile string, ids []string, setting bool
 	}
 	eng := native.New(native.Options{Client: api, CDM: native.CDMPath(lib), Logger: log, IdleTimeout: -1, Quality: quality, Storefront: func() string { return sf.ID }, Sink: outputSink})
 	defer func() { _ = eng.Close() }()
-	eng.SetSpatial(setting)
+	eng.SetSpatial(mode)
 	eng.SetCrossfade(fade)
 	if err := eng.SetOutputDevice(ctx, outputDevice); err != nil {
 		return err

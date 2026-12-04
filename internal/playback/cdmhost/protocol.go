@@ -68,6 +68,10 @@ type Media struct {
 	// sample-exact; 0 plays every sample (live streams).
 	Duration time.Duration
 	Gain     float64 // Sound Check gain (linear, 0 = unity), applied while SetTrackGain is on
+	// Match is the gain (linear, 0 = unity) that brings a Spatial Audio
+	// rendition to the loudness of the stereo stream it replaces, applied
+	// while SetTrackGain is off.
+	Match float64
 }
 
 // Info describes a running host.
@@ -174,6 +178,7 @@ type request struct {
 	Size    int64            // opLoadFile: the file's length in bytes, or gst.Live for a live stream
 	Offset  int64            // opFileData: where Data goes in the file
 	Gain    float64          // opLoad, opLoadFile, opNext: the track's Sound Check gain (linear; 0 = unity)
+	Match   float64          // opLoad, opNext: the track's loudness match (Media.Match)
 	Enabled bool             // opTrackGain: apply tracks' Sound Check gain
 	// opLoad, opNext: the track's duration (see Media); opNext: the
 	// crossfade into it, 0 for a gapless join.

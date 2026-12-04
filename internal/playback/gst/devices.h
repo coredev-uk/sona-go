@@ -11,6 +11,14 @@ typedef struct {
   char* name;         // PipeWire node.name (pipewiresink target-object); Core Audio device UID (osxaudiosink unique-id); WASAPI endpoint ID (wasapi2sink device)
   char* description;  // human-readable name
   int is_default;
+  // What kind of output it is, as the system says (device metadata only;
+  // classified in Go, playback.OutputKindFrom*). Each platform fills its
+  // own fields and leaves the rest zero (form_factor -1 when unknown).
+  uint32_t transport;  // macOS: kAudioDevicePropertyTransportType ('bltn', 'blue', 'hdmi', ...)
+  uint32_t source;     // macOS: output data source ('ispk', 'hdpn', ...), 0 when it has none
+  int form_factor;     // Windows: PKEY_AudioEndpoint_FormFactor (EndpointFormFactor), -1 when it has none
+  char* form;          // Linux: PipeWire device.form-factor
+  char* icon;          // Linux: PipeWire device.icon-name
 } sona_device;
 
 // sona_gst_audio_sinks lists the audio outputs. Linux: PipeWire's sinks;

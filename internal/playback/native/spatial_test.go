@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,10 @@ import (
 //	"SF"  has the traits but only FairPlay keys
 //	"SR"  has the traits; Apple refuses the licence of key 2
 //	"SM"  has the traits; its master has no binaural rendition
+//	"SD"  has the traits; its master has no downmix rendition
+//	"SA"  has the traits; its master has no Atmos E-AC-3 rendition
+//	"SL"  has the traits; its renditions' init segments carry the loudness
+//	      of renditionLoudness (the others carry none)
 //	"SP"  has the traits; its rendition's playlist is missing
 //	"SE"  has the traits but no enhancedHls master
 //	"SX"  is not in the catalogue
@@ -39,6 +44,30 @@ var (
 	spatialKID1 = bytes.Repeat([]byte{0x11}, 16)
 	spatialKID2 = bytes.Repeat([]byte{0x22}, 16)
 )
+
+// renditionLoudness is the integrated loudness (LUFS) the "SL" song's
+// renditions carry: Apple measures each rendition's own audio, and the Atmos
+// renders are not as loud as the stereo master.
+var renditionLoudness = map[string]float64{
+	"audio-stereo-256":            -14,
+	"audio-stereo-256-binaural":   -19,
+	"audio-HE-stereo-64-binaural": -19.5,
+	"audio-stereo-256-downmix":    -15,
+	"audio-HE-stereo-64-downmix":  -15.5,
+	"audio-atmos-2768":            -17.5,
+	"audio-atmos-2448":            -18,
+}
+
+// renditionInit is the init segment of a rendition that has its own: the
+// E-AC-3 renditions' (5.1 JOC), and the "SL" song's AAC ones, which carry the
+// loudness of renditionLoudness.
+func renditionInit(name string) []byte {
+	l := renditionLoudness[name]
+	if strings.Contains(name, "atmos") {
+		return atmosInit(&l)
+	}
+	return initWithLoudness(&l)
+}
 
 // widevinePSSH is a Widevine 'pssh' box holding kid, as the playlists' data
 // URIs do.
@@ -119,11 +148,16 @@ func (fx *fixture) spatialRoute(w http.ResponseWriter, r *http.Request) bool {
 	case strings.HasPrefix(p, "/S") && strings.HasSuffix(p, "/master.m3u8"):
 		id := strings.Split(p, "/")[1]
 		_, _ = fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:7\n")
-		for _, a := range []string{"audio-stereo-256", "audio-stereo-256-binaural", "audio-HE-stereo-64-binaural", "audio-stereo-256-downmix"} {
-			if id == "SM" && strings.HasSuffix(a, "binaural") {
+		for _, a := range []string{"audio-stereo-256", "audio-stereo-256-binaural", "audio-HE-stereo-64-binaural", "audio-stereo-256-downmix", "audio-HE-stereo-64-downmix"} {
+			if id == "SM" && strings.HasSuffix(a, "binaural") || id == "SD" && strings.HasSuffix(a, "downmix") {
 				continue
 			}
 			_, _ = fmt.Fprintf(w, "#EXT-X-STREAM-INF:BANDWIDTH=256000,CODECS=\"mp4a.40.2\",AUDIO=%q\nspatial/%s.m3u8\n", a, a)
+		}
+		if id != "SA" {
+			for _, a := range []string{"audio-atmos-2768", "audio-atmos-2448"} {
+				_, _ = fmt.Fprintf(w, "#EXT-X-STREAM-INF:BANDWIDTH=768000,CODECS=\"ec-3\",AUDIO=%q\nspatial/%s.m3u8\n", a, a)
+			}
 		}
 		return true
 	case strings.Contains(p, "/spatial/") && strings.HasSuffix(p, ".m3u8"):
@@ -145,10 +179,23 @@ func (fx *fixture) spatialRoute(w http.ResponseWriter, r *http.Request) bool {
 				keys[i] += widevine(kid)
 			}
 		}
-		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"media.mp4\",BYTERANGE=\"%d@0\"\n", initLen)
-		_, _ = fmt.Fprintf(w, "%s#EXTINF:10,\n#EXT-X-BYTERANGE:100@%d\nmedia.mp4\n", keys[0], initLen)
-		_, _ = fmt.Fprintf(w, "%s#EXTINF:10,\n#EXT-X-BYTERANGE:100\nmedia.mp4\n", keys[1])
-		_, _ = fmt.Fprint(w, "#EXTINF:10,\n#EXT-X-BYTERANGE:100\nmedia.mp4\n#EXT-X-ENDLIST\n")
+		file, n := "media.mp4", initLen
+		name := strings.TrimSuffix(path.Base(p), ".m3u8")
+		switch {
+		case strings.Contains(name, "atmos"): // E-AC-3, with its own init segment
+			file, n = name+".mp4", len(renditionInit(name))
+		case id == "SL": // each rendition has its own init segment, with its own loudness
+			file, n = name+".mp4", len(renditionInit(name))
+		}
+		_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"%s\",BYTERANGE=\"%d@0\"\n", file, n)
+		_, _ = fmt.Fprintf(w, "%s#EXTINF:10,\n#EXT-X-BYTERANGE:100@%d\n%s\n", keys[0], n, file)
+		_, _ = fmt.Fprintf(w, "%s#EXTINF:10,\n#EXT-X-BYTERANGE:100\n%s\n", keys[1], file)
+		_, _ = fmt.Fprintf(w, "#EXTINF:10,\n#EXT-X-BYTERANGE:100\n%s\n#EXT-X-ENDLIST\n", file)
+		return true
+	case strings.Contains(p, "/spatial/") && strings.HasSuffix(p, ".mp4") && !strings.HasSuffix(p, "/media.mp4"):
+		name := strings.TrimSuffix(path.Base(p), ".mp4")
+		b := append(renditionInit(name), mediaBytes[initLen:]...)
+		http.ServeContent(w, r, "x.mp4", time.Time{}, bytes.NewReader(b))
 		return true
 	}
 	return false
@@ -172,14 +219,23 @@ func (l *logBuffer) String() string {
 	return l.b.String()
 }
 
-// spatialHarness is a harness whose engine has Spatial Audio on and logs
-// to the returned buffer.
+// spatialSetting is the setting a test that only asks "on or off" means:
+// on plays the binaural mix wherever the output goes.
+func spatialSetting(on bool) playback.SpatialMode {
+	if on {
+		return playback.SpatialHeadphones
+	}
+	return playback.SpatialOff
+}
+
+// spatialHarness is a harness whose engine has Spatial Audio on (the
+// binaural mix, whatever the output) and logs to the returned buffer.
 func spatialHarness(t *testing.T, on bool) (*harness, *logBuffer) {
 	t.Helper()
 	h := newHarness(t, -1, false)
 	buf := &logBuffer{}
 	h.e.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h.e.SetSpatial(on)
+	h.e.SetSpatial(spatialSetting(on))
 	return h, buf
 }
 
@@ -219,13 +275,21 @@ func wantKIDs(t *testing.T, feeds []feedCall, want ...[]byte) {
 }
 
 func TestSpatialRenditionChoice(t *testing.T) {
-	for q, want := range map[applemusic.Quality]string{
-		applemusic.Quality256: "audio-stereo-256-binaural",
-		applemusic.Quality64:  "audio-HE-stereo-64-binaural",
-		0:                     "audio-stereo-256-binaural",
+	for _, tc := range []struct {
+		q    applemusic.Quality
+		mix  playback.SpatialMix
+		want string
+	}{
+		{applemusic.Quality256, playback.MixBinaural, "audio-stereo-256-binaural"},
+		{applemusic.Quality64, playback.MixBinaural, "audio-HE-stereo-64-binaural"},
+		{0, playback.MixBinaural, "audio-stereo-256-binaural"},
+		{applemusic.Quality256, playback.MixDownmix, "audio-stereo-256-downmix"},
+		{applemusic.Quality64, playback.MixDownmix, "audio-HE-stereo-64-downmix"},
+		{0, playback.MixDownmix, "audio-stereo-256-downmix"},
+		{applemusic.Quality256, playback.MixStereo, ""},
 	} {
-		if got := spatialRendition(q); got != want {
-			t.Errorf("quality %d plays %s, want %s", q, got, want)
+		if got := spatialRendition(tc.q, tc.mix); got != tc.want {
+			t.Errorf("quality %d, %v plays %q, want %q", tc.q, tc.mix, got, tc.want)
 		}
 	}
 	for traits, want := range map[string]bool{
@@ -447,7 +511,7 @@ func TestSpatialToggleSwitchesThePlayingSong(t *testing.T) {
 	}
 	_, before, _ := f.snapshot()
 
-	h.e.SetSpatial(true)
+	h.e.SetSpatial(playback.SpatialHeadphones)
 	eventually(t, "the spatial mix", func() bool { return h.e.Status().Spatial })
 	st := h.e.Status()
 	if st.State != playback.StatePaused || st.Position != at || st.SpatialMiss != "" {
@@ -468,7 +532,7 @@ func TestSpatialToggleSwitchesThePlayingSong(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, before, _ = f.snapshot()
-	h.e.SetSpatial(false)
+	h.e.SetSpatial(playback.SpatialOff)
 	eventually(t, "the stereo mix", func() bool { st := h.e.Status(); return !st.Spatial && st.State == playback.StatePlaying })
 	eventually(t, "stereo fed from the position", func() bool { _, feeds, _ := f.snapshot(); return len(feeds)-len(before) == 2 })
 	loads, feeds, _ = f.snapshot()
@@ -502,7 +566,7 @@ func TestSpatialToggleLeavesASongWithNoMixAlone(t *testing.T) {
 			}
 			f := h.host(0)
 			eventually(t, "played", func() bool { _, feeds, _ := f.snapshot(); return len(feeds) == 3 })
-			h.e.SetSpatial(true)
+			h.e.SetSpatial(playback.SpatialHeadphones)
 			eventually(t, "the switch has looked at the song and ended", func() bool {
 				if h.fx.requests("/v1/catalog/gb/songs/"+tc.id, "") == 0 || !h.e.mixMu.TryLock() {
 					return false
@@ -519,7 +583,7 @@ func TestSpatialToggleLeavesASongWithNoMixAlone(t *testing.T) {
 			if loads, feeds, sessions := f.snapshot(); len(loads) != 1 || len(feeds) != 3 || sessions != 1 {
 				t.Fatalf("%d loads, %d feeds, %d sessions: the song was reloaded", len(loads), len(feeds), sessions)
 			}
-			h.e.SetSpatial(false)
+			h.e.SetSpatial(playback.SpatialOff)
 			if st := h.e.Status(); st.SpatialMiss != "" || st.Spatial {
 				t.Fatalf("status %+v", st)
 			}
@@ -539,7 +603,7 @@ func TestSpatialFailedSwitchKeepsTheAudio(t *testing.T) {
 	f := h.host(0)
 	eventually(t, "played", func() bool { _, feeds, _ := f.snapshot(); return len(feeds) == 3 })
 	h.fx.webDown.Store(true)
-	h.e.SetSpatial(true)
+	h.e.SetSpatial(playback.SpatialHeadphones)
 	eventually(t, "the failure is logged", func() bool { return strings.Contains(log.String(), "switching the playing song failed") })
 	st := h.e.Status()
 	if st.State != playback.StatePlaying || st.Spatial || st.Err != "" {
@@ -554,8 +618,8 @@ func TestSpatialFailedSwitchKeepsTheAudio(t *testing.T) {
 		t.Fatal(err)
 	}
 	// And toggling again gets there.
-	h.e.SetSpatial(false)
-	h.e.SetSpatial(true)
+	h.e.SetSpatial(playback.SpatialOff)
+	h.e.SetSpatial(playback.SpatialHeadphones)
 	eventually(t, "the spatial mix", func() bool { return h.e.Status().Spatial })
 }
 
@@ -568,7 +632,7 @@ func TestSpatialToggleRearmsTheNextItem(t *testing.T) {
 	h.e.SetNext(playback.Next{ID: "S1"})
 	f := h.host(0)
 	eventually(t, "the next item queued", func() bool { return f.queued() == 1 })
-	h.e.SetSpatial(true)
+	h.e.SetSpatial(playback.SpatialHeadphones)
 	eventually(t, "the next item queued again as its spatial mix", func() bool {
 		return h.fx.requests("/S1/spatial/audio-stereo-256-binaural.m3u8", "") == 1 && f.queued() == 2
 	})

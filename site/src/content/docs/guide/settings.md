@@ -57,7 +57,7 @@ On a platform with no playback engine this section says so, and only Lyrics rema
 | Audio quality | Chooses High (256 kbps AAC) or Data saver (64 kbps). Applies from the next song. | |
 | Output | Chooses where Sona plays. Switching moves the music without a pause. | Where the engine can pick a device |
 | Sound Check | Plays every song at about the same loudness. | Where the engine supports it |
-| Spatial Audio for Headphones | Plays Apple's own headphone mix of songs made in Dolby Atmos. It works for many of them but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing. Off by default, and it applies at once, to the song playing too. | Where the engine supports it |
+| Spatial Audio | Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix for headphones, a stereo mix made for speakers. Choose Off (the default), Automatic (by the output in use), Headphones, Speakers or, on a Mac, Dolby Atmos (system spatializer). It works for many songs but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing. It applies at once, to the song playing too, and follows a change of output. | Where the engine supports it |
 | Equaliser | Opens the ten-band equaliser. | Where the engine supports it |
 | Crossfade and Crossfade length | Fades each song into the next: the one you are leaving drops into the background early and trails off while the next rises. The fade starts where the song's own sound ends (not in a silent tail) and the next song's leading silence is skipped. Songs that follow each other on an album always play without a gap. | Where the engine supports it |
 

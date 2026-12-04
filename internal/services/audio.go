@@ -14,7 +14,7 @@ type audioEngine interface {
 	SetEqualizer(ctx context.Context, eq equalizer.Curve) error
 	SetOutputDevice(ctx context.Context, device string) error
 	SetSoundCheck(ctx context.Context, on bool) error
-	SetSpatial(on bool)
+	SetSpatial(mode playback.SpatialMode)
 	SetCrossfade(d time.Duration)
 	OutputDevices() ([]playback.OutputDevice, error)
 }
@@ -39,7 +39,7 @@ func newAudioService(e *Env) *AudioService {
 	s.apply("equalizer", s.eng.SetEqualizer(ctx, hostEqualizer(cur.Equalizer)))
 	s.apply("output device", s.eng.SetOutputDevice(ctx, cur.OutputDevice))
 	s.apply("sound check", s.eng.SetSoundCheck(ctx, cur.SoundCheck))
-	s.eng.SetSpatial(cur.SpatialAudio)
+	s.eng.SetSpatial(spatialMode(cur))
 	s.eng.SetCrossfade(crossfade(e.Settings.Get().Crossfade))
 	e.Settings.OnChange(func(prev, next config.Settings) {
 		if prev.Crossfade != next.Crossfade {
@@ -57,8 +57,8 @@ func newAudioService(e *Env) *AudioService {
 		if p.SoundCheck != n.SoundCheck {
 			s.apply("sound check", s.eng.SetSoundCheck(ctx, n.SoundCheck))
 		}
-		if p.SpatialAudio != n.SpatialAudio {
-			s.eng.SetSpatial(n.SpatialAudio)
+		if p.SpatialMode() != n.SpatialMode() {
+			s.eng.SetSpatial(spatialMode(n))
 		}
 	})
 	return s
@@ -76,6 +76,11 @@ func crossfade(c config.Crossfade) time.Duration {
 		return 0
 	}
 	return time.Duration(c.Seconds) * time.Second
+}
+
+// spatialMode is what the engine plays for the Spatial Audio choice.
+func spatialMode(a config.Audio) playback.SpatialMode {
+	return playback.SpatialMode(a.SpatialMode())
 }
 
 // hostEqualizer turns the setting into what the playback host applies.
@@ -122,7 +127,7 @@ func (s *AudioService) OutputDevices() ([]OutputDevice, error) {
 	}
 	out := make([]OutputDevice, len(devs))
 	for i, d := range devs {
-		out[i] = OutputDevice{Name: d.Name, Description: d.Description, Default: d.Default}
+		out[i] = OutputDevice{Name: d.Name, Description: d.Description, Default: d.Default, Kind: d.Kind.String()}
 	}
 	return out, nil
 }

@@ -37,6 +37,7 @@ type track struct {
 	gen    uint64
 	r      pcmReader
 	gain   float32 // Sound Check gain (linear), 1 = unity
+	match  float32 // loudness match (linear), 1 = unity; applied while Sound Check is off
 	start  int64   // track position of its first frame
 	length int64   // frames from start to the track's end; 0 if unknown
 	read   int64   // frames consumed (played, or skipped at the start)
@@ -107,9 +108,16 @@ func (m *mixer) unqueue() {
 	}
 }
 
+// gainOf is the gain track t plays with: its Sound Check gain while that is
+// on, which takes it to the target loudness on its own; else its loudness
+// match, which brings a rendition that stands in for the stereo one to the
+// stereo one's level.
 func (m *mixer) gainOf(t *track) float32 {
-	if m.trackGain && t.gain > 0 {
+	switch {
+	case m.trackGain && t.gain > 0:
 		return t.gain
+	case t.match > 0:
+		return t.match
 	}
 	return 1
 }

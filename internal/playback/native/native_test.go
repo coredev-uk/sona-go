@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -156,6 +157,7 @@ func (f *fakeHost) Load(_ context.Context, track uint64, m cdmhost.Media, start 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.audio.gains = append(f.audio.gains, m.Gain)
+	f.audio.matches = append(f.audio.matches, m.Match)
 	f.loads = append(f.loads, loadCall{track, m.Init, start, m.Duration})
 	f.next = 0
 	f.track, f.start, f.fed, f.started = track, start, false, false
@@ -305,7 +307,32 @@ type fixture struct {
 }
 
 // initSeg is a minimal AAC-LC 44.1 kHz stereo init segment.
-var initSeg = func() []byte {
+var initSeg = initWithLoudness(nil)
+
+// initWithLoudness is initSeg with Apple's loudness box in its track's user
+// data: tlou measures lufs (BS.1770 integrated loudness, no peaks), as
+// fmp4.LoudnessOf reads it. Nil: no loudness at all.
+func initWithLoudness(lufs *float64) []byte { return initFor("mp4a", lufs) }
+
+// atmosInit is the init segment of an Atmos E-AC-3 rendition: a 5.1 bed with
+// the JOC extension at 48 kHz, with the loudness lufs if it is not nil.
+func atmosInit(lufs *float64) []byte { return initFor("ec-3", lufs) }
+
+// dec3Body is the body of the dec3 box of a 768 kbit/s 48 kHz 5.1 (acmod 7,
+// LFE) JOC stream, from its bit fields.
+func dec3Body() []byte {
+	const fields = "0001100000000" + "000" + "00" + "10000" + "0" + "0" + "000" + "111" + "1" + "000" + "0000" + "0" + "0000000" + "1" + "00010000"
+	var out []byte
+	for i := 0; i < len(fields); i += 8 {
+		chunk := fields[i:min(i+8, len(fields))]
+		v, _ := strconv.ParseUint(chunk+strings.Repeat("0", 8-len(chunk)), 2, 8)
+		out = append(out, byte(v))
+	}
+	return out
+}
+
+// initFor builds an init segment of codec "mp4a" or "ec-3".
+func initFor(codec string, lufs *float64) []byte {
 	box := func(typ string, parts ...[]byte) []byte {
 		body := bytes.Join(parts, nil)
 		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(typ), body...)...)
@@ -316,13 +343,22 @@ var initSeg = func() []byte {
 	dcd := d(0x04, append([]byte{0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, d(0x05, []byte{0x12, 0x10})...))
 	esds := box("esds", u32(0), d(0x03, append([]byte{0, 0, 0}, dcd...)))
 	entry := box("mp4a", make([]byte, 6), u16(1), make([]byte, 8), u16(2), u16(16), u32(0), u32(44100<<16), esds)
+	if codec == "ec-3" {
+		entry = box("ec-3", make([]byte, 6), u16(1), make([]byte, 8), u16(6), u16(16), u32(0), u32(48000<<16), box("dec3", dec3Body()))
+	}
 	stsd := box("stsd", u32(0), u32(1), entry)
 	mdhd := box("mdhd", u32(0), u32(0), u32(0), u32(44100), u32(0), u32(0))
 	tkhd := box("tkhd", u32(7), u32(0), u32(0), u32(1), make([]byte, 68))
 	hdlr := box("hdlr", u32(0), u32(0), []byte("soun"), make([]byte, 13))
-	trak := box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", box("stbl", stsd))))
-	return append(box("ftyp", []byte("iso8"), u32(0)), box("moov", trak)...)
-}()
+	parts := [][]byte{tkhd, box("mdia", mdhd, hdlr, box("minf", box("stbl", stsd)))}
+	if lufs != nil {
+		// FullBox v1, one set, EQ 0, no downmix/DRC, no peaks, one
+		// measurement: method 1 (programme loudness), −57.75 + v/4 LUFS.
+		tlou := box("tlou", u32(1<<24), []byte{1, 0}, u16(0), u32(0), []byte{1, 1, byte((*lufs + 57.75) * 4), 0x23})
+		parts = append(parts, box("udta", box("ludt", tlou)))
+	}
+	return append(box("ftyp", []byte("iso8"), u32(0)), box("moov", box("trak", parts...))...)
+}
 
 // mediaBytes is the fixture's media file: the init segment, then three
 // 100-byte segments.

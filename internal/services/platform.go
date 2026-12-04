@@ -197,6 +197,7 @@ func newPlatformService(e *Env) *PlatformService {
 			Equalizer:        pc.Equalizer,
 			SoundCheck:       pc.SoundCheck,
 			Spatial:          pc.Spatial,
+			SpatialAtmos:     pc.SpatialAtmos,
 			Crossfade:        pc.Crossfade,
 			OutputDevice:     pc.OutputDevice,
 			PrivateListening: pc.PrivateListening,

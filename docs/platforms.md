@@ -8,6 +8,7 @@ How Sona builds and runs on Linux, macOS and Windows: the platform seams, build 
 - [Platform seams](#platform-seams)
 - [Build tags](#build-tags)
 - [Per-OS conventions](#per-os-conventions)
+- [Output detection (Spatial Audio)](#output-detection-spatial-audio)
 - [Type-check and cross-build](#type-check-and-cross-build)
   - [Type-check every package](#type-check-every-package)
   - [Type-check the macOS CDM host from Linux](#type-check-the-macos-cdm-host-from-linux)
@@ -23,6 +24,7 @@ How Sona builds and runs on Linux, macOS and Windows: the platform seams, build 
   - [Check the CDM](#check-the-cdm)
   - [Check the DRM path](#check-the-drm-path)
   - [See the first run again](#see-the-first-run-again)
+  - [Dolby Atmos through the system's spatializer](#dolby-atmos-through-the-systems-spatializer)
 
 ## Platform support
 
@@ -106,6 +108,18 @@ On Linux, the `.deb` and `.rpm` (not the Arch package or the AppImage) install a
 
 The Linux packages declare what Sona links or loads by soname as dependencies: GTK3, libepoxy, EGL, AT-SPI and GStreamer's core, base, good and libav plugins with a PipeWire or PulseAudio sink (`build/linux/nfpm/nfpm.yaml`). That includes the GL stack a minimal install lacks: libepoxy aborts at start without `libOpenGL.so.0` or `libGL.so.1` (`libopengl0 | libgl1` on the `.deb`, `libglvnd-opengl` on the `.rpm`), and EGL draws through Mesa's DRI drivers, llvmpipe included (`libgl1-mesa-dri`, `mesa-dri-drivers`). On Arch, gtk3 already brings libgl and mesa in. What Sona works without is a Recommends on the `.deb` and `.rpm` (the tray's libayatana-appindicator, the bad plugins' video parsers for motion artwork, PipeWire output, `xdg-utils` for `music://` links, `xdg-desktop-portal` for the file chooser) and a Suggests (`gnome-keyring`: without a Secret Service the sign-in is kept in a file in the config directory). The Arch package makes the same split with `optdepends` (`build/linux/arch/update.sh`). No package depends on libsecret or libxtst: the keyring is go-keyring over D-Bus, and MyGo uses XTest only in its GUI tests (the dev shell keeps `libxtst` for them). The Nix package and the Flatpak have no optional dependencies: Nix installs the tray library and every GStreamer plugin set in its closure, and the Flatpak's runtime carries the libraries it needs.
 
+## Output detection (Spatial Audio)
+
+Spatial Audio's Automatic choice plays Apple's binaural headphone mix on headphones and its stereo fold-down on speakers, so Sona asks the system what the output is. It reads **device metadata only** (the listing the Settings output row already shows, `gst.AudioSinks`, with one more field per device; `gst.OutputKind` picks the chosen device or, as playback does, the system default), in the UI process as that listing does, and nothing of any audio. The classification is plain Go (`playback.OutputKindFrom*`, tested with fakes); each OS fills its raw fields in `internal/playback/gst/devices_<os>.c`. The result is headphones, speakers or unknown, and **unknown plays the fold-down**, which sounds right on every output.
+
+| OS | What is read | Headphones | Speakers | Unknown |
+|---|---|---|---|---|
+| macOS | Core Audio `kAudioDevicePropertyTransportType` and, for built-in devices, the output data source (`kAudioDevicePropertyDataSource`) | the headphone jack (`hdpn`); Bluetooth and Bluetooth LE devices, AirPods and Beats among them | the built-in speakers (`ispk`); HDMI, DisplayPort, AirPlay | a built-in line out; USB (a USB DAC, headset or speaker); aggregate and virtual devices |
+| Windows | the endpoint's `PKEY_AudioEndpoint_FormFactor` (IMMDevice property store, from the same COM enumerator as the listing) | Headphones, Headset (Bluetooth ones report these too) | Speakers, Digital Audio Display (HDMI, DisplayPort) | line level, S/PDIF, passthrough, handset, remote and unknown form factors |
+| Linux | PipeWire's `device.form-factor` (PulseAudio's `device.form_factor`) and `device.icon-name`, from the sink's node properties in the GStreamer device provider | headphone, headset, hands-free (or an icon naming headphones or a headset) | speaker, tv, hifi, car, portable (or a speaker icon) | `internal`, `computer` and the rest without an icon; any system without PipeWire's GStreamer plugin |
+
+Limits: **Core Audio says nothing of Bluetooth speakers**, so one reads as headphones (the choice Speakers overrides it); a laptop's jack on Linux (form factor `internal`) is not told from its speakers, and neither is a USB headset on macOS; a device's active port (which jack is plugged) is read on macOS only. The Linux reading has not been taken on a machine with PipeWire here. The engine reads the output again every 3 s while a song is loaded under Automatic, when a song is prepared, and when the device or the setting changes (`docs/architecture.md`, "Spatial Audio"). Another OS reports unknown and so plays the fold-down.
+
 ## Type-check and cross-build
 
 ### Type-check every package
@@ -132,7 +146,7 @@ devenv shell -- env CGO_CFLAGS="-I$inc" CC="$zig cc -target aarch64-macos" \
   CXX="$zig c++ -target aarch64-macos" go run ./cmd/typecheck -os darwin -arch arm64 -cgo ./...
 ```
 
-It compiles the C and C++ (shim, GStreamer glue) for macOS and type-checks every Sona package, `main` included. Third-party Objective-C would still fail without Apple's SDK.
+It compiles the C and C++ (shim, GStreamer glue) for macOS and type-checks every Sona package, `main` included. Objective-C would still fail without Apple's SDK: that is third-party code and Sona's own `internal/playback/gst/surround_darwin.m` (the Dolby Atmos path, which uses AVFoundation), so this check stops at the `gst` package. On a Mac, `go vet ./internal/playback/...` compiles it.
 
 ### Cross-build Windows from Linux
 
@@ -305,6 +319,19 @@ A stream station (Apple's live radio, or a local broadcaster such as KISS, `ra.1
 
 ```sh
 SONA_PRIVATE=1 go run ./cmd/playspike -station ra.1445918457 -listen 2m
+```
+
+### Dolby Atmos through the system's spatializer
+
+Settings → Playback → Spatial Audio → "Dolby Atmos (system spatializer)" plays Apple's E-AC-3 Atmos rendition through macOS's own renderer, as Music does, so AirPods get head tracking and room, speakers their virtualisation, and the LFE is kept. `Capabilities.SpatialAtmos` is true only here; on Windows and Linux the choice is not offered, and a setting made on a Mac is Automatic there (Settings says so). It needs nothing new in a bundle: AVFoundation, CoreMedia and AudioToolbox are system frameworks linked by `internal/playback/gst`, and the macOS bundle's required `libav` plugin already carries `avdec_eac3` (checked in the devenv: GStreamer 1.28.7, gst-libav; the child uses it only to measure the band loudness for the now-playing bars). The child runs under the same Seatbelt profile (`(allow default)` minus the network, file writes and the keychain), which AVFoundation's audio services do not need changed.
+
+Why not 5.1 PCM to `osxaudiosink`: macOS spatializes audio that comes through its AVFoundation playback APIs (a plain Core Audio output is not spatialized: that is why a stereo stream from another player needs a relay through `AVSampleBufferAudioRenderer` to get "Spatialize Stereo"), and a stereo device offers `osxaudiosink` two channels only. Handing the renderer the compressed E-AC-3 also keeps the Atmos objects, which FFmpeg's decoder drops.
+
+To compare by ear (the engine plays to the Mac's default output, aloud; `SONA_PRIVATE=1` keeps the plays out of the listening history):
+
+```sh
+SONA_PRIVATE=1 go run ./cmd/playspike -spatial-ab 1450695739 -spatial-mode atmos -seek 60 -listen 60s
+SONA_PRIVATE=1 go run ./cmd/playspike -spatial-ab 1450695739 -spatial-mode headphones -seek 60 -listen 60s   # or speakers, automatic, off
 ```
 
 ### See the first run again

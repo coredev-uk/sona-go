@@ -33,6 +33,15 @@ static char* str_prop(AudioObjectID obj, AudioObjectPropertySelector sel) {
   return out;
 }
 
+// output_source is the output data source of dev (which jack or speaker it
+// plays to); 0 for a device that has none.
+static UInt32 output_source(AudioObjectID dev) {
+  AudioObjectPropertyAddress a = {kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput,
+                                  kAudioObjectPropertyElementMain};
+  UInt32 v = 0, size = sizeof(v);
+  return AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, &v) == noErr ? v : 0;
+}
+
 // can_play: the device has output streams, is alive and is not hidden.
 static int can_play(AudioObjectID dev) {
   AudioObjectPropertyAddress a = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput,
@@ -88,6 +97,9 @@ int sona_gst_audio_sinks(sona_device** out, int* n) {
     res[k].name = uid;
     res[k].description = desc ? desc : strdup(uid);
     res[k].is_default = ids[i] == def;
+    res[k].transport = u32_prop(ids[i], kAudioDevicePropertyTransportType, 0);
+    res[k].source = output_source(ids[i]);
+    res[k].form_factor = -1;
     k++;
   }
   free(ids);

@@ -19,10 +19,13 @@ type Init struct {
 	Codec     string // sample entry format before encryption, e.g. "mp4a", "avc1"
 
 	ObjectType  uint8  // esds objectTypeIndication (0x40 MPEG-4 audio)
-	AudioConfig []byte // AudioSpecificConfig (esds DecoderSpecificInfo)
+	AudioConfig []byte // AudioSpecificConfig (esds DecoderSpecificInfo); E-AC-3: the dec3 box body
 	AudioObject int    // AAC audio object type from AudioConfig (2 = LC)
-	SampleRate  int    // from AudioConfig, else the sample entry
-	Channels    int    // from AudioConfig, else the sample entry
+	// JOC: an E-AC-3 stream (Codec CodecEAC3) that carries Dolby Atmos's
+	// Joint Object Coding extension; its AudioConfig is the dec3 box body.
+	JOC        bool
+	SampleRate int // from AudioConfig, else the sample entry
+	Channels   int // from AudioConfig, else the sample entry
 
 	// Video: the picture size of the sample entry and the codec's decoder
 	// configuration record (the avcC or hvcC box body); nil for audio.

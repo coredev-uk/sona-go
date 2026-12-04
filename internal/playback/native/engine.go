@@ -28,6 +28,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/broadcast"
 	"github.com/coredev-uk/sona-go/internal/playback/cdmhost"
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
+	"github.com/coredev-uk/sona-go/internal/playback/gst"
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/playback/video"
 	"github.com/coredev-uk/sona-go/internal/playback/widevine"
@@ -184,16 +185,25 @@ type Engine struct {
 	assetMu sync.Mutex
 	assets  map[string]*songAssets // catalogue songs' enhancedHls masters by ID (spatial.go)
 
+	// outputKind reads what the output is (gst.OutputKind: device
+	// metadata, nothing of the audio); outPoll is how often it is read
+	// while Spatial Audio is Automatic. Tests replace both.
+	outputKind func(device string) (playback.OutputKind, error)
+	outPoll    time.Duration
+
 	mu         sync.Mutex
 	closed     bool
 	st         playback.Status
-	quality    applemusic.Quality // flavor for items prepared from now on
-	eq         equalizer.Curve    // applied to every host
-	device     string             // output device for every host (SetOutputDevice); "" = default
-	soundCheck bool               // apply items' Sound Check gain
-	spatial    bool               // play songs' Spatial Audio rendition where Apple licenses it
-	mixGen     int                // counts SetSpatial changes, for switchMix
-	mixMu      sync.Mutex         // one switchMix at a time (spatial.go)
+	quality    applemusic.Quality   // flavor for items prepared from now on
+	eq         equalizer.Curve      // applied to every host
+	device     string               // output device for every host (SetOutputDevice); "" = default
+	soundCheck bool                 // apply items' Sound Check gain
+	spatial    playback.SpatialMode // Spatial Audio setting (SetSpatial)
+	outKind    playback.OutputKind  // what the output is, last read (spatial.go); only read in SpatialAutomatic
+	outAt      time.Time            // when outKind was last read
+	polling    bool                 // pollOutput is running
+	mixGen     int                  // counts changes of the mix wanted, for switchMix
+	mixMu      sync.Mutex           // one switchMix at a time (spatial.go)
 	h          host
 	hostGen    int
 	track      uint64        // last track generation handed to the host
@@ -268,6 +278,9 @@ func New(o Options) *Engine {
 		sf:         o.Storefront,
 		surface:    o.Video,
 		levels:     o.Levels,
+		spatial:    playback.SpatialOff,
+		outputKind: gst.OutputKind,
+		outPoll:    outputPollInterval,
 	}
 	e.bg, e.stopBG = context.WithCancel(context.Background())
 	e.spawn = func(ctx context.Context, lib string) (host, error) {

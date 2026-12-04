@@ -23,7 +23,7 @@ type audioEng struct {
 	eqs     []equalizer.Curve
 	devices []string
 	checks  []bool
-	spatial []bool
+	spatial []playback.SpatialMode
 }
 
 func (e *audioEng) SetVolume(_ context.Context, v float64) error {
@@ -58,10 +58,10 @@ func (e *audioEng) SetSoundCheck(_ context.Context, on bool) error {
 	return nil
 }
 
-func (e *audioEng) SetSpatial(on bool) {
+func (e *audioEng) SetSpatial(mode playback.SpatialMode) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.spatial = append(e.spatial, on)
+	e.spatial = append(e.spatial, mode)
 }
 
 // MPRIS Volume is the slider value both ways; the engine alone applies
@@ -110,7 +110,7 @@ func TestAudioSettingsApplyAtStartAndOnChange(t *testing.T) {
 	newAudioService(&Env{Deps: Deps{Settings: settings, Engine: eng, Logger: discard()}})
 	want := equalizer.Curve{Pregain: -8, Gains: [10]float64{6, 5, 4, 2.5, 1}}
 	if len(eng.eqs) != 1 || eng.eqs[0] != want || len(eng.devices) != 1 || eng.devices[0] != "alsa_output.usb" ||
-		len(eng.checks) != 1 || !eng.checks[0] || len(eng.spatial) != 1 || !eng.spatial[0] {
+		len(eng.checks) != 1 || !eng.checks[0] || len(eng.spatial) != 1 || eng.spatial[0] != playback.SpatialAutomatic {
 		t.Fatalf("at start: eqs %v devices %q sound check %v spatial %v", eng.eqs, eng.devices, eng.checks, eng.spatial)
 	}
 
@@ -126,7 +126,29 @@ func TestAudioSettingsApplyAtStartAndOnChange(t *testing.T) {
 	if _, err := settings.Update(func(s *config.Settings) { s.Audio.SpatialAudio = false }); err != nil {
 		t.Fatal(err)
 	}
-	if len(eng.spatial) != 2 || eng.spatial[1] {
+	if len(eng.spatial) != 2 || eng.spatial[1] != playback.SpatialOff {
 		t.Errorf("after turning Spatial Audio off: %v", eng.spatial)
+	}
+	// The output matters while it is on, not while it is off.
+	if _, err := settings.Update(func(s *config.Settings) { s.Audio.SpatialOutput = config.SpatialOutputSpeakers }); err != nil {
+		t.Fatal(err)
+	}
+	if len(eng.spatial) != 2 {
+		t.Errorf("choosing the output while Spatial Audio is off told the engine: %v", eng.spatial)
+	}
+	for i, tc := range []struct {
+		set  func(*config.Audio)
+		want playback.SpatialMode
+	}{
+		{func(a *config.Audio) { a.SetSpatialMode(config.SpatialHeadphones) }, playback.SpatialHeadphones},
+		{func(a *config.Audio) { a.SetSpatialMode(config.SpatialAutomatic) }, playback.SpatialAutomatic},
+		{func(a *config.Audio) { a.SetSpatialMode(config.SpatialSpeakers) }, playback.SpatialSpeakers},
+	} {
+		if _, err := settings.Update(func(s *config.Settings) { tc.set(&s.Audio) }); err != nil {
+			t.Fatal(err)
+		}
+		if got := eng.spatial[len(eng.spatial)-1]; got != tc.want || len(eng.spatial) != 3+i {
+			t.Errorf("choice %d: engine heard %v, want %v last", i, eng.spatial, tc.want)
+		}
 	}
 }

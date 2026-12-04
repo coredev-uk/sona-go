@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/applemusic"
 	"github.com/coredev-uk/sona-go/internal/playback"
 	"github.com/coredev-uk/sona-go/internal/playback/fmp4"
+	"github.com/coredev-uk/sona-go/internal/playback/gst"
 	"github.com/coredev-uk/sona-go/internal/playback/hls"
 	"github.com/coredev-uk/sona-go/internal/playback/soundcheck"
 )
@@ -30,18 +32,39 @@ import (
 // (FairPlay only), or anything else that goes wrong before the first
 // sample, plays the stereo stream instead (prepareSpatial's callers).
 
-// The binaural renditions of an enhancedHls master.
+// The stereo renditions of an enhancedHls master's Atmos mix: Apple's
+// binaural render for headphones, and its own fold-down of the mix for
+// speakers.
 const (
-	spatialRendition256 = "audio-stereo-256-binaural"
-	spatialRendition64  = "audio-HE-stereo-64-binaural"
+	binauralRendition256 = "audio-stereo-256-binaural"
+	binauralRendition64  = "audio-HE-stereo-64-binaural"
+	downmixRendition256  = "audio-stereo-256-downmix"
+	downmixRendition64   = "audio-HE-stereo-64-downmix"
+	// The Atmos E-AC-3 renditions (CODECS "ec-3", about 770 and 450
+	// kbit/s): the 5.1 bed with the JOC objects, for the system to render.
+	atmosRendition768 = "audio-atmos-2768"
+	atmosRendition448 = "audio-atmos-2448"
 )
 
-// spatialRendition is the rendition quality q plays.
-func spatialRendition(q applemusic.Quality) string {
-	if q == applemusic.Quality64 {
-		return spatialRendition64
+// spatialRendition is the rendition quality q plays as mix (MixBinaural,
+// MixDownmix or MixAtmos); "" for any other mix.
+func spatialRendition(q applemusic.Quality, mix playback.SpatialMix) string {
+	lo := q == applemusic.Quality64
+	switch {
+	case mix == playback.MixAtmos && lo:
+		return atmosRendition448
+	case mix == playback.MixAtmos:
+		return atmosRendition768
+	case mix == playback.MixBinaural && lo:
+		return binauralRendition64
+	case mix == playback.MixBinaural:
+		return binauralRendition256
+	case mix == playback.MixDownmix && lo:
+		return downmixRendition64
+	case mix == playback.MixDownmix:
+		return downmixRendition256
 	}
-	return spatialRendition256
+	return ""
 }
 
 // hasSpatialTrait reports whether a song's audio traits say it has a
@@ -54,6 +77,7 @@ func hasSpatialTrait(traits []string) bool {
 // rendition (media.spatial).
 type spatialMedia struct {
 	rendition string
+	mix       playback.SpatialMix // MixBinaural or MixDownmix
 	// keys are the playlist's distinct Widevine keys, in playlist order;
 	// each has a CDM session (media.keySessions, by the key's URI).
 	keys []*hls.Key
@@ -142,6 +166,12 @@ type songAssets struct {
 	master   string        // the enhancedHls URL; "" when the song has none
 	variants []hls.Variant // the master's renditions
 	err      error
+
+	// stereo is the loudness of the song's stereo rendition, once it has
+	// been read (stereoLoudness).
+	stereoMu sync.Mutex
+	stereo   fmp4.Loudness
+	stereoOK bool
 }
 
 // assetsOf returns catalogue song id's assets, reading them in the
@@ -227,6 +257,60 @@ func (e *Engine) loadAssets(id string, a *songAssets) {
 	}
 }
 
+// stereoRenditions are the master's stereo renditions, in the order whose
+// loudness stands for the stereo stream: Apple writes the same tlou into
+// every stereo flavour of a song (docs/apple-music-reference.md, 5.3).
+var stereoRenditions = []string{"audio-stereo-256", "audio-stereo-128", "audio-HE-stereo-64"}
+
+// initLoudness reads the loudness Apple wrote into the init segment of the
+// master's rendition v: its media playlist and the init segment's byte range,
+// two small requests, no licence.
+func (e *Engine) initLoudness(ctx context.Context, master string, v hls.Variant) (fmp4.Loudness, bool) {
+	plURL, err := hls.Resolve(master, v.URI)
+	if err != nil {
+		return fmp4.Loudness{}, false
+	}
+	body, err := e.fetch(ctx, plURL, hls.ByteRange{})
+	if err != nil {
+		return fmp4.Loudness{}, false
+	}
+	pl, err := hls.Parse(body)
+	if err != nil || len(pl.Segments) == 0 || pl.Segments[0].Map == nil {
+		return fmp4.Loudness{}, false
+	}
+	initURL, err := hls.Resolve(plURL, pl.Segments[0].Map.URI)
+	if err != nil {
+		return fmp4.Loudness{}, false
+	}
+	init, err := e.fetch(ctx, initURL, pl.Segments[0].Map.Range)
+	if err != nil {
+		return fmp4.Loudness{}, false
+	}
+	return fmp4.LoudnessOf(init)
+}
+
+// stereoLoudness is the loudness of a's song as its stereo stream, read once
+// from the master's stereo rendition; ok is false when the master has none or
+// it carries no loudness.
+func (e *Engine) stereoLoudness(ctx context.Context, a *songAssets) (fmp4.Loudness, bool) {
+	a.stereoMu.Lock()
+	defer a.stereoMu.Unlock()
+	if a.stereoOK {
+		return a.stereo, true
+	}
+	for _, name := range stereoRenditions {
+		i := slices.IndexFunc(a.variants, func(v hls.Variant) bool { return v.Audio == name })
+		if i < 0 {
+			continue
+		}
+		if l, ok := e.initLoudness(ctx, a.master, a.variants[i]); ok {
+			a.stereo, a.stereoOK = l, true
+			return l, true
+		}
+	}
+	return fmp4.Loudness{}, false
+}
+
 // spatialKeys checks that every segment of pl is encrypted with a Widevine
 // key and shares one init segment, and returns the distinct keys.
 func spatialKeys(pl *hls.Playlist) ([]*hls.Key, error) {
@@ -254,7 +338,7 @@ func spatialKeys(pl *hls.Playlist) ([]*hls.Key, error) {
 }
 
 // prepareSpatial prepares m (whose webPlayback answer is info) as its
-// song's binaural rendition: the playlist, the init segment, and a licence
+// song's rendition of the mix m.wantMix names, binaural or downmix: the playlist, the init segment, and a licence
 // for every key, which it takes on the host that is running or one it
 // starts. It returns a *spatialFallback when the song can't play spatial,
 // leaving m as it was, for the stereo stream. early is the catalogue lookup
@@ -281,10 +365,22 @@ func (e *Engine) prepareSpatial(ctx context.Context, m *media, info applemusic.P
 	case a.master == "":
 		return &spatialFallback{reason: "the song has no enhancedHls master", code: playback.SpatialNoMix}
 	}
-	rendition := spatialRendition(m.quality)
+	rendition := spatialRendition(m.quality, m.wantMix)
 	vi := slices.IndexFunc(a.variants, func(v hls.Variant) bool { return v.Audio == rendition })
 	if vi < 0 {
 		return &spatialFallback{reason: "the master has no " + rendition + " rendition", code: playback.SpatialNoMix}
+	}
+	// A binaural or downmix rendition is measured quieter than the stereo
+	// stream it stands in for: read the stereo one's loudness alongside.
+	type reference struct {
+		l  fmp4.Loudness
+		ok bool
+	}
+	ref := make(chan reference, 1)
+	if m.wantMix != playback.MixAtmos {
+		go func() { l, ok := e.stereoLoudness(ctx, a); ref <- reference{l, ok} }()
+	} else {
+		ref <- reference{}
 	}
 	plURL, err := hls.Resolve(a.master, a.variants[vi].URI)
 	if err != nil {
@@ -321,9 +417,27 @@ func (e *Engine) prepareSpatial(ctx context.Context, m *media, info applemusic.P
 
 	m.info = applemusic.PlaybackInfo{SongID: info.SongID, Flavor: rendition, PlaylistURL: plURL, LicenseURL: info.LicenseURL, CertURL: info.CertURL}
 	m.pl, m.key, m.init, m.duration, m.trim = pl, keys[0], init, pl.Duration()-in.Priming(), true
-	m.spatial = &spatialMedia{rendition: rendition, keys: keys, slots: map[string]string{}}
+	m.spatial = &spatialMedia{rendition: rendition, mix: m.wantMix, keys: keys, slots: map[string]string{}}
+	// Sound Check: the rendition's own loudness. Apple measures each
+	// rendition's init segment itself, and the binaural and downmix renders
+	// are not as loud as the stereo master, so the gain that levels the
+	// stereo stream would be wrong for them.
 	if l, ok := fmp4.LoudnessOf(init); ok {
 		m.gain = soundcheck.FromLoudness(l)
+		// The match is what plays with Sound Check off: the song at the
+		// stereo stream's level. (Atmos is not matched: the system's
+		// renderer takes no gain above 1, so it plays at its own level.)
+		select {
+		case r := <-ref:
+			if r.ok {
+				m.match = soundcheck.Match(r.l, l)
+				e.log.Debug("spatial audio: loudness match", "id", m.id, "rendition", rendition, "stereoLUFS", r.l.Track, "renditionLUFS", l.Track, "gainDB", 20*math.Log10(m.match))
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	} else {
+		e.log.Debug("spatial audio: the rendition carries no loudness; Sound Check leaves it as it is", "id", m.id, "rendition", rendition)
 	}
 	h, gen, err := e.ensureHost(ctx)
 	if err == nil {
@@ -333,7 +447,7 @@ func (e *Engine) prepareSpatial(ctx context.Context, m *media, info applemusic.P
 		}
 	}
 	if err != nil {
-		m.info, m.pl, m.key, m.init, m.duration, m.trim, m.gain, m.spatial = applemusic.PlaybackInfo{}, nil, nil, nil, 0, false, 0, nil
+		m.info, m.pl, m.key, m.init, m.duration, m.trim, m.gain, m.match, m.spatial = applemusic.PlaybackInfo{}, nil, nil, nil, 0, false, 0, 0, nil
 	}
 	return err
 }
@@ -461,48 +575,182 @@ func (e *Engine) renewSpatial(ctx context.Context, m *media, gen int, sid string
 // missOf is the Status.SpatialMiss of m while it is the item heard; with mu
 // held.
 func (e *Engine) missOf(m *media) string {
-	if m.spatial != nil || !e.spatial || !m.wantSpatial {
+	if m.spatial != nil || e.wantMixLocked() == playback.MixStereo || m.wantMix == playback.MixStereo {
 		return ""
 	}
 	return m.spatialMiss
 }
 
+// mix is the mix m plays.
+func (m *media) mix() playback.SpatialMix {
+	if m.spatial == nil {
+		return playback.MixStereo
+	}
+	return m.spatial.mix
+}
+
+// wantMixLocked is the mix the Spatial Audio setting asks for on the output
+// in use; with mu held.
+func (e *Engine) wantMixLocked() playback.SpatialMix {
+	return e.spatial.Mix(e.outKind)
+}
+
 // switchTimeout bounds preparing the other mix of the playing song.
 const switchTimeout = 30 * time.Second
 
-// SetSpatial turns Spatial Audio on or off. The armed next item follows
-// the setting (it is prepared again), and so does the playing song: when
-// it has a mix of the other kind to play, it is prepared and reloaded at
-// its position, paused or playing as it was, in the background
-// (switchMix). A song with no such mix, a station, a video or a preview
-// plays on as it was.
-func (e *Engine) SetSpatial(on bool) {
-	e.mu.Lock()
-	if e.spatial == on {
-		e.mu.Unlock()
-		return
+// SetSpatial sets what Spatial Audio plays: nothing (SpatialOff), a mix for
+// the output in use (SpatialAutomatic: the binaural headphone mix on
+// headphones, Apple's stereo fold-down on speakers and on an output of
+// unknown kind), one mix always, or the Atmos stream for the system to
+// render (SpatialAtmos; Automatic where the system can't). The armed next item follows the setting
+// (it is prepared again), and so does the playing song: when it has a mix
+// of the other kind to play, it is prepared and reloaded at its position,
+// paused or playing as it was, in the background (switchMix). A song with
+// no such mix, a station, a video or a preview plays on as it was.
+func (e *Engine) SetSpatial(mode playback.SpatialMode) {
+	if mode == playback.SpatialAtmos && !gst.AtmosSupported() {
+		mode = playback.SpatialAutomatic // a setting made on a system that can render it
 	}
-	e.spatial = on
+	e.mu.Lock()
+	dev, detect := e.device, e.outputKind
+	e.mu.Unlock()
+	var (
+		kind playback.OutputKind
+		read bool
+	)
+	if mode == playback.SpatialAutomatic && detect != nil && !e.preview {
+		var err error
+		kind, err = detect(dev)
+		read = err == nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	prev := e.wantMixLocked()
+	e.spatial = mode
+	if read && e.device == dev {
+		e.outKind, e.outAt = kind, time.Now()
+	}
+	e.pollLocked()
+	if e.wantMixLocked() != prev {
+		e.mixChangedLocked()
+	}
+}
+
+// mixChangedLocked applies a change of the mix wanted: the armed next item
+// is prepared again and the playing song is switched to the new mix, where
+// it has one; with mu held.
+func (e *Engine) mixChangedLocked() {
 	e.mixGen++
 	it := e.cur
 	if it != nil && it.pending != nil {
 		e.dropPendingLocked(it, true)
 		e.armLocked()
 	}
-	if !on && e.st.SpatialMiss != "" {
+	if e.wantMixLocked() == playback.MixStereo && e.st.SpatialMiss != "" {
 		e.st.SpatialMiss = ""
 		e.emit(playback.EventState)
 	}
 	if it != nil && e.switchableLocked(it, it.m) {
 		go e.switchMix(it, it.m)
 	}
-	e.mu.Unlock()
 }
 
-// switchableLocked reports whether the other Spatial Audio setting can
-// change what it plays from m: a prepared, loaded song (not a station, a
-// video, an upload or a preview) that is not playing the mix the setting
-// asks for. With mu held.
+// outputPollInterval is how often the output is looked at while Spatial
+// Audio is Automatic, so that plugging in headphones or switching to
+// Bluetooth earbuds changes the mix of the song playing (headphones in the
+// jack of a built-in output change nothing else Sona hears of). It is a few
+// property reads of the system's audio devices.
+const outputPollInterval = 3 * time.Second
+
+// pollLocked starts the watch on the output while the setting is
+// Automatic; with mu held.
+func (e *Engine) pollLocked() {
+	if e.spatial != playback.SpatialAutomatic || e.polling || e.closed || e.preview || e.outputKind == nil {
+		return
+	}
+	e.polling = true
+	go e.pollOutput()
+}
+
+// pollOutput reads the output every outPoll while a song is loaded (when
+// none is, the next song reads it as it is prepared: media), until the
+// setting is no longer Automatic.
+func (e *Engine) pollOutput() {
+	t := time.NewTicker(e.outPoll)
+	defer t.Stop()
+	for {
+		select {
+		case <-e.bg.Done():
+			return
+		case <-t.C:
+		}
+		e.mu.Lock()
+		if e.spatial != playback.SpatialAutomatic {
+			e.polling = false
+			e.mu.Unlock()
+			return
+		}
+		active := e.cur != nil
+		e.mu.Unlock()
+		if active {
+			e.refreshOutput()
+		}
+	}
+}
+
+// refreshOutput reads what the output is, in Automatic only, and applies
+// the change if the mix wanted moves with it. A read that fails (the system
+// has no output just now) leaves what was known. The read is device
+// metadata, taken without mu.
+func (e *Engine) refreshOutput() {
+	e.mu.Lock()
+	if e.spatial != playback.SpatialAutomatic || e.outputKind == nil || e.closed || e.preview {
+		e.mu.Unlock()
+		return
+	}
+	dev, detect := e.device, e.outputKind
+	e.mu.Unlock()
+	kind, err := detect(dev)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err != nil {
+		e.log.Debug("spatial audio: reading the kind of the output failed", "err", err)
+		return
+	}
+	if e.spatial != playback.SpatialAutomatic || e.device != dev {
+		return // the setting or the device moved on while it was read
+	}
+	e.outAt = time.Now()
+	if kind == e.outKind {
+		return
+	}
+	prev := e.wantMixLocked()
+	e.log.Info("spatial audio: the output changed", "was", e.outKind, "now", kind)
+	e.outKind = kind
+	if e.wantMixLocked() != prev {
+		e.mixChangedLocked()
+	}
+}
+
+// staleOutput is how old a reading of the output may be when a song is
+// prepared before it is read again.
+const staleOutput = 2 * time.Second
+
+// refreshOutputIfStale reads the output again if the last reading is older
+// than staleOutput (Automatic only), so that a song prepared after a pause
+// or a while without a loaded song gets the mix for the output now in use.
+func (e *Engine) refreshOutputIfStale() {
+	e.mu.Lock()
+	stale := e.spatial == playback.SpatialAutomatic && time.Since(e.outAt) > staleOutput
+	e.mu.Unlock()
+	if stale {
+		e.refreshOutput()
+	}
+}
+
+// switchableLocked reports whether the mix now wanted can change what it
+// plays from m: a prepared, loaded song (not a station, a video, an upload
+// or a preview) that is not playing the mix wanted. With mu held.
 func (e *Engine) switchableLocked(it *item, m *media) bool {
 	if e.closed || e.preview || e.cur != it || it.m != m || m == nil || !it.loaded || e.h == nil {
 		return false
@@ -515,11 +763,11 @@ func (e *Engine) switchableLocked(it *item, m *media) bool {
 	default:
 		return false
 	}
-	return (m.spatial != nil) != e.spatial
+	return m.mix() != e.wantMixLocked()
 }
 
 // switchMix plays the current song again from the mix the Spatial Audio
-// setting now asks for, at its position. Whatever fails before the host is
+// setting and the output now ask for, at its position. Whatever fails before the host is
 // told to load leaves the audio as it is.
 func (e *Engine) switchMix(it *item, old *media) {
 	e.mixMu.Lock()
@@ -532,7 +780,7 @@ func (e *Engine) switchMix(it *item, old *media) {
 		e.mu.Unlock()
 		return
 	}
-	gen, h, hostGen, on := e.mixGen, e.h, e.hostGen, e.spatial
+	gen, h, hostGen, want := e.mixGen, e.h, e.hostGen, e.wantMixLocked()
 	// The song is prepared afresh: the current media would be handed back.
 	if e.cache[old.id] == old {
 		delete(e.cache, old.id)
@@ -540,7 +788,7 @@ func (e *Engine) switchMix(it *item, old *media) {
 	e.mu.Unlock()
 
 	m2, err := e.media(ctx, old.id, false)
-	if err == nil && (m2.spatial != nil) != (old.spatial != nil) {
+	if err == nil && m2.mix() != old.mix() {
 		err = e.license(ctx, m2, h, hostGen) // else there is nothing to play, and nothing to license
 	}
 	e.ctl.Lock()
@@ -560,16 +808,16 @@ func (e *Engine) switchMix(it *item, old *media) {
 		keep()
 		e.mu.Unlock()
 		if e.bg.Err() == nil {
-			e.log.Warn("spatial audio: switching the playing song failed; it keeps playing as it was", "id", old.id, "spatial", on, "err", err)
+			e.log.Warn("spatial audio: switching the playing song failed; it keeps playing as it was", "id", old.id, "mix", want, "err", err)
 		}
 		return
 	case !e.switchableLocked(it, old) || e.mixGen != gen || e.h != h || e.hostGen != hostGen:
 		keep() // a later command changed what plays, or the setting again
 		e.mu.Unlock()
 		return
-	case (m2.spatial != nil) == (old.spatial != nil):
-		// Nothing to hear: the song has no Spatial Audio mix to play.
-		old.wantSpatial, old.spatialMiss = e.spatial, m2.spatialMiss
+	case m2.mix() == old.mix():
+		// Nothing to hear: the song has no other mix to play.
+		old.wantMix, old.spatialMiss = e.wantMixLocked(), m2.spatialMiss
 		keep()
 		if st := e.missOf(old); st != e.st.SpatialMiss {
 			e.st.SpatialMiss = st
@@ -619,5 +867,5 @@ func (e *Engine) switchMix(it *item, old *media) {
 	e.mu.Lock()
 	e.dropLocked(old)
 	e.mu.Unlock()
-	e.log.Info("spatial audio: switched the playing song", "id", m2.id, "spatial", m2.spatial != nil, "at", pos)
+	e.log.Info("spatial audio: switched the playing song", "id", m2.id, "mix", m2.mix(), "at", pos)
 }
