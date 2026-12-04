@@ -41,6 +41,8 @@ var keptLogKeys = map[string]string{
 	"since_start_ms": "duration", "size": "bytes", "soundCheckGain": "number", "spatial": "duration or flag", "start": "position",
 	"took": "duration", "took_ms": "duration", "tried": "count", "trustedDevices": "flag",
 	"until": "time", "upower_on_battery": "flag", "webPlayback": "duration", "refused": "count", "budget": "duration",
+	"planned": "duration", "played": "duration", "late": "duration", "endTrimmed": "duration", "startSkipped": "duration",
+	"endMeasured": "flag", "startMeasured": "flag", "setting": "duration", "untilEnd": "duration",
 	// Error codes, statuses, versions and the names of Sona's own parts.
 	"addon": "add-on ID: catalogue add-ons are public", "add-on": "add-on ID: catalogue add-ons are public",
 	"audio": "HLS group", "backend": "keyring backend", "cdm": "CDM version", "checks": "fixed text", "cmd": "command name",
