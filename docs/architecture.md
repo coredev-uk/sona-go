@@ -506,7 +506,8 @@ With Settings → Playback → Sound → Spatial Audio on (`config.Audio.Spatial
 `internal/playback/cdmhost` loads the CDM through a C++ shim (`internal/playback/widevine`, Chromium CDM API header vendored from chromium/cdm, BSD-3).
 
 - It parses fMP4 (`internal/playback/fmp4`: `tenc`, `senc`/`saiz`/`saio`, subsamples), decrypts each sample with the CDM's `Decrypt` (CENC AES-CTR), and pushes clear AAC into GStreamer (`internal/playback/gst`).
-- Two decode lanes (`appsrc ! avdec_aac ! audioconvert ! audioresample ! appsink`, each its own pipeline) feed a mixer. The mixer writes one continuous 44.1 kHz float stream to the output pipeline: `appsrc ! tail (equaliser, volume) ! pipewiresink`, with `osxaudiosink` on macOS and `wasapi2sink` on Windows.
+- Two decode lanes (`appsrc ! avdec_aac ! audioconvert ! audioresample ! appsink`, each its own pipeline) feed a mixer. The mixer writes one continuous 44.1 kHz float stream to the output pipeline: `appsrc ! tail (equaliser, volume, limiter) ! pipewiresink`, with `osxaudiosink` on macOS and `wasapi2sink` on Windows.
+- **Volume and the gain stages**, in signal order, the same for every lane (the upload and broadcaster lane has no mixer, so its Sound Check gain is multiplied into its volume): decode (no gain; float ±1.0) → mixer (the track's Sound Check gain, −24…+12 dB, a raise capped at −1 dBTP; the equal-power crossfade, which can add up to +3 dB for correlated material) → tail: equaliser pregain (−max band gain + preamp) → equaliser → `vol` → **limiter** → sink. `vol` is the user's volume, `playback.VolumeGain` of the slider position: dB-linear, **0 dB at 80%** (the default; samples untouched) and **+6 dB at 100%**, −18 dB at 50% (60 dB per unit of slider below 80%, 30 above), silent at 0 and fading linearly to silence below 5%. The sleep timer's fade, the Replay reel's fades and MPRIS `Volume` all move the slider position through the same curve. The limiter (`gst/limiter.c`, an element of Sona's own, not an installed plugin; the processing is Go's, `internal/playback/limiter`) is last so that it sees the signal as the sink will, whatever the stages before it added. It is a look-ahead true-peak limiter: ceiling −1 dBTP, 5 ms look-ahead (the audio leaves 5 ms late; the delay is reported as latency and drained at the end of the stream), detection on the 4× oversampled waveform of all channels (a 12-tap windowed-sinc interpolator, within about 0.05 dB of a long reference, so a peak between samples counts), one gain for all channels, an attack ramp that reaches the needed gain as the peak arrives, release with a 40 ms time constant (90% back in about 90 ms), and exactly 1.0 (bit-transparent) whenever the signal stays under the ceiling. At 100% a master peaking at 0 dBFS is therefore reduced by about 7 dB at its peaks; Sound Check lowers loud masters first. The meter for the bars (§4.2) sits before all of this.
 - When the parent asks, every lane is also measured for the now-playing bars (§4.2, "Band levels"): the mixer's output, and the upload and broadcaster lane (`decodebin ! tail ! sink`, `FilePipeline`), which has no PCM in Go.
 
 #### Gapless and crossfade
@@ -805,7 +806,7 @@ devenv.nix devenv.yaml devenv.lock   development environment
 | `gst/` `gstbundle/` | GStreamer lanes, mixer and output; the Windows package's GStreamer paths |
 | `broadcast/` | Local broadcasters' streams |
 | `coordinator/` `activity/` | Queue and state machine; Apple play-activity reports |
-| `equalizer/` `soundcheck/` | EQ bands and presets; Sound Check gain |
+| `equalizer/` `soundcheck/` `limiter/` | EQ bands and presets; Sound Check gain; the output's true-peak limiter |
 | `fakeengine/` | The coordinator's test engine |
 
 ### UI packages

@@ -117,15 +117,59 @@ func ClampVolume(v float64) float64 {
 	return min(max(v, 0), 1)
 }
 
+// The volume curve (VolumeGain). The slider is linear in decibels: unity
+// (0 dB, the decoded audio untouched) at UnitySlider, rising to MaxBoostDB
+// at the top, falling at SlopeDB per unit of slider below. A boosted signal
+// is made safe by the limiter at the end of the output (internal/playback/
+// limiter), so loud masters are limited rather than clipped.
+const (
+	// UnitySlider is the slider position (and the default volume) that
+	// plays the decoded audio at its own level.
+	UnitySlider = 0.8
+	// MaxBoostDB is the gain at slider position 1, in dB.
+	MaxBoostDB = 6.0
+	// SlopeDB is dB per unit of slider below UnitySlider: half way (0.5)
+	// is −18 dB, as the cubic curve it replaced; the bottom, −48 dB.
+	SlopeDB = 60.0
+	// fadeSlider is the slider position below which the gain also falls
+	// linearly to silence, so that the lowest position before zero is not
+	// a step from −45 dB to nothing.
+	fadeSlider = 0.05
+)
+
+// VolumeDB is the gain VolumeGain applies at slider position v, in dB
+// (−Inf at 0). Out-of-range and NaN volumes are clamped (ClampVolume).
+func VolumeDB(v float64) float64 {
+	return 20 * math.Log10(VolumeGain(v))
+}
+
 // VolumeGain maps a volume (the slider position, 0..1, as shown in the UI,
 // stored in the settings and exposed as MPRIS Volume) to the linear
-// amplitude gain an engine applies. The cubic curve makes equal slider
-// steps sound like roughly equal loudness steps (about −18 dB at half
-// way), where a linear gain crowds the audible range into the top of the
-// slider. Out-of-range and NaN volumes are clamped (ClampVolume).
+// amplitude gain an engine applies: dB-linear, so equal slider steps are
+// equal loudness steps, with 0 dB at UnitySlider (80%) and +MaxBoostDB (6 dB,
+// ×1.995) at 1:
+//
+//	slider   5%    25%    50%    75%    80%   90%    100%
+//	dB      −45    −33    −18    −3     0     +3     +6
+//
+// 0 is silent. Out-of-range and NaN volumes are clamped (ClampVolume).
 func VolumeGain(v float64) float64 {
 	v = ClampVolume(v)
-	return v * v * v
+	if v == 0 {
+		return 0
+	}
+	if math.Abs(v-UnitySlider) < 1e-6 {
+		return 1 // exactly: no multiplication of the samples
+	}
+	db := MaxBoostDB * (v - UnitySlider) / (1 - UnitySlider)
+	if v < UnitySlider {
+		db = SlopeDB * (v - UnitySlider)
+	}
+	g := math.Pow(10, db/20)
+	if v < fadeSlider {
+		g *= v / fadeSlider
+	}
+	return g
 }
 
 // EventKind classifies an Event.

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -64,7 +65,7 @@ func (e *audioEng) SetSpatial(on bool) {
 }
 
 // MPRIS Volume is the slider value both ways; the engine alone applies
-// the cubic curve to it.
+// the dB-linear curve to it.
 func TestMPRISVolumeIsTheSliderValue(t *testing.T) {
 	eng := &audioEng{playEngine: playEngine{events: make(chan playback.Event)}}
 	coord, err := coordinator.New(coordinator.Options{Engine: eng})
@@ -81,8 +82,8 @@ func TestMPRISVolumeIsTheSliderValue(t *testing.T) {
 	}
 	eng.mu.Lock()
 	defer eng.mu.Unlock()
-	if len(eng.gains) != 1 || eng.gains[0] != 0.125 {
-		t.Errorf("output gains %v, want [0.125] (0.5³)", eng.gains)
+	if want := playback.VolumeGain(0.5); len(eng.gains) != 1 || eng.gains[0] != want || math.Abs(playback.VolumeDB(0.5)+18) > 1e-9 {
+		t.Errorf("output gains %v, want [%v] (−18 dB)", eng.gains, want)
 	}
 }
 

@@ -808,7 +808,8 @@ func (e *Engine) startFeed(ctx context.Context, it *item, tok uint64, h host, ge
 }
 
 // SetVolume sets the output volume (0..1, the slider position); the host
-// applies playback.VolumeGain of it.
+// applies playback.VolumeGain of it (up to +6 dB, which its output limiter
+// keeps from clipping).
 func (e *Engine) SetVolume(ctx context.Context, v float64) error {
 	v = playback.ClampVolume(v)
 	e.mu.Lock()
@@ -1011,9 +1012,8 @@ func (e *Engine) ensureHost(ctx context.Context) (host, int, error) {
 	e.log.Info("playback host started", "pid", info.PID, "cdm", info.CDMVersion, "cdm_path", info.CDMPath,
 		"preview", e.preview, "sink", info.Sink, "decoder", info.Decoder, "took", time.Since(t0))
 	go e.watch(h, gen)
-	if vol != 1 {
-		_ = h.SetVolume(ctx, playback.VolumeGain(vol))
-	}
+	// The host starts at unity gain, which is the slider's 80%, not its top.
+	_ = h.SetVolume(ctx, playback.VolumeGain(vol))
 	// The host started with the equaliser and device of when it was
 	// spawned; re-send them in case they changed meanwhile (no-ops if not).
 	if eq != (equalizer.Curve{}) {

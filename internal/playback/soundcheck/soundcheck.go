@@ -22,8 +22,9 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/id3"
 )
 
-// Target is the loudness tracks are brought to, in LUFS (the level Apple
-// Music normalises to).
+// Target is the loudness tracks are brought to, in LUFS. Apple publishes no
+// figure for Sound Check; −16 LUFS is the level its normalisation is
+// observed to land on (and the figure of its podcast requirements).
 const Target = -16.0
 
 // Ceiling is the highest true peak a positive gain may raise a track to,

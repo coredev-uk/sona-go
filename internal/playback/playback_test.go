@@ -7,17 +7,61 @@ import (
 )
 
 func TestVolumeGainClamps(t *testing.T) {
+	top := math.Pow(10, MaxBoostDB/20)
 	for v, want := range map[float64]float64{
 		math.NaN():   0,
 		math.Inf(-1): 0,
 		-0.5:         0,
-		0.5:          0.125,
-		1:            1,
-		math.Inf(1):  1,
+		0:            0,
+		UnitySlider:  1,
+		1:            top,
+		math.Inf(1):  top,
 	} {
-		if got := VolumeGain(v); got != want {
+		if got := VolumeGain(v); math.Abs(got-want) > 1e-12 {
 			t.Errorf("VolumeGain(%v) = %v, want %v", v, got, want)
 		}
+	}
+}
+
+// The curve in decibels: 0 dB at 80%, +6 dB at 100%, and below unity a
+// straight line of SlopeDB per unit (−18 dB at half way, as before).
+func TestVolumeCurveInDecibels(t *testing.T) {
+	for v, want := range map[float64]float64{
+		1:    6,
+		0.9:  3,
+		0.8:  0,
+		0.75: -3,
+		0.5:  -18,
+		0.25: -33,
+		0.1:  -42,
+		0.05: -45,
+	} {
+		if got := VolumeDB(v); math.Abs(got-want) > 1e-9 {
+			t.Errorf("VolumeDB(%v) = %.4f dB, want %v", v, got, want)
+		}
+	}
+	// A volume the settings stored as 0.8000000000000001 is still unity.
+	if g := VolumeGain(0.8000000000000001); g != 1 {
+		t.Errorf("VolumeGain(0.8+ε) = %v, want exactly 1", g)
+	}
+}
+
+// Every slider step is louder than the one below, with no jump: the fade
+// to silence near 0 and the change of slope at unity are both continuous.
+func TestVolumeGainIsMonotonicAndContinuous(t *testing.T) {
+	prev := 0.0
+	for i := 1; i <= 1000; i++ {
+		v := float64(i) / 1000
+		g := VolumeGain(v)
+		if g <= prev {
+			t.Fatalf("VolumeGain(%v) = %v does not rise above %v", v, g, prev)
+		}
+		// Above the fade to silence (the quietest 5%), one step (0.1% of
+		// the slider) is at most 0.3 dB.
+		if prev > 0 && v > fadeSlider && 20*math.Log10(g/prev) > 0.3 {
+			t.Fatalf("VolumeGain steps %.2f dB at %v", 20*math.Log10(g/prev), v)
+		}
+		prev = g
 	}
 }
 

@@ -60,6 +60,8 @@ Press Ctrl+Shift+M, or use the mini player button, for a small window that stays
 
 Drag the Volume slider, scroll the mouse wheel or swipe over it, or press Ctrl+↑ and Ctrl+↓. M mutes.
 
+At 80% (where it starts) Sona plays a song at its own level. Above that the volume boosts by up to 6 dB at 100%, with a limiter that keeps loud songs from distorting, so a loud song may sound a little compressed at the very top. Keep the volume at or below 80% for the song exactly as it was mastered.
+
 ## Set a sleep timer
 
 Choose Sleep timer in the player bar, then pick 15, 30 or 45 minutes, 1 or 2 hours, the end of this song, or the end of the queue. Sona fades out over the last 10 seconds and pauses.
