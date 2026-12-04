@@ -422,12 +422,12 @@ msgid "Always light"
 msgstr "Always light"
 
 #: internal/ui/features/settings/audio.go
-msgid "Always the headphone mix, whatever the output."
-msgstr "Always the headphone mix, whatever the output."
+msgid "Always the headphone mix."
+msgstr "Always the headphone mix."
 
 #: internal/ui/features/settings/audio.go
-msgid "Always the speaker mix, whatever the output."
-msgstr "Always the speaker mix, whatever the output."
+msgid "Always the speaker mix."
+msgstr "Always the speaker mix."
 
 #: internal/ui/features/settings/accents.go
 msgid "Amber"
@@ -814,10 +814,6 @@ msgctxt "playlist cover"
 msgid "Automatic"
 msgstr "Automatic"
 
-#: internal/ui/features/settings/audio.go
-msgid "Automatic can't tell what the output is on this system, so it plays the stereo mix made for speakers."
-msgstr "Automatic can't tell what the output is on this system, so it plays the stereo mix made for speakers."
-
 #: internal/ui/features/onboarding/welcome.go
 msgid "Automatic follows your Apple Music account and your system."
 msgstr "Automatic follows your Apple Music account and your system."
@@ -984,6 +980,14 @@ msgstr "Can see whether private listening is on. It never hears a private listen
 #: internal/ui/features/settings/addons.go
 msgid "Can't run"
 msgstr "Can't run"
+
+#: internal/ui/features/settings/audio.go
+msgid "Can't tell the output here, so it uses the speaker mix."
+msgstr "Can't tell the output here, so it uses the speaker mix."
+
+#: internal/ui/features/settings/audio.go
+msgid "Can't tell this output, so the speaker mix."
+msgstr "Can't tell this output, so the speaker mix."
 
 #: internal/ui/account/browser.go
 #: internal/ui/account/code.go
@@ -3245,6 +3249,14 @@ msgstr "Haze"
 msgid "Headphones"
 msgstr "Headphones"
 
+#: internal/ui/features/settings/audio.go
+msgid "Headphones get Apple's headphone mix, speakers its speaker mix."
+msgstr "Headphones get Apple's headphone mix, speakers its speaker mix."
+
+#: internal/ui/features/settings/audio.go
+msgid "Headphones now, so the headphone mix."
+msgstr "Headphones now, so the headphone mix."
+
 #: internal/ui/app/menubar.go
 msgid "Help"
 msgstr "Help"
@@ -4879,6 +4891,10 @@ msgstr "Not approved"
 msgid "Not available here"
 msgstr "Not available here"
 
+#: internal/ui/features/settings/audio.go
+msgid "Not available here; plays as Automatic."
+msgstr "Not available here; plays as Automatic."
+
 #: internal/ui/features/onboarding/connections.go
 msgid "Not available in this build of Sona."
 msgstr "Not available in this build of Sona."
@@ -5764,14 +5780,6 @@ msgstr "Playing from <0>{playingFrom}</0>"
 msgid "Playing in Spatial Audio, Apple's headphone mix of this song"
 msgstr "Playing in Spatial Audio, Apple's headphone mix of this song"
 
-#: internal/ui/features/settings/audio.go
-msgid "Playing to headphones now, so it uses the headphone mix."
-msgstr "Playing to headphones now, so it uses the headphone mix."
-
-#: internal/ui/features/settings/audio.go
-msgid "Playing to speakers now, so it uses the stereo mix."
-msgstr "Playing to speakers now, so it uses the stereo mix."
-
 #: internal/ui/features/radio/commands.go
 msgid "Playing {station}"
 msgstr "Playing {station}"
@@ -5821,13 +5829,10 @@ msgstr "Playlists shared by {name}"
 msgid "Playlists you make or add in Apple Music appear here after the next sync."
 msgstr "Playlists you make or add in Apple Music appear here after the next sync."
 
-#: internal/ui/features/settings/audio.go
-msgid "Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix for headphones, a stereo mix made for speakers. It works for many songs but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing."
-msgstr "Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix for headphones, a stereo mix made for speakers. It works for many songs but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing."
-
 #: internal/ui/features/onboarding/playback.go
-msgid "Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix on headphones, a stereo mix on speakers. It works for many songs but not all; the Spatial tag beside the title shows when it's playing."
-msgstr "Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix on headphones, a stereo mix on speakers. It works for many songs but not all; the Spatial tag beside the title shows when it's playing."
+#: internal/ui/features/settings/audio.go
+msgid "Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one."
+msgstr "Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one."
 
 #: internal/ui/features/radio/station.go
 msgid "Plays First"
@@ -5857,10 +5862,6 @@ msgstr "Plays stay out of your Apple Music listening history and recommendations
 #: internal/ui/features/auth/menu.go
 msgid "Plays stay out of your listening history, scrobbles and Discord."
 msgstr "Plays stay out of your listening history, scrobbles and Discord."
-
-#: internal/ui/features/settings/audio.go
-msgid "Plays the Dolby Atmos stream itself and lets the system render it, as Music does. It's mastered about 10 dB quieter than the stereo mix and can't be raised past the volume's 80%, so Sound Check can only turn it down; there's no crossfade or equaliser."
-msgstr "Plays the Dolby Atmos stream itself and lets the system render it, as Music does. It's mastered about 10 dB quieter than the stereo mix and can't be raised past the volume's 80%, so Sound Check can only turn it down; there's no crossfade or equaliser."
 
 #: internal/ui/features/settings/motionartwork.go
 msgid "Plays the looping covers some albums and playlists have, in their headers and in Now Playing."
@@ -6392,6 +6393,10 @@ msgstr "Rename Folder"
 #: internal/ui/features/playlist/sidebar.go
 msgid "Rename…"
 msgstr "Rename…"
+
+#: internal/ui/features/settings/audio.go
+msgid "Rendered by macOS, as in Music. No crossfade or equaliser."
+msgstr "Rendered by macOS, as in Music. No crossfade or equaliser."
 
 #: internal/ui/features/playlist/editor.go
 msgid "Reorder"
@@ -7408,10 +7413,6 @@ msgstr "Sona can't play this station"
 msgid "Sona can't read the folder or its addon.json."
 msgstr "Sona can't read the folder or its addon.json."
 
-#: internal/ui/features/settings/audio.go
-msgid "Sona can't tell what this output is, so it uses the stereo mix made for speakers."
-msgstr "Sona can't tell what this output is, so it uses the stereo mix made for speakers."
-
 #: internal/ui/i18n/errors.go
 msgid "Sona can't use that image. It must be a JPEG or PNG within the size limits."
 msgstr "Sona can't use that image. It must be a JPEG or PNG within the size limits."
@@ -7859,6 +7860,10 @@ msgstr "Spatial Audio"
 #: internal/ui/features/settings/audio.go
 msgid "Speakers"
 msgstr "Speakers"
+
+#: internal/ui/features/settings/audio.go
+msgid "Speakers now, so the speaker mix."
+msgstr "Speakers now, so the speaker mix."
 
 #. Name of one of Apple Music's playlist cover designs: two gradients side by side.
 #: internal/ui/features/playlist/covers.go
@@ -8565,10 +8570,6 @@ msgstr "This station isn't naming what it is playing."
 #: internal/ui/kit/collections_items_play.go
 msgid "This stream isn't offered with Widevine, the only protection Sona can play."
 msgstr "This stream isn't offered with Widevine, the only protection Sona can play."
-
-#: internal/ui/features/settings/audio.go
-msgid "This system can't render Dolby Atmos itself, so it plays as Automatic does."
-msgstr "This system can't render Dolby Atmos itself, so it plays as Automatic does."
 
 #: internal/ui/features/settings/updates.go
 msgid "This version has no release notes"

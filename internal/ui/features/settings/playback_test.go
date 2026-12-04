@@ -299,12 +299,11 @@ func TestSoundCheckIsSaved(t *testing.T) {
 	p.saved("sound check", func(s config.Settings) bool { return s.Audio.SoundCheck })
 }
 
-// settingsSpatialCopy is the Spatial Audio row's description: it says what
-// the setting plays (the headphone mix for headphones, the stereo mix for
-// speakers), that it works for many songs and not all, why, and where the
-// tag shows. It must not promise the old "from the next song": the playing
-// song switches at once.
-const settingsSpatialCopy = "Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix for headphones, a stereo mix made for speakers. It works for many songs but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing."
+// settingsSpatialCopy is the Spatial Audio row's description: one short
+// sentence that says what the setting plays. It must not promise the old
+// "from the next song": the playing song switches at once. The mixes per
+// output, the limits and the tag are in the guide, not the row.
+const settingsSpatialCopy = "Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one."
 
 func TestSpatialAudioCopy(t *testing.T) {
 	for _, bad := range []string{"next song", "Applies from"} {
@@ -312,13 +311,14 @@ func TestSpatialAudioCopy(t *testing.T) {
 			t.Errorf("the description still says %q", bad)
 		}
 	}
-	for _, want := range []string{"headphone", "speakers", "stereo mix", "Dolby Atmos", "many songs but not all", "own apps", "Spatial tag"} {
-		if !strings.Contains(settingsSpatialCopy, want) {
-			t.Errorf("the description doesn't say %q", want)
-		}
+	if !strings.Contains(settingsSpatialCopy, "Dolby Atmos") {
+		t.Error("the description doesn't say Dolby Atmos")
 	}
-	if n := strings.Count(settingsSpatialCopy, ". ") + 1; n != 2 {
-		t.Errorf("the description is %d sentences, want 2", n)
+	if n := strings.Count(settingsSpatialCopy, ". ") + 1; n != 1 {
+		t.Errorf("the description is %d sentences, want 1", n)
+	}
+	if len(settingsSpatialCopy) > 90 {
+		t.Errorf("the description is %d characters, want a short sentence", len(settingsSpatialCopy))
 	}
 }
 
@@ -368,11 +368,11 @@ func TestSpatialAutomaticSaysWhatTheOutputGets(t *testing.T) {
 		devs   []services.OutputDevice
 		want   string
 	}{
-		{"headphones as the default", "", []services.OutputDevice{{Name: "buds", Description: "Buds", Default: true, Kind: "headphones"}, {Name: "spk", Description: "Speakers", Kind: "speakers"}}, "Playing to headphones now, so it uses the headphone mix."},
-		{"speakers as the default", "", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}}, "Playing to speakers now, so it uses the stereo mix."},
-		{"the chosen output wins over the default", "buds", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}, {Name: "buds", Description: "Buds", Kind: "headphones"}}, "Playing to headphones now, so it uses the headphone mix."},
-		{"a chosen output that is gone follows the default", "gone", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}}, "Playing to speakers now, so it uses the stereo mix."},
-		{"an output of unknown kind", "", []services.OutputDevice{{Name: "dac", Description: "USB DAC", Default: true, Kind: "unknown"}}, "Sona can't tell what this output is, so it uses the stereo mix made for speakers."},
+		{"headphones as the default", "", []services.OutputDevice{{Name: "buds", Description: "Buds", Default: true, Kind: "headphones"}, {Name: "spk", Description: "Speakers", Kind: "speakers"}}, "Headphones now, so the headphone mix."},
+		{"speakers as the default", "", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}}, "Speakers now, so the speaker mix."},
+		{"the chosen output wins over the default", "buds", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}, {Name: "buds", Description: "Buds", Kind: "headphones"}}, "Headphones now, so the headphone mix."},
+		{"a chosen output that is gone follows the default", "gone", []services.OutputDevice{{Name: "spk", Description: "Speakers", Default: true, Kind: "speakers"}}, "Speakers now, so the speaker mix."},
+		{"an output of unknown kind", "", []services.OutputDevice{{Name: "dac", Description: "USB DAC", Default: true, Kind: "unknown"}}, "Can't tell this output, so the speaker mix."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPBRig(t, pbCaps(), pbReadyCDM())
@@ -394,8 +394,8 @@ func TestSpatialAutomaticSaysWhatTheOutputGets(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Set(p.h.Env.Queries, store.KeySettings, p.h.Settings.Get())
-	p.shows("Always the speaker mix, whatever the output.")
-	p.lacks("Playing to ")
+	p.shows("Always the speaker mix.")
+	p.lacks("now, so the")
 
 	// Where the platform lists no outputs Sona can't read, Automatic is the speaker mix.
 	caps := pbCaps()
@@ -405,7 +405,7 @@ func TestSpatialAutomaticSaysWhatTheOutputGets(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Set(p.h.Env.Queries, store.KeySettings, p.h.Settings.Get())
-	p.shows("Automatic can't tell what the output is on this system, so it plays the stereo mix made for speakers.")
+	p.shows("Can't tell the output here, so it uses the speaker mix.")
 }
 
 // The Atmos choice is there where the platform can render it (macOS), and
@@ -432,7 +432,7 @@ func TestSpatialAtmosChoiceFollowsTheCapability(t *testing.T) {
 	// Chosen with the keys: Off, Automatic, Headphones, Speakers, Atmos.
 	p.choose("Spatial Audio", ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyDown)
 	p.saved("atmos", func(s config.Settings) bool { return s.Audio.SpatialMode() == config.SpatialAtmos })
-	p.shows("Plays the Dolby Atmos stream itself and lets the system render it, as Music does. It's mastered about 10 dB quieter than the stereo mix and can't be raised past the volume's 80%, so Sound Check can only turn it down; there's no crossfade or equaliser.")
+	p.shows("Rendered by macOS, as in Music. No crossfade or equaliser.")
 
 	// A setting carried over from a Mac to a system that can't render it.
 	p = newPBRig(t, pbCaps(), pbReadyCDM())
@@ -440,7 +440,7 @@ func TestSpatialAtmosChoiceFollowsTheCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Set(p.h.Env.Queries, store.KeySettings, p.h.Settings.Get())
-	p.shows("Dolby Atmos (not available here)", "This system can't render Dolby Atmos itself, so it plays as Automatic does.")
+	p.shows("Dolby Atmos (not available here)", "Not available here; plays as Automatic.")
 }
 
 func TestSpatialAudioIsExplainedWhereThePlayerHasNone(t *testing.T) {

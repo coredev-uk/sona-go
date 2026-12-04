@@ -72,7 +72,7 @@ func (o *onboarding) soundControls(c *ui.Context, s config.Settings, pb services
 	}
 	if pb.Spatial {
 		rows = append(rows, func() {
-			switchRow(c, "spatial-audio", i18n.T("Spatial Audio"), i18n.T("Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix on headphones, a stereo mix on speakers. It works for many songs but not all; the Spatial tag beside the title shows when it's playing."),
+			switchRow(c, "spatial-audio", i18n.T("Spatial Audio"), i18n.T("Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one."),
 				s.Audio.SpatialAudio, false, func(on bool) {
 					o.save(func(s *config.Settings) { s.Audio.SpatialAudio = on })
 				}, nil)

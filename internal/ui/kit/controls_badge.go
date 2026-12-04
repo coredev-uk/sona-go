@@ -119,8 +119,7 @@ func UploadedLabel(label string) string {
 // Tag is a small bordered label, 20px high (Badges.tsx). title is its
 // tooltip, and what assistive technology reads as its description.
 func Tag(c *ui.Context, text, title string) ui.Element {
-	e := ui.Row(c).Height(20).PaddingX(6).Shrink(0).AlignItems(ui.Center).Radius(4).Border(1, theme.C("control-line"))
-	e.Children(func() {
+	return tagBox(c, title, func() {
 		t := ui.Text(c, text).FontSize(11).FixedLineHeight(11).FontWeight(500).TextColor(theme.C("ink-muted")).SingleLine()
 		if title != "" {
 			// The text is what assistive technology reads; the box around it
@@ -128,7 +127,31 @@ func Tag(c *ui.Context, text, title string) ui.Element {
 			t.Description(title)
 		}
 	})
+}
+
+// tagBox is Tag's bordered 20px box around its content, with the tooltip.
+func tagBox(c *ui.Context, title string, content func()) ui.Element {
+	e := ui.Row(c).Height(20).PaddingX(6).Shrink(0).AlignItems(ui.Center).Radius(4).Border(1, theme.C("control-line"))
+	e.Children(content)
 	return controlsTooltip(c, e, title, false)
+}
+
+// atmosMarkHeight is the Dolby Atmos wordmark's height in its tag: the
+// double-D and the letters stay legible, and the tag stays 20px high.
+const atmosMarkHeight = 10
+
+// AtmosTag is the Dolby Atmos wordmark in a tag, for a release mastered in
+// Atmos. It is an image named "Dolby Atmos" (the mark is a logo, with no
+// text to read), in the tag's muted ink, so every theme and both modes
+// colour it as they colour the other tags.
+func AtmosTag(c *ui.Context, title string) ui.Element {
+	return tagBox(c, title, func() {
+		m := ui.Icon(c, theme.DolbyAtmos()).FontSize(atmosMarkHeight).TextColor(theme.C("ink-muted")).
+			Role(ui.RoleImage).Label(i18n.T("Dolby Atmos"))
+		if title != "" {
+			m.Description(title)
+		}
+	})
 }
 
 // PreviewMark reads "Preview" beside a song that plays as Apple Music's
@@ -211,7 +234,15 @@ func Badges(c *ui.Context, o BadgesOpts) ui.Element {
 		for _, label := range audio {
 			// The tip sits on the label's own tag, so it doesn't name it again
 			// (assistive technology reads it after the label, as its description).
-			Tag(c.Key("trait-"+label), label, i18n.T("Apple's label for this release. Sona plays it as AAC."))
+			tip := i18n.T("Apple's label for this release. Sona plays it as AAC.")
+			if o.Traits.Atmos && label == audio[0] {
+				// Mastered in Dolby Atmos: the wordmark, not the words. A song
+				// that is only Spatial keeps its words, as that is Apple's mix,
+				// not Dolby's mastering.
+				AtmosTag(c.Key("trait-"+label), tip)
+				continue
+			}
+			Tag(c.Key("trait-"+label), label, tip)
 		}
 		for _, l := range o.Extra {
 			Tag(c.Key("extra-"+l), l, "")

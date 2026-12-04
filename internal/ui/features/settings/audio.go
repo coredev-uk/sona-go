@@ -148,20 +148,20 @@ func (s *settings) spatialAudioRow(c *ui.Context, st config.Settings, caps servi
 	case mode == config.SpatialAtmos: // a setting from another computer: kept, and said
 		items = append(items, kit.SelectItem{Value: string(config.SpatialAtmos), Label: i18n.T("Dolby Atmos (not available here)"), Disabled: true})
 	}
-	desc := i18n.T("Plays Apple's own mix of songs made in Dolby Atmos: a headphone mix for headphones, a stereo mix made for speakers. It works for many songs but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing.")
+	desc := i18n.T("Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one.")
 	var note string
 	switch mode {
 	case config.SpatialAutomatic:
 		note = s.spatialOutputNote(c, st, caps)
 	case config.SpatialHeadphones:
-		note = i18n.T("Always the headphone mix, whatever the output.")
+		note = i18n.T("Always the headphone mix.")
 	case config.SpatialSpeakers:
-		note = i18n.T("Always the speaker mix, whatever the output.")
+		note = i18n.T("Always the speaker mix.")
 	case config.SpatialAtmos:
 		if caps.Playback.SpatialAtmos {
-			note = i18n.T("Plays the Dolby Atmos stream itself and lets the system render it, as Music does. It's mastered about 10 dB quieter than the stereo mix and can't be raised past the volume's 80%, so Sound Check can only turn it down; there's no crossfade or equaliser.")
+			note = i18n.T("Rendered by macOS, as in Music. No crossfade or equaliser.")
 		} else {
-			note = i18n.T("This system can't render Dolby Atmos itself, so it plays as Automatic does.")
+			note = i18n.T("Not available here; plays as Automatic.")
 		}
 	}
 	o := rowOpts{ID: "spatial-audio", Title: title, Desc: desc}
@@ -175,16 +175,17 @@ func (s *settings) spatialAudioRow(c *ui.Context, st config.Settings, caps servi
 
 // spatialOutputNote says which mix Automatic plays to the output in use:
 // the chosen output, or the system default's, as the platform classified it
-// (headphones, speakers, or not at all); "" until the outputs are listed.
+// (headphones, speakers, or not at all); until the outputs are listed it says
+// what Automatic does in general.
 func (s *settings) spatialOutputNote(c *ui.Context, st config.Settings, caps services.Capabilities) string {
 	if !caps.Playback.OutputDevice {
-		return i18n.T("Automatic can't tell what the output is on this system, so it plays the stereo mix made for speakers.")
+		return i18n.T("Can't tell the output here, so it uses the speaker mix.")
 	}
 	r := store.Use(s.env.Queries, keyOutputs, func(context.Context) ([]services.OutputDevice, error) {
 		return s.outputDevices()
 	})
 	if r.Data == nil {
-		return ""
+		return i18n.T("Headphones get Apple's headphone mix, speakers its speaker mix.")
 	}
 	kind := ""
 	for _, d := range r.Data {
@@ -198,11 +199,11 @@ func (s *settings) spatialOutputNote(c *ui.Context, st config.Settings, caps ser
 	}
 	switch kind {
 	case "headphones":
-		return i18n.T("Playing to headphones now, so it uses the headphone mix.")
+		return i18n.T("Headphones now, so the headphone mix.")
 	case "speakers":
-		return i18n.T("Playing to speakers now, so it uses the stereo mix.")
+		return i18n.T("Speakers now, so the speaker mix.")
 	}
-	return i18n.T("Sona can't tell what this output is, so it uses the stereo mix made for speakers.")
+	return i18n.T("Can't tell this output, so the speaker mix.")
 }
 
 // equalizerRow is the way to the equaliser: a link where its page exists,

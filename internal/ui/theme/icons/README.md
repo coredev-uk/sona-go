@@ -15,6 +15,20 @@ the canonical file: `<PascalName> <kebab>` lines for every `lucide-react` name t
 reference frontend imported, then `<old-kebab> <kebab>` lines for Lucide's
 former names (for example `loader-2 loader-circle`).
 
+## Marks
+
+`marks/` holds logos that are not Lucide icons, in one colour so they take
+the text colour like an icon (`theme.DolbyAtmos`).
+
+- `marks/dolby-atmos.svg`: the Dolby Atmos wordmark with the double-D.
+  Source: https://commons.wikimedia.org/wiki/File:Dolby_Atmos_(logo).svg
+  (originally Dolby's logo sheet, tagged `PD-textlogo` on Commons: text and
+  simple shapes, ineligible for copyright). Reduced to one `fill="currentColor"`
+  path with its coordinates rounded to two decimals; the shapes are unchanged.
+  Dolby, Dolby Atmos and the double-D symbol are trademarks of Dolby
+  Laboratories Licensing Corporation. Use it only for what is mastered in
+  Dolby Atmos.
+
 ## Rule
 
 `icons/` holds exactly the icons the UI uses (the reference frontend's imports plus
