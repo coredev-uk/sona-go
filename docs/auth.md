@@ -1,6 +1,6 @@
 # Authentication
 
-How Sona gets, stores and validates the credentials behind every Apple Music request. Code: `internal/auth` (`Manager`), `internal/auth/devtoken`, `internal/auth/appleid`, `internal/auth/mut`, `internal/auth/store`, `cmd/authspike`. Code cites sections by number (`docs/auth.md §4.7`), so the numbers stay fixed.
+How Sona gets, stores and validates the credentials behind every Apple Music request. Code: `internal/auth` (`Manager`), `internal/auth/devtoken`, `internal/auth/appleid`, `internal/auth/mut`, `internal/auth/store`, `cmd/authspike`. Code cites sections by heading (`docs/auth.md, "Native sign-in"`).
 
 **Decisions**
 
@@ -22,7 +22,7 @@ Personalised calls send `Authorization: Bearer <devToken>` and `Media-User-Token
 ## 2. Design rules
 
 - Sona's UI is native (`internal/ui`) and all Apple traffic is Go's, so there is no popup, no `window.opener`, no header rewriting and no web-view storage.
-- Every Apple request, playback included, goes through `applemusic.Client`, which sets `Origin` and `Referer` itself (§6).
+- Every Apple request, playback included, goes through `applemusic.Client`, which sets `Origin` and `Referer` itself ("Credentials and playback").
 
 ## 3. Developer token: the web player token
 
@@ -44,7 +44,7 @@ A MUT is accepted by `/v1/me/storefront` together with the web player token. A M
 
 ## 4. MUT acquisition: sign-in flows
 
-Two flows get a MUT, and both replay Apple's own code paths: the loopback flow (§4.1–§4.6) and the native flow (§4.7).
+Two flows get a MUT, and both replay Apple's own code paths: the loopback flow ("How the loopback flow works" to "Failure modes handled") and the native flow ("Native sign-in").
 
 ### 4.1 How the loopback flow works
 
@@ -53,7 +53,7 @@ Apple's authorize page (`authorize.music.apple.com`) has an official redirect pa
 - The query handler keeps the base64 third-party info (`a`) and the `referrer` param. The stored `ReferrerUrl` is `document.referrer`, **replaced by the `referrer` param when both share an origin**.
 - After sign-in it runs `window.location.assign(`${ReferrerUrl}#${btoa(JSON.stringify({cid, itre, musicUserToken}))}`)`. The fragment matches `^#([a-zA-Z0-9+/]{200,}={0,2})$`, the format MusicKit JS reads.
 - The start URL is `https://authorize.music.apple.com/woa?a=<btoa(thirdPartyInfo)>&referrer=<callback URL>&app=music&p=subscribe`, with `thirdPartyInfo = {thirdPartyIconURL, thirdPartyName, thirdPartyParameters, thirdPartyToken: <devToken>}`.
-- Apple redirects back to the **whole** `referrer` href (path included), so the callback URL can carry a per-attempt path (§4.5).
+- Apple redirects back to the **whole** `referrer` href (path included), so the callback URL can carry a per-attempt path ("Loopback server security").
 
 ### 4.2 Sequence
 
@@ -92,7 +92,7 @@ sequenceDiagram
 
 | Surface | Role | Notes |
 | --- | --- | --- |
-| Native form | Primary | Sona's own account, password and code form; Go speaks Apple's sign-in protocol (§4.7) |
+| Native form | Primary | Sona's own account, password and code form; Go speaks Apple's sign-in protocol ("Native sign-in") |
 | System browser | Fallback | `AuthService` opens the start URL through `Deps.OpenURL` (`mygo.Shell.OpenExternal`: XDG portal or `xdg-open`, `open`, the Windows shell). The user's own password manager, passkeys and Apple session apply. For accounts the native form cannot serve (security keys only, account repair prompts) |
 | Manual token paste | Escape hatch | The user copies the `media-user-token` cookie from `music.apple.com`; `SignInWithToken` validates it with `/v1/me/storefront` before storing |
 | Embedded web view | Not offered | Sona has no web view |
@@ -262,7 +262,7 @@ stateDiagram-v2
 - An unlock prompt or a Secret Service that never answers holds nothing but sign-in.
 - `RetryKeyring` opens the store afresh, so it probes the keyring again.
 - An answer that comes later applies as if it had come in time, unless a sign-in, sign-out or retry came first.
-- A keyring that never answers is never taken as unavailable for the file fallback (§7).
+- A keyring that never answers is never taken as unavailable for the file fallback ("Storage").
 
 ### Offline and failed attempts
 
@@ -288,10 +288,10 @@ Never loop:
 
 ## 6. Credentials and playback
 
-- Playback runs in Sona's own engine (`internal/playback/native`, `docs/architecture.md` §4). Credentials never leave the Go parent process.
+- Playback runs in Sona's own engine (`internal/playback/native`, `docs/architecture.md`, "Playback and DRM"). Credentials never leave the Go parent process.
 - Every playback request (`webPlayback`, `widevineCert`, `acquireWebPlaybackLicense`, radio `play/assets` and licence, play-activity reports) goes through `applemusic.Client`, which adds the developer token, `Media-User-Token` and `Origin: https://music.apple.com` per request, reading the MUT from `Manager.UserToken()`.
 - The CDM host child receives only certificates, licence responses and encrypted media over its pipe. It never sees a token and makes no network requests.
-- A 401/403 from a playback request is `applemusic.ErrUnauthorized`: the engine emits `auth`, the coordinator pauses with `AuthRequired`, and the services layer passes the error to `Manager.ReportUnauthorized` (§5 triage).
+- A 401/403 from a playback request is `applemusic.ErrUnauthorized`: the engine emits `auth`, the coordinator pauses with `AuthRequired`, and the services layer passes the error to `Manager.ReportUnauthorized` ("Lifecycle and state machine" triage).
 - Sign-out stops playback, clears the queue and wipes user data (`db.WipeUserData`). Undelivered play-activity events are stored without credentials (tokens are added at send time).
 
 ## 7. Storage
@@ -356,4 +356,4 @@ The callback state relies on Apple returning to the full `referrer` path. Unit t
 1. `devenv shell -- go run ./cmd/authspike -open=false` prints a start link and waits. (`-native` runs the native sign-in; `-save .env` writes the MUT for local testing.)
 2. Open the link in the private window and sign in (password and code, or passkey).
 3. After Apple's last page the address bar shows `http://127.0.0.1:<port>/auth/<nonce>/callback/<43 characters>` for a moment, then `…/callback` without the state, and the page says "Signed in. You can close this window and return to Sona." `authspike` prints `signed in: storefront=<id> (<name>)`.
-4. Failure: the page says "This sign-in page is not the one Sona opened" (the address bar shows `…/callback#…` with nothing after it) or `authspike` times out. Note the browser and what the address bar shows. Repeat in Safari (§4.4's referrer trimming applies) and in Firefox or Chrome.
+4. Failure: the page says "This sign-in page is not the one Sona opened" (the address bar shows `…/callback#…` with nothing after it) or `authspike` times out. Note the browser and what the address bar shows. Repeat in Safari ("Referrer robustness"'s referrer trimming applies) and in Firefox or Chrome.

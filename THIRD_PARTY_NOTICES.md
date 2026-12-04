@@ -58,7 +58,7 @@ it from Google at runtime ([Privacy and Security](https://sona.coredev.uk/privac
 - Version: v1.12.0 (`go.mod`), unmodified
 - Source: https://github.com/tetratelabs/wazero
 - Copyright 2020-2023 wazero authors (its `NOTICE`)
-- Used for: running WebAssembly add-ons inside Sona (`internal/addons`, `docs/addons.md`)
+- Used for: running WebAssembly add-ons inside Sona (`internal/addons`, `site/src/content/docs/reference/addons.md`)
 - Linked into the `sona` binary: a pure Go module, no cgo
 - Licence text: https://github.com/tetratelabs/wazero/blob/v1.12.0/LICENSE (Apache-2.0, compatible with Sona's AGPL-3.0)
 

@@ -3,7 +3,7 @@
 // Apple's web sign-in widget does (idmsa.apple.com SRP-6a, hashcash,
 // two-factor verification), then exchanges the resulting session for a
 // Music User Token exactly as authorize.music.apple.com does. No browser is
-// involved. See docs/auth.md §4.7.
+// involved. See docs/auth.md, "Native sign-in".
 //
 // The password is used for one SRP exchange and never stored or logged.
 // Each Session has its own cookie jar, dropped with the Session.

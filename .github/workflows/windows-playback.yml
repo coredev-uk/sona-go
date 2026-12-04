@@ -1,4 +1,4 @@
-# Windows playback against Apple (docs/architecture.md §4, issue #219): builds
+# Windows playback against Apple (docs/architecture.md, "Playback and DRM", issue #219): builds
 # playspike for Windows, downloads Google's Widevine CDM with Sona's own
 # downloader and plays a full track privately through the CDM host child, to
 # GStreamer's fakesink (a runner has no audio device). playspike's last line

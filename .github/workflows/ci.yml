@@ -706,7 +706,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The native UI's numbers after a merge (plan §15): the Albums scroll table,
+  # The native UI's numbers after a merge: the Albums scroll table,
   # first paint over 5 starts, PSS and idle CPU, from cmd/uiprobe against the
   # probe build in the same headless sway as the e2e job, on the fixture
   # profile. Posted as the job summary. Not on pull requests. The probe has no

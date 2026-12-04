@@ -7,7 +7,7 @@
 // `referrer` query parameter when both share an origin. Sona points it at
 // http://127.0.0.1:<port>/auth/<nonce>/callback/<state>; the callback page
 // reads the fragment and POSTs it, with the state, back to this server. See
-// docs/auth.md §4.
+// docs/auth.md, "MUT acquisition".
 //
 // The nonce travels in the URL Sona hands to the browser, so it is not a
 // secret from other local users. Two controls bind the attempt to the
@@ -17,7 +17,7 @@
 // (ownerOnly). A third control binds the fragment to Apple's redirect: a
 // 256-bit state, known only to the authorize URL's referrer, rides in the
 // callback path and /complete requires it, so a fragment a page in the
-// same browser navigates to by hand is refused. See docs/auth.md §4.5.
+// same browser navigates to by hand is refused. See docs/auth.md, "Loopback server security".
 package mut
 
 import (

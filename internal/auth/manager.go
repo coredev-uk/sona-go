@@ -3,7 +3,7 @@
 // own Apple Account form (package appleid), the loopback browser flow
 // (package mut) or a pasted token, sign-out, and 401/403 triage. The token
 // store is used off the caller's path with deadlines, so a slow keyring
-// never holds up the window or a sign-in. See docs/auth.md §4–§7.
+// never holds up the window or a sign-in. See docs/auth.md, "MUT acquisition" to "Storage".
 package auth
 
 import (

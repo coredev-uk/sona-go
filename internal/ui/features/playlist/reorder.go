@@ -19,7 +19,7 @@ import (
 // the same without a pointer. Moving into a folder is Apple's call
 // (PUT …/playlists/{id}/parent). The order among siblings is Sona's own,
 // kept in SQLite: Apple's web API has no call that sets it
-// (docs/apple-music-reference.md §5.8).
+// (docs/apple-music-reference.md, "Playlist editing").
 
 // sidebarList is the DragOrigin.List of a drag that starts on a sidebar
 // playlist row: only these drags move playlists; any other drag of a playlist
