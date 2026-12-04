@@ -640,7 +640,7 @@ jobs:
   # library page, an album, Now Playing, the queue, the account dialog and the
   # first-run setup, and what Orca says for each, from its debug log (it logs
   # every utterance, so no audio is needed), checked against
-  # docs/accessibility.md. Run by hand (workflow_dispatch, only=orca or all),
+  # site/src/content/docs/contributing/accessibility.md. Run by hand (workflow_dispatch, only=orca or all),
   # never on a pull request or a push, and not a required check: it depends on
   # Orca's own speech and timing, which change with its version.
   #
