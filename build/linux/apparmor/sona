@@ -8,8 +8,8 @@
 # user, network and mount namespaces, and needs the capabilities inside them
 # to build its private view of the filesystem; without them it keeps only
 # Landlock and seccomp, and on kernels below Landlock ABI 9 (every Ubuntu
-# 24.04 kernel) it can still connect to the session bus (docs/architecture.md,
-# "Sandbox"; docs/security-review.md, "Linux sandbox").
+# 24.04 kernel) it can still connect to the session bus (docs/architecture.md §4.4;
+# docs/security-review.md, "Linux sandbox").
 #
 # This profile changes nothing else: `flags=(unconfined)` makes AppArmor
 # mediate no file, network or capability access of Sona, and `userns,` lets

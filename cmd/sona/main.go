@@ -300,7 +300,7 @@ func run(started time.Time) error {
 	// The band loudness of what plays, for the now-playing bars: the engine's
 	// host measures it and sends three bytes per 20 ms (never audio); the
 	// engine keeps the latest in memory in lv, and the window reads it while
-	// it paints (docs/architecture.md, "Band levels leave the CDM host").
+	// it paints (docs/architecture.md, "Band levels").
 	lv := levels.NewHolder()
 	engine := newEngine(api, cur, log, cdmMgr, storefront, vid, lv)
 	engine = e2eEngine(engine, log) // the e2e smoke's probe build only

@@ -9,7 +9,7 @@
 // position. That is a smoothed loudness contour of three broad bands, not
 // samples, not a spectrum and not a waveform: it carries no phase and no
 // detail finer than 20 ms or than a few octaves, and cannot be turned back
-// into sound (docs/architecture.md, "Band levels leave the CDM host"). The
+// into sound (docs/architecture.md, "Band levels"). The
 // parent keeps the latest few seconds of it per track (Holder) and the UI
 // reads, while it paints, the window of the position the track is at.
 //
