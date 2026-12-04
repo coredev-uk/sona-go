@@ -169,7 +169,7 @@ func (m mapper) libSong(s library.Song) Song {
 		Explicit:    s.Explicit,
 		HasLyrics:   s.HasLyrics,
 		// Uploads play from their library ID; songs not out yet don't, and
-		// neither does a library-only song Apple withheld (apple-music-reference §3.1).
+		// neither does a library-only song Apple withheld (docs/apple-music-reference.md, "A pre-added (unreleased) album in the library").
 		Playable: (s.CatalogID != "" || s.LibraryID != "") && !s.Unreleased && !withheld(s),
 		Art:      m.artOf(s.ArtworkTemplate),
 	}

@@ -102,7 +102,7 @@ The CDM still loads in the first three (the load gate needs only seccomp and the
 **Not done on purpose.**
 
 - `PR_SET_DUMPABLE=0` is not set in the parent: a non-dumpable process fails every xdg-desktop-portal call (Settings, the file chooser). The child cannot trace the parent anyway.
-- Realtime scheduling: PipeWire's module-rt needs D-Bus for RTKit, so the child reports its audio threads over the pipe and the parent asks RTKit (or the Realtime portal) for them (`docs/architecture.md` §4.2, "Realtime priority"). The seccomp filter is unchanged.
+- Realtime scheduling: PipeWire's module-rt needs D-Bus for RTKit, so the child reports its audio threads over the pipe and the parent asks RTKit (or the Realtime portal) for them (`docs/architecture.md`, "Realtime priority"). The seccomp filter is unchanged.
 
 **Tests.**
 
@@ -323,7 +323,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Music videos
 
-**What it does.** Music videos play through the same CDM host child as songs: the CDM decrypts and decodes the video rendition with its own decoder (`internal/playback/widevine`, `cdmhost`) and the child paces the pictures against the audio clock (`docs/architecture.md` §4.2).
+**What it does.** Music videos play through the same CDM host child as songs: the CDM decrypts and decodes the video rendition with its own decoder (`internal/playback/widevine`, `cdmhost`) and the child paces the pictures against the audio clock (`docs/architecture.md`, "Parent and child").
 
 **Threats.** Protected content leaving the child in a savable form; a compromised child abusing the picture path.
 
@@ -333,13 +333,13 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 - **Checks in the parent** (`cdmhost/video.go`, `host.go`): a picture is dropped before `OnVideoFrame` unless both sides are positive and at most 1920 (`MaxVideoSize`) and its data is exactly the I420 size (`I420Size`). The general frame limit (16 MiB, "CDM host pipe limits") still bounds the message.
 - **Memory only** (`internal/playback/video`): the surface keeps only the latest picture, never a backlog, never on disk, in a cache or a log; the engine clears it when the item stops being a video.
 - **No serving:** the UI draws in the same process (`internal/ui/media`, `kit.VideoFeed`); no HTTP handler, loopback or network listener serves pictures.
-- **Quality:** SD only. Apple licenses HD and 4K only to hardware-backed CDMs (HDCP) and Sona never works around that (`docs/apple-music-reference.md` §4.5).
+- **Quality:** SD only. Apple licenses HD and 4K only to hardware-backed CDMs (HDCP) and Sona never works around that (`docs/apple-music-reference.md`, "Music video").
 
 **Tests.** `TestVideoFrameValid`, `TestI420Size` (`cdmhost/videotime_test.go`); the surface tests (`internal/playback/video/surface_test.go`); the engine test that only the loaded video's pictures reach the surface (`internal/playback/native/video_test.go`).
 
 ### Dolby Atmos through the system renderer (macOS)
 
-**What it does.** With Spatial Audio set to Dolby Atmos on macOS, the CDM host child decrypts the Atmos (E-AC-3) rendition as it does AAC and hands the still-compressed access units to an `AVSampleBufferAudioRenderer` in the same process (`gst/surround_darwin.m`), which decodes and spatialises them (`docs/architecture.md` §4, "Spatial Audio"; an approved decision).
+**What it does.** With Spatial Audio set to Dolby Atmos on macOS, the CDM host child decrypts the Atmos (E-AC-3) rendition as it does AAC and hands the still-compressed access units to an `AVSampleBufferAudioRenderer` in the same process (`gst/surround_darwin.m`), which decodes and spatialises them (`docs/architecture.md`, "Spatial Audio"; an approved decision).
 
 **Threats.** Decrypted audio reaching somewhere other than the system's audio output: disk, the pipe, another process.
 
@@ -354,7 +354,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Band levels of what plays
 
-**What it does.** The now-playing mark in a row (`kit.EqualiserBars`) is a three-bar level meter (bass, mids, highs of what is heard). The audio exists only in the CDM host child, so the child measures it and sends the parent the result (`docs/architecture.md` §4.2, "Band levels").
+**What it does.** The now-playing mark in a row (`kit.EqualiserBars`) is a three-bar level meter (bass, mids, highs of what is heard). The audio exists only in the CDM host child, so the child measures it and sends the parent the result (`docs/architecture.md`, "Band levels").
 
 **Threats.** Decrypted audio leaving the child in a recoverable form; a compromised child abusing the levels path; levels of another item or moment.
 
@@ -400,7 +400,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Lyrics from other services
 
-**What it does.** Besides Apple's, Sona shows lyrics from Musixmatch, LRCLIB and NetEase Cloud Music (`internal/lyrics`; `docs/architecture.md` §3, "Lyrics").
+**What it does.** Besides Apple's, Sona shows lyrics from Musixmatch, LRCLIB and NetEase Cloud Music (`internal/lyrics`; `docs/architecture.md`, "Lyrics").
 
 **Threats.** A service (or network attacker) sends text that misleads, breaks rendering or runs as code; a service learns more about the user than the song; Musixmatch's user token leaks.
 
@@ -422,7 +422,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### TuneIn metadata
 
-**What it does.** While a local broadcaster plays, Sona shows the song its stream names; for stations Apple serves through TuneIn it also shows TuneIn's profile (`internal/tunein`, `internal/playback/native/broadcast.go`, `onair.go`; `docs/architecture.md` §4.2).
+**What it does.** While a local broadcaster plays, Sona shows the song its stream names; for stations Apple serves through TuneIn it also shows TuneIn's profile (`internal/tunein`, `internal/playback/native/broadcast.go`, `onair.go`; `docs/architecture.md`, "Parent and child").
 
 **Threats.** A service (or network attacker) sends text that misleads or breaks rendering; a request is steered to another host; listening data leaves Sona.
 
@@ -444,7 +444,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Local broadcaster streams
 
-**What it does.** A local broadcaster (Capital, KISS, TuneIn's stations) plays from one clear URL Apple's `/v1/play/assets` names, often plain `http`: an HLS playlist, a PLS or M3U playlist, or a Shoutcast/Icecast stream. The parent fetches it (`internal/playback/broadcast`, `native/broadcast.go`; `docs/architecture.md` §4.2). The URL, the playlists it leads to and the redirects are chosen by the broadcaster, or by anyone on the path of a plain `http` request.
+**What it does.** A local broadcaster (Capital, KISS, TuneIn's stations) plays from one clear URL Apple's `/v1/play/assets` names, often plain `http`: an HLS playlist, a PLS or M3U playlist, or a Shoutcast/Icecast stream. The parent fetches it (`internal/playback/broadcast`, `native/broadcast.go`; `docs/architecture.md`, "Parent and child"). The URL, the playlists it leads to and the redirects are chosen by the broadcaster, or by anyone on the path of a plain `http` request.
 
 **Threats.**
 
@@ -546,7 +546,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Loopback sign-in
 
-**What it does.** The system-browser sign-in (`docs/auth.md` §4.1–§4.5) runs a one-attempt HTTP server on `127.0.0.1` that receives Apple's redirect (`internal/auth/mut/loopback.go`, `peer.go`, `peer_linux.go`; `internal/auth/manager.go`).
+**What it does.** The system-browser sign-in (`docs/auth.md`, "How the loopback flow works" to "Loopback server security") runs a one-attempt HTTP server on `127.0.0.1` that receives Apple's redirect (`internal/auth/mut/loopback.go`, `peer.go`, `peer_linux.go`; `internal/auth/manager.go`).
 
 **Threats.**
 
@@ -568,7 +568,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 - `internal/auth/mut`: `TestCompleteRequiresTheStartCookie`, `TestStartLinkWorksOnceAndAReplayEndsTheAttempt`, `TestHappyPathWithCookieJar`, `TestSocketUIDFindsTheClientRow`, `TestOwnerListenerDropsOtherUsers` (the real lookup), and for the state `TestCompleteRequiresTheCallbackState`, `TestCallbackPageNeedsTheState`, `TestStartPageRedirectsToAppleWithCallbackReferrer`.
 - `internal/auth`: `TestReplayedStartLinkEndsSignIn`, `TestLoopbackSignIn`.
-- The live check that Apple returns to the full `referrer` path is a maintainer procedure (`docs/auth.md` §8). If Apple dropped the path, the sign-in fails closed (404 page, timeout).
+- The live check that Apple returns to the full `referrer` path is a maintainer procedure (`docs/auth.md`, "Maintainer check"). If Apple dropped the path, the sign-in fails closed (404 page, timeout).
 
 **Residual risks.**
 
@@ -579,7 +579,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 ### Credential storage
 
-**What it does.** Secrets (the Music User Token, the scrobblers' and Musixmatch's tokens) live in the system keyring with a 0600 file fallback (`internal/auth/store`; `docs/auth.md` §7).
+**What it does.** Secrets (the Music User Token, the scrobblers' and Musixmatch's tokens) live in the system keyring with a 0600 file fallback (`internal/auth/store`; `docs/auth.md`, "Storage").
 
 **macOS controls** (`internal/auth/store/keyring_darwin.go`). A keychain item is trusted to the program that creates it. go-keyring's macOS backend runs `/usr/bin/security`, so its items let that program, which any program can run, read the secret without a prompt.
 

@@ -6,7 +6,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 )
 
-// The native sign-in flow (docs/auth.md §4.7) as a pure reducer: the form
+// The native sign-in flow (docs/auth.md, "Native sign-in") as a pure reducer: the form
 // dispatches what the user did and what Go answered; the reducer decides
 // which step to show and which error, with which next step. It is v0.2.0's
 // features/auth/signin.ts: no widget, no service, no state of its own.
@@ -94,7 +94,7 @@ func classifySignInError(err error, statusCode services.ErrorCode, statusAppleMe
 	return SignInError{Code: services.CodeUnknown, Message: message}
 }
 
-// errorCopy is the message and next step for each case in docs/auth.md §4.7;
+// errorCopy is the message and next step for each case in docs/auth.md, "Native sign-in";
 // goos words the notices about the system keyring.
 func errorCopy(e SignInError, goos string) ErrorCopy {
 	switch e.Code {
@@ -169,7 +169,7 @@ func errorCopy(e SignInError, goos string) ErrorCopy {
 }
 
 // attemptStaysOpen are the errors after which Go keeps the two-factor
-// attempt open (docs/auth.md §4.7).
+// attempt open (docs/auth.md, "Native sign-in").
 func attemptStaysOpen(code services.ErrorCode) bool {
 	switch code {
 	case services.CodeIncorrectCode, services.CodeNetwork, services.CodeUnknown:

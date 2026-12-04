@@ -1,6 +1,6 @@
 # Release checklist
 
-How a release is cut and what to check before merging the release PR: work through §1 and §2 on the release PR's branch. Automated gates come first; the desktop matrix needs real sessions (GNOME and KDE in VMs, Hyprland on real hardware). Record a run's evidence in the release PR, not here.
+How a release is cut and what to check before merging the release PR: work through "Automated gates" and "Desktop matrix" on the release PR's branch. Automated gates come first; the desktop matrix needs real sessions (GNOME and KDE in VMs, Hyprland on real hardware). Record a run's evidence in the release PR, not here.
 
 ## Releasing
 
@@ -23,7 +23,7 @@ A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple
 
 ### Merging a release
 
-1. Run §1 and §2 against the release PR's head. The release's milestone (`X.Y.Z`) has no other open issue or PR: move what will not make it to the next one.
+1. Run "Automated gates" and "Desktop matrix" against the release PR's head. The release's milestone (`X.Y.Z`) has no other open issue or PR: move what will not make it to the next one.
 2. release-please pushes the release PR as the bot-cecil GitHub App ([permissions](ci-and-secrets.md#bot-cecil-app-permissions)), so CI and the PR title check run on it. Wait for the three required checks ("Go vet and test (-race)", "Conventional Commits title", "gitleaks"). If a push changed nothing and the checks are missing, close and reopen the PR.
 3. Merge it through Clarence (`@bot-clarence merge`, [clarence.md](clarence.md)) with its title unchanged: release-please finds it by the title and the `autorelease: pending` label.
 4. The Release Please run for that merge tags `vX.Y.Z` on the merge commit, creates a draft GitHub release holding the changelog entry (the PR's label becomes `autorelease: tagged`) and calls `release.yml`:

@@ -12,7 +12,7 @@
 // from the keyring selects the file: every call blocks for as long as the
 // keyring takes (an unlock prompt, a Secret Service activation), so callers
 // keep it off the UI path (auth.Manager runs it in the background with a
-// deadline). See docs/auth.md §7.
+// deadline). See docs/auth.md, "Storage".
 package store
 
 import (

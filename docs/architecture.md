@@ -4,23 +4,23 @@ How Sona is built and why: scope, process model, playback and DRM, authenticatio
 
 ## 1. Product scope
 
-Sona is a desktop Apple Music client written in Go, with its interface drawn natively by MyGo. It starts instantly from a local cache and ships for Linux, macOS and Windows (§9).
+Sona is a desktop Apple Music client written in Go, with its interface drawn natively by MyGo. It starts instantly from a local cache and ships for Linux, macOS and Windows ("Platforms").
 
 ### Goals
 
 - **Fast**: a cold start renders cached library data before any network call; no UI jank on large libraries.
 - **Functional**: reliable sign-in, catalogue and library browsing, full-track playback, media keys and desktop integration.
-- **Native on each desktop**: on Linux, MyGo on GTK3, Wayland-native, PipeWire audio, D-Bus MPRIS, XDG paths and Secret Service credentials. macOS and Windows use the same code behind platform seams (§9).
+- **Native on each desktop**: on Linux, MyGo on GTK3, Wayland-native, PipeWire audio, D-Bus MPRIS, XDG paths and Secret Service credentials. macOS and Windows use the same code behind platform seams ("Platforms").
 - **Go owns the account**: Go does all Apple Music networking, credentials, sync, caching and platform integration. The UI renders state; it never holds tokens or talks to Apple directly.
 
 The Apple Music web app is a reference for functionality only (`docs/apple-music-reference.md`). Sona matches Apple in capability, and every page is designed fresh under `docs/design.md`.
 
 ### Non-goals
 
-- **Decrypting protected media by any means other than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, §4.2). Sona hosts Google's CDM, downloaded from Google (§4.3). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory, and so do three loudness numbers per 20 ms (bass, mids, highs) for the now-playing bars, which are not audio (§4.2, "Band levels").
+- **Decrypting protected media by any means other than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, "Parent and child"). Sona hosts Google's CDM, downloaded from Google ("CDM download"). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory, and so do three loudness numbers per 20 ms (bass, mids, highs) for the now-playing bars, which are not audio ("Band levels").
 - **Shipping secrets or the CDM.** No Apple private keys, user tokens or Widevine CDM binary go in the repository, the binary or the packages; Sona never redistributes or patches the CDM.
 - **Features Apple does not allow a client**:
-  - HD and 4K music videos (Apple licenses a software CDM for SD only: `docs/apple-music-reference.md` §4.5).
+  - HD and 4K music videos (Apple licenses a software CDM for SD only: `docs/apple-music-reference.md`, "Music video").
   - Uploaded videos and music movies.
   - Social graph changes (follow and unfollow need a request signature the web token cannot produce).
   - Taste onboarding, report a concern, and account and billing pages (web-only).
@@ -40,7 +40,7 @@ One Go process draws the whole interface on the GPU, over GTK3 on Linux, AppKit 
 
 The UI (`internal/ui`) is a component kit themed with the `docs/design.md` tokens, a query store that fetches on goroutines and publishes with `Window.Update`, and the services' events on one bus (layout: `docs/ui-architecture.md`).
 
-**Why Go and MyGo.** A simple concurrent backend (sync workers, HTTP/2 client, D-Bus, cgo for the CDM and GStreamer) with fast builds, and the same process draws the interface on the GPU with no web engine: no IPC, no generated bindings, the services called directly. DRM playback is solved independently of the UI toolkit (§4).
+**Why Go and MyGo.** A simple concurrent backend (sync workers, HTTP/2 client, D-Bus, cgo for the CDM and GStreamer) with fast builds, and the same process draws the interface on the GPU with no web engine: no IPC, no generated bindings, the services called directly. DRM playback is solved independently of the UI toolkit ("Playback and DRM").
 
 ## 3. Process model
 
@@ -84,7 +84,7 @@ Sona runs as three parts:
 | --- | --- |
 | UI (`internal/ui`) | Main process, main thread. Calls the services directly and subscribes to their events. Holds no credentials and makes no requests to `*.apple.com`. Artwork, motion and a music video's picture come from `artwork.Cache`, `motion.Cache` and the video surface, in memory. |
 | Go core | Start-up, per-OS configuration, `log/slog` with token redaction; the developer-token and Music User Token lifecycle and the only Apple Music HTTP client; the SQLite cache, sync worker and playback coordinator; MPRIS, single instance and `music://`/`itms://` handling; the desktop shell and integrations; the artwork cache. |
-| CDM host child | The same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). Loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; what does leave is a music video's pictures and the band loudness (§4.2). While the Replay reel sounds, a second host with no CDM plays only its song previews (§4.2, "The Replay reel's sound"). |
+| CDM host child | The same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). Loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; what does leave is a music video's pictures and the band loudness ("Parent and child"). While the Replay reel sounds, a second host with no CDM plays only its song previews ("The Replay reel's sound"). |
 
 ### Features of the Go core
 
@@ -92,13 +92,13 @@ Sona runs as three parts:
 | --- | --- | --- |
 | Start-up gate | `services/system.go` | The shared HTTP client holds every request until the UI calls `SystemService.FirstPaint` (with a fallback timer); the CDM download, playback host and every service below start after it, so a cold start reads SQLite and settings only. |
 | Apple client | `internal/applemusic` | The only code that talks to `*.apple.com` (besides the hosts named for lyrics, artwork, updates and translations). `Origin: https://music.apple.com`; content GETs carry `l=` (the Language setting, else the system's) when the storefront offers it, and caches key on it; pagination, backoff on 429 and 5xx, `singleflight`. |
-| Integrations | `services/integrations.go` | After first paint: one track-change notification (replaced per track), a sleep inhibitor held only while playing, opt-in Discord presence, Last.fm and ListenBrainz scrobbling (`internal/scrobble`); the per-OS mechanisms are in §9. |
+| Integrations | `services/integrations.go` | After first paint: one track-change notification (replaced per track), a sleep inhibitor held only while playing, opt-in Discord presence, Last.fm and ListenBrainz scrobbling (`internal/scrobble`); the per-OS mechanisms are in "Platforms". |
 | Discord presence | `internal/discord`, `internal/addons/own/discord.go` | Over the local IPC socket (a named pipe on Windows), only when the current user owns it, with Apple's public artwork URL, never `/art/` or tokens. On Linux and macOS it is the bundled `discord` add-on, given Discord's IPC sockets as the one sandbox exception; on Windows it stays in Sona's process (`Platform.DiscordInProcess`), whose AppContainer can't be given Discord's pipe alone. |
-| Private mode | `internal/privatemode` | On for `SONA_PRIVATE=1`, in development builds, or from the saved setting: plays reported to Apple carry `private-enabled`; nothing is scrobbled, shown on Discord, sent to add-ons or written to local history. Everything that leaves the window goes through `Mode.Hidden(start, preview)`: a listen that is a preview, or was private at any point since it started, is hidden from all of them. The Replay reel's previews play on an engine the coordinator never sees (§4.2). |
+| Private mode | `internal/privatemode` | On for `SONA_PRIVATE=1`, in development builds, or from the saved setting: plays reported to Apple carry `private-enabled`; nothing is scrobbled, shown on Discord, sent to add-ons or written to local history. Everything that leaves the window goes through `Mode.Hidden(start, preview)`: a listen that is a preview, or was private at any point since it started, is hidden from all of them. The Replay reel's previews play on an engine the coordinator never sees ("Parent and child"). |
 | Concerts | `internal/places`, `ConcertsService` | Shazam's events through amp-api (the user's own artists need the MUT). Apple asks for a 4-character geohash; Sona has no location service and doesn't use MapKit, so the user picks a city from Sona's own list (about 600, searched locally) or keeps the storefront's main city. `concerts.city` stays out of settings exports; only its geohash goes to Apple, in the concerts requests alone. Cached in `discover_cache` (3 h; the personal list is wiped on sign-out; served stale when Apple is unreachable). Ticket links are Apple's, https only. |
 | Notification centre | `NotificationsService`, table `notifications` | What happened without the person asking, for the top bar's bell (`docs/design.md`, "Notification centre"): a due release reminder, new releases from favourite artists, an add-on switched off after crashing. A service calls `Env.postNotice` with a kind, key, names (`Subject`, `Artist`, `Variant`, `Count`), artwork template and `OpenTarget`, never a sentence; a notice whose key exists replaces that entry and is unread again. Kept 30 days, at most 100; `account = 1` entries go at sign-out. What is under way or wrong now (a sync, an update, the CDM download) is read from those services' state (`module.Activity`), not stored. |
 | Themes | `internal/ui/theme`, `services/themes.go` | Embedded built-ins plus `<config dir>/themes/*.json` (at most 100 files of 256 KiB), polled every 2 s after first paint (`themes:changed`). The UI validates a file (`theme.Validate`: contrast floors, the spot colour only for what plays) and keeps the last good theme on a refused edit. `themeId` is exported; the files stay on the computer. Format: `site/src/content/docs/reference/theme-format.md`; design: `docs/design.md`, "Themes". |
-| Station profile | `internal/tunein` | Runs while a TuneIn-served station plays (§4.2, "Local broadcasters"): `opml.radiotime.com/Describe.ashx?id=s…&render=json` for description, genre, location, website and, when the stream names none, the song. The one host beyond Apple's, the stations' streams and the services here; the ID comes from Apple's play URL; no search, cookie or credential; the UI and CDM child never talk to it (`docs/security-review.md`, "TuneIn metadata"). |
+| Station profile | `internal/tunein` | Runs while a TuneIn-served station plays ("Local broadcasters"): `opml.radiotime.com/Describe.ashx?id=s…&render=json` for description, genre, location, website and, when the stream names none, the song. The one host beyond Apple's, the stations' streams and the services here; the ID comes from Apple's play URL; no search, cookie or credential; the UI and CDM child never talk to it (`docs/security-review.md`, "TuneIn metadata"). |
 | Apple's translations | `internal/i18n/applestrings`, `TranslationsService` | UI text in other languages comes first from Apple Music's own web strings, never committed or bundled. After first paint, for the locales the UI asks for, Go fetches music.apple.com's `/us/home`, the index script it names and the locale's bundle (plain `GET`s, browser User-Agent, no credentials, redirects only within music.apple.com), converts the strings mapped in `apple-keys.json` and caches them in `<cache>/strings`; at most one check a day; offline the cache serves. |
 | Go's own text | `internal/i18n/l10n` | What Go shows outside the UI (tray menu, mini player title, notification buttons, file chooser titles, the CLI's help, manual page, output and errors) is a typed `l10n.Message` in Go's gettext catalogue, shown through a `*l10n.Printer` for the Language setting, else the system's (the CLI reads `settings.json`). `cmd/i18ntool extract` writes `locales/en.po` and a test fails when it is stale; translations are embedded `locales/<tag>.po`. Services send UI codes, never text; English stays in MPRIS errors, JSON output, logs and the bundle. |
 | Settings export | `config.Export`, `ParseExport` | Go asks for the file through the platform's chooser. It leaves out what belongs to one computer or session (volume, diagnostics, scrobbling accounts, window, autostart, last route, output device, the sidebar's open folders) and never holds secrets. Import rejects anything that isn't an export, a newer version or a wrongly typed value, and applies the rest through `Store.Update`, so values are normalised and observers run. |
@@ -110,7 +110,7 @@ Sona runs as three parts:
 
 - **Main window**: opens at its remembered size and state, on the start page or the last page (Settings → General → Open on; the route is read from settings). Closing it keeps Sona playing with its tray icon; without a tray it quits.
 - **Tray**: libayatana-appindicator3 on Linux, a menu bar item on macOS: current song, transport, private listening, Show Sona, mini player, Quit. The **mini player** is a second fixed-size, always-on-top window shown in the main window's place.
-- **Start hidden**: `--hidden` starts with no window when there is a tray. Autostart is opt-in: an XDG entry on Linux, MyGo's login item on macOS and Windows (`cmd/sona/login_desktop.go`, §9).
+- **Start hidden**: `--hidden` starts with no window when there is a tray. Autostart is opt-in: an XDG entry on Linux, MyGo's login item on macOS and Windows (`cmd/sona/login_desktop.go`, "Platforms").
 - **Bringing the window forward**: MPRIS `Raise`, the tray and a second launch; Apple Music links (`music://`, `itms://`, music.apple.com) open their page.
 - **Title bar**: inset system buttons on macOS; on stacking Linux desktops and Windows a hidden title bar with MyGo's buttons in the desktop's layout (`internal/windowchrome`; `site/src/content/docs/contributing/platforms.md`, "Title bar and window controls").
 - **Session end**: on macOS and Windows the OS ends the process as soon as the quit listeners return, and `Run` never does, so an `OnWillQuit` listener (`cmd/sona/sessionend.go`) saves the queue and position, ends the play and delivers its play activity within 3 s. Linux has no such signal: SIGTERM quits as usual.
@@ -122,7 +122,7 @@ Add-ons extend Sona from outside its code (protocol and manifest: `site/src/cont
 | | Native (default) | WebAssembly (`runtime: "wasm"`) |
 | --- | --- | --- |
 | Where | A process of its own, in a process group or job object that ends with Sona's | Inside the Go core, on [wazero](https://wazero.io) (pure Go, no cgo), over in-memory pipes; one `WasmHost`, a runtime per run |
-| Confinement | An OS sandbox it can't start without: its own folder, a private data folder and, with the `network` permission, the network. Linux: user, mount and PID namespaces, Landlock, seccomp (Sona's own executable is the add-on's init, as for the CDM host, §4.4); macOS: Seatbelt; Windows: AppContainer (`internal/addons/sandbox`) | No ambient authority: no file but its data folder (`confinedFS`, which refuses links), no network, no process; 64 MiB of memory, a quarter of a core (with a burst). Compiled code is cached by module hash in `<cache>/addons-wasm`, dropped if unsafe to load. It runs on a goroutine of its own, never the UI thread |
+| Confinement | An OS sandbox it can't start without: its own folder, a private data folder and, with the `network` permission, the network. Linux: user, mount and PID namespaces, Landlock, seccomp (Sona's own executable is the add-on's init, as for the CDM host, "Sandbox"); macOS: Seatbelt; Windows: AppContainer (`internal/addons/sandbox`) | No ambient authority: no file but its data folder (`confinedFS`, which refuses links), no network, no process; 64 MiB of memory, a quarter of a core (with a burst). Compiled code is cached by module hash in `<cache>/addons-wasm`, dropped if unsafe to load. It runs on a goroutine of its own, never the UI thread |
 | No sandbox | Refused with the reason (`AddonNoSandbox`); only Sona's own bundled add-ons then run, as plain child processes (`AddonInfo.Unsandboxed`) | n/a: it shares Sona's address space, so a flaw in the runtime is a flaw in Sona |
 | Security notes | `docs/security-review.md`, "Native add-ons" | `docs/security-review.md`, "WebAssembly add-ons" |
 
@@ -255,7 +255,7 @@ Settings → Diagnostics → Updates → Previous version shows the version the 
 
 ### 4.1 Why Sona hosts the CDM
 
-Stock browser engines have no usable Widevine CDM Sona could embed, and open reimplementations of the CDM need an extracted device key, which is circumvention and a non-goal (§1). Sona's UI has no web engine, so the CDM lives only in the host child. Sona plays Apple Music the way MusicKit does in Chrome, with Go in Chrome's place:
+Stock browser engines have no usable Widevine CDM Sona could embed, and open reimplementations of the CDM need an extracted device key, which is circumvention and a non-goal ("Product scope"). Sona's UI has no web engine, so the CDM lives only in the host child. Sona plays Apple Music the way MusicKit does in Chrome, with Go in Chrome's place:
 
 ```mermaid
 flowchart LR
@@ -269,7 +269,7 @@ flowchart LR
 
 The approach depends on the CDM host ABI staying stable and on Apple's licence server accepting Sona's host. If it regresses, 30-second previews (unencrypted) still play.
 
-**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only (§4.2, "Music videos"). Band loudness derived from the audio (three numbers per 20 ms) may leave it for the now-playing bars (§4.2, "Band levels").
+**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only ("Music videos"). Band loudness derived from the audio (three numbers per 20 ms) may leave it for the now-playing bars ("Band levels").
 
 ### 4.2 Parent and child
 
@@ -357,7 +357,7 @@ Capital, KISS and TuneIn's stations. The engine looks the station up for its pla
 
 A video is a track whose audio is the video's audio rendition, fetched, licensed, decrypted with `Decrypt` and played like a song, plus its video rendition.
 
-- **Parent**: fetches the master playlist (its URL names the account and is never logged), picks the best SD H.264 variant a software CDM may play (`hls.SelectVideo`; HD needs HDCP and this CDM's decoder has no HEVC, `docs/apple-music-reference.md` §4.5), licenses the video key in its own session (Apple's video keys are `SW_SECURE_DECODE`, which `Decrypt` refuses) and sends the encrypted fragments with `LoadVideo`/`FeedVideo`.
+- **Parent**: fetches the master playlist (its URL names the account and is never logged), picks the best SD H.264 variant a software CDM may play (`hls.SelectVideo`; HD needs HDCP and this CDM's decoder has no HEVC, `docs/apple-music-reference.md`, "Music video"), licenses the video key in its own session (Apple's video keys are `SW_SECURE_DECODE`, which `Decrypt` refuses) and sends the encrypted fragments with `LoadVideo`/`FeedVideo`.
 - **Child**: rewrites each sample to Annex B (`internal/playback/avc`, encrypted bytes left in place), decrypts and decodes it with the CDM's own video decoder (`DecryptAndDecodeFrame`, I420 out) a few pictures ahead, and sends each picture to the parent when the audio heard reaches it (20 ms early), so the picture follows the audio clock through pauses, seeks and output changes.
 - **Display**: the parent drops pictures that are not valid I420 of at most 1920×1920 and keeps only the latest on a `video.Surface`, in memory; the UI draws it at its next frame (`docs/ui-architecture.md`, "Music videos (`features/video`)").
 - **Rules**: never joined gaplessly to neighbours, never reported to Apple as plays, never written to local history, never start AutoPlay.
@@ -380,7 +380,7 @@ The equaliser mark that replaces a row's index (`kit.EqualiserBars`) is a three-
 
 #### Realtime priority
 
-The thread exchanging buffers with PipeWire's graph needs realtime scheduling. PipeWire's module-rt would ask RTKit over D-Bus, which the sandboxed child lacks, so once an output plays the child reports the threads libpipewire created over the pipe (marking each `SCHED_RESET_ON_FORK`) and the parent (`cdmhost/realtime_linux.go`) skips any outside `/proc/<child>/task`, lowers the child's `RLIMIT_RTTIME` to RTKit's `RTTimeUSecMax` and calls RTKit's `MakeThreadRealtimeWithPID` on the system bus at PipeWire's client priority (83) capped by `MaxRealtimePriority` (in Flatpak, or without RTKit, the Realtime portal). Refused, it asks for a raised nice level (`MakeThreadHighPriorityWithPID`). At most 8 threads per child, each asked once; failure is not fatal. Diagnostics → Audio priority shows the outcome (granted, raised, denied, unavailable and why). macOS asks nothing (Core Audio runs its own realtime I/O thread); Windows measures the outcome (§9, "Windows").
+The thread exchanging buffers with PipeWire's graph needs realtime scheduling. PipeWire's module-rt would ask RTKit over D-Bus, which the sandboxed child lacks, so once an output plays the child reports the threads libpipewire created over the pipe (marking each `SCHED_RESET_ON_FORK`) and the parent (`cdmhost/realtime_linux.go`) skips any outside `/proc/<child>/task`, lowers the child's `RLIMIT_RTTIME` to RTKit's `RTTimeUSecMax` and calls RTKit's `MakeThreadRealtimeWithPID` on the system bus at PipeWire's client priority (83) capped by `MaxRealtimePriority` (in Flatpak, or without RTKit, the Realtime portal). Refused, it asks for a raised nice level (`MakeThreadHighPriorityWithPID`). At most 8 threads per child, each asked once; failure is not fatal. Diagnostics → Audio priority shows the outcome (granted, raised, denied, unavailable and why). macOS asks nothing (Core Audio runs its own realtime I/O thread); Windows measures the outcome ("Windows").
 
 #### Licence renewal and lifecycle
 
@@ -391,7 +391,7 @@ The thread exchanging buffers with PipeWire's graph needs realtime scheduling. P
 
 The highlight reel plays a 30-second preview of a song under each page, as Apple's story does (`services.ReelSoundService`, `replay_sound.go`), on an engine of its own so it never takes over the user's queue.
 
-- **A second engine**: `Deps.ReelEngine` (`cmd/sona` `newReelEngine`) builds a `native.Engine` in preview mode (`native/preview.go`) with its own clear-mode host child (`cdmhost.Options.Clear`): no CDM, the same sandbox, no network requests. The parent looks the song up through `applemusic.Client` and downloads the clip from Apple's CDN over the engine's own HTTP client. It is made when a reel first needs it, its host ends after 30 s idle while the reel stays open (`services.ReelHostIdle`), and the engine closes when the reel closes, when an update swaps the install's files (`Env.OnHoldHost`) and at quit. A muted reel makes none. It costs about 40 MiB PSS (§8) only while a reel sounds.
+- **A second engine**: `Deps.ReelEngine` (`cmd/sona` `newReelEngine`) builds a `native.Engine` in preview mode (`native/preview.go`) with its own clear-mode host child (`cdmhost.Options.Clear`): no CDM, the same sandbox, no network requests. The parent looks the song up through `applemusic.Client` and downloads the clip from Apple's CDN over the engine's own HTTP client. It is made when a reel first needs it, its host ends after 30 s idle while the reel stays open (`services.ReelHostIdle`), and the engine closes when the reel closes, when an update swaps the install's files (`Env.OnHoldHost`) and at quit. A muted reel makes none. It costs about 40 MiB PSS ("Performance") only while a reel sounds.
 - **Never the user's player**: it is never handed to the coordinator, so the queue, player bar, MPRIS, media keys, play activity, history, scrobbles, add-ons, Discord and notifications never hear of it, in or out of private mode. It follows the coordinator's volume and Settings → Audio's output device, nothing else.
 - **One song at a time**: opening the reel pauses the user's music if it plays (a muted reel waits for the first unmute) and closing never resumes it. If the user's own playback plays while the reel is open, the reel falls silent and that page stays silent; later pages sound only while the user's music isn't playing, and pause nothing.
 - **Pages**: the UI names each page's song and the next pages' (`Play(song, next)`); the engine keeps three prepared items (`Engine.Preload`), so a page sounds the moment it asks. A preview not ready `ReelSoundLate` (2 s) after its page asked leaves that page silent; a song with no preview is silent with no error; the same song on the next page doesn't restart. The host has no fade, so the service ramps the engine's volume from Go: up over 1 s, down over 0.4 s before it stops, a step every 25 ms (`SetVolume`).
@@ -429,7 +429,7 @@ Details and residual risks for every platform: `docs/security-review.md`, "Linux
 **Windows** (`cdmhost/appcontainer_windows.go`): started with `CreateProcess`, no child processes, image-load mitigations, only its three pipes inherited.
 
 - **Access**: reads what the parent grants its SID (the program's, GStreamer's, the CDM's and the shim's folders); writes only its package folder (temp files, GStreamer's plugin registry). Sona's config, data and state and the user's profile are out of reach.
-- **Plugins**: its scan loads the package's audio plugins only. The package holds no video plugin, since motion artwork plays through Media Foundation (§8, "Motion artwork").
+- **Plugins**: its scan loads the package's audio plugins only. The package holds no video plugin, since motion artwork plays through Media Foundation ("Motion artwork").
 - **Self-checks**: like Linux and unlike macOS, it doesn't load the CDM unless the sandbox and its checks (token, refused outbound connect, unlistable app data folders) hold; Diagnostics then says "Blocked" and why.
 - **Removal**: the profile and grants stay while Sona is installed. The uninstaller runs `sona.exe --remove-sandbox` (`cdmhost.RemoveSandbox`) to delete the profile and take the SID's entries off the folders (the downloaded CDM stays); the portable `.zip`'s user runs the same command.
 
@@ -438,9 +438,9 @@ Details and residual risks for every platform: `docs/security-review.md`, "Linux
 - **Widevine stream (`28:ctrp256`)**: HLS v7 with `#EXT-X-KEY:METHOD=ISO-23001-7,URI="data:;base64,…"` (the KID; Sona wraps it in a Widevine PSSH), CENC AES-CTR, the init segment by `EXT-X-MAP` byte range, fragmented MP4 AAC.
 - **FairPlay streams (`cbcp` flavours)**: `METHOD=SAMPLE-AES` with `skd://` key URIs. Not usable by Sona.
 - **Lossless and Hi-Res**: shown as badges. Apple's licence server refuses the ALAC key to the desktop CDM (`go run ./cmd/playspike -probe-lossless <song>` re-checks it), so they do not play.
-- **Spatial Audio (`enhancedHls`)**: for most Atmos songs Apple issues Widevine keys of the binaural AAC rendition (`cbcs`, 48 kHz stereo), played through the same host and lanes (`playspike -spatial <song>`, `-spatial-flow <songs>`); the E-AC-3 renditions share the key (§4.2, "Spatial Audio"). Details: `docs/apple-music-reference.md` §5.9.
-- **Music videos**: Widevine HLS (`cbcs`, separate video and audio renditions). A software CDM gets keys for SD video only (≤864×486) at level `SW_SECURE_DECODE`, which only the CDM's own decoder may use; HD needs HDCP and 4K is refused (§4.2, `docs/apple-music-reference.md` §4.5).
-- **Local broadcasters' streams**: clear (`docs/apple-music-reference.md` §5.1):
+- **Spatial Audio (`enhancedHls`)**: for most Atmos songs Apple issues Widevine keys of the binaural AAC rendition (`cbcs`, 48 kHz stereo), played through the same host and lanes (`playspike -spatial <song>`, `-spatial-flow <songs>`); the E-AC-3 renditions share the key ("Spatial Audio"). Details: `docs/apple-music-reference.md`, "Badges and explicit content".
+- **Music videos**: Widevine HLS (`cbcs`, separate video and audio renditions). A software CDM gets keys for SD video only (≤864×486) at level `SW_SECURE_DECODE`, which only the CDM's own decoder may use; HD needs HDCP and 4K is refused ("Parent and child", `docs/apple-music-reference.md`, "Music video").
+- **Local broadcasters' streams**: clear (`docs/apple-music-reference.md`, "Playing items"):
 
   | Broadcaster | Stream |
   | --- | --- |
@@ -549,7 +549,7 @@ SQLite, libSQL-compatible, with migrations in `internal/db/migrations` numbered 
 | `library_items`, `playback_history`, `favorites`, `pins` | Library membership, local history, ratings (mirrors `/v1/me/ratings`), pins |
 | `library_music_videos` | User data: IDs, title, artist, album, length, release date, genre, flags, Apple's 16:9 artwork URL and size, `position` (Apple's order) and `generation` (the run that last saw it; no `library_items` rows) |
 | `sync_state`, `search_fts` | Per domain: offset or cursor, total, last success, last full run, last error; FTS5 over titles, artists and albums |
-| `recent_searches`, `release_reminders`, `notifications`, `tracked_artists`, `artist_releases`, `artist_tracker_state` | User data, wiped on sign-out: searched terms and opened results; pre-release albums to announce on release day; the notification centre and the artist tracker (§3) |
+| `recent_searches`, `release_reminders`, `notifications`, `tracked_artists`, `artist_releases`, `artist_tracker_state` | User data, wiped on sign-out: searched terms and opened results; pre-release albums to announce on release day; the notification centre and the artist tracker ("Process model") |
 | `accounts` | Storefront, its default and supported content languages, restricted flag, when the MUT was obtained and last validated, and the profile name (`profile_name`, `profile_checked_at`) that For You's greeting reads at cold start with no request. Never tokens or the profile handle; deleted at sign-out. |
 | Catalogue response cache | Key, fetched at, expiry |
 
@@ -559,14 +559,14 @@ The code is in `internal/library`.
 
 - **Full sync**: reads `meta.total` with `limit=1`, then fetches offset pages of 100 in parallel.
 - **Incremental sync** (`library.Incremental`) runs at start-up and after edits, domains in parallel: songs and albums newest-added first (`sort=-dateAdded`) up to the first stored item; the artist count; the playlist list (tracks and folders only for playlists whose `lastModifiedDate` moved); ratings only for items stored since the last ratings run. A domain whose local count then differs from Apple's runs fully at once.
-- **Personal mixes** (`pl.pm-…`): the list is read with `include=catalog` and a mix takes its stamp from its catalogue copy (`applemusic.Playlist.Modified`), because Apple regenerates a mix there and never moves the library copy's stamp (`docs/apple-music-reference.md` §3.3). Opening a mix's page checks that stamp (at most every 5 minutes) and refetches its tracks if it moved.
+- **Personal mixes** (`pl.pm-…`): the list is read with `include=catalog` and a mix takes its stamp from its catalogue copy (`applemusic.Playlist.Modified`), because Apple regenerates a mix there and never moves the library copy's stamp (`docs/apple-music-reference.md`, "Personal mixes"). Opening a mix's page checks that stamp (at most every 5 minutes) and refetches its tracks if it moved.
 - **Music videos** (`library.DomainMusicVideos`) are always read whole (`/v1/me/library/music-videos`, pages of 100, a checkpoint per page), because Apple can't list them by date; the domain has no say in whether the others run fully (`fullDue` skips it). `LibraryService.MusicVideos` reads the stored copy once the domain has completed a sync (so the page works offline), else Apple. Removing one deletes the copy once Apple has accepted the delete.
 - **Full run** (removals, metadata edits, ratings changed elsewhere): on "Sync now" and every 72 hours (`library.FullSyncEvery`).
 - **When a sync runs**: after first paint when the last complete sync is over 6 hours old (`services.SyncStaleAfter`); on sign-in; after an add made in Sona (only the domains it touches); on "Sync now"; the shallow checks below; and at a pre-added album's release, the one timer-driven sync.
 
 ### Checks for changes made on other devices
 
-Apple has no change feed and no cheap change signal (`docs/apple-music-reference.md` §3.4). The one stamp users edit elsewhere is a playlist's `lastModifiedDate`, which comes with the playlist list, so a check is the playlists part of an incremental sync and nothing more.
+Apple has no change feed and no cheap change signal (`docs/apple-music-reference.md`, "Change signals"). The one stamp users edit elsewhere is a playlist's `lastModifiedDate`, which comes with the playlist list, so a check is the playlists part of an incremental sync and nothing more.
 
 | Trigger | Rule |
 | --- | --- |
@@ -580,13 +580,13 @@ Apple has no change feed and no cheap change signal (`docs/apple-music-reference
 ### Pre-added (unreleased) albums
 
 - The albums walk asks the web host (`amp-api`, `platform=web`) for the included catalogue album's `isSingle,releaseDate,isPrerelease` and stores `albums.is_prerelease` and `albums.catalog_release_date`; a song stores `tracks.no_play_params`, because Apple gives a song not out no `playParams`. The incremental run asks again, by ID, for albums still ahead (`UpcomingLibraryAlbums`) and every song without `playParams` (`UnplayableLibrarySongs`), because the newest-first walk stops at the first row it has.
-- **Out or not** is one rule in SQL (`internal/library/release.go`): the song's own date, else its `playParams`, else its album's catalogue date, by the library's clock (`Library.SetClock`; `Deps.Now`). The query applies it, not a stored flag: Songs, its count, an artist's songs, favourites and library search leave a song not out out; `Library.Album` lists all songs with `Song.Unreleased` set; `library.SongUnreleased` answers playback. Apple credits placeholders to an artist named "unknown", which `shownArtist` hides. Shapes: `docs/apple-music-reference.md` §3.1.
+- **Out or not** is one rule in SQL (`internal/library/release.go`): the song's own date, else its `playParams`, else its album's catalogue date, by the library's clock (`Library.SetClock`; `Deps.Now`). The query applies it, not a stored flag: Songs, its count, an artist's songs, favourites and library search leave a song not out out; `Library.Album` lists all songs with `Song.Unreleased` set; `library.SongUnreleased` answers playback. Apple credits placeholders to an artist named "unknown", which `shownArtist` hides. Shapes: `docs/apple-music-reference.md`, "A pre-added (unreleased) album in the library".
 - **The release sync** (`internal/services/library_release_sync.go`) brings the names, covers, catalogue IDs and `playParams` Apple publishes at release into the library without a restart. `LibraryService` keeps one timer (`releaseSync`) for the earliest release among albums not out (`Library.PendingReleases`; a date-only release is the machine's local midnight). Two minutes after it (`releaseSyncDelay`) it runs the incremental sync through `syncSoon` (waiting for a running sync, never overlapping); if Apple still shows the album as not out it repeats 15 minutes, 1 hour and 6 hours later (`releaseSyncBackoff`), then waits for the next start-up's staleness rule. The timer is set again after every sync (not a shallow check), when the network opens, when an item leaves the library and on sign-in, and cancelled at sign-out and shutdown; private listening makes no difference.
 - Go's timers stand still during sleep and ignore clock changes, so a wait is cut at one minute (`releaseSyncCheck`, as `RemindersService` does) and the wall clock compared with the cached due time: a release that passed asleep syncs at the first wake after it.
 
 ### Artists of a song and an album, stored
 
-- Apple's library song and album name their first artist only, so "A & B" is a library artist of its own. The catalogue copy lists each credited artist (`docs/apple-music-reference.md` §4.4); the library albums walk can't give it (`include=artists` names the library artist).
+- Apple's library song and album name their first artist only, so "A & B" is a library artist of its own. The catalogue copy lists each credited artist (`docs/apple-music-reference.md`, "Song"); the library albums walk can't give it (`include=artists` names the library artist).
 - After the songs and after the albums domain, `Syncer.syncCredits` (`internal/library/credits.go`) asks the catalogue (`applemusic.Client.Songs` and `.Albums`, `include=artists`, 100 IDs per request, four requests at a time) about library items not yet asked that have a catalogue ID and an artist string that may name several (`applemusic.MayNameSeveral`). Never one request per item.
   - Only items added since are asked afterwards (`credits_checked`); an item whose artist string or catalogue ID changed is asked again. It needs a storefront (`Syncer.Storefront`: the account's, else the locale's); without one nothing is asked. An upload keeps its artist string.
   - An item whose artist string names one artist has its credits deleted and is marked checked in the same transaction, with no request. A failure is logged and the items stay under their library artist until the next sync (a song's failure doesn't stop the albums). The cold start reads SQLite only.
@@ -615,7 +615,7 @@ So Recently added, Albums, Songs and Artists are as old as the last sync: at mos
 
 ### Budget
 
-- **Cold start**: the window shows the shell immediately and the first queries hit SQLite only. The network and the CDM host start after first paint. The stored token is read from the keyring in the background (`auth.Manager.Start`, `docs/auth.md` §5), so a slow keyring holds sign-in, never the window.
+- **Cold start**: the window shows the shell immediately and the first queries hit SQLite only. The network and the CDM host start after first paint. The stored token is read from the keyring in the background (`auth.Manager.Start`, `docs/auth.md`, "Lifecycle and state machine"), so a slow keyring holds sign-in, never the window.
 - **Target**: an interactive shell in under 500 ms on a warm cache; the `startup: first paint` log line is the measure (`site/src/content/docs/contributing/performance.md`, "Measure UI performance").
 - **Drawing**: MyGo paints on the GPU. No layout, text shaping or image work per frame: build values once, invalidate narrowly, keep long lists in virtualised `Scroll`s. `MYGO_FRAME_STATS` and the inspector show where a slow frame went.
 - **Effects**: backdrops are pre-blurred in Go (tiny blurred JPEGs plus a scrim), never blurred live behind scrolling content; "Reduce effects" gives solid surfaces.
@@ -680,8 +680,8 @@ Linux, macOS and Windows all ship releases and play through the CDM host. Every 
 | Audio sink | `pipewiresink` | `osxaudiosink` (Core Audio) | `wasapi2sink` |
 | Keyring | Secret Service | Keychain | Credential Manager |
 | Config paths | XDG | `~/Library/...` | `%APPDATA%`, `%LOCALAPPDATA%` |
-| Updates | Package manager or AppImageUpdate | In place (§3, "Updates") | In place (§3, "Updates") |
-| CDM host sandbox | Namespaces, Landlock, seccomp | `sandbox-exec` | AppContainer (§4.4) |
+| Updates | Package manager or AppImageUpdate | In place ("Updates") | In place ("Updates") |
+| CDM host sandbox | Namespaces, Landlock, seccomp | `sandbox-exec` | AppContainer ("Sandbox") |
 | Media keys, Now Playing | MPRIS | `internal/nowplaying` over MyGo's `NowPlaying` (MPNowPlayingInfoCenter) | The same, over SystemMediaTransportControls |
 | Notifications | `org.freedesktop.Notifications` | UNUserNotificationCenter (needs the app bundle): title, text and a click, no artwork or Next button | Notification-area balloons shown as toasts (`notify_desktop.go`), same limits |
 | Start at login | XDG autostart entry | SMAppService (needs the bundle) | A `Sona` value in the user's `Run` key (`login_desktop.go`); Task Manager's `StartupApproved` can turn it off; a moved portable copy reads as off |
@@ -699,7 +699,7 @@ A bare macOS `bin/sona` reports the bundle-only integrations unavailable and say
 
 ### macOS
 
-Source builds are a plain `bin/sona`. The bundle's GStreamer is the audio engine's alone (`build/darwin/bundle.sh` trims it to the playback plugins); motion artwork plays through AVFoundation (§8).
+Source builds are a plain `bin/sona`. The bundle's GStreamer is the audio engine's alone (`build/darwin/bundle.sh` trims it to the playback plugins); motion artwork plays through AVFoundation ("Performance").
 
 **Apple Music links**: `Sona.app` declares `music`, `musics`, `itms` and `itmss` (`Info.plist.in`), but macOS keeps Music.app as handler until the user picks another app. Settings → General → **Open Apple Music links in Sona** asks for it (`services.Platform.LinkHandler`: NSWorkspace's `URLForApplicationToOpenURL:` to read, `setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:` to set; `cmd/sona/linkhandler_darwin.go`; macOS may ask for confirmation). A source build and the development bundle (`devbundle.sh` removes the URL types) can't be chosen, and the row says so. `https://music.apple.com` links belong to Apple's apps and the browser: use File → Open Link from Clipboard…, or `sona open`.
 
@@ -707,7 +707,7 @@ Source builds are a plain `bin/sona`. The bundle's GStreamer is the audio engine
 
 - **A package** (the `.zip`, the installer and the update archive) holds `sona.exe` (linked against the official GStreamer 1.28 MinGW package) and `sona_cdm_shim.dll`; the GStreamer DLLs that `sona.exe`, the plugins and the scanner import (found by walking import tables); `lib\gstreamer-1.0\` with only the audio plugins playback uses; `libexec\gstreamer-1.0\gst-plugin-scanner.exe`; `licenses\`. Never the CDM: `package.sh` and `smoke.sh` fail if a `widevinecdm*` file is anywhere in a package.
 - **GStreamer paths**: `internal/playback/gstbundle` runs at start when `lib\gstreamer-1.0` is beside the executable: it points `GST_PLUGIN_SYSTEM_PATH_1_0` at that folder, empties `GST_PLUGIN_PATH_1_0` (only the bundle's plugins load) and points `GST_PLUGIN_SCANNER` and `GST_REGISTRY_1_0` (`%LOCALAPPDATA%\Sona\gstreamer-1.0`) at the rest. The CDM host child inherits it all.
-- **Playback**: the same CDM host with GStreamer's WASAPI output (§4.2, "Output resilience"). The output list comes from Core Audio in the UI process (`IMMDeviceEnumerator`: active render endpoints, whose IDs are wasapi2's `device.id`, and the default console endpoint), so the UI process loads no GStreamer plugin. Motion artwork plays through Media Foundation in the UI process (§8). Apple's licence server licenses this host (checked weekly and on dispatch by `windows-playback.yml`).
+- **Playback**: the same CDM host with GStreamer's WASAPI output ("Output resilience"). The output list comes from Core Audio in the UI process (`IMMDeviceEnumerator`: active render endpoints, whose IDs are wasapi2's `device.id`, and the default console endpoint), so the UI process loads no GStreamer plugin. Motion artwork plays through Media Foundation in the UI process ("Performance"). Apple's licence server licenses this host (checked weekly and on dispatch by `windows-playback.yml`).
 - **Audio priority (MMCSS)**: the sink's render thread (`GstWasapi2Rbuf`) registers with the "Pro Audio" task before it opens the device and ignores a failure; the capability-less AppContainer token may register. Sona measures rather than assumes (`cdmhost/realtime_windows.go`): the child reports its `GstWasapi2Rbuf` threads and the outcome of one registration of its own, and the parent reads those threads' base priority from a Toolhelp snapshot. At 16 or above it is MMCSS's (a normal-priority-class thread tops out at 15; "Pro Audio" gives 23–26) and Diagnostics → Audio priority reads "Realtime · priority 24 (MMCSS)"; below, "Normal". It is the priority when the output starts, not over time.
 - **The shim**: Google's CDM is built with the MSVC C++ ABI, which cgo's MinGW can't speak, so `internal/playback/widevine/shim.cc` is built with MSVC into `sona_cdm_shim.dll` (`build/windows/build-shim.sh`, static CRT) beside `sona.exe`; `shim_windows.c` gives cgo the same C API as thunks over its exports.
 - **Discord**: Sona's own client (`internal/discord/ipc_windows.go`) on the named pipes `\\.\pipe\discord-ipc-0` to `-9`, each used only when its server process runs as the current user (`docs/security-review.md`, "Discord IPC sockets").

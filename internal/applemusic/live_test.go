@@ -546,7 +546,7 @@ func TestLive(t *testing.T) {
 // on: a song's artists relationship lists every artist artistName joins, in
 // its order, and carries their names when the songs are asked for with
 // include=artists (Client.Song and the batched Client.Songs); a "feat." artist
-// stays in the title (docs/apple-music-reference.md §4.4).
+// stays in the title (docs/apple-music-reference.md, "Song").
 func TestLiveSongsNameTheirArtists(t *testing.T) {
 	l := liveClient(t)
 	const (

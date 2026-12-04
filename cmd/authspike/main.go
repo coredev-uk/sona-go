@@ -1,7 +1,7 @@
 // Command authspike signs in to Apple Music using the web player developer
 // token, validates the Music User Token, and optionally saves it to an env
-// file. By default it runs the loopback redirect flow (docs/auth.md §4) in
-// a browser; -native runs Sona's own Apple Account sign-in (§4.7) on the
+// file. By default it runs the loopback redirect flow (docs/auth.md, "MUT acquisition") in
+// a browser; -native runs Sona's own Apple Account sign-in ("Native sign-in") on the
 // terminal: account, password (not echoed) and two-factor code.
 //
 // Usage: authspike [-native] [-open=false] [-save .env]
