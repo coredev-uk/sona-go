@@ -5,7 +5,7 @@ description: The rules every change keeps for the keyboard, screen readers, cont
 
 Sona targets WCAG 2.2 AA in both themes. This page holds the rules every change keeps, what each check covers, and what is left to a person with a screen reader.
 
-MyGo's native UI reaches assistive technology through the platform's own API: AT-SPI on Linux (Orca), NSAccessibility on macOS (VoiceOver) and UI Automation on Windows (Narrator, NVDA). MyGo describes a frame only once assistive technology asks, and describes it as a tree of elements with a role, a name, a value, states and actions (`docs/ui/accessibility.md` in MyGo). What that tree can and cannot say shapes the rules below.
+MyGo's native UI reaches assistive technology through the platform's own API: AT-SPI on Linux (Orca), NSAccessibility on macOS (VoiceOver) and UI Automation on Windows (Narrator, NVDA). MyGo describes a frame only once assistive technology asks, and describes it as a tree of elements with a role, a name, a value, states and actions (see the accessibility notes in the MyGo repository). What that tree can and cannot say shapes the rules below.
 
 For the user's view of the same ground, see the [accessibility page](/accessibility/). For the rest of the UI rules, see [UI conventions](/contributing/ui-conventions/). To report a problem, open an issue on [GitHub](https://github.com/coredev-uk/sona-go/issues/new?template=bug_report.yml).
 
