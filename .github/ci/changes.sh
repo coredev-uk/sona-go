@@ -40,7 +40,10 @@
 # theirs changes, in the nightly and on dispatch, and their compile and lint
 # are in the check on every commit.
 #
-# A //go:build line that names an OS only negated (!windows) is shared code.
+# A //go:build line that names an OS only negated (!windows) is shared code,
+# and so is one that builds on Linux as well as elsewhere
+# (linux || (cgo && (darwin || windows))): the Linux tests cover it. Only code
+# that does not build on Linux runs the other platforms' jobs.
 # `unix` counts as Linux, as the other _unix files do.
 set -euo pipefail
 
@@ -143,9 +146,12 @@ classify() {
 			done
 			if $only_os && ! $any_neg; then
 				check=true
+				if $l; then
+					linux=true
+					return
+				fi
 				if $w; then windows=true; fi
 				if $d; then macos=true; fi
-				if $l; then linux=true; fi
 				return
 			fi
 		fi
