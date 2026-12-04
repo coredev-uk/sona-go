@@ -13,7 +13,7 @@ import (
 // Protocol v2 is what add-ons speak: newline-delimited JSON frames over
 // the channel the supervisor gives the add-on (its standard input and
 // output), never over the D-Bus bus or the command socket, which carry the
-// v1 commands of this package and refuse every v2 method. docs/addons.md
+// v1 commands of this package and refuse every v2 method. site/src/content/docs/reference/addons.md
 // documents every frame; the Go side of it is here (types, limits,
 // permissions) and in addon_session.go (the session).
 

@@ -22,7 +22,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/scrobble"
 )
 
-// AddonsService supervises add-ons (docs/addons.md): it lists the folders of
+// AddonsService supervises add-ons (site/src/content/docs/reference/addons.md): it lists the folders of
 // the user's add-ons directory with their manifests, grants permissions when
 // the user enables one, and runs the enabled ones after the first paint,
 // restarting a crashed one with a growing wait and switching it off after

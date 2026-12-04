@@ -115,7 +115,7 @@ func (a *addonEnv) waitState(t *testing.T, id string, want AddonState) AddonInfo
 }
 
 // hangGuard only turns a lost wake-up into a failure: what a test waits for
-// arrives as soon as the machine lets it, however loaded it is (docs/testing.md,
+// arrives as soon as the machine lets it, however loaded it is (site/src/content/docs/contributing/test-reference.md,
 // "Timing in tests").
 const hangGuard = 30 * time.Second
 

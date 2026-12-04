@@ -12,7 +12,7 @@ import (
 // Sona's own executable with `--addon <id>`, so the release's signature
 // covers them and no separate key exists. They run under the same
 // supervisor, the same protocol and the same permission checks as any other
-// add-on; what only they get is listed in docs/addons.md (Bundled add-ons).
+// add-on; what only they get is listed in site/src/content/docs/reference/addons.md (Bundled add-ons).
 
 //go:embed bundled/*.json
 var bundledFS embed.FS

@@ -50,7 +50,7 @@ func Tester(t testing.TB, env *module.Env, view func(*ui.Context), w, h int) *Se
 
 // HangGuard is how long a wait on state lasts before the test calls it hung.
 // It guards against a wake-up that never comes and is not a speed limit: a
-// shared runner under -race only makes a wait longer (docs/testing.md,
+// shared runner under -race only makes a wait longer (site/src/content/docs/contributing/test-reference.md,
 // "Timing in tests").
 const HangGuard = 30 * time.Second
 

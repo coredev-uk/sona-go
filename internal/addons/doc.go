@@ -2,7 +2,7 @@
 // manifest (addon.json), finding add-ons in a folder and refusing the unsafe,
 // the environment and sandbox a native add-on runs in, the host that
 // runs a WebAssembly add-on inside Sona (wasm.go) and its log. The
-// protocol is internal/cli's (docs/addons.md); the supervisor that starts add-ons
+// protocol is internal/cli's (site/src/content/docs/reference/addons.md); the supervisor that starts add-ons
 // is internal/services' AddonsService.
 //
 // Every native add-on runs in the OS sandbox (package sandbox) with the folders

@@ -55,7 +55,7 @@ Call `theme.Apply(c)` at the top of every view. A development build reloads the 
 - Pre-blur backdrops in Go. Never blur live.
 - Respect Reduce effects and reduced motion (`theme.ReduceEffects()`, `theme.ReducedMotion()`).
 
-To measure a change, see [docs/performance.md](https://github.com/coredev-uk/sona-go/blob/main/docs/performance.md).
+To measure a change, see [Performance](/contributing/performance/).
 
 ## Accessibility
 

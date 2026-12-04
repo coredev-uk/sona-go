@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// The manifest examples of docs/addons.md are what ParseManifest accepts
+// The manifest examples of site/src/content/docs/reference/addons.md are what ParseManifest accepts
 // (internal/cli's tests check them against the page's JSON schema), and the
 // limits the page states are the code's.
 func TestDocManifestExamplesParse(t *testing.T) {
-	b, err := os.ReadFile("../../docs/addons.md")
+	b, err := os.ReadFile("../../site/src/content/docs/reference/addons.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestDocManifestExamplesParse(t *testing.T) {
 		}
 	}
 	if MaxManifestBytes != 64<<10 || MaxNameRunes != 60 || MaxDescRunes != 300 || MaxCommandBytes != 200 || MaxScanned != 100 || LogBytes != 1<<20 || logBackups != 1 || MaxLogLine != 4096 {
-		t.Error("a limit changed; update docs/addons.md")
+		t.Error("a limit changed; update site/src/content/docs/reference/addons.md")
 	}
 	for _, code := range []string{
 		ProblemUnreadable, ProblemTooLarge, ProblemManifest, ProblemID, ProblemReservedID, ProblemIDMismatch, ProblemName,

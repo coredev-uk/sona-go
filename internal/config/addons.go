@@ -6,7 +6,7 @@ import (
 )
 
 // Addons is what the user decided about each add-on, by add-on ID: it is
-// the one place a permission is granted (docs/addons.md). It describes this
+// the one place a permission is granted (site/src/content/docs/reference/addons.md). It describes this
 // computer, so settings exports leave it out and an import never touches
 // it: code is approved where it runs, and an imported file must not be able
 // to approve any.

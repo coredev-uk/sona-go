@@ -9,7 +9,7 @@ import (
 
 // What an add-on may contribute to Sona's own surfaces: actions on items,
 // commands in the palette and rows in its own section of Settings. Sona draws
-// all of it; choosing one sends the add-on an invoke (docs/addons.md). Every
+// all of it; choosing one sends the add-on an invoke (site/src/content/docs/reference/addons.md). Every
 // label is plain text, shown with the add-on's name.
 
 // Limits of the contributions.

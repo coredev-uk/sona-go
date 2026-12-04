@@ -406,7 +406,7 @@ Whether the sandbox is used is decided once per process, on the first host start
 
 ### Native add-ons
 
-A native add-on (docs/addons.md) is a program somebody else wrote that Sona runs beside itself: the one component that runs code the user chose rather than code Sona was released with. It speaks protocol v2 over its standard input and output, and #304 puts the OS around the process.
+A native add-on (site/src/content/docs/reference/addons.md) is a program somebody else wrote that Sona runs beside itself: the one component that runs code the user chose rather than code Sona was released with. It speaks protocol v2 over its standard input and output, and #304 puts the OS around the process.
 
 **What it does.** It hears Sona's events and sends calls, each behind a permission the user approved; it contributes menu entries, palette commands and settings rows that Sona draws; it may keep files in a data folder of its own. Bundled add-ons (#302) are Sona's own executable started with `--addon <id>`; they run under the same sandbox.
 
@@ -715,7 +715,7 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 
 ### WebAssembly add-ons
 
-**What it does.** An add-on whose manifest says `runtime: "wasm"` (`docs/addons.md`) is a WebAssembly module that Sona runs **inside its own process**, on [wazero](https://github.com/tetratelabs/wazero) (v1.12.0, Apache-2.0, pure Go, no cgo), in `internal/addons` (`wasm.go`, `wasmfs.go`, `wasmcache.go`, `module.go`). It speaks protocol v2 over WASI standard input and output. The supervisor (`services/addons.go`) starts it after the first paint, on a goroutine of its own, never on the UI thread.
+**What it does.** An add-on whose manifest says `runtime: "wasm"` (`site/src/content/docs/reference/addons.md`) is a WebAssembly module that Sona runs **inside its own process**, on [wazero](https://github.com/tetratelabs/wazero) (v1.12.0, Apache-2.0, pure Go, no cgo), in `internal/addons` (`wasm.go`, `wasmfs.go`, `wasmcache.go`, `module.go`). It speaks protocol v2 over WASI standard input and output. The supervisor (`services/addons.go`) starts it after the first paint, on a goroutine of its own, never on the UI thread.
 
 **Why it needs no OS sandbox.** The OS sandbox for native add-ons takes rights from a program the OS runs with the user's. A module has none to take: the only way out of it is a host function Sona defines. Sona gives it WASI preview 1 over its standard streams, the clock, random bytes, its arguments and a small environment, and one folder. WASI preview 1 has no function for a socket, a process or the host's environment, so there is nothing to deny.
 
@@ -732,7 +732,7 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 | The module does not leave when asked | `shutdown`, end of input, one second, then a kill that stops it at its next loop or call and frees a read or write it waits in | `TestWasmStopKillsADeafModule`, `TestWasmAddonStopsAtQuit` |
 | The file is swapped after it was checked | The module is read once from the open file (a regular file of the user's, not writable by others, inside the folder, at most 32 MiB) and those bytes are what is compiled. `sona addons dev` does the same on every system | `TestDevRunsAWasmAddon`, `TestDevWasmRunsWhereNativeCannot` |
 | The compiled-code cache is poisoned | It is machine code Sona loads, and wazero checks only a CRC. The folder is Sona's own (cache directory, mode 0700), outside every add-on's reach. An entry or folder that isn't the user's, or that others can write, drops the whole cache; it is kept to 256 MiB | `TestWasmCache` |
-| The module floods Sona with frames | The session's limits, as for a native add-on: 1 MiB a frame, 256 frames unread, call rates | `docs/addons.md`, "Limits" |
+| The module floods Sona with frames | The session's limits, as for a native add-on: 1 MiB a frame, 256 frames unread, call rates | `site/src/content/docs/reference/addons.md`, "Limits" |
 
 **Residual risks.**
 
@@ -764,7 +764,7 @@ Sona doesn't ship a privileged helper to get around a restricted user namespace,
 
 ### Sona's own add-ons
 
-**What it does.** Sona's Last.fm, ListenBrainz and Discord integrations are bundled add-ons (#302, `docs/addons.md`, "Bundled add-ons"): `sona --addon <id>`, Sona's own signed executable run by the add-on supervisor over protocol v2. They are registered in code and never read from `<config>`. Last.fm and ListenBrainz do their HTTP in their add-ons, including Last.fm's browser approval, whose token and session handling live in the add-on; Sona keeps the pipeline (tracker, private filter, persistent queue, backoff) and the stored sign-in, and sends the add-on only listens that passed the filter, as `scrobble.*` requests.
+**What it does.** Sona's Last.fm, ListenBrainz and Discord integrations are bundled add-ons (#302, `site/src/content/docs/reference/addons.md`, "Bundled add-ons"): `sona --addon <id>`, Sona's own signed executable run by the add-on supervisor over protocol v2. They are registered in code and never read from `<config>`. Last.fm and ListenBrainz do their HTTP in their add-ons, including Last.fm's browser approval, whose token and session handling live in the add-on; Sona keeps the pipeline (tracker, private filter, persistent queue, backoff) and the stored sign-in, and sends the add-on only listens that passed the filter, as `scrobble.*` requests.
 
 **Threats and controls.**
 
@@ -854,7 +854,7 @@ nix run nixpkgs#gitleaks -- dir --config .gitleaks.toml --redact .
 
 ### Fuzzing
 
-**What it does.** The parsers that read untrusted bytes have Go fuzz targets, listed in [testing.md](testing.md), "Fuzzing", with what each asserts: the CDM's manifest and CRX3 parsers (`internal/playback/cdm`), the fMP4 and CENC parser (`internal/playback/fmp4`: init segments, fragments, the movie header, loudness), HLS playlists (`internal/playback/hls`), the motion-artwork remuxer and its playlists (`internal/motion`) and the artwork decoder with its pixel limit and the cover-upload check (`internal/artwork`). The targets of the data parsers (lyrics, Apple's decoders, the settings import, update archives and manifests, the diagnostics bundle) are listed with theirs. The seeds run in every `go test`; `.github/workflows/fuzz.yml` searches for new inputs, two minutes a target, every week.
+**What it does.** The parsers that read untrusted bytes have Go fuzz targets, listed in `site/src/content/docs/contributing/test-reference.md`, "Fuzzing", with what each asserts: the CDM's manifest and CRX3 parsers (`internal/playback/cdm`), the fMP4 and CENC parser (`internal/playback/fmp4`: init segments, fragments, the movie header, loudness), HLS playlists (`internal/playback/hls`), the motion-artwork remuxer and its playlists (`internal/motion`) and the artwork decoder with its pixel limit and the cover-upload check (`internal/artwork`). The targets of the data parsers (lyrics, Apple's decoders, the settings import, update archives and manifests, the diagnostics bundle) are listed with theirs. The seeds run in every `go test`; `.github/workflows/fuzz.yml` searches for new inputs, two minutes a target, every week.
 
 **Threats.** A parser bug that whoever controls a response (a compromised CDN, a broken TLS session, a crafted file) can reach: a panic in a goroutine nothing recovers ([F19](#f19-the-motion-artwork-remuxer-panicked-on-a-huge-tfhd-base-offset), [F20](#f20-the-fmp4-parser-panicked-on-crafted-init-segments-and-fragments)), an allocation sized by a declared count or dimension ([F21](#f21-server-declared-counts-and-lengths-allocated-without-limit), [F22](#f22-artwork-from-the-cdn-was-decoded-without-a-pixel-limit)), or a number that wraps into a wrong, negative or oversized one.
 
@@ -862,7 +862,7 @@ nix run nixpkgs#gitleaks -- dir --config .gitleaks.toml --redact .
 
 - **A target asserts the parser's invariants, not only that it returns.** Bounds relative to the input (the output of the remuxer, the samples and subsamples of a fragment, the allocation a refused image header costs), offsets and slices within the buffer, counts consistent with sizes, durations and byte ranges that do not wrap, and a round trip where the package has a writer. Each target's comment lists them.
 - **The seeds are the known shapes.** Each advisory's input is a seed of its parser's target (`wrapping-saio-x52q`, `sample-count-q88j`, `huge-base-data-offset-587h`, `png-bomb-40000-v66p`), so a regression fails `go test` at once, and every input a target has found is kept as a seed with its fix.
-- **The weekly job finds the rest.** A failing target fails its job and keeps the input as an artifact for 14 days; it opens no issue, because a crasher that can be reached is a vulnerability, reported privately ([SECURITY.md](../SECURITY.md)) before the input is committed. The workflow, and what to do with a finding, are in [testing.md](testing.md), "When a target finds something", and `docs/maintainers/ci-workflows.md`.
+- **The weekly job finds the rest.** A failing target fails its job and keeps the input as an artifact for 14 days; it opens no issue, because a crasher that can be reached is a vulnerability, reported privately ([SECURITY.md](../SECURITY.md)) before the input is committed. The workflow, and what to do with a finding, are in `site/src/content/docs/contributing/test-reference.md`, "When a target finds something", and `docs/maintainers/ci-workflows.md`.
 
 **Residual risks.** Fuzzing shows the inputs it reached and the invariants say what to look for: two minutes a target a week is a floor, and a bug that needs a structure the fuzzer does not build (a large, valid file; a long sequence of boxes that must agree) may take many runs. The artwork targets decode only pictures up to 4 megapixels, so the refusal of a header over the 40-megapixel limit is checked, and the decoding between the two sizes is not. Code that is not Go (the Widevine CDM, GStreamer, WebKit) is not fuzzed here. The failing run's log of a public repository shows its failure message, which can quote values of the input.
 

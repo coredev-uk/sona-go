@@ -173,7 +173,7 @@ jobs:
   #   host   golangci-lint of the host build and of the e2e build
   #   tags   golangci-lint of the development (-tags dev) and probe builds
   #   cross  golangci-lint for Windows and for macOS, cgo off: every package
-  #          must type-check there (docs/platforms.md, "Type-check and
+  #          must type-check there (site/src/content/docs/contributing/platforms.md, "Type-check and
   #          cross-build"), which needs no system packages and no cross
   #          compiler; a package lints only in the build that compiles it, so
   #          a finding in Windows-only, macOS-only or tag-gated code shows
@@ -270,8 +270,8 @@ jobs:
         if: ${{ matrix.leg == 'static' }}
         run: go tool mygo vet internal/ui
 
-      # Both message catalogues match the source (docs/translations.md,
-      # "Add or change a UI string").
+      # Both message catalogues match the source (site/src/content/docs/contributing/translations.md,
+      # "Add or change a string").
       - name: Check the message catalogues
         if: ${{ matrix.leg == 'static' }}
         run: go run ./cmd/i18ntool extract -check
@@ -360,7 +360,7 @@ jobs:
     # The full race pass (the ui pool's four shards) gets 20 min; every other
     # shard keeps 10. Its packages get 18 of them (TEST_FLAGS), not go test's
     # 10: features/player alone took 9m40s in v0.7.0-rc.9's run and was cut
-    # at 10 in rc.10's (docs/testing.md, "Timing in tests").
+    # at 10 in rc.10's (site/src/content/docs/contributing/test-reference.md, "Timing in tests").
     timeout-minutes: ${{ matrix.pool == 'ui' && matrix.race == '1' && 20 || 10 }}
     permissions:
       contents: read
@@ -780,7 +780,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The macOS and Windows builds (docs/platforms.md, "Platform support"). They
+  # The macOS and Windows builds (site/src/content/docs/contributing/platforms.md, "Platform support"). They
   # run only when a change touches that platform's files (the changes job's
   # `macos` and `windows`: *_darwin.go, build/darwin, setup-macos for the Mac;
   # *_windows.go, build/windows, setup-windows and the CDM shim for Windows),
@@ -873,7 +873,7 @@ jobs:
       GOFLAGS: -tags=sqlite_fts5
       # A UI package under -race beside the shard's other packages on a shared
       # macOS runner can pass go test's 10 minutes (the player's did on the
-      # nightly of 2026-11-22): a hang guard, not a speed limit (docs/testing.md,
+      # nightly of 2026-11-22): a hang guard, not a speed limit (site/src/content/docs/contributing/test-reference.md,
       # "Timing in tests"), kept under the job's 30 minutes so a hang still
       # dumps its goroutines.
       TEST_FLAGS: -timeout 25m

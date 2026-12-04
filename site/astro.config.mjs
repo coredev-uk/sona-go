@@ -43,7 +43,11 @@ export default defineConfig({
           items: [
             { slug: 'contributing/setup' },
             { slug: 'contributing/build-and-run' },
+            { slug: 'contributing/commands' },
             { slug: 'contributing/test' },
+            { slug: 'contributing/test-reference' },
+            { slug: 'contributing/platforms' },
+            { slug: 'contributing/performance' },
             { slug: 'contributing/architecture' },
             { slug: 'contributing/ui-conventions' },
             { slug: 'contributing/accessibility' },
@@ -55,7 +59,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
-          items: [{ slug: 'reference/theme-format' }, { slug: 'reference/cli' }],
+          items: [{ slug: 'reference/theme-format' }, { slug: 'reference/cli' }, { slug: 'reference/addons' }],
         },
       ],
     }),

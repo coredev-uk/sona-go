@@ -496,7 +496,7 @@ func TestKillEndsEverythingInItsNamespace(t *testing.T) {
 func skipIfRefused(t *testing.T, err error) {
 	t.Helper()
 	if reason, ok := ReasonOf(err); ok && (reason == ReasonUserNamespaceRestricted || reason == ReasonNoUserNamespace) && os.Getenv(envRequire) != "1" {
-		t.Skipf("this system refuses the sandbox: %v (see docs/testing.md)", err)
+		t.Skipf("this system refuses the sandbox: %v (see site/src/content/docs/contributing/test-reference.md, Sandbox tests)", err)
 	}
 }
 

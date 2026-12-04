@@ -114,7 +114,7 @@ in
 
   # Each script is the justfile recipe of its name, so `dev` here and
   # `just dev` (Windows, or anywhere just is installed) run the same commands
-  # (docs/development.md, "Developer commands").
+  # (site/src/content/docs/contributing/commands.md).
   scripts =
     lib.genAttrs
       [

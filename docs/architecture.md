@@ -69,7 +69,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 | Platform libraries | `github.com/zalando/go-keyring` (Secret Service, Credential Manager; the macOS Keychain is Security.framework through purego, `internal/auth/store`), `github.com/godbus/dbus/v5`, `golang.org/x/sync` |
 | Artwork decoding | The standard library's `image/jpeg` and `image/png` only, with resizing in `internal/artwork`, so no TIFF, BMP or WebP decoder is linked |
 | cgo | GStreamer 1.x (`gstreamer-1.0`, `gstreamer-app-1.0`; on Linux also `gstreamer-video`, for the motion artwork decoder) and `dlopen` for the CDM through a C++ shim |
-| Development environment | devenv (Nix), described in `docs/development.md` |
+| Development environment | devenv (Nix), described in `site/src/content/docs/contributing/setup.md` |
 
 One Go process draws the whole interface on the GPU, over GTK3 on Linux, AppKit on macOS and Win32 on Windows. MyGo itself loads GTK3, Pango and the GL libraries by soname (purego) and needs no cgo.
 
@@ -145,7 +145,7 @@ The shell lives in `internal/ui/app` and `services/desktop.go`.
 - **Mini player**: a second, fixed-size, always-on-top window shown in the main window's place.
 - **Start hidden**: `--hidden` (the XDG autostart entry's "Start in the tray") starts with no window, when there is a tray. Autostart is opt-in: an XDG entry on Linux, MyGo's login item on macOS and Windows, where the settings say whether a start at login opens in the tray (`cmd/sona/login_desktop.go`, §9).
 - **Bringing the window forward**: MPRIS `Raise`, the tray and a second launch do it. Apple Music links (`music://`, `itms://`, music.apple.com) open their page.
-- **Title bar**: the system's inset buttons on macOS. On stacking Linux desktops and Windows, a hidden title bar under Sona's top bar with MyGo's buttons in the desktop's layout (`internal/windowchrome` decides; `docs/platforms.md`, "Title bar and window controls").
+- **Title bar**: the system's inset buttons on macOS. On stacking Linux desktops and Windows, a hidden title bar under Sona's top bar with MyGo's buttons in the desktop's layout (`internal/windowchrome` decides; `site/src/content/docs/contributing/platforms.md`, "Title bar and window controls").
 - **Session end**: on macOS and Windows the OS ends the process as soon as the quit listeners return, and `Run` never does. An `OnWillQuit` listener (`cmd/sona/sessionend.go`) therefore saves the queue and position, ends the play and delivers its play activity within 3 s. Linux has no such signal: a SIGTERM quits as usual and `Run` returns.
 
 ### Integrations
@@ -159,7 +159,7 @@ Integrations (`services/integrations.go`) start after first paint:
 
 ### Add-ons
 
-Add-ons (`internal/addons`, `services/addons.go`, the protocol in `internal/cli`; reference in `docs/addons.md`) extend Sona from outside its code. `AddonsService` lists the folders of the user's add-ons directory, keeps the user's grant of each add-on's permissions and, after first paint, supervises the enabled ones: start, restart with a growing wait, switch off after five stops in a row, stop at quit. Every call into one is off the UI thread, and a hung add-on costs the caller its deadline and nothing else.
+Add-ons (`internal/addons`, `services/addons.go`, the protocol in `internal/cli`; reference in `site/src/content/docs/reference/addons.md`) extend Sona from outside its code. `AddonsService` lists the folders of the user's add-ons directory, keeps the user's grant of each add-on's permissions and, after first paint, supervises the enabled ones: start, restart with a growing wait, switch off after five stops in a row, stop at quit. Every call into one is off the UI thread, and a hung add-on costs the caller its deadline and nothing else.
 
 An add-on runs in one of two runtimes behind one interface (`addons.Running`), and `cli.Session` serves both the same way over the add-on's standard input and output:
 
@@ -178,7 +178,7 @@ An add-on runs in one of two runtimes behind one interface (`addons.Running`), a
 - Only two hosts are fetched: Apple's artwork CDN (`*.mzstatic.com`) and, for a playlist photo chosen in Apple's apps, Apple's blob storage (`store-<n>.blobstore.apple.com`, a fixed image only). Redirects elsewhere are refused.
 - Such a photo comes as a presigned URL that expires a day after the response that carried it and is signed anew in every response. Its key is the hash of its host and path, so each sync's new signature finds the cached copy, and the newest URL is the one fetched. The signature never reaches an error or the log. Sign-out removes the photo with the library's other playlist artwork (`db.UserArtwork`).
 - An artwork key at a size is derived from the nearest cached source at the exact box, and `backdrop.jpg` from the 64 px source.
-- Sources are fetched at 64, 256, 512, 1200 or 2048 px (`artwork.Sizes`), the smallest that covers the box; a request between two is scaled down from the larger source. The CDN already holds the first four for most artwork. Any other size is drawn by an origin on its first request (250 ms to 2 s against 10 to 25 ms), which is why 128 and 1024 are not in the list ([Measure artwork fetch times](performance.md#measure-artwork-fetch-times)).
+- Sources are fetched at 64, 256, 512, 1200 or 2048 px (`artwork.Sizes`), the smallest that covers the box; a request between two is scaled down from the larger source. The CDN already holds the first four for most artwork. Any other size is drawn by an origin on its first request (250 ms to 2 s against 10 to 25 ms), which is why 128 and 1024 are not in the list ([Measure artwork fetch times](https://sona.coredev.uk/contributing/performance/#measure-artwork-fetch-times)).
 - Downloads send `Accept: image/jpeg,image/png;q=0.9,*/*;q=0.8`. Apple's generated covers (`gen/`) are drawn on a CDN miss by an origin that answers 406 to an `Accept` without `*/*`.
 
 #### Playlist mosaics
@@ -493,7 +493,7 @@ It sends the certificate, licences and raw encrypted segment bytes to the child.
 With Settings → Playback → Sound → Spatial Audio on (`config.Audio.SpatialAudio`, off by default; the choice it makes with `SpatialOutput` is below; read for each item prepared and applied to the song playing at once), `native.prepare` still asks webPlayback (it gives the catalogue ID of a library song, and it is the fallback) while it asks the catalogue for the song's audio traits and `extendedAssetUrls.enhancedHls` (`applemusic.Client.SongAssets`; the answer and the parsed master are cached for 15 minutes, a failed lookup is not). A song with the `spatial` or `atmos` trait then plays like this (`internal/playback/native/spatial.go`):
 
 - **Which mix: the setting and the output.** Settings offers Off, Automatic (the default once Spatial Audio is on), Headphones, Speakers and, on macOS, Dolby Atmos (system spatializer). They are stored as the existing `audio.spatialAudio` bool (on/off) plus `audio.spatialOutput` (`automatic`, `headphones`, `speakers`, `atmos`; an absent or unknown value is `automatic`, so a file from before the choice keeps its meaning, and an older Sona reading a newer file still finds a bool: one key turned into a string would have failed the whole settings parse on a downgrade). `playback.SpatialMode.Mix(output)` is the one table: Headphones is always the binaural render, Speakers always the fold-down, Atmos always the E-AC-3 stream, and **Automatic is binaural on headphones and the fold-down on speakers and on an output the system doesn't classify**. The binaural render is an HRTF render for headphones; on speakers it is phasey and thin, where Apple's own stereo fold-down of the Atmos mix ("downmix") keeps its body.
-- **Which output.** `gst.OutputKind(device)` reads device metadata only, from the listing the Settings output row already uses (`gst.AudioSinks`), for the chosen output or, as playback does, the system default: macOS reads the device's transport type and output data source (`devices_darwin.c`; built-in speakers `ispk` are speakers, the jack `hdpn` headphones, Bluetooth and Bluetooth LE headphones (AirPods and Beats among them), HDMI, DisplayPort and AirPlay speakers, USB and virtual devices unknown); Windows reads the endpoint's `PKEY_AudioEndpoint_FormFactor` (Headphones and Headset, Speakers and DigitalAudioDisplayDevice; the rest unknown); Linux reads PipeWire's `device.form-factor` and `device.icon-name` from the sink's node properties. The mapping is plain Go (`playback.OutputKindFrom*`), tested with fakes. Nothing about the audio is read. `docs/platforms.md` lists what each system can and cannot say.
+- **Which output.** `gst.OutputKind(device)` reads device metadata only, from the listing the Settings output row already uses (`gst.AudioSinks`), for the chosen output or, as playback does, the system default: macOS reads the device's transport type and output data source (`devices_darwin.c`; built-in speakers `ispk` are speakers, the jack `hdpn` headphones, Bluetooth and Bluetooth LE headphones (AirPods and Beats among them), HDMI, DisplayPort and AirPlay speakers, USB and virtual devices unknown); Windows reads the endpoint's `PKEY_AudioEndpoint_FormFactor` (Headphones and Headset, Speakers and DigitalAudioDisplayDevice; the rest unknown); Linux reads PipeWire's `device.form-factor` and `device.icon-name` from the sink's node properties. The mapping is plain Go (`playback.OutputKindFrom*`), tested with fakes. Nothing about the audio is read. `site/src/content/docs/contributing/platforms.md`, "Output detection (Spatial Audio)", lists what each system can and cannot say.
 - **Following the output.** In Automatic the engine reads the output when a song is prepared (if the last reading is older than 2 s), when the output device or the setting changes, and every 3 s while a song is loaded (`pollOutput`). A change of the mix wanted (not of the output kind: speakers to an unknown output is still the fold-down) is handled like a change of the setting: the armed next item is prepared again and the playing song is reloaded at its position in the other mix. A reading that fails keeps what was known.
 - **Rendition.** Binaural: `audio-stereo-256-binaural`, or `audio-HE-stereo-64-binaural` at the 64 kbit/s quality. Downmix: `audio-stereo-256-downmix` and `audio-HE-stereo-64-downmix`. A master without the rendition the output asks for plays the stereo stream (`no_mix`), not the other spatial one. Every segment of its playlist must have a Widevine key and share one init segment.
 - **Licences.** One CDM session per distinct key, licensed together while the item is prepared (which starts the host if needed), each with its own slot token and its own renewals (`media.keySessions`, shared with radio streams). Apple's first key (`s1/e1`) lasts 24 hours and the song's (`c24`) 15 minutes, so in practice only the second session asks for a renewal, at 13 minutes. A restarted host loses the sessions, and `license` takes them again.
@@ -954,8 +954,8 @@ Apple has no change feed and no cheap change signal (`docs/apple-music-reference
 ### Budget
 
 - **Cold start**: the window shows the shell immediately and the first queries hit SQLite only. The network and the CDM host start after the first paint. The stored token is read from the keyring in the background (`auth.Manager.Start`, `docs/auth.md` §5), so a slow or silent keyring holds sign-in, never the window.
-- **Target**: an interactive shell in under 500 ms on a warm cache. The `startup: first paint` log line is the measure (`docs/performance.md`, "Measure UI performance").
-- **Drawing**: MyGo paints on the GPU. No layout, text shaping or image work per frame: build values once, invalidate narrowly, keep long lists in virtualised `Scroll`s. `MYGO_FRAME_STATS` and the inspector show where a slow frame went (`docs/performance.md`, "Measure UI performance").
+- **Target**: an interactive shell in under 500 ms on a warm cache. The `startup: first paint` log line is the measure (`site/src/content/docs/contributing/performance.md`, "Measure UI performance").
+- **Drawing**: MyGo paints on the GPU. No layout, text shaping or image work per frame: build values once, invalidate narrowly, keep long lists in virtualised `Scroll`s. `MYGO_FRAME_STATS` and the inspector show where a slow frame went (`site/src/content/docs/contributing/performance.md`, "Measure UI performance").
 - **Effects budget**: backdrops are pre-blurred in Go (tiny blurred JPEGs plus a scrim), never blurred live behind scrolling content. A "reduce effects" setting gives solid surfaces.
 - **Network**: one shared `http.Client` (HTTP/2 keep-alive), `singleflight` for duplicate requests, bounded parallel paging.
 - **Music videos**: the child decodes and paces. The UI draws the latest picture (I420 to RGBA in Go) only while the view is open and the window is drawn.
@@ -1028,7 +1028,7 @@ The guidelines are at help.apple.com/itc/albummotionguide. Apple's two deliverab
 
 ### Memory
 
-Memory is measured per process (`docs/performance.md`, "Measure memory"). Settings → Diagnostics → Copy diagnostics has a Memory section for the app and the playback host, which are two rows in Activity Monitor.
+Memory is measured per process (`site/src/content/docs/contributing/performance.md`, "Measure memory"). Settings → Diagnostics → Copy diagnostics has a Memory section for the app and the playback host, which are two rows in Activity Monitor.
 
 - **Playback host**: mostly the Widevine CDM. A 60 MiB anonymous mapping directly behind the CDM library's data segment (its zero-fill section) is written through almost in full: about 118 MiB PSS for the host with the CDM, against 40 for a preview, which loads none. Sona does not patch or trim Google's CDM. The host exits after the idle timeout.
 - **App**: Go's heap is a fraction. The rest is the renderer, GTK, GStreamer and the cover and motion caches above.
@@ -1038,7 +1038,7 @@ Memory is measured per process (`docs/performance.md`, "Measure memory"). Settin
 
 ## 9. Platforms
 
-Linux, macOS and Windows all ship releases and play through the CDM host. Every OS-specific part sits behind a seam (`cmd/sona/platform_*.go`, `services.Platform`, `engine_cdm.go`/`engine_other.go`) that reports itself unsupported where a platform lacks it (`errors.ErrUnsupported`, `PlatformService.Capabilities`). The UI hides or explains the control. Build-tag conventions and how to type-check and cross-build: `docs/platforms.md`, "Platform support".
+Linux, macOS and Windows all ship releases and play through the CDM host. Every OS-specific part sits behind a seam (`cmd/sona/platform_*.go`, `services.Platform`, `engine_cdm.go`/`engine_other.go`) that reports itself unsupported where a platform lacks it (`errors.ErrUnsupported`, `PlatformService.Capabilities`). The UI hides or explains the control. Build-tag conventions and how to type-check and cross-build: `site/src/content/docs/contributing/platforms.md`, "Platform support".
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -1142,7 +1142,7 @@ Uninstalling keeps the user's data (settings, library, sign-in, the downloaded C
 
 ## 10. Testing approach
 
-The commands and the detail are in `docs/testing.md`. This section records what each kind of test is for.
+The commands and the detail are in `site/src/content/docs/contributing/test.md`. This section records what each kind of test is for.
 
 ### Go tests
 
@@ -1155,7 +1155,7 @@ The commands and the detail are in `docs/testing.md`. This section records what 
 
 ### Timing
 
-CI runners are shared and run everything under `-race`, and so does a workstation running `tests` beside other work. Tests therefore wait for what they check (an event, a channel, a post to the main thread, a fake clock, `testing/synctest`), not for a sleep, and a deadline in a test only guards against a hang (30 s), never limits speed. `docs/testing.md`, "Timing in tests", has the rules. A performance test checks what makes the code slow rather than its wall time: the large-library test (`internal/library`) checks each UI query's statement count, the rows it reads and its plan (`EXPLAIN QUERY PLAN`: no table scanned once per row of another). `BenchmarkSongsPage` and `BenchmarkSearch` measure the time.
+CI runners are shared and run everything under `-race`, and so does a workstation running `tests` beside other work. Tests therefore wait for what they check (an event, a channel, a post to the main thread, a fake clock, `testing/synctest`), not for a sleep, and a deadline in a test only guards against a hang (30 s), never limits speed. `site/src/content/docs/contributing/test-reference.md`, "Timing in tests", has the rules. A performance test checks what makes the code slow rather than its wall time: the large-library test (`internal/library`) checks each UI query's statement count, the rows it reads and its plan (`EXPLAIN QUERY PLAN`: no table scanned once per row of another). `BenchmarkSongsPage` and `BenchmarkSearch` measure the time.
 
 ### DRM path regression
 
