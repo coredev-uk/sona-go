@@ -113,6 +113,7 @@ type server struct {
 	mu        sync.Mutex
 	sink      string
 	pipe      *gst.Pipeline
+	sur       *gst.Surround     // plays the current track while it is Dolby Atmos E-AC-3 (child_surround.go)
 	file      *gst.FilePipeline // the current library upload, if one plays (child_file.go)
 	fs        fileState
 	track     uint64
@@ -125,6 +126,7 @@ type server struct {
 	device    string          // output device for every pipeline (Options.Device); "" = default
 	trackGain bool            // apply the track's Sound Check gain
 	gain      float64         // the current track's Sound Check gain (0 = unity)
+	match     float64         // the current track's loudness match (0 = unity)
 	playing   bool            // wanted state
 	started   bool            // audio advancing since the last Load/Play
 	prev      time.Duration
@@ -142,6 +144,7 @@ type nextTrack struct {
 	start time.Duration // media time feeding starts from (its priming)
 	dur   time.Duration
 	gain  float64
+	match float64
 	ended bool // EndOfTrack received
 }
 
@@ -249,6 +252,16 @@ func (s *server) handle(r request) reply {
 	case opEnd:
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.surroundLocked() {
+			if r.Track != s.track {
+				return fail(r.ID, ErrStale)
+			}
+			s.ended = true
+			if err := s.sur.EndOfStream(r.Track); err != nil {
+				return fail(r.ID, err)
+			}
+			break
+		}
 		switch {
 		case s.pipe == nil:
 			return fail(r.ID, ErrStale)
@@ -293,6 +306,7 @@ func (s *server) handle(r request) reply {
 		s.next = nextTrack{}
 		s.stopVideo()
 		s.closeFileLocked()
+		s.stopSurroundLocked()
 		if s.pipe != nil {
 			s.pipe.Stop(r.Track)
 			if err := s.pipe.Pause(); err != nil {
@@ -341,6 +355,11 @@ func (s *server) handle(r request) reply {
 		}
 		if s.file != nil {
 			if err := s.file.SetDevice(r.Device); err != nil {
+				return fail(r.ID, err)
+			}
+		}
+		if s.sur != nil {
+			if err := s.sur.SetDevice(r.Device); err != nil {
 				return fail(r.ID, err)
 			}
 		}
@@ -460,12 +479,17 @@ func (s *server) applyVolumeLocked() {
 	if s.pipe != nil {
 		s.pipe.SetVolume(s.volume)
 	}
-	if s.file != nil {
+	if s.file != nil || s.sur != nil {
 		v := s.volume
 		if s.trackGain && s.gain > 0 {
 			v *= s.gain
 		}
-		s.file.SetVolume(v)
+		if s.file != nil {
+			s.file.SetVolume(v)
+		}
+		if s.sur != nil {
+			s.sur.SetVolume(v) // the renderer's volume stops at 1: Sound Check turns down only
+		}
 	}
 }
 
@@ -473,6 +497,13 @@ func (s *server) applyVolumeLocked() {
 func (s *server) positionLocked() (time.Duration, bool) {
 	if s.file != nil {
 		return s.file.Position()
+	}
+	if s.surroundLocked() {
+		gen, pos, ok := s.sur.Position()
+		if !ok || gen != s.track {
+			return 0, false
+		}
+		return max(pos-s.init.Priming(), 0), true
 	}
 	if s.pipe == nil {
 		return 0, false
@@ -536,13 +567,13 @@ func (s *server) load(r request) error {
 		}
 		s.closeFileLocked()
 	}
-	in, dur, gain := s.init, s.duration, s.gain
+	in, dur, gain, match := s.init, s.duration, s.gain, s.match
 	if len(r.Data) > 0 { // a new track; a seek keeps the track's
 		var err error
 		if in, err = fmp4.ParseInit(r.Data); err != nil {
 			return err
 		}
-		dur, gain = r.Duration, r.Gain
+		dur, gain, match = r.Duration, r.Gain, r.Match
 	}
 	if in == nil {
 		return errors.New("cdmhost: load without init segment")
@@ -550,12 +581,16 @@ func (s *server) load(r request) error {
 	if err := checkScheme(in); err != nil {
 		return err
 	}
+	if isSurround(in) {
+		return s.loadSurround(r, in, dur, gain)
+	}
+	s.stopSurroundLocked()
 	if err := s.ensurePipeline(); err != nil {
 		return err
 	}
-	t := gstTrack(r.Track, in, dur, gain)
+	t := gstTrack(r.Track, in, dur, gain, match)
 	t.Start = r.Start
-	s.track, s.init, s.start, s.duration, s.gain = r.Track, in, t.Priming+r.Start, dur, gain
+	s.track, s.init, s.start, s.duration, s.gain, s.match = r.Track, in, t.Priming+r.Start, dur, gain, match
 	s.stopVideo() // a video's LoadVideo follows its Load
 	s.next = nextTrack{}
 	s.started, s.havePrev, s.ended, s.buffering = false, false, false, false
@@ -568,12 +603,13 @@ func (s *server) load(r request) error {
 
 // gstTrack describes a track to the pipeline. Its priming is trimmed only
 // with a known duration (a VOD track; live streams play every sample).
-func gstTrack(gen uint64, in *fmp4.Init, dur time.Duration, gain float64) gst.Track {
+func gstTrack(gen uint64, in *fmp4.Init, dur time.Duration, gain, match float64) gst.Track {
 	t := gst.Track{
 		Gen:      gen,
 		Caps:     gst.Caps{AudioConfig: in.AudioConfig, Rate: in.SampleRate, Channels: in.Channels},
 		Duration: dur,
 		Gain:     gain,
+		Match:    match,
 	}
 	if dur > 0 {
 		t.Priming = in.Priming()
@@ -596,6 +632,16 @@ func (s *server) queueNext(r request) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.surroundLocked() || isSurround(in) {
+		// The system's renderer joins nothing: no gapless, no crossfade.
+		// The parent plays the next track when this one ends.
+		if r.Track == 0 && s.pipe != nil {
+			s.next = nextTrack{}
+			s.pipe.Unqueue()
+			return nil
+		}
+		return ErrEnded
+	}
 	if s.pipe == nil || s.file != nil {
 		return ErrEnded
 	}
@@ -604,12 +650,12 @@ func (s *server) queueNext(r request) error {
 		s.pipe.Unqueue()
 		return nil
 	}
-	t := gstTrack(r.Track, in, r.Duration, r.Gain)
+	t := gstTrack(r.Track, in, r.Duration, r.Gain, r.Match)
 	if err := s.pipe.Queue(t, r.Fade); err != nil {
 		s.next = nextTrack{}
 		return err
 	}
-	s.next = nextTrack{gen: r.Track, init: in, start: t.Priming, dur: r.Duration, gain: r.Gain}
+	s.next = nextTrack{gen: r.Track, init: in, start: t.Priming, dur: r.Duration, gain: r.Gain, match: r.Match}
 	return nil
 }
 
@@ -702,7 +748,7 @@ func (s *server) feed(r request, sc *feedScratch) error {
 		}
 	}
 	s.mu.Lock()
-	in, start, pipe := s.init, s.start, s.pipe
+	in, start, pipe, sur := s.init, s.start, s.pipe, s.sur
 	switch {
 	case r.Track == s.track:
 	case r.Track == s.next.gen && r.Track != 0:
@@ -711,7 +757,17 @@ func (s *server) feed(r request, sc *feedScratch) error {
 		in = nil
 	}
 	s.mu.Unlock()
-	if pipe == nil || in == nil {
+	if in == nil {
+		return ErrStale
+	}
+	// An Atmos track goes to the system's renderer, the rest to the mixer.
+	var push func(gen uint64, b gst.Buffer, n int, pts, dur time.Duration) error
+	switch {
+	case isSurround(in) && sur != nil:
+		push = sur.Push
+	case !isSurround(in) && pipe != nil:
+		push = pipe.Push
+	default:
 		return ErrStale
 	}
 	samples, err := fmp4.ParseFragment(r.Data, in)
@@ -773,7 +829,7 @@ func (s *server) feed(r request, sc *feedScratch) error {
 		if p.dec >= 0 {
 			n = sc.bufs[p.dec].N
 		}
-		if err := pipe.Push(r.Track, p.buf, n, p.pts, p.dur); err != nil {
+		if err := push(r.Track, p.buf, n, p.pts, p.dur); err != nil {
 			freeFrom(i + 1)
 			return err
 		}
@@ -818,7 +874,7 @@ func (s *server) tick() (Event, bool) {
 			now := time.Now()
 			// The queued track is heard: it is current from here on.
 			n := s.next
-			s.track, s.init, s.start, s.duration, s.gain, s.ended = n.gen, n.init, n.start, n.dur, n.gain, n.ended
+			s.track, s.init, s.start, s.duration, s.gain, s.match, s.ended = n.gen, n.init, n.start, n.dur, n.gain, n.match, n.ended
 			s.next = nextTrack{}
 			s.started, s.lastPos, s.underrun = true, now, time.Time{}
 			return Event{Kind: EventAdvance, Track: n.gen, Position: pos, At: now}, true
@@ -854,9 +910,12 @@ func (s *server) tick() (Event, bool) {
 		}
 	}
 	var queued time.Duration
-	if s.file != nil {
+	switch {
+	case s.file != nil:
 		queued = s.fileQueuedLocked()
-	} else {
+	case s.surroundLocked():
+		queued = s.sur.Queued(s.track)
+	default:
 		queued = s.pipe.Queued(s.track)
 	}
 	switch {
@@ -886,8 +945,8 @@ func (s *server) tick() (Event, bool) {
 
 func (s *server) shutdown() {
 	s.mu.Lock()
-	p := s.pipe
-	s.pipe = nil
+	p, sur := s.pipe, s.sur
+	s.pipe, s.sur = nil, nil
 	if s.file != nil {
 		s.file.Close()
 		s.file = nil
@@ -896,6 +955,9 @@ func (s *server) shutdown() {
 	s.closeVideo()
 	if p != nil {
 		p.Close()
+	}
+	if sur != nil {
+		sur.Close()
 	}
 	if s.cdm != nil {
 		_ = s.cdm.Close()

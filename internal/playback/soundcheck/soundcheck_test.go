@@ -12,6 +12,28 @@ func db(g float64) float64 { return 20 * math.Log10(g) }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 0.01 }
 
+// A rendition measured below the stereo stream is raised to it, bounded at
+// +12 dB, and one measured above is cut by as much.
+func TestMatch(t *testing.T) {
+	stereo := fmp4.Loudness{Track: -8}
+	for _, c := range []struct {
+		name string
+		l    fmp4.Loudness
+		want float64 // dB
+	}{
+		{"binaural, measured -14.5 against -8", fmp4.Loudness{Track: -14.5}, 6.5},
+		{"downmix, measured -17.75", fmp4.Loudness{Track: -17.75}, 9.75},
+		{"the same level", fmp4.Loudness{Track: -8}, 0},
+		{"far below: capped", fmp4.Loudness{Track: -40}, 12},
+		{"louder than the stereo stream: cut", fmp4.Loudness{Track: -5}, -3},
+		{"absurdly louder: bounded", fmp4.Loudness{Track: 30}, -12},
+	} {
+		if got := db(Match(stereo, c.l)); !near(got, c.want) {
+			t.Errorf("%s: %.2f dB, want %.2f", c.name, got, c.want)
+		}
+	}
+}
+
 func TestFromLoudness(t *testing.T) {
 	for _, c := range []struct {
 		name string

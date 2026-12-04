@@ -46,6 +46,23 @@ func FromLoudness(l fmp4.Loudness) float64 {
 	return linear(g)
 }
 
+// MatchMax and MatchMin bound a loudness match, in dB.
+const (
+	MatchMax = 12.0
+	MatchMin = -12.0
+)
+
+// Match returns the linear gain that brings a track measured at l to the
+// loudness of the same song measured at ref (its stereo stream), for a
+// rendition that stands in for it (Apple's binaural and downmix renders of
+// an Atmos mix are measured several LU quieter than the stereo master).
+// Unlike FromLoudness it has no target: Sound Check off still plays the
+// song at the level the stereo stream has. It is bounded to MatchMin..MatchMax
+// dB; the output's limiter catches the peaks it raises.
+func Match(ref, l fmp4.Loudness) float64 {
+	return linear(min(max(ref.Track-l.Track, MatchMin), MatchMax))
+}
+
 // FromITunNORM returns the linear gain an iTunNORM tag asks for, and
 // whether the tag parsed. Its first two words are 1000·10^(−gain/10) for
 // the left and right channel (the louder one wins). Words 7 and 8 are the

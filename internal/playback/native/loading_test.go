@@ -141,7 +141,7 @@ func TestPositionEndsLoadingWithoutStarted(t *testing.T) {
 			}
 			f := h.host(0)
 			h.starved(f)
-			h.e.SetSpatial(true)
+			h.e.SetSpatial(playback.SpatialHeadphones)
 			eventually(t, "the spatial mix", func() bool { return h.e.Status().Spatial })
 			return h, f
 		}},

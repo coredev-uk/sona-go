@@ -42,6 +42,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/coredev-uk/sona-go/internal/playback"
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/playback/limiter"
 )
@@ -126,6 +127,9 @@ type Device struct {
 	Name        string // PipeWire node.name; Core Audio device UID; WASAPI endpoint ID (Options.Device)
 	Description string // human-readable name
 	Default     bool   // the system's default output
+	// Kind is what the system says the output is (headphones, speakers),
+	// OutputUnknown when it says nothing. Device metadata only.
+	Kind playback.OutputKind
 }
 
 // State is a GstState.
@@ -177,6 +181,10 @@ type Track struct {
 	Priming  time.Duration
 	Duration time.Duration
 	Gain     float64 // Sound Check gain (linear), applied while SetTrackGain is on; 0 = unity
+	// Match is a gain (linear; 0 = unity) that levels a rendition standing in
+	// for the stereo one with it, applied while SetTrackGain is off (Sound
+	// Check's Gain levels it on its own).
+	Match float64
 }
 
 // Pipeline is the output with its lanes and mixer.
@@ -690,7 +698,7 @@ func (p *Pipeline) flushLane(l *lane, t *Track) {
 }
 
 func newTrack(t *Track, l *lane) *track {
-	tr := &track{gen: t.Gen, r: l, gain: float32(t.Gain), start: frames(t.Start)}
+	tr := &track{gen: t.Gen, r: l, gain: float32(t.Gain), match: float32(t.Match), start: frames(t.Start)}
 	if t.Duration > 0 {
 		tr.length = max(frames(t.Duration)-tr.start, 0)
 	}

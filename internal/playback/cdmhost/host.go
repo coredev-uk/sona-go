@@ -694,7 +694,7 @@ func (h *Host) CloseSession(ctx context.Context, session string) error {
 // (earlier samples are clipped). A seek reloads with m.Init nil, keeping
 // the track's init segment, duration and gain.
 func (h *Host) Load(ctx context.Context, track uint64, m Media, start time.Duration) error {
-	return h.do(ctx, request{Op: opLoad, Track: track, Data: m.Init, Start: start, Duration: m.Duration, Gain: m.Gain})
+	return h.do(ctx, request{Op: opLoad, Track: track, Data: m.Init, Start: start, Duration: m.Duration, Gain: m.Gain, Match: m.Match})
 }
 
 // Next queues track to follow the current one without a gap, crossfading
@@ -703,7 +703,7 @@ func (h *Host) Load(ctx context.Context, track uint64, m Media, start time.Durat
 // it, track 0 drops it. ErrEnded means the current track has already
 // played out.
 func (h *Host) Next(ctx context.Context, track uint64, m Media, fade time.Duration) error {
-	return h.do(ctx, request{Op: opNext, Track: track, Data: m.Init, Duration: m.Duration, Gain: m.Gain, Fade: fade})
+	return h.do(ctx, request{Op: opNext, Track: track, Data: m.Init, Duration: m.Duration, Gain: m.Gain, Match: m.Match, Fade: fade})
 }
 
 // Feed sends one encrypted fragment (moof + mdat) of track. It returns once

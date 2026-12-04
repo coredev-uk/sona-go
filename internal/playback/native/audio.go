@@ -20,6 +20,7 @@ func (e *Engine) Capabilities() playback.Capabilities {
 		Equalizer:        true,
 		SoundCheck:       true,
 		Spatial:          !e.preview,
+		SpatialAtmos:     !e.preview && gst.AtmosSupported(),
 		Crossfade:        !e.preview,
 		OutputDevice:     true,
 		PrivateListening: true,
@@ -38,7 +39,7 @@ func (e *Engine) OutputDevices() ([]playback.OutputDevice, error) {
 	}
 	out := make([]playback.OutputDevice, len(devs))
 	for i, d := range devs {
-		out[i] = playback.OutputDevice{Name: d.Name, Description: d.Description, Default: d.Default}
+		out[i] = playback.OutputDevice{Name: d.Name, Description: d.Description, Default: d.Default, Kind: d.Kind}
 	}
 	return out, nil
 }
@@ -65,9 +66,12 @@ func (e *Engine) SetEqualizer(ctx context.Context, eq equalizer.Curve) error {
 // SetOutputDevice plays to device (a PipeWire node.name or a Core Audio
 // device UID) from now on; "" follows the system default, and so does a
 // device that is gone, until it is back. A running host moves the playing
-// audio without interrupting it.
+// audio without interrupting it; with Spatial Audio on Automatic, the mix
+// follows the new output (refreshOutput).
 func (e *Engine) SetOutputDevice(ctx context.Context, device string) error {
-	return e.withHost(func() { e.device = device }, func(h host) error { return h.SetOutputDevice(ctx, device) })
+	err := e.withHost(func() { e.device = device }, func(h host) error { return h.SetOutputDevice(ctx, device) })
+	e.refreshOutput()
+	return err
 }
 
 // SetSoundCheck turns Sound Check on or off: each item plays with the gain

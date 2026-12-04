@@ -178,6 +178,32 @@ func TestTrackGainRampsAndSwitchesAtBoundary(t *testing.T) {
 	}
 }
 
+// A rendition's loudness match plays while Sound Check is off; with it on the
+// track's own Sound Check gain takes the track to the target alone, and a
+// track with neither plays at unity.
+func TestLoudnessMatchPlaysWhileSoundCheckIsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		trackGain   bool
+		gain, match float32
+		want        float32
+	}{
+		{"match, Sound Check off", false, 0.5, 2, 2},
+		{"Sound Check on: the match is not stacked on it", true, 0.5, 2, 0.5},
+		{"Sound Check on, no gain known: the match plays", true, 0, 2, 2},
+		{"neither", false, 0, 0, 1},
+		{"Sound Check off, no match", false, 0.5, 0, 1},
+	} {
+		var m mixer
+		m.trackGain = tc.trackGain
+		m.load(&track{gen: 1, r: constant(1, 1024), gain: tc.gain, match: tc.match, length: 1024})
+		out := drain(t, &m, 512)
+		if out[0] != tc.want {
+			t.Errorf("%s: played at %v, want %v", tc.name, out[0], tc.want)
+		}
+	}
+}
+
 func TestQueueRefusedAfterDrain(t *testing.T) {
 	var m mixer
 	m.load(&track{gen: 1, r: ramp(0, 10)})
