@@ -211,7 +211,7 @@ func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 	tt = controlsTester(t, 500, 100, func(c *ui.Context) {
 		Badges(c, BadgesOpts{Explicit: true, Traits: services.Traits{Atmos: true, Spatial: true, HiResLossless: true, Lossless: true, AppleDigitalMaster: true}, Extra: []string{"4K"}})
 	})
-	for _, want := range []string{"Explicit", "Hi-Res Lossless", "Apple Digital Master", "4K"} {
+	for _, want := range []string{"Explicit", "Hi-Res Lossless", "4K"} {
 		controlsFind(t, tt, want)
 	}
 	for _, text := range tt.Texts() {
@@ -221,33 +221,33 @@ func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 	}
 }
 
-// A release mastered in Atmos shows the Dolby Atmos logo as an image named
-// "Dolby Atmos", not the words; one that is only Spatial keeps its words.
-func TestBadgesShowTheAtmosLogoOnlyForAtmos(t *testing.T) {
-	logo := func(traits services.Traits) (hasLogo bool, texts []string) {
+// A release mastered in Atmos shows the Dolby Atmos logo, and an Apple
+// Digital Master Apple's badge, each an image named for it, not the words;
+// one that is only Spatial keeps its words.
+func TestBadgesShowTheirMarks(t *testing.T) {
+	read := func(traits services.Traits) (images, texts []string) {
 		tt := controlsTester(t, 500, 100, func(c *ui.Context) { Badges(c, BadgesOpts{Traits: traits}) })
 		tree := access.Read(t, tt)
-		_, hasLogo = tree.Find(ui.RoleImage, "Dolby Atmos")
-		if _, ok := tree.Find(ui.RoleText, "Dolby Atmos"); ok {
-			texts = append(texts, "Dolby Atmos")
+		for _, name := range []string{"Dolby Atmos", "Apple Digital Master", "Spatial Audio"} {
+			if _, ok := tree.Find(ui.RoleImage, name); ok {
+				images = append(images, name)
+			}
+			if _, ok := tree.Find(ui.RoleText, name); ok {
+				texts = append(texts, name)
+			}
 		}
-		if _, ok := tree.Find(ui.RoleText, "Spatial Audio"); ok {
-			texts = append(texts, "Spatial Audio")
-		}
-		return hasLogo, texts
+		return images, texts
 	}
-	has, texts := logo(services.Traits{Atmos: true, Spatial: true, Lossless: true})
-	if !has {
-		t.Error("no Dolby Atmos logo for an Atmos release")
+	images, texts := read(services.Traits{Atmos: true, Spatial: true, Lossless: true, AppleDigitalMaster: true})
+	if !slices.Equal(images, []string{"Dolby Atmos", "Apple Digital Master"}) {
+		t.Errorf("an Atmos Apple Digital Master shows the images %q, want both logos", images)
 	}
-	for _, x := range texts {
-		if x == "Dolby Atmos" || x == "Spatial Audio" {
-			t.Errorf("the words %q show beside the logo", x)
-		}
+	if len(texts) > 0 {
+		t.Errorf("the words %q show beside the logos", texts)
 	}
-	has, texts = logo(services.Traits{Spatial: true})
-	if has {
-		t.Error("the Dolby Atmos logo shows for a release that is only Spatial")
+	images, texts = read(services.Traits{Spatial: true})
+	if len(images) > 0 {
+		t.Errorf("a release that is only Spatial shows %q", images)
 	}
 	if !slices.Contains(texts, "Spatial Audio") {
 		t.Errorf("a Spatial release lost its words: %q", texts)

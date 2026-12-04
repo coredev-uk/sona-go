@@ -7,27 +7,47 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var dolbyAtmos struct {
-	once sync.Once
-	svg  *ui.SVG
+// Marks are logos that are not Lucide icons, each a single-colour SVG that
+// takes the text colour like an icon: show one with
+// ui.Icon(c, theme.DolbyAtmos()).FontSize(h), which sets its height. They
+// are trademarks: icons/README.md says where each comes from and under what
+// terms.
+var (
+	dolbyAtmos         = &mark{file: "icons/marks/dolby-atmos.svg"}
+	dolbyDoubleD       = &mark{file: "icons/marks/dolby-double-d.svg"}
+	appleDigitalMaster = &mark{file: "icons/marks/apple-digital-master.svg"}
+)
+
+// DolbyAtmos is the Dolby Atmos wordmark (the double-D and "Atmos"), about 7
+// times as wide as it is high.
+func DolbyAtmos() *ui.SVG { return dolbyAtmos.svg() }
+
+// DolbyDoubleD is Dolby's double-D symbol alone, about 1.4 times as wide as
+// it is high.
+func DolbyDoubleD() *ui.SVG { return dolbyDoubleD.svg() }
+
+// AppleDigitalMaster is Apple's Apple Digital Master badge (its symbol, then
+// "Apple" over "Digital Master"), 4 times as wide as it is high.
+func AppleDigitalMaster() *ui.SVG { return appleDigitalMaster.svg() }
+
+// mark is one embedded mark, parsed on first use.
+type mark struct {
+	file   string
+	once   sync.Once
+	parsed *ui.SVG
 }
 
-// DolbyAtmos is the Dolby Atmos wordmark (the double-D and "Atmos") as a
-// single-colour SVG that takes the text colour, like an icon: show it with
-// ui.Icon(c, theme.DolbyAtmos()).FontSize(h), which sets its height (it is
-// about 7 times as wide). The mark is a Dolby trademark, not Lucide:
-// icons/README.md says where it comes from and under what terms.
-func DolbyAtmos() *ui.SVG {
-	dolbyAtmos.once.Do(func() {
-		data, err := iconFiles.ReadFile("icons/marks/dolby-atmos.svg")
+func (m *mark) svg() *ui.SVG {
+	m.once.Do(func() {
+		data, err := iconFiles.ReadFile(m.file)
 		if err != nil {
 			panic(err) // embedded
 		}
 		s, err := ui.ParseSVG(data)
 		if err != nil {
-			panic(fmt.Sprintf("theme: Dolby Atmos mark: %v", err))
+			panic(fmt.Sprintf("theme: mark %s: %v", m.file, err))
 		}
-		dolbyAtmos.svg = s
+		m.parsed = s
 	})
-	return dolbyAtmos.svg
+	return m.parsed
 }

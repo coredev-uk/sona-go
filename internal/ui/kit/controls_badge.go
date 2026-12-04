@@ -136,22 +136,38 @@ func tagBox(c *ui.Context, title string, content func()) ui.Element {
 	return controlsTooltip(c, e, title, false)
 }
 
-// atmosMarkHeight is the Dolby Atmos wordmark's height in its tag: the
-// double-D and the letters stay legible, and the tag stays 20px high.
-const atmosMarkHeight = 10
+// The marks' heights in their tags, which stay 20px high: the Dolby Atmos
+// wordmark and the double-D sit at the words' size; Apple Digital Master,
+// two lines of type beside its symbol, takes all but a pixel of air above
+// and below its ink.
+const (
+	atmosMarkHeight   = 10
+	doubleDMarkHeight = 10
+	admMarkHeight     = 16
+)
 
-// AtmosTag is the Dolby Atmos wordmark in a tag, for a release mastered in
-// Atmos. It is an image named "Dolby Atmos" (the mark is a logo, with no
-// text to read), in the tag's muted ink, so every theme and both modes
-// colour it as they colour the other tags.
-func AtmosTag(c *ui.Context, title string) ui.Element {
+// markTag is a tag holding a mark instead of words: an image named name
+// (a logo has no text to read), h px high, in the tag's muted ink, so every
+// theme and both modes colour it as they colour the other tags.
+func markTag(c *ui.Context, mark *ui.SVG, h float32, name, title string) ui.Element {
 	return tagBox(c, title, func() {
-		m := ui.Icon(c, theme.DolbyAtmos()).FontSize(atmosMarkHeight).TextColor(theme.C("ink-muted")).
-			Role(ui.RoleImage).Label(i18n.T("Dolby Atmos"))
+		m := ui.Icon(c, mark).FontSize(h).TextColor(theme.C("ink-muted")).Role(ui.RoleImage).Label(name)
 		if title != "" {
 			m.Description(title)
 		}
 	})
+}
+
+// AtmosTag is the Dolby Atmos wordmark in a tag, for a release mastered in
+// Atmos.
+func AtmosTag(c *ui.Context, title string) ui.Element {
+	return markTag(c, theme.DolbyAtmos(), atmosMarkHeight, i18n.T("Dolby Atmos"), title)
+}
+
+// AppleDigitalMasterTag is Apple's Apple Digital Master badge in a tag, for
+// a release Apple lists as an Apple Digital Master.
+func AppleDigitalMasterTag(c *ui.Context, title string) ui.Element {
+	return markTag(c, theme.AppleDigitalMaster(), admMarkHeight, i18n.T("Apple Digital Master"), title)
 }
 
 // PreviewMark reads "Preview" beside a song that plays as Apple Music's
@@ -160,10 +176,12 @@ func PreviewMark(c *ui.Context) ui.Element {
 	return Tag(c, i18n.TC("a song playing as its 30-second preview", "Preview"), i18n.T("Apple Music's 30-second preview, not the full song"))
 }
 
-// SpatialMark reads "Spatial" beside a song that plays as its Spatial Audio
-// rendition (Apple's binaural mix), not the stereo stream.
+// SpatialMark is Dolby's double-D beside a song that plays as its Spatial
+// Audio rendition (Apple's mix of its Dolby Atmos master, binaural, downmixed
+// or as Atmos), not the stereo stream: the symbol alone, an image named
+// "Dolby Atmos", as the bar has little room.
 func SpatialMark(c *ui.Context) ui.Element {
-	return Tag(c, i18n.TC("a song playing as its Spatial Audio rendition, as a short badge", "Spatial"), i18n.T("Playing in Spatial Audio, Apple's headphone mix of this song"))
+	return markTag(c, theme.DolbyDoubleD(), doubleDMarkHeight, i18n.T("Dolby Atmos"), i18n.T("Playing in Spatial Audio, from this song's Dolby Atmos mix"))
 }
 
 // SpatialMissNote says why a song that has a Spatial Audio mix plays in
@@ -235,14 +253,17 @@ func Badges(c *ui.Context, o BadgesOpts) ui.Element {
 			// The tip sits on the label's own tag, so it doesn't name it again
 			// (assistive technology reads it after the label, as its description).
 			tip := i18n.T("Apple's label for this release. Sona plays it as AAC.")
-			if o.Traits.Atmos && label == audio[0] {
+			switch {
+			case o.Traits.Atmos && label == audio[0]:
 				// Mastered in Dolby Atmos: the wordmark, not the words. A song
 				// that is only Spatial keeps its words, as that is Apple's mix,
 				// not Dolby's mastering.
 				AtmosTag(c.Key("trait-"+label), tip)
-				continue
+			case o.Traits.AppleDigitalMaster && label == audio[len(audio)-1]:
+				AppleDigitalMasterTag(c.Key("trait-"+label), tip)
+			default:
+				Tag(c.Key("trait-"+label), label, tip)
 			}
-			Tag(c.Key("trait-"+label), label, tip)
 		}
 		for _, l := range o.Extra {
 			Tag(c.Key("extra-"+l), l, "")
