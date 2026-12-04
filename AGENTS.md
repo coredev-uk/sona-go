@@ -33,9 +33,8 @@ Run everything as `devenv shell -- <cmd>` (devenv 2.4+; it sets `CGO_ENABLED`, `
 ## Repo map and where to look
 
 - `cmd/sona` entry; `internal/services` Go services (contracts in `internal/services/doc.go`); `internal/ui` MyGo UI; `internal/db` SQLite, goose migrations (dense from `00001`, applied in order), sqlc. `VERSION` is the version source.
-- `docs/architecture.md`: scope, process model, playback and DRM, layout (§6), data, performance, platforms, testing: the why behind every rule here.
-- `docs/ui-architecture.md` UI modules; `docs/design.md` visual direction; `site/src/content/docs/contributing/accessibility.md` keyboard and assistive-technology contracts; `site/src/content/docs/reference/theme-format.md` theme files; `site/src/content/docs/reference/cli.md` the `sona` CLI; `site/` the public docs.
-- `docs/auth.md` sign-in; `docs/apple-music-reference.md` Apple endpoints (functionality only); `docs/security-review.md` threat model; `site/src/content/docs/contributing/` setup, commands, tests, platforms, translations and performance; `docs/maintainers/ci-workflows.md` CI; `CONTRIBUTING.md` and `site/src/content/docs/contributing/` the contributor pages.
+- `docs/` is for agents and maintainers: `architecture.md` (scope, process model, playback and DRM, layout, data, performance, platforms, testing: the why behind every rule here), `ui-architecture.md` UI modules, `design.md` visual direction, `auth.md` sign-in, `apple-music-reference.md` Apple endpoints (functionality only), `security-review.md` threat model, `maintainers/` the merge bot, releases, CI, repository and Flatpak.
+- `site/src/content/docs/` is for users and contributors, and is the public site: `guide/` using Sona; `contributing/` setup, commands, tests, platforms, translations, performance, accessibility (keyboard and assistive-technology contracts), UI conventions, adding a feature and the PR flow; `reference/` the add-on protocol (`addons.md`), the `sona` CLI (`cli.md`) and theme files (`theme-format.md`). `CONTRIBUTING.md` is the entry point.
 - A new page is a service (`internal/services/<feature>.go`, `<feature>_dto.go`, one `registry.go` line) plus a UI package (`internal/ui/features/<name>`, one `internal/ui/app/modules.go` line).
 - Design every page fresh with `skill://impeccable` and `skill://design-taste-frontend`; never copy Apple's layouts.
 - Work comes from the project board (<https://github.com/users/coredev-uk/projects/3>) and its issues. Milestones are releases (`0.7.0`, `0.8.0`): an issue or PR in one is wanted for that release, and the release PR waits until its milestone has nothing else open; no milestone is the backlog. Labels: `area/*` and `platform/*` say where; `decision` needs the maintainer's call, `needs-hardware` a real machine, `upstream` MyGo or Apple; `needs-triage` is a new report. `state/*`, `verdict/*`, `kind/*`, `type/*` and `clarence:*` are the bots'; leave them.
@@ -69,6 +68,16 @@ Rationale: `docs/architecture.md`.
 
   Use made-up data instead ("Alex Morgan", the fixture library in `internal/ui/uitest/fixture`). Report what a real library or account showed as its shape and outcome ("a combined artist kept a credited album; the fix moves it"), not its values. GitHub keeps every edit, so check before posting; if something slips out, delete the issue or comment and post it again clean, since editing leaves the old text in the history.
 - Commits and PR titles are Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `revert`; scope optional); CI fails other PR titles and squash merges use the title.
+
+## Docs
+
+- Add a doc only where the next reader would otherwise guess wrong. Behaviour changes update their doc in the same PR; a doc made wrong by a change is fixed or deleted in that PR.
+- Where: what users or contributors need goes in `site/src/content/docs/` (`guide/`, `contributing/`, `reference/`); it renders and the build checks its links. What only agents or maintainers need goes in `docs/`.
+- Short sections, lists and tables; a code block over a paragraph; each page opens with one sentence on what it is for. Aim for at most 300 lines in `docs/`, 150 on the site.
+- No history: no "we tried X", dated captures, run logs or issue-number narratives. A decision that still binds is a rule; its reason lives in the PR.
+- Evidence (screenshots, measurements, run output) goes in the PR, never in the repo outside `testdata/` goldens.
+- Cite a doc from code as `docs/<file>.md, "Heading"`, by heading, not section number. Renaming a cited heading means fixing every cite (`rg 'docs/<file>.md'`).
+- Check site changes with `cd site && npm run lint && npm run build` (`devenv shell -- docs` previews); `contributing/documentation.md` has the writing rules.
 
 ## Clarence (merge bot)
 
