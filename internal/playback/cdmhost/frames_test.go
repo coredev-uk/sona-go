@@ -63,7 +63,7 @@ func spawnMisbehaving(t *testing.T, mode string) *Host {
 	return h
 }
 
-// F8: a frame larger than maxChildFrame ends the child before the parent
+// Hostile child (docs/security-review.md, "CDM host pipe limits"): a frame larger than maxChildFrame ends the child before the parent
 // allocates for it.
 func TestOversizedFrameKillsChild(t *testing.T) {
 	h := spawnMisbehaving(t, "big-frame")
@@ -72,7 +72,7 @@ func TestOversizedFrameKillsChild(t *testing.T) {
 	}
 }
 
-// F8: an event with a payload no legitimate CDM message, session ID or
+// Hostile child: an event with a payload no legitimate CDM message, session ID or
 // error has ends the child.
 func TestOversizedEventPayloadKillsChild(t *testing.T) {
 	for mode, want := range map[string]string{"big-message": "CDM message", "big-session": "session ID", "big-err": "event error"} {
@@ -85,7 +85,7 @@ func TestOversizedEventPayloadKillsChild(t *testing.T) {
 	}
 }
 
-// F8: queued events stay bounded: position samples beyond the bound are
+// Hostile child: queued events stay bounded: position samples beyond the bound are
 // dropped, any other event beyond it ends the child.
 func TestEventFloodIsBounded(t *testing.T) {
 	h := spawnMisbehaving(t, "flood")

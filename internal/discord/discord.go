@@ -109,7 +109,7 @@ func New(clientID string) *Client {
 // NewAt returns a Client for the application clientID that dials only the
 // endpoints in paths, the ones Sona's own Discord add-on is given: the
 // sandbox shows it no others, and Sona chose each (Sockets) by the checks of
-// F4 (docs/security-review.md). A path that is no longer a socket of this
+// docs/security-review.md, "Discord IPC sockets". A path that is no longer a socket of this
 // user's is still refused when it is dialled.
 func NewAt(clientID string, paths []string) *Client {
 	return &Client{clientID: clientID, paths: func() []string { return trustedOnly(paths) }}
@@ -129,7 +129,7 @@ type Socket struct {
 }
 
 // Sockets lists the endpoints of Discord's IPC the user's own Discord
-// listens on now (the checks of F4 apply to each).
+// listens on now (the checks of "Discord IPC sockets" apply to each).
 func Sockets() []Socket {
 	paths := socketPaths()
 	out := make([]Socket, 0, len(paths))

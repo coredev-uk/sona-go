@@ -15,7 +15,7 @@ import (
 // The Discord add-on shows the song the user plays as their Discord activity
 // (#302). Sona's process used to do it; now this one does, in the OS sandbox,
 // with the one Unix socket exception code gives it (docs/security-review.md,
-// "Add-ons"): the endpoints of Discord's IPC Sona found (discord.EnvSockets),
+// "Discord IPC sockets"): the endpoints of Discord's IPC Sona found (discord.EnvSockets),
 // and no network.
 //
 // It knows of the music only what any add-on is told: the `status` and

@@ -30,8 +30,8 @@ import (
 //   - The Host header must be the loopback address, so a page cannot reach
 //     the server through a rebound name.
 //
-// docs/security-review.md, "The Last.fm approval token was in the browser's
-// command line".
+// docs/security-review.md, "Sona's own add-ons" (the Last.fm approval
+// link).
 type approvalLink struct {
 	url  string // what the browser is given
 	path string

@@ -29,7 +29,7 @@ func trustedOnly(paths []string) []string { return paths }
 
 // errNotOwnPipe is a pipe whose server runs as another user (or whose user
 // can't be read): anyone can create a pipe of that name first, so it gets
-// nothing from Sona, as F4 does for Unix sockets.
+// nothing from Sona, as the Unix socket checks do.
 var errNotOwnPipe = errors.New("discord: the pipe's server is not this user's")
 
 // dial opens the pipe at p and keeps it only when its server process runs
