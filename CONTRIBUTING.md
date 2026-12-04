@@ -73,7 +73,7 @@ One change per branch and pull request. Each step links to its page on the site.
 - **Go.** Format with `fmt` (gofumpt); `check` fails on any tracked Go file `fmt` would change. `check` also runs golangci-lint on the whole tree, which must pass clean.
 - **UI.** [UI conventions](https://sona.coredev.uk/contributing/ui-conventions/): modules, kit, tokens, performance and accessibility.
 - **Accessibility.** [Accessibility Rules](https://sona.coredev.uk/contributing/accessibility/): the keyboard and assistive-technology rules, and how they are checked.
-- **Docs.** [Writing docs](https://sona.coredev.uk/contributing/documentation/): lead with the task, keep it short.
+- **Docs.** [Writing docs](https://sona.coredev.uk/contributing/documentation/): add a page only where the next reader would otherwise guess wrong; short sections, lists and tables; no history, dated captures or issue narratives; evidence goes in the PR; fix or delete a doc your change makes wrong. Pages for users and contributors live in `site/src/content/docs/`; `docs/` is for agents and maintainers.
 - **Commits.** [Conventional Commits](https://www.conventionalcommits.org) for every commit and pull request title: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `build`, `chore` or `revert`.
 
 ## AI tools
@@ -88,6 +88,7 @@ You may use AI tools. A human reviews every change and can explain it, and you o
 | [docs/ui-architecture.md](docs/ui-architecture.md) | The UI's modules, store, kit and tokens |
 | [docs/design.md](docs/design.md) | The visual direction |
 | [Contributor guides](https://sona.coredev.uk/contributing/setup/) | Setup, commands, tests, platforms, translations, performance (in `site/src/content/docs/contributing/`) |
+| [Add-on reference](https://sona.coredev.uk/reference/addons/) | The add-on protocol and manifest (`site/src/content/docs/reference/addons.md`) |
 | [docs/auth.md](docs/auth.md) | Sign-in |
 | [docs/apple-music-reference.md](docs/apple-music-reference.md) | The Apple Music endpoints Sona uses |
 | [docs/security-review.md](docs/security-review.md) | The threat model |

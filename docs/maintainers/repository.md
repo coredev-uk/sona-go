@@ -1,6 +1,6 @@
 # Repository, releases and dependencies
 
-Branch protection, how releases are cut by automation, how self-updates are built, and how dependencies are pinned and updated. The release checklist is `release.md`.
+Branch protection, how releases are cut by automation, how self-updates are built, how dependencies are pinned and updated, and how the Flatpak is built. The release checklist is `release.md`.
 
 ## Branch protection
 
@@ -71,20 +71,8 @@ needs:
   (`docs/architecture.md`, "Updates").
 - A prerelease's notes (and its manifests' and `release.json`'s notes) are `go run ./cmd/rcnotes
   -exclude <tag>`: the changes since the previous `v*` tag, by Conventional
-  Commit type (`docs/maintainers/release.md`, "Releasing": the Prerelease notes item).
-- Tests run against an `httptest` fake release server (`internal/update`,
-  `internal/services/updates_self_test.go`): the check, a bad signature
-  refused, a replayed older manifest, another platform's, a tampered
-  version or digest and a manifest without a statement refused, no key
-  (off), a development build never checking, GitHub's limit as a typed error
-  that holds every call, the prerelease feed from a fake `releases.atom`, a
-  `release.json` verified and a bad one refused, a release without it read
-  from the API, the rollback
-  decision, a failed install leaving the kept version as it was, and the
-  archive rules (`archive_test.go`, pinned to what MyGo's extractor does with
-  the same entries; the Windows archive script is run on a folder and its
-  output checked). The real run (install, relaunch, rollback) is the phase 5
-  update and rollback runs on a Mac and a Windows machine.
+  Commit type (`docs/maintainers/release.md`, "Release notes").
+- Tests run against an `httptest` fake release server (`internal/update`, `internal/services/updates_self_test.go`): signature, replay, platform and version checks, no key, GitHub's limit, the prerelease feed, `release.json`, rollback and the archive rules (`archive_test.go`, pinned to what MyGo's extractor does with the same entries). The real run (install, relaunch, rollback) is a manual check on a Mac and a Windows machine (`docs/maintainers/release.md`, "Platform checks on real machines").
 
 ## Pinned inputs
 
@@ -129,3 +117,52 @@ tools' hashes (`build/linux/appimage-tools.sha256`, `build/windows/*.sha256`,
 `build/darwin/dmgbuild.sha256`, the Go archive hashes, `build/ci/golangci-lint.sha256`): Renovate cannot compute a hash. You
 don't need to update dependencies yourself; a change that needs a newer
 dependency bumps it in the same PR.
+
+## Packaging: Flatpak
+
+`build/linux/flatpak/dev.coredev.Sona.yml` builds Sona from source in `org.gnome.Sdk//51` (runtime `org.gnome.Platform//51`, Go from `org.freedesktop.Sdk.Extension.golang`), offline as Flathub requires. The `.deb` is not involved. The dispatch-only `Flatpak` workflow (`.github/workflows/flatpak.yml`, not a required check) builds it in `ghcr.io/flathub-infra/flatpak-github-actions:gnome-51`, pinned by digest, and uploads `sona.flatpak`.
+
+Not yet: a metainfo file and a `git` source at a tag in place of the working-tree `dir` source, both needed for Flathub.
+
+**Build and test**
+
+```sh
+bash build/linux/flatpak/build.sh [build-dir]        # SONA_FLATPAK_BUNDLE=sona.flatpak also writes a bundle
+flatpak run dev.coredev.Sona --version               # sona <VERSION>
+devenv shell -- bash build/linux/flatpak/smoke.sh    # headless sway, private HOME, SONA_PRIVATE=1
+```
+
+- Needs the Flathub remote and `org.gnome.Platform//51`, `org.gnome.Sdk//51`, `org.freedesktop.Sdk.Extension.golang//26.08`. On NixOS `build.sh` borrows flatpak and flatpak-builder from nixpkgs and drops devenv's `LD_LIBRARY_PATH`, whose newer glibc breaks them.
+- The smoke test passes when `--version` prints `sona <VERSION>`, the log has `startup: first paint` with `sandbox_app_id` `dev.coredev.Sona`, `org.mpris.MediaPlayer2.sona` and `dev.coredev.Sona` are owned on the session bus, a second `flatpak run` reaches the running instance (`sona status`) and the Widevine CDM has downloaded into `~/.var/app/dev.coredev.Sona/data/sona/widevine` (`SONA_FLATPAK_SMOKE_OFFLINE=1` skips that). It does not cover playback, which needs a PipeWire sink.
+- Go modules are checksummed sources in `go-sources.json` (`GOPROXY=file://$PWD/go-proxy`, `GOSUMDB=off`; `go.sum` still verifies every module). **Regenerate it after any `go.mod` or `go.sum` change** (Renovate does not); a stale list fails the build with a missing module:
+
+  ```sh
+  devenv shell -- go run build/linux/flatpak/gosources.go > build/linux/flatpak/go-sources.json
+  ```
+
+**Finish-args**
+
+| Permission | Reason |
+| --- | --- |
+| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | GTK3 window (MyGo) and GL |
+| `--share=network` | Apple Music API, licences and segments, the loopback sign-in redirect (`internal/auth/mut`) |
+| `--filesystem=xdg-run/pipewire-0` | `pipewiresink`, the first sink tried (`internal/playback/gst/output_linux.go`: `pipewiresink, pulsesink, autoaudiosink`) |
+| `--socket=pulseaudio` | `pulsesink` fallback; the only audio socket a portal subsandbox can share |
+| `--own-name=org.mpris.MediaPlayer2.sona` | `internal/mpris` `BusName`; Flatpak grants only `org.mpris.MediaPlayer2.dev.coredev.Sona` by default |
+| `--talk-name=org.freedesktop.secrets` | go-keyring calls the Secret Service directly; without it `store.Open` falls back to the 0600 file in the sandbox's `XDG_CONFIG_HOME` (the Secret portal's `RetrieveSecret` does not fit go-keyring) |
+| `--talk-name=org.freedesktop.Notifications` | `internal/desktop/notify` calls the server directly |
+| `--talk-name=org.kde.StatusNotifierWatcher` | Tray (MyGo's libayatana-appindicator3, built by the manifest) |
+
+Not needed: the single-instance name `dev.coredev.Sona` (equals the app ID), portals (`org.freedesktop.portal.*` is always reachable: sleep inhibit fallback, the settings file chooser, the Realtime portal for the playback host's audio thread, opening URLs), `flatpak-spawn --sandbox`, `--system-talk-name` (Sona does not watch logind's sleep events) and `--own-name` for the tray item.
+
+**CDM**
+
+- Sona downloads the Widevine CDM into its own data directory, so the manifest grants no `--filesystem` for it. It is never bundled in the Flatpak or patched (`AGENTS.md`, "Hard rules"). Verification: `docs/security-review.md`, "Widevine CDM downloader".
+- The CDM host cannot get its own user and network namespace inside Flatpak: Flatpak's seccomp filter refuses `unshare`, `setns`, `mount`, `pivot_root`, `clone(CLONE_NEWUSER)` and `clone3`, with or without `--devel`. `cdmhost` logs `no namespaces for the playback host; starting it without` and uses its fallback: Landlock where the kernel has it plus the seccomp filter that denies inet sockets. Diagnostics shows `NetNS: false` with the reason. The host still makes no network requests.
+- **Plan:** restore the network namespace for Flatpak through the Flatpak portal (`flatpak-spawn --sandbox --no-network --watch-bus --sandbox-flag=share-sound --sandbox-expose-path-ro=<cdm dir>`), started by `cdmhost.spawn` when `/.flatpak-info` exists, with today's path as the fallback when the portal is missing. Still to do: report the child's real PID (the portal's is `flatpak-spawn`'s), test a full playback session through it and word the Diagnostics reason for Flatpak.
+
+**Runtime**
+
+- GNOME 51's GStreamer 1.28 has every element Sona uses (`appsrc`, `appsink`, `avdec_aac`, `audioconvert`, `audioresample`, `volume`, `pipewiresink`, `pulsesink`, `autoaudiosink`) and the parsers motion artwork needs; `org.freedesktop.Platform.ffmpeg-full` is not needed.
+- GTK3, libepoxy, AT-SPI and EGL come from the runtime. libayatana-appindicator3 (with libayatana-indicator, ayatana-ido, libdbusmenu-gtk3) does not, so the manifest builds it.
+- The exported desktop file keeps `MimeType=x-scheme-handler/music;…;itmss;`; `rename-icon: sona` renames the icons to `dev.coredev.Sona`. Settings → General → Open Apple Music links in Sona is not offered inside the sandbox, which can't change the host's default applications.

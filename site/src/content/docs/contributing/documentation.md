@@ -3,7 +3,21 @@ title: Writing docs
 description: Where the documentation lives, how to preview it, and the rules for writing pages.
 ---
 
-The public docs are the pages in `site/src/content/docs/`. The contributor and agent references (`docs/architecture.md`, `docs/design.md`, `docs/ui-architecture.md` and others) stay in the repository's `docs/` folder.
+The public docs are the pages in `site/src/content/docs/`. This page says where a doc belongs, how to preview the site and how to write a page.
+
+## Where docs live
+
+| Who needs it | Where |
+| --- | --- |
+| Users and contributors | `site/src/content/docs/`: `guide/` (using Sona), `contributing/` (working on Sona), `reference/` (add-ons, the CLI, theme files). It renders, and the build checks its links |
+| Only agents and maintainers (architecture rationale, the threat model, CI, releases) | `docs/` in the repository, not published |
+
+- Add a doc only where the next reader would otherwise guess wrong.
+- A change that makes a doc wrong fixes or deletes it in the same pull request.
+- Write no history: no "we tried X", dated captures, run logs or issue-number stories. A decision that still binds is stated as a rule; its reason lives in the pull request.
+- Evidence (screenshots, measurements, run output) goes in the pull request, not the repository. Golden images under `testdata/` are the exception.
+- Code comments cite a doc by heading: `docs/<file>.md, "Heading"`. Never cite a section number, and renaming a cited heading means fixing every cite.
+- Aim for under 300 lines in a `docs/` page and under 150 in a site page.
 
 ## Preview the site
 
@@ -29,7 +43,7 @@ npm run build
 - Give each page one title in title case, and sentence-case headings that name the task: "Install on Linux".
 - Open with one or two sentences, then the steps. Use a numbered list for steps, bullets for options and a table for reference facts. Nest lists at most two levels.
 - Prefer a code block or a table to a paragraph.
-- Keep history, internal reasons and implementation detail out of user pages. Link to `docs/` for depth.
+- Keep history, internal reasons and implementation detail out of user pages. Say what the reader can do; leave how it is built to `docs/`.
 - Use an aside only for a real warning or tip.
 - Reference pages open with a one-line `>` description. Each command or token is a heading, its arguments are a bullet list (`name` type (optional) - description), and platform-only items carry _Linux_, _macOS_ or _Windows_.
 
