@@ -28,3 +28,8 @@ internal/ui/app TestMarksContactSheet runs without -race only
 # user needs root, which a macOS runner's user isn't.
 internal/addons TestLinuxParentDeathKillsTheAddon
 internal/addons TestScanRefusesAnotherUsersFolder needs root
+# Dolby Atmos: macOS renders it, so the test of a system without a renderer
+# has nothing to run; and building an AVSampleBufferAudioRenderer is opt-in
+# (SONA_TEST_AVRENDERER=1), as a runner may have no audio device.
+internal/playback/native TestSpatialAtmosWithoutASystemRendererIsAutomatic this OS renders Atmos
+internal/playback/gst TestSurroundRendererAcceptsEAC3 set SONA_TEST_AVRENDERER=1
