@@ -34,7 +34,6 @@ type fakeAudio struct {
 	gains     []float64     // Sound Check gain of each Load/LoadFile
 	matches   []float64     // loudness match of each Load
 	trackGain []bool        // SetTrackGain calls
-	measured  [][]byte      // the files Contour was asked to measure
 }
 
 type fileLoad struct {
@@ -101,14 +100,6 @@ func (f *fakeHost) EndOfFile(_ context.Context, track uint64) error {
 	defer f.mu.Unlock()
 	f.audio.fileEnded = true
 	return f.alive()
-}
-
-// Contour records the file and measures it as one step of its length.
-func (f *fakeHost) Contour(_ context.Context, data []byte, _ time.Duration) ([]float32, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.audio.measured = append(f.audio.measured, bytes.Clone(data))
-	return []float32{float32(len(data))}, f.alive()
 }
 
 func (f *fakeHost) audioSnapshot() fakeAudio {

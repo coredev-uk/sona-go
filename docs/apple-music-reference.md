@@ -377,7 +377,7 @@ The user's listening summed per period: All Time, each year with enough listenin
 
 Sona maps the square flavours to `Album.Motion` / `Artist.Motion`. Not used: `?meta=highlightReel`, the abridged months (`search?period=month&include=top-songs-abridged,…`), `…/milestones/{id}`, `…/{id}/share-asset?action=generate-url&assetKind=…` (a share image whose URL holds the top names in base64: personal). An empty period list means "no Replay yet"; a 403 is handled as any other unauthorized call.
 
-**The reel's sound.** Each reel page plays a song's 30-second preview (`ReelSoundService`). It asks for nothing new: the preview engine looks the song up as preview mode does (`GET /v1/catalog/{sf}/songs/{id}`, `applemusic.Client.Song`) and downloads the first of `attributes.previews[].url` (a plain AAC MP4 on Apple's audio CDN, no credentials) through its own HTTP client. Apple chose the excerpt, but it can open on a quiet build longer than a page, and nothing in the catalog says where the music lifts; Sona measures the clip (`docs/architecture.md`, "The Replay reel's sound"). A song with no `previews` is silent. None of these requests reports a play.
+**The reel's sound.** Each reel page plays a song's 30-second preview (`ReelSoundService`). It asks for nothing new: the preview engine looks the song up as preview mode does (`GET /v1/catalog/{sf}/songs/{id}`, `applemusic.Client.Song`) and downloads the first of `attributes.previews[].url` (a plain AAC MP4 on Apple's audio CDN, no credentials) through its own HTTP client. Apple chose the excerpt, so it plays from its start; a song with no `previews` is silent. None of these requests reports a play.
 
 ## 5. Player and actions
 ### 5.1 Playing items

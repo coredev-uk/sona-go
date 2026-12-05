@@ -23,8 +23,7 @@ import (
 
 // reelEngine is the reel's fake preview engine: fakeengine, whose Preload
 // waits on its song's gate (when the rig has one) and fails for songs
-// without a preview, as native.Engine's preview mode does, and which
-// measures the previews the rig describes (reelRig.contours).
+// without a preview, as native.Engine's preview mode does.
 type reelEngine struct {
 	*fakeengine.Engine
 	rig *reelRig
@@ -40,7 +39,6 @@ type reelEngine struct {
 	held      []string // least recently used first
 	downloads map[string]int
 	misses    []string // songs Play found dropped
-	starts    []string // "<song>@<start>" of each Play
 }
 
 // touch marks id prepared and most recently used, downloading it when it
@@ -103,28 +101,7 @@ func (e *reelEngine) Play(ctx context.Context, id string, start time.Duration) e
 		e.misses = append(e.misses, id)
 		e.mu.Unlock()
 	}
-	e.mu.Lock()
-	e.starts = append(e.starts, fmt.Sprintf("%s@%v", id, start))
-	e.mu.Unlock()
 	return e.Engine.Play(ctx, id, start)
-}
-
-// Contour measures id's preview as the rig describes it; one it doesn't
-// describe fails to be measured.
-func (e *reelEngine) Contour(_ context.Context, id string) (playback.Contour, error) {
-	e.rig.mu.Lock()
-	defer e.rig.mu.Unlock()
-	c, ok := e.rig.contours[id]
-	if !ok {
-		return playback.Contour{}, fmt.Errorf("no contour of %s", id)
-	}
-	return c, nil
-}
-
-func (e *reelEngine) started() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.starts)
 }
 
 func (e *reelEngine) Close() error {
@@ -176,8 +153,7 @@ type reelRig struct {
 	engines   []*reelEngine
 	gates     map[string]chan struct{}
 	noPreview map[string]bool
-	contours  map[string]playback.Contour // the previews the engine measures
-	reported  []string                    // item IDs that reached a reporter or a snapshot
+	reported  []string // item IDs that reached a reporter or a snapshot
 
 	pausing      chan struct{} // receives once the user's engine is asked to pause
 	pauseRelease chan struct{}
@@ -210,7 +186,7 @@ type reelOpts struct {
 
 func newReelRig(t *testing.T, o reelOpts) *reelRig {
 	t.Helper()
-	r := &reelRig{t: t, rec: &recorder{}, gates: map[string]chan struct{}{}, noPreview: map[string]bool{}, contours: map[string]playback.Contour{}}
+	r := &reelRig{t: t, rec: &recorder{}, gates: map[string]chan struct{}{}, noPreview: map[string]bool{}}
 	st := o.settings
 	if st == nil {
 		var err error
@@ -802,85 +778,5 @@ func TestReelSoundStartClosedPausesNothing(t *testing.T) {
 	}
 	if calls := r.userCalls(); len(calls) != 0 {
 		t.Errorf("the user's engine got %v, want nothing", calls)
-	}
-}
-
-// liftContour is a preview's contour, a step per 100 ms: quiet power
-// for the first until, then loud for the rest of its length.
-func liftContour(until time.Duration, quiet float32, length time.Duration, loud float32) playback.Contour {
-	c := playback.Contour{Step: 100 * time.Millisecond}
-	for i := range int(length / c.Step) {
-		p := loud
-		if time.Duration(i)*c.Step < until {
-			p = quiet
-		}
-		c.Power = append(c.Power, p)
-	}
-	return c
-}
-
-// measured waits until song's preview was measured.
-func (r *reelRig) measured(song string) {
-	r.t.Helper()
-	r.s.mu.Lock()
-	f := r.s.sess.fetches[song]
-	r.s.mu.Unlock()
-	if f == nil {
-		r.t.Fatalf("%s isn't being prepared", song)
-	}
-	select {
-	case <-f.measured:
-	case <-time.After(5 * time.Second):
-		r.t.Fatalf("%s wasn't measured", song)
-	}
-}
-
-// Each preview starts where it lifts, measured while it was prepared, so
-// its fade-in ends on the beat that ends a quiet build; a preview loud from
-// its start, or one not measured, plays from its start.
-func TestReelSoundStartsWhereThePreviewLifts(t *testing.T) {
-	r := newReelRig(t, reelOpts{userIdle: true})
-	r.mu.Lock()
-	r.contours["A"] = liftContour(12*time.Second, 0.01, 30*time.Second, 0.1)
-	r.contours["B"] = liftContour(0, 0, 30*time.Second, 0.1)
-	r.mu.Unlock()
-	if err := r.s.Start(t.Context(), "A"); err != nil {
-		t.Fatal(err)
-	}
-	r.measured("A")
-	r.play("A", "B")
-	r.measured("B")
-	r.play("B")
-	r.play("C")
-	eventually(t, "C heard", func() bool { return r.s.State().Playing == "C" })
-	want := []string{fmt.Sprintf("A@%v", 12*time.Second-r.s.fadeIn), "B@0s", "C@0s"}
-	if got := r.engine(0).started(); !slices.Equal(got, want) {
-		t.Errorf("previews started %v, want %v", got, want)
-	}
-}
-
-// A preview leaves its start only for a page-long stretch clearly louder
-// than its opening, and then starts a fade-in before the lift into it,
-// leaving a page of it to hear.
-func TestReelLift(t *testing.T) {
-	const page, lead = 9 * time.Second, time.Second
-	for _, c := range []struct {
-		name string
-		c    playback.Contour
-		lead time.Duration
-		want time.Duration
-	}{
-		{"a quiet build, then the beat", liftContour(12*time.Second, 0.01, 30*time.Second, 0.1), lead, 11 * time.Second},
-		{"the beat within the fade-in", liftContour(700*time.Millisecond, 0.01, 30*time.Second, 0.1), lead, 0},
-		{"loud from its start", liftContour(0, 0, 30*time.Second, 0.1), lead, 0},
-		{"a lift under 3 dB", liftContour(12*time.Second, 0.06, 30*time.Second, 0.1), lead, 0},
-		{"silent", liftContour(0, 0, 30*time.Second, 0), lead, 0},
-		{"no longer than a page", liftContour(4*time.Second, 0.01, page, 0.1), lead, 0},
-		{"a lift too late for a whole page", liftContour(21500*time.Millisecond, 0.01, 30*time.Second, 0.1), 0, 21 * time.Second},
-		{"unmeasured", playback.Contour{}, lead, 0},
-	} {
-		if got := reelLift(c.c, page, c.lead); got != c.want {
-			t.Errorf("%s: starts at %v, want %v", c.name, got, c.want)
-		}
 	}
 }

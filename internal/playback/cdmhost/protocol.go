@@ -9,10 +9,7 @@
 // due (child_video.go), and nothing else of the video. When the parent asks
 // (Options.OnLevels) it also measures the audio it plays and sends three
 // numbers per 20 ms, the loudness of the bass, the mids and the highs
-// (internal/playback/levels): a contour of how loud, not audio. A clear
-// host (Options.Clear: no CDM, plain files only) also measures, on request,
-// how loud a whole plain file the parent sends is over time (Host.Contour),
-// for the Replay reel to start a song's preview where it lifts. Parent and
+// (internal/playback/levels): a contour of how loud, not audio. Parent and
 // child talk over the child's stdin/stdout with gob-encoded frames: requests
 // with replies, plus child→parent events, video pictures and levels.
 package cdmhost
@@ -157,7 +154,6 @@ const (
 	opVideoLoad    op = "video-load"
 	opVideoFeed    op = "video-feed"
 	opVideoEnd     op = "video-end"
-	opContour      op = "contour"
 )
 
 // request is a parent→child frame.
@@ -169,7 +165,7 @@ type request struct {
 	// Clear (opInit): the host plays plain audio only (previews, library
 	// uploads) and loads no CDM; CDMPath is ignored.
 	Clear   bool
-	Data    []byte        // certificate, licence, init segment or fragment; opContour: the whole file
+	Data    []byte        // certificate, licence, init segment or fragment
 	KID     []byte        // opSession: 16-byte key ID or a whole Widevine pssh box; opFeed: key ID override; opVideoLoad: the video's key ID
 	Init    []byte        // opFeed: a stream's new init segment, applied before Data
 	Shift   time.Duration // opFeed: subtracted from the fragment's timestamps
@@ -185,8 +181,7 @@ type request struct {
 	Match   float64          // opLoad, opNext: the track's loudness match (Media.Match)
 	Enabled bool             // opTrackGain: apply tracks' Sound Check gain
 	// opLoad, opNext: the track's duration (see Media); opNext: the
-	// crossfade into it, 0 for a gapless join; opContour: the most of the
-	// file to measure.
+	// crossfade into it, 0 for a gapless join.
 	Duration time.Duration
 	Fade     time.Duration
 	// Levels (opInit): measure the audio that plays and send the parent its
@@ -205,9 +200,6 @@ type reply struct {
 	Challenge []byte
 	Position  time.Duration
 	HasPos    bool
-	// Contour answers opContour: the file's mean power per gst.ContourStep
-	// (gst.Contour), a loudness contour and not audio.
-	Contour []float32
 }
 
 // frame is a child→parent frame: exactly one field is set.

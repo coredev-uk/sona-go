@@ -18,7 +18,6 @@ import (
 	"github.com/coredev-uk/sona-go/internal/applemusic"
 	"github.com/coredev-uk/sona-go/internal/playback"
 	"github.com/coredev-uk/sona-go/internal/playback/cdmhost"
-	"github.com/coredev-uk/sona-go/internal/playback/gst"
 )
 
 // previewServer serves the catalog songs "A" and "B" with a preview each,
@@ -166,32 +165,6 @@ func TestPreviewPlaysWithoutCDMOrLicence(t *testing.T) {
 	}
 	if h.nhosts() != 1 {
 		t.Errorf("%d hosts, want the one", h.nhosts())
-	}
-}
-
-// A preview's contour is measured from its whole clip, downloaded in full
-// first, by the host. Outside preview mode nothing is measured.
-func TestPreviewContourMeasuresTheWholeClip(t *testing.T) {
-	file := previewFile(3*fileChunk + 5)
-	ps := newPreviewServer(t, file)
-	h := newPreviewHarness(t, ps, "gb", 30*time.Second)
-	if err := h.e.Preload(ctx(t), "A"); err != nil {
-		t.Fatal(err)
-	}
-	c, err := h.e.Contour(ctx(t), "A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Step != gst.ContourStep || len(c.Power) != 1 || c.Power[0] != float32(len(file)) {
-		t.Errorf("contour %+v, want the host's measure of the %d-byte clip", c, len(file))
-	}
-	if m := h.host(0).audioSnapshot().measured; len(m) != 1 || !bytes.Equal(m[0], file) {
-		t.Errorf("host measured %d files, want the whole clip once", len(m))
-	}
-
-	full := newHarness(t, time.Minute, false)
-	if _, err := full.e.Contour(ctx(t), "A"); !errors.Is(err, errors.ErrUnsupported) {
-		t.Errorf("Contour outside preview mode = %v, want ErrUnsupported", err)
 	}
 }
 

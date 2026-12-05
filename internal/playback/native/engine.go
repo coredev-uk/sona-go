@@ -135,7 +135,6 @@ type host interface {
 	SetTrackGain(ctx context.Context, on bool) error
 	FeedFile(ctx context.Context, track uint64, offset int64, data []byte) error
 	EndOfFile(ctx context.Context, track uint64) error
-	Contour(ctx context.Context, data []byte, span time.Duration) ([]float32, error)
 	Close() error
 	LoadVideo(ctx context.Context, track uint64, m cdmhost.VideoMedia, start time.Duration) error
 	FeedVideo(ctx context.Context, track uint64, fragment []byte) error

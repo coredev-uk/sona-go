@@ -115,7 +115,7 @@ The CDM still loads in the first three (the load gate needs only seccomp and the
 **Residual risks.**
 
 - The PipeWire (or PulseAudio) socket stays reachable because output needs it; the audio server is trusted (PulseAudio would also accept `load-module`).
-- Home files outside the hidden directories stay readable. Read data has no way out: no network, no bus, no writes outside `/dev/null`, `/dev/shm`, `/dev/snd`. The only other channel is the pipe to the parent: CDM messages (to Apple's licence server), music video pictures, three loudness numbers per 20 ms ("Band levels of what plays") and, from a clear host, one per 100 ms of a preview ("Preview contours").
+- Home files outside the hidden directories stay readable. Read data has no way out: no network, no bus, no writes outside `/dev/null`, `/dev/shm`, `/dev/snd`. The only other channel is the pipe to the parent: CDM messages (to Apple's licence server), music video pictures, and three loudness numbers per 20 ms ("Band levels of what plays").
 - A compromised child can get up to 8 of its own threads realtime (`SCHED_RR` at RTKit's `MaxRealtimePriority`). Only threads under `/proc/<child>/task` are requested, each once; the parent first lowers the child's `RLIMIT_RTTIME` to RTKit's `RTTimeUSecMax` (200 ms), which it cannot raise again, so a realtime thread that runs that long without blocking is killed. RTKit's watchdog also demotes starving realtime threads. Without RTKit or the portal the audio threads run at normal priority (Diagnostics → Audio priority).
 - Kernels without Landlock: seccomp only, so path sockets and home writes are reachable. In every mode `/proc/<pid>/mem` and `environ` of other same-user processes are guarded only by Yama and ordinary ptrace rules.
 - Without a private view and below Landlock ABI 9 the session bus is reachable, which returns the `StartTransientUnit` impact. This is the state of an AppImage on Ubuntu 23.10+, any install whose AppArmor profile is not loaded or does not match the binary path, Flatpak (whose bus proxy limits what the bus offers), and any system with neither user namespaces nor ABI 9.
@@ -358,7 +358,7 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 
 **Threats.** Decrypted audio leaving the child in a recoverable form; a compromised child abusing the levels path; levels of another item or moment.
 
-**Decision (maintainer-approved).** The child may send derived band loudness to the parent: per 20 ms window, three band levels only, never samples and never a waveform or envelope fine enough to reconstruct audio. This, a clear host's preview contour ("Preview contours") and decoded music video pictures are the only things that leave the child about what it plays. Decrypted audio never leaves the child otherwise.
+**Decision (maintainer-approved).** The child may send derived band loudness to the parent: per 20 ms window, three band levels only, never samples and never a waveform or envelope fine enough to reconstruct audio. This and decoded music video pictures are the only things that leave the child about what it plays. Decrypted audio never leaves the child otherwise.
 
 **Why it is not audio.**
 
@@ -377,23 +377,6 @@ Sona never opens, lists or follows anything inside the data folder (it makes the
 | Right item and moment | Levels carry the track position and the engine names each generation's item, so another item's levels are never found; the bars fall back to their own motion |
 
 **Tests.** `TestLevelsFrameRoundTrip`, `TestHostDeliversLevels`, `TestUploadLevelsAreSentForTheTrack`, `TestPipelineLevelsAreSentForTheTrack`, `TestNoLevelsUnlessAskedFor` (`cdmhost/levels_test.go`); `TestBatchValid` and the holder tests (`levels`); `TestLevelsBelongToTheItemOfTheirTrack` (`native/levels_test.go`).
-
-### Preview contours
-
-**What it does.** The Replay reel starts each song's 30-second preview where the music lifts (`docs/architecture.md`, "The Replay reel's sound"). The UI process loads no GStreamer plugins, so the reel's own host decodes the clip and answers with its loudness: the mean power of the mono mix per 100 ms (`gst.Contour`, `opContour`, `Host.Contour`).
-
-**Threats.** Protected audio measured and sent out; a compromised child abusing the reply; the parent holding more than it asked for.
-
-**Decision (maintainer-approved).** Only a clear host (`cdmhost.Options.Clear`: no CDM loaded, `server.clear`) measures; any other host refuses the request. The file is one the parent downloaded itself, unencrypted from Apple's CDN, and sent whole with the request.
-
-| Control | Rule |
-| --- | --- |
-| Clear hosts only | `server.contour` fails unless `opInit` made the host clear and no CDM is loaded; the CDM pipeline's audio is never measured this way |
-| Not audio | One float per 100 ms, no phase or spectrum: about 300 numbers for a clip, nothing a sound can be made from |
-| Bounded | The parent asks for at most a minute (`previewContourSpan`) and rejects a reply longer than that span; decoding stops at 10 s (`contourTimeout`) |
-| Memory only | Decoded in the child's memory, never played, written or logged; the parent keeps only the start it picks |
-
-**Tests.** `TestContour` (`gst`), `TestClearHostMeasuresAFile` (`cdmhost`), `TestPreviewContourMeasuresTheWholeClip` (`native`), `TestReelLift` and `TestReelSoundStartsWhereThePreviewLifts` (`services`).
 
 ### Apple's translations
 

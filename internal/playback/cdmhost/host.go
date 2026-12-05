@@ -24,7 +24,6 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/playback/cdm"
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
-	"github.com/coredev-uk/sona-go/internal/playback/gst"
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
 )
 
@@ -803,21 +802,6 @@ func (h *Host) FeedFile(ctx context.Context, track uint64, offset int64, data []
 // EndOfFile reports that every byte of the file loaded as track was fed.
 func (h *Host) EndOfFile(ctx context.Context, track uint64) error {
 	return h.do(ctx, request{Op: opFileEnd, Track: track})
-}
-
-// Contour measures how loud the whole plain audio file data (a song's
-// preview) is over time, for at most span of it: the mean power of its
-// mono mix per gst.ContourStep (gst.Contour). Only a clear host
-// (Options.Clear) measures; any other fails.
-func (h *Host) Contour(ctx context.Context, data []byte, span time.Duration) ([]float32, error) {
-	r, err := h.call(ctx, request{Op: opContour, Data: data, Duration: span})
-	if err != nil {
-		return nil, err
-	}
-	if len(r.Contour) > int(span/gst.ContourStep) {
-		return nil, fmt.Errorf("cdmhost: the contour runs past the %v asked for", span)
-	}
-	return r.Contour, nil
 }
 
 // Close ends the child: closing stdin makes it exit; it is killed if it has

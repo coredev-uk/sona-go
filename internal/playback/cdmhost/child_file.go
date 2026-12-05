@@ -136,27 +136,6 @@ func (s *server) endFile(r request) error {
 	return nil
 }
 
-// contourTimeout bounds the decoding of a file whose contour is asked for:
-// a 30-second preview decodes in a fraction of a second.
-const contourTimeout = 10 * time.Second
-
-// contour answers opContour: how loud the whole plain file r.Data is over
-// time, for at most r.Duration of it (gst.Contour). Only a clear host
-// measures: it holds no CDM, so nothing it decodes was ever protected.
-func (s *server) contour(r request) reply {
-	s.mu.Lock()
-	clear := s.clear
-	s.mu.Unlock()
-	if !clear {
-		return fail(r.ID, errors.New("cdmhost: only a clear host measures a file's loudness"))
-	}
-	c, err := gst.Contour(r.Data, r.Duration, contourTimeout)
-	if err != nil {
-		return fail(r.ID, err)
-	}
-	return reply{ID: r.ID, Contour: c}
-}
-
 // closeFileLocked drops the file pipeline. Call with mu held.
 func (s *server) closeFileLocked() {
 	if s.file != nil {

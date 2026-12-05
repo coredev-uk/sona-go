@@ -328,9 +328,8 @@
 // The reel's sound (replay_sound.go, ReelSoundService) plays a song's
 // 30-second preview under each page: Start when the reel opens (it pauses
 // the user's music, once, unless muted), Play(song, next) as each page shows
-// (the next page's preview is prepared ahead, and measured so it starts
-// where it lifts, reelLift; one not ready ReelSoundLate after its page
-// asked leaves the page silent), Stop when it closes (each
+// (the next page's preview is prepared ahead; one not ready ReelSoundLate
+// after its page asked leaves the page silent), Stop when it closes (each
 // successful Start is matched by one Stop; the user's music stays paused
 // unless the reel closed before ever sounding, while the pause was waiting), SetMuted (config.Replay.ReelMuted, kept for
 // the next reel) and State/"reelsound:state". It plays on an engine of its

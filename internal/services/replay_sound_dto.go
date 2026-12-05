@@ -17,9 +17,6 @@ const (
 	// silent when its page ends, the reel is muted or closed.
 	ReelSoundFadeIn  = time.Second
 	ReelSoundFadeOut = 400 * time.Millisecond
-	// ReelPage is how long a reel page stands, its transition included:
-	// the stretch of a preview each page hears, which picks where it starts.
-	ReelPage = 9 * time.Second
 )
 
 // ReelSoundState is the highlight reel's sound, for its mute control.

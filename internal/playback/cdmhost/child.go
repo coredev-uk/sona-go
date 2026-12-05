@@ -80,11 +80,6 @@ func runChild(sb Sandbox) int {
 		case opVideoFeed:
 			s.vfeeds <- r
 			continue
-		case opContour:
-			// Decoding a file takes a moment: the transport's requests
-			// don't wait for it.
-			go func() { s.reply(s.contour(r)) }()
-			continue
 		}
 		s.reply(s.handle(r))
 	}
@@ -111,9 +106,6 @@ type server struct {
 	cdmOnly bool    // loads the CDM and nothing else (envCDMOnly)
 	// levels: the parent asked for the band loudness of what plays (request.Levels).
 	levels bool
-	// clear: opInit made a clear host, which loads no CDM (request.Clear);
-	// guarded by mu.
-	clear bool
 
 	rtMu       sync.Mutex
 	rtReported map[int]bool // audio threads reported to the parent (reportAudioThreads)
@@ -223,9 +215,6 @@ func (s *server) handle(r request) reply {
 			return rep
 		}
 		ok.Info = &info
-		s.mu.Lock()
-		s.clear = r.Clear && s.cdm == nil && !s.cdmOnly
-		s.mu.Unlock()
 	case opAudio:
 		if err := gst.Init(); err != nil {
 			return fail(r.ID, err)
