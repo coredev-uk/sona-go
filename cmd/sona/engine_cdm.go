@@ -56,17 +56,18 @@ func newEngine(api *applemusic.Client, cur config.Settings, log *slog.Logger, sr
 }
 
 // newReelEngine is the factory of the Replay highlight reel's own engine
-// (services.Deps.ReelEngine): an engine in preview mode, with a playback host
-// of its own that loads no CDM, plays only 30-second previews looked up in
-// storefront's catalog and ends after services.ReelHostIdle idle. It is never
+// (services.Deps.ReelEngine): a CDM engine like the player's, loading the
+// CDM src names, with a playback host of its own that plays whole catalog
+// songs (from where the reel asks; storefront for the catalog lookups the
+// engine makes) and ends after services.ReelHostIdle idle. It is never
 // handed to the coordinator, so nothing reports what it plays.
-func newReelEngine(api *applemusic.Client, log *slog.Logger, storefront func() string) func() playback.Engine {
+func newReelEngine(api *applemusic.Client, log *slog.Logger, src *cdm.Manager, storefront func() string) func() playback.Engine {
 	return func() playback.Engine {
 		return native.New(native.Options{
 			Client:      api,
+			CDM:         src,
 			Logger:      log.With("component", "reel"),
 			IdleTimeout: services.ReelHostIdle,
-			Preview:     true,
 			Storefront:  storefront,
 		})
 	}

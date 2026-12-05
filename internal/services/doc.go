@@ -213,7 +213,7 @@
 // A development build's toggle never writes the setting. A song playing as
 // its 30-second preview (SONA_PREVIEW=1, PlaybackState preview) never
 // reaches a reporter: the coordinator reports no activity and no OnPlayed
-// for it. The Replay reel's previews (replay_sound.go) need no rule at all:
+// for it. The Replay reel's songs (replay_sound.go) need no rule at all:
 // they play on an engine the coordinator never sees.
 //
 // First-run setup (onboarding.go): StartRoute picks the main window's
@@ -325,17 +325,19 @@
 // for the default, and its URL keeps Apple's link, whose highlights=true
 // makes kit.ItemLink open the reel.
 //
-// The reel's sound (replay_sound.go, ReelSoundService) plays a song's
-// 30-second preview under each page: Start when the reel opens (it pauses
-// the user's music, once, unless muted), Play(song, next) as each page shows
-// (the next page's preview is prepared ahead; one not ready ReelSoundLate
-// after its page asked leaves the page silent), Stop when it closes (each
-// successful Start is matched by one Stop; the user's music stays paused
-// unless the reel closed before ever sounding, while the pause was waiting), SetMuted (config.Replay.ReelMuted, kept for
-// the next reel) and State/"reelsound:state". It plays on an engine of its
-// own (Deps.ReelEngine: a preview-mode native.Engine with its own clear
-// host, made on first use, closed at Stop, for an update (Env.OnHoldHost)
-// and at quit), never the coordinator's, so nothing reports a reel preview,
+// The reel's sound (replay_sound.go, ReelSoundService) plays a song under
+// each page from its chorus (reelChorus, from Apple's lyrics): Start when
+// the reel opens (it pauses the user's music, once, unless muted),
+// Play(song, next) as each page shows (the next page's song is prepared
+// ahead; one not ready ReelSoundLate after its page asked leaves the page
+// silent), Stop when it closes (each successful Start is matched by one
+// Stop; the user's music stays paused unless the reel closed before ever
+// sounding, while the pause was waiting), SetMuted
+// (config.Replay.ReelMuted, kept for the next reel) and
+// State/"reelsound:state". It plays on an engine of its own
+// (Deps.ReelEngine: a CDM native.Engine with its own host, made on first
+// use, closed at Stop, for an update (Env.OnHoldHost) and at quit), never
+// the coordinator's, so nothing reports a reel song,
 // in private mode or not. While the reel is open the user's own playback
 // wins: once it plays, the reel falls silent and sounds again only on a
 // later page asked while it is paused, pausing nothing. Where

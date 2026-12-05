@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,21 +13,21 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback"
 )
 
-// ReelSoundService is the Replay highlight reel's sound: each page plays the
-// 30-second preview of a song that belongs to it, as Apple's reel does.
-// Apple's preview is the excerpt it chose as the song's best part, so each
-// plays from its start, fading in, and fades out as its page ends.
+// ReelSoundService is the Replay highlight reel's sound: each page plays a
+// song that belongs to it, as Apple's reel does, from its chorus (reelChorus:
+// Apple's lyrics mark each section of a song), fading in, and fades it out
+// as its page ends.
 //
 // It plays through an engine of its own (Deps.ReelEngine): a second
-// native.Engine in preview mode with its own playback host, made when a reel
-// first needs it and closed when the reel closes (Stop) or at quit; its host
-// also ends after a short idle while the reel stays open. That engine is
-// never handed to the coordinator, so the user's queue, the player bar,
-// MPRIS and the media keys, play activity to Apple, the listening history,
-// scrobbles, add-ons and the Discord status never hear of a preview, in
-// private mode or not: there is nothing to report and nothing to hide. It
-// follows the user's volume and output device and nothing else of the
-// player's (no equaliser, Sound Check or crossfade).
+// native.Engine, a CDM engine like the player's, with its own playback
+// host, made when a reel first needs it and closed when the reel closes
+// (Stop) or at quit; its host also ends after a short idle while the reel
+// stays open. That engine is never handed to the coordinator, so the user's
+// queue, the player bar, MPRIS and the media keys, play activity to Apple,
+// the listening history, scrobbles, add-ons and the Discord status never
+// hear of a reel song, in private mode or not: there is nothing to report
+// and nothing to hide. It follows the user's volume and output device and
+// nothing else of the player's (no equaliser, Sound Check or crossfade).
 //
 // The user's music: Start pauses it if it is playing (or, for a reel opened
 // muted, the first unmute does): at most once a reel. Stop never resumes it.
@@ -38,6 +39,9 @@ type ReelSoundService struct {
 	o      *Env
 	newEng func() playback.Engine // Deps.ReelEngine; nil: not available here
 	log    *slog.Logger
+	// lyrics looks up a song's Apple Music lyrics, for its chorus; nil: none
+	// (each song plays from its start).
+	lyrics func(ctx context.Context, song string) ([]applemusic.LyricLine, error)
 
 	// Timing: ReelSoundLate, ReelSoundFadeIn, ReelSoundFadeOut and the
 	// volume step of a fade. Tests shorten them.
@@ -104,11 +108,13 @@ func (p *reelPage) leave() {
 	p.settle()
 }
 
-// reelFetch is a preview being prepared (Engine.Preload): looked up,
-// downloaded and its host started.
+// reelFetch is a song being prepared (Engine.Preload: its playback info,
+// first segment and licence, and its host started) with where it starts
+// (its chorus).
 type reelFetch struct {
-	done chan struct{}
-	err  error
+	done  chan struct{}
+	err   error
+	start time.Duration
 }
 
 // errReelHeld: an update is replacing Sona's files, so no host may start.
@@ -122,9 +128,14 @@ const ReelHostIdle = 30 * time.Second
 const reelFadeStep = 25 * time.Millisecond
 
 // reelPrefetch is how many of Play's next songs are prepared: the engine
-// keeps three prepared items, and while a page starts the old preview (still
+// keeps three prepared items, and while a page starts the old song (still
 // current, fading out), the page's song and the next one fill them.
 const reelPrefetch = 1
+
+// reelLyricsWait bounds the lyrics lookup of a song being prepared: a song
+// whose chorus isn't known by then plays from its start rather than miss
+// its page (ReelSoundLate).
+const reelLyricsWait = time.Second
 
 func newReelSoundService(e *Env) *ReelSoundService {
 	s := &ReelSoundService{
@@ -133,6 +144,12 @@ func newReelSoundService(e *Env) *ReelSoundService {
 	}
 	if s.newEng == nil {
 		return s
+	}
+	if e.API != nil && e.Storefront != nil {
+		s.lyrics = func(ctx context.Context, song string) ([]applemusic.LyricLine, error) {
+			l, err := e.API.Lyrics(ctx, e.Storefront(), song, applemusic.LyricsOptions{Syllable: true})
+			return l.Lines, err
+		}
 	}
 	e.Settings.OnChange(func(prev, next config.Settings) {
 		if prev.Replay.ReelMuted != next.Replay.ReelMuted {
@@ -182,7 +199,7 @@ func (s *ReelSoundService) emitLocked() {
 
 // Start opens the reel's sound when the reel opens. Unless the reel is
 // muted it pauses the user's playback if it is playing (Stop never resumes
-// it) and prepares the previews of prefetch: the first page's song, so it is
+// it) and prepares the songs of prefetch: the first page's song, so it is
 // ready when the page shows. A reel already open keeps its state and only
 // prepares prefetch. Each Start that returns nil holds the reel open until
 // one Stop; a Start that fails (ctx ended while it waited, or CodeUnsupported
@@ -358,16 +375,17 @@ func (s *ReelSoundService) user() (playing bool, volume float64) {
 	return snap.State == playback.StatePlaying || snap.State == playback.StateLoading, snap.Volume
 }
 
-// Play says which song this page sounds: songID's preview (a catalog song
-// ID; "" for a silent page) replaces what the last page played, and the
-// previews of next, the songs of the pages that follow (the next one first;
-// only that one is prepared), are prepared so they start the moment their page asks.
-// A song that is already playing (a page that carries the last one on) goes
-// on without a break. The preview starts only if it is ready within
-// ReelSoundLate of this call; else the page stays silent, as it does for a
-// song with no preview (a library upload, some catalogue songs), with no
-// error. It returns once the page sounds or is known to be silent, or when
-// a later Play or Stop replaces it, or ctx ends (that ends only the wait).
+// Play says which song this page sounds: songID (a catalog song ID; "" for
+// a silent page) replaces what the last page played, and next, the songs of
+// the pages that follow (the next one first; only that one is prepared),
+// are prepared so they start the moment their page asks. Each starts at its
+// chorus (reelChorus). A song that is already playing (a page that carries
+// the last one on) goes on without a break. The song starts only if it is
+// ready within ReelSoundLate of this call; else the page stays silent, as it
+// does for a song Apple won't play (a library upload, a song gone from the
+// catalogue), with no error. It returns once the page sounds or is known to
+// be silent, or when a later Play or Stop replaces it, or ctx ends (that
+// ends only the wait).
 // Call it off the UI thread. It fails when the reel's sound isn't started
 // (Start), with CodeUnsupported where it isn't available.
 func (s *ReelSoundService) Play(ctx context.Context, songID string, next []string) error {
@@ -459,10 +477,10 @@ func (s *ReelSoundService) stop(fade bool) *reelSession {
 }
 
 // SetMuted saves the reel's mute (config.Replay.ReelMuted; it holds for the
-// next reels too). Muting fades the preview out; the reel's pages go on, and
+// next reels too). Muting fades the song out; the reel's pages go on, and
 // nothing plays while it is muted. Unmuting an open reel pauses the user's
 // playback if this reel hasn't paused it yet (a reel opened muted), and
-// sounds the current page's preview from where the page has got to, if it is
+// sounds the current page's song from where the page has got to, if it is
 // ready within ReelSoundLate; else the next page sounds. It works where the
 // reel can't sound too: the setting is only saved.
 func (s *ReelSoundService) SetMuted(ctx context.Context, muted bool) error {
@@ -493,8 +511,8 @@ func (s *ReelSoundService) SetMuted(ctx context.Context, muted bool) error {
 	return nil
 }
 
-// fetchLocked starts preparing song's preview unless it is under way or
-// ready.
+// fetchLocked starts preparing song unless it is under way or ready: the
+// engine prepares it while its lyrics say where its chorus is.
 func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch {
 	if f := ss.fetches[song]; f != nil {
 		return f
@@ -508,8 +526,10 @@ func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch 
 	}
 	ss.fetches[song] = f
 	s.o.Go("reel sound: prepare", func() {
+		chorus := make(chan time.Duration, 1)
+		s.o.Go("reel sound: chorus", func() { chorus <- s.chorus(ss.ctx, song) })
 		err := eng.Preload(ss.ctx, song)
-		f.err = err
+		f.start, f.err = <-chorus, err
 		close(f.done)
 		if err != nil && !errors.Is(err, applemusic.ErrNotPlayable) {
 			// A later page may try again.
@@ -521,6 +541,43 @@ func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch 
 		}
 	})
 	return f
+}
+
+// chorus is where song starts (reelChorus), from its lyrics; its start when
+// it has none or they aren't found within reelLyricsWait.
+func (s *ReelSoundService) chorus(ctx context.Context, song string) time.Duration {
+	if s.lyrics == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, reelLyricsWait)
+	defer cancel()
+	lines, err := s.lyrics(ctx, song)
+	if err != nil {
+		if !errors.Is(err, applemusic.ErrNotFound) && !errors.Is(err, context.Canceled) {
+			s.log.Debug("no lyrics to find the chorus by; the song plays from its start", "err", err)
+		}
+		return 0
+	}
+	return reelChorus(lines, s.fadeIn)
+}
+
+// reelChorus is where a song with lyrics lines starts on its page: lead
+// before the first line of its chorus (Apple marks each section of a song's
+// lyrics, itunes:songPart), so a fade-in of lead ends as the chorus is sung.
+// Lyrics that mark no chorus start lead before the first sung line, past an
+// instrumental opening; none, or untimed ones, at the song's start.
+func reelChorus(lines []applemusic.LyricLine, lead time.Duration) time.Duration {
+	if len(lines) == 0 {
+		return 0
+	}
+	at := lines[0].Begin
+	for _, ln := range lines {
+		if strings.EqualFold(ln.Part, "Chorus") {
+			at = ln.Begin
+			break
+		}
+	}
+	return max(at-lead, 0)
 }
 
 // engineLocked is the reel's engine, made on first use: nil while an update
@@ -668,7 +725,7 @@ func (s *ReelSoundService) reconcile(ss *reelSession) reelStep {
 	return s.attempt(ss, p)
 }
 
-// attempt starts p's preview once it is ready, if that is in time.
+// attempt starts p's song once it is ready, if that is in time.
 func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	s.mu.Lock()
 	f := s.fetchLocked(ss, p.song)
@@ -679,7 +736,7 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	select {
 	case <-f.done:
 	case <-timer.C:
-		s.log.Debug("preview not ready in time; the page stays silent")
+		s.log.Debug("song not ready in time; the page stays silent")
 		s.expire(p)
 		return reelIdle
 	case <-p.gone:
@@ -697,9 +754,9 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 		s.expire(p)
 		return reelIdle
 	}
-	var start time.Duration
+	start := f.start
 	if resume {
-		start = time.Since(p.at)
+		start += time.Since(p.at)
 	}
 	ctx, cancel := context.WithCancel(ss.ctx)
 	defer cancel()
@@ -717,7 +774,7 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	default:
 	}
 	if late {
-		s.log.Debug("preview not ready in time; the page stays silent")
+		s.log.Debug("song not ready in time; the page stays silent")
 		s.expire(p)
 		return reelIdle
 	}
@@ -740,7 +797,7 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	}
 	if err != nil {
 		if !errors.Is(err, applemusic.ErrNotPlayable) && !errors.Is(err, context.Canceled) && !s.isHeld() {
-			s.log.Warn("reel preview did not play", "err", err)
+			s.log.Warn("reel song did not play", "err", err)
 			s.o.Report(err)
 			s.setError(CodeOf(err))
 		}
@@ -757,14 +814,14 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 	return reelAgain // fades in
 }
 
-// preloadFailed reports a failed preparation of a preview: to auth triage
-// and as the sound's error, unless it is no failure (no preview, a held
-// host, a cancel).
+// preloadFailed reports a failed preparation of a song: to auth triage and
+// as the sound's error, unless it is no failure (a song Apple won't play, a
+// held host, a cancel).
 func (s *ReelSoundService) preloadFailed(err error, held bool) {
 	if errors.Is(err, applemusic.ErrNotPlayable) || held || errors.Is(err, context.Canceled) || s.isHeld() {
 		return
 	}
-	s.log.Warn("reel preview not prepared", "err", err)
+	s.log.Warn("reel song not prepared", "err", err)
 	s.o.Report(err)
 	s.setError(CodeOf(err))
 }

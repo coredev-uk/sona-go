@@ -23,7 +23,7 @@ import (
 // (docs/design.md, "Highlight Reel"): the Replay page's route with reel=1
 // (/replay?period=year-2025&reel=1) opens it over the page, as the module's
 // Layer. It opens on a welcome and runs once the visitor starts it. Each page
-// sounds the preview of its song (reelPage.Song) through ReelSoundService,
+// sounds its song (reelPage.Song) from its chorus through ReelSoundService,
 // never the user's player: pageShown asks for it, reelVoice makes the calls
 // off the main thread, and the strip's mute (M) silences it.
 
@@ -93,7 +93,7 @@ type reelState struct {
 	// the last build saw it.
 	started, shift, reduced bool
 	// guess is the song picked on the guess page ("" for none); song the
-	// preview due on the page shown (pageShown).
+	// song due on the page shown (pageShown).
 	guess, song string
 	// voice is this opening's sound (nil until a page asks for it, and once
 	// the reel closed); hidden: the window was hidden at the last build, so
@@ -621,11 +621,10 @@ func (r *replay) reelView(c *ui.Context, year int) {
 
 // pageShown is where the deck notes the page it shows changing: page p
 // arrived (and the one before it left), or, with nil, the reel closed. It is
-// the one seam the page's preview (reelPage.Song) is asked from: the first
+// the one seam the page's song (reelPage.Song) is asked from: the first
 // page starts the reel's sound, each one asks for its song, and the reel
 // closing stops it (once, however it closed). Pausing the deck asks
-// nothing: the preview plays on to its end (30 s at most) and the page held
-// longer goes quiet.
+// nothing: the song plays on to its end.
 func (r *replay) pageShown(p *reelPage) {
 	d := &r.reel
 	if p == nil {

@@ -36,7 +36,7 @@ In `cmd/sona`, `main.go` is portable. `platform_linux.go` and `platform_other.go
 | Media controls | MPRIS on Linux. MyGo's NowPlaying through `internal/nowplaying` (`nowplaying_desktop.go`) on macOS and Windows, never linked on Linux. |
 | The tray | The UI's (`internal/ui/app`, `mygo.NewTray`), reported through `services.Windows.HasTray`. |
 | Playback engine and CDM host child hook (`newEngine`, `childMain`, `cdmLoadCheck`) | `engine_cdm.go` on Linux and in cgo builds for macOS and Windows. `engine_other.go` elsewhere (a cgo-off type-check build): `playback.Unsupported`, and no download. |
-| The Replay highlight reel's sound (`newReelEngine`, `services.Deps.ReelEngine`) | `engine_cdm.go` makes a preview-only engine with a clear-mode host of its own, which plays on Linux (arm64 included), macOS and Windows. `engine_other.go` has none, so `ReelSoundState.Available` is false and the reel is silent with its mute hidden. |
+| The Replay highlight reel's sound (`newReelEngine`, `services.Deps.ReelEngine`) | `engine_cdm.go` makes a CDM engine with a host of its own, so the reel sounds wherever full songs play (the CDM Sona downloads; none for Linux on arm64, where each page reports the player's error and stays silent). `engine_other.go` has none, so `ReelSoundState.Available` is false and the reel is silent with its mute hidden. |
 
 A nil seam is unsupported. The service using it does nothing or returns an error wrapping `errors.ErrUnsupported` (error code `unsupported`). `PlatformService.Capabilities` tells the UI, which hides or explains the control.
 

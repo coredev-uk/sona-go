@@ -21,9 +21,9 @@ import (
 	"github.com/coredev-uk/sona-go/internal/privatemode"
 )
 
-// reelEngine is the reel's fake preview engine: fakeengine, whose Preload
-// waits on its song's gate (when the rig has one) and fails for songs
-// without a preview, as native.Engine's preview mode does.
+// reelEngine is the reel's fake engine: fakeengine, whose Preload waits on
+// its song's gate (when the rig has one) and fails for songs Apple won't
+// play, as native.Engine does.
 type reelEngine struct {
 	*fakeengine.Engine
 	rig *reelRig
@@ -39,6 +39,7 @@ type reelEngine struct {
 	held      []string // least recently used first
 	downloads map[string]int
 	misses    []string // songs Play found dropped
+	starts    []string // "<song>@<start>" of each Play
 }
 
 // touch marks id prepared and most recently used, downloading it when it
@@ -74,7 +75,7 @@ func (e *reelEngine) Preload(ctx context.Context, id string) error {
 	_ = e.Engine.Preload(ctx, id)
 	e.touch(id)
 	e.rig.mu.Lock()
-	gate, none := e.rig.gates[id], e.rig.noPreview[id]
+	gate, none := e.rig.gates[id], e.rig.unplayable[id]
 	e.rig.mu.Unlock()
 	if gate != nil {
 		select {
@@ -84,24 +85,33 @@ func (e *reelEngine) Preload(ctx context.Context, id string) error {
 		}
 	}
 	if none {
-		return fmt.Errorf("native: preload %s: native: %s has no preview: %w", id, id, applemusic.ErrNotPlayable)
+		return fmt.Errorf("native: preload %s: native: %s is not playable: %w", id, id, applemusic.ErrNotPlayable)
 	}
 	return nil
 }
 
 func (e *reelEngine) Play(ctx context.Context, id string, start time.Duration) error {
 	e.rig.mu.Lock()
-	none := e.rig.noPreview[id]
+	none := e.rig.unplayable[id]
 	e.rig.mu.Unlock()
 	if none {
-		return fmt.Errorf("native: %s has no preview: %w", id, applemusic.ErrNotPlayable)
+		return fmt.Errorf("native: %s is not playable: %w", id, applemusic.ErrNotPlayable)
 	}
 	if !e.touch(id) {
 		e.mu.Lock()
 		e.misses = append(e.misses, id)
 		e.mu.Unlock()
 	}
+	e.mu.Lock()
+	e.starts = append(e.starts, fmt.Sprintf("%s@%v", id, start))
+	e.mu.Unlock()
 	return e.Engine.Play(ctx, id, start)
+}
+
+func (e *reelEngine) started() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.starts)
 }
 
 func (e *reelEngine) Close() error {
@@ -149,11 +159,12 @@ type reelRig struct {
 	coord *coordinator.Coordinator
 	rec   *recorder
 
-	mu        sync.Mutex
-	engines   []*reelEngine
-	gates     map[string]chan struct{}
-	noPreview map[string]bool
-	reported  []string // item IDs that reached a reporter or a snapshot
+	mu         sync.Mutex
+	engines    []*reelEngine
+	gates      map[string]chan struct{}
+	unplayable map[string]bool
+	lyrics     map[string][]applemusic.LyricLine // songs' lyrics; others have none
+	reported   []string                          // item IDs that reached a reporter or a snapshot
 
 	pausing      chan struct{} // receives once the user's engine is asked to pause
 	pauseRelease chan struct{}
@@ -186,7 +197,7 @@ type reelOpts struct {
 
 func newReelRig(t *testing.T, o reelOpts) *reelRig {
 	t.Helper()
-	r := &reelRig{t: t, rec: &recorder{}, gates: map[string]chan struct{}{}, noPreview: map[string]bool{}}
+	r := &reelRig{t: t, rec: &recorder{}, gates: map[string]chan struct{}{}, unplayable: map[string]bool{}, lyrics: map[string][]applemusic.LyricLine{}}
 	st := o.settings
 	if st == nil {
 		var err error
@@ -259,6 +270,14 @@ func newReelRig(t *testing.T, o reelOpts) *reelRig {
 	r.env = &Env{Deps: Deps{Settings: st, Coord: coord, Logger: discard(), Emit: r.rec, ReelEngine: newEng, Private: mode}}
 	r.s = newReelSoundService(r.env)
 	r.s.late, r.s.fadeIn, r.s.fadeOut, r.s.step = 300*time.Millisecond, 40*time.Millisecond, 20*time.Millisecond, 5*time.Millisecond
+	r.s.lyrics = func(_ context.Context, song string) ([]applemusic.LyricLine, error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if l, ok := r.lyrics[song]; ok {
+			return l, nil
+		}
+		return nil, fmt.Errorf("%w: lyrics for song %s", applemusic.ErrNotFound, song)
+	}
 	t.Cleanup(func() {
 		r.mu.Lock()
 		for _, g := range r.gates {
@@ -274,7 +293,7 @@ func newReelRig(t *testing.T, o reelOpts) *reelRig {
 	return r
 }
 
-// gate makes song's preview wait until the returned release.
+// gate makes song's preparation wait until the returned release.
 func (r *reelRig) gate(song string) (release func()) {
 	g := make(chan struct{})
 	r.mu.Lock()
@@ -341,7 +360,7 @@ func (r *reelRig) emitted(event string) bool {
 	return slices.Contains(r.rec.events, event)
 }
 
-// Opening the reel pauses the user's music; the page's preview plays, faded
+// Opening the reel pauses the user's music; the page's song plays, faded
 // in from silence to the user's volume; closing the reel fades it out and
 // closes the reel's engine, and the user's music stays paused.
 func TestReelSoundStartPausesAndStopDoesNotResume(t *testing.T) {
@@ -390,9 +409,9 @@ func TestReelSoundStartPausesAndStopDoesNotResume(t *testing.T) {
 }
 
 // A second page's song replaces the first's: the first fades out and stops
-// before the second starts, so one preview sounds at a time; a page that
+// before the second starts, so one song sounds at a time; a page that
 // carries the same song on does not restart it.
-func TestReelSoundSwapsOnePreviewAtATime(t *testing.T) {
+func TestReelSoundSwapsOneSongAtATime(t *testing.T) {
 	r := newReelRig(t, reelOpts{userIdle: true})
 	r.start()
 	r.play("A")
@@ -424,7 +443,7 @@ func TestReelSoundSwapsOnePreviewAtATime(t *testing.T) {
 // Play prepares the next page's song, so it starts the moment its page asks;
 // a song not ready ReelSoundLate after its page asked leaves the page silent
 // and never starts later over another page.
-func TestReelSoundPrefetchAndLatePreview(t *testing.T) {
+func TestReelSoundPrefetchAndLateSong(t *testing.T) {
 	r := newReelRig(t, reelOpts{userIdle: true})
 	r.start()
 	releaseB := r.gate("B")
@@ -436,7 +455,7 @@ func TestReelSoundPrefetchAndLatePreview(t *testing.T) {
 	t0 := time.Now()
 	r.play("B")
 	if took := time.Since(t0); took >= r.s.late {
-		t.Errorf("a prepared preview took %v to start", took)
+		t.Errorf("a prepared song took %v to start", took)
 	}
 	if st := r.s.State(); st.Playing != "B" {
 		t.Errorf("state %+v, want B heard at once", st)
@@ -455,16 +474,16 @@ func TestReelSoundPrefetchAndLatePreview(t *testing.T) {
 	r.play("") // a silent page
 	time.Sleep(50 * time.Millisecond)
 	if slices.Contains(e.Calls(), "play C") {
-		t.Errorf("the late preview played: %v", e.Calls())
+		t.Errorf("the late song played: %v", e.Calls())
 	}
 }
 
-// A song with no preview (an upload, some catalogue songs) leaves its page
-// silent, with no error.
-func TestReelSoundNoPreviewIsSilent(t *testing.T) {
+// A song Apple won't play (an upload, a song gone from the catalogue)
+// leaves its page silent, with no error.
+func TestReelSoundUnplayableIsSilent(t *testing.T) {
 	r := newReelRig(t, reelOpts{userIdle: true})
 	r.mu.Lock()
-	r.noPreview["N"] = true
+	r.unplayable["N"] = true
 	r.mu.Unlock()
 	r.start()
 	r.play("N")
@@ -472,12 +491,12 @@ func TestReelSoundNoPreviewIsSilent(t *testing.T) {
 		t.Errorf("state %+v, want silent and no error", st)
 	}
 	if slices.Contains(r.engine(0).Calls(), "play N") {
-		t.Error("a song with no preview was played")
+		t.Error("a song Apple won't play was played")
 	}
 }
 
-// Mute is saved and holds for the next reel; muting silences the preview
-// while the pages go on, and unmuting sounds the page's preview from where
+// Mute is saved and holds for the next reel; muting silences the song
+// while the pages go on, and unmuting sounds the page's song from where
 // the page has got to. A reel opened muted leaves the user's music alone.
 func TestReelSoundMute(t *testing.T) {
 	r := newReelRig(t, reelOpts{userIdle: true})
@@ -571,7 +590,7 @@ func TestReelSoundYieldsToUserPlayback(t *testing.T) {
 	}
 }
 
-// A reel preview reaches no reporter: not the coordinator (the queue, the
+// A reel song reaches no reporter: not the coordinator (the queue, the
 // player bar, MPRIS, media keys), Apple's play activity, the history, the
 // scrobblers, add-ons or Discord, which all hear of plays through the
 // coordinator. Private listening changes nothing because there is nothing to
@@ -778,5 +797,54 @@ func TestReelSoundStartClosedPausesNothing(t *testing.T) {
 	}
 	if calls := r.userCalls(); len(calls) != 0 {
 		t.Errorf("the user's engine got %v, want nothing", calls)
+	}
+}
+
+// lyricAt is a lyrics line of section part that begins sec seconds in.
+func lyricAt(part string, sec int) applemusic.LyricLine {
+	return applemusic.LyricLine{Part: part, Begin: time.Duration(sec) * time.Second, Text: "la"}
+}
+
+// Each song starts a fade-in before its chorus, which its lyrics mark; one
+// whose lyrics mark none, before its first sung line; one with no lyrics at
+// its start.
+func TestReelSoundStartsAtTheChorus(t *testing.T) {
+	r := newReelRig(t, reelOpts{userIdle: true})
+	r.mu.Lock()
+	r.lyrics["A"] = []applemusic.LyricLine{lyricAt("Verse", 45), lyricAt("PreChorus", 105), lyricAt("Chorus", 120), lyricAt("Verse", 150), lyricAt("Chorus", 187)}
+	r.lyrics["B"] = []applemusic.LyricLine{lyricAt("", 30), lyricAt("", 34)}
+	r.mu.Unlock()
+	r.start()
+	r.play("A", "B")
+	r.play("B")
+	r.play("C")
+	eventually(t, "C heard", func() bool { return r.s.State().Playing == "C" })
+	lead := r.s.fadeIn
+	want := []string{fmt.Sprintf("A@%v", 120*time.Second-lead), fmt.Sprintf("B@%v", 30*time.Second-lead), "C@0s"}
+	if got := r.engine(0).started(); !slices.Equal(got, want) {
+		t.Errorf("songs started %v, want %v", got, want)
+	}
+}
+
+// A song starts a fade-in before the first line of its first chorus
+// (Apple's section name, in any case); else before its first line; never
+// before 0.
+func TestReelChorus(t *testing.T) {
+	const lead = time.Second
+	for _, c := range []struct {
+		name  string
+		lines []applemusic.LyricLine
+		want  time.Duration
+	}{
+		{"the first chorus", []applemusic.LyricLine{lyricAt("Verse", 45), lyricAt("Chorus", 120), lyricAt("Bridge", 217), lyricAt("Chorus", 247)}, 119 * time.Second},
+		{"the name in any case", []applemusic.LyricLine{lyricAt("Verse", 20), lyricAt("chorus", 60)}, 59 * time.Second},
+		{"no chorus marked: the first line", []applemusic.LyricLine{lyricAt("Verse", 12), lyricAt("Bridge", 90)}, 11 * time.Second},
+		{"sung from the start", []applemusic.LyricLine{lyricAt("Chorus", 0), lyricAt("Verse", 30)}, 0},
+		{"untimed", []applemusic.LyricLine{lyricAt("", 0), lyricAt("", 0)}, 0},
+		{"no lyrics", nil, 0},
+	} {
+		if got := reelChorus(c.lines, lead); got != c.want {
+			t.Errorf("%s: starts at %v, want %v", c.name, got, c.want)
+		}
 	}
 }
