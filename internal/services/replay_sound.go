@@ -13,9 +13,11 @@ import (
 )
 
 // ReelSoundService is the Replay highlight reel's sound: each page plays the
-// 30-second preview of a song that belongs to it, as Apple's reel does.
-// Apple's preview is the excerpt it chose as the song's best part, so each
-// plays from its start, fading in, and fades out as its page ends.
+// 30-second preview of a song that belongs to it, as Apple's reel does,
+// fading in, and fades it out as its page ends. Apple's excerpt can open on
+// a quiet build that outlasts a page, so each preview is measured while it
+// is prepared (playback.Contourer) and starts where it lifts (reelLift);
+// one not measured in time plays from its start.
 //
 // It plays through an engine of its own (Deps.ReelEngine): a second
 // native.Engine in preview mode with its own playback host, made when a reel
@@ -105,10 +107,14 @@ func (p *reelPage) leave() {
 }
 
 // reelFetch is a preview being prepared (Engine.Preload): looked up,
-// downloaded and its host started.
+// downloaded and its host started; then measured, for where it starts.
 type reelFetch struct {
 	done chan struct{}
 	err  error
+	// measured is closed once start is known: where the preview lifts
+	// (reelLift). Until then it plays from its start.
+	measured chan struct{}
+	start    time.Duration
 }
 
 // errReelHeld: an update is replacing Sona's files, so no host may start.
@@ -499,7 +505,7 @@ func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch 
 	if f := ss.fetches[song]; f != nil {
 		return f
 	}
-	f := &reelFetch{done: make(chan struct{})}
+	f := &reelFetch{done: make(chan struct{}), measured: make(chan struct{})}
 	eng := s.engineLocked(ss)
 	if eng == nil {
 		f.err = errReelHeld
@@ -511,7 +517,12 @@ func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch 
 		err := eng.Preload(ss.ctx, song)
 		f.err = err
 		close(f.done)
-		if err != nil && !errors.Is(err, applemusic.ErrNotPlayable) {
+		if err == nil {
+			f.start = s.lift(ss.ctx, eng, song)
+			close(f.measured)
+			return
+		}
+		if !errors.Is(err, applemusic.ErrNotPlayable) {
 			// A later page may try again.
 			s.mu.Lock()
 			if ss.fetches[song] == f {
@@ -521,6 +532,78 @@ func (s *ReelSoundService) fetchLocked(ss *reelSession, song string) *reelFetch 
 		}
 	})
 	return f
+}
+
+// Where a preview starts (reelLift): it leaves its start only for a
+// page-long stretch at least reelLiftGain louder than its opening, and
+// then starts at the first stretch within reelLiftNear of the loudest,
+// moved to the biggest rise in loudness from one reelLiftRise to the next.
+const (
+	reelLiftGain = 2.0  // power ratio: 3 dB
+	reelLiftNear = 0.89 // power ratio: 0.5 dB
+	reelLiftRise = time.Second
+)
+
+// lift is where song's preview starts: where it lifts (reelLift), when the
+// engine measures previews (playback.Contourer); else at its start.
+func (s *ReelSoundService) lift(ctx context.Context, eng playback.Engine, song string) time.Duration {
+	m, ok := eng.(playback.Contourer)
+	if !ok {
+		return 0
+	}
+	c, err := m.Contour(ctx, song)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Debug("preview not measured; it plays from its start", "err", err)
+		}
+		return 0
+	}
+	return reelLift(c, ReelPage, s.fadeIn)
+}
+
+// reelLift is where a preview with contour c starts so that a page of span
+// hears its best part: lead before the music lifts into its loudest
+// span-long stretch, so a fade-in of lead ends on the lift, when that
+// stretch is clearly louder than the opening (reelLiftGain); else 0. A
+// preview no longer than span, or silent, starts at 0, and the start leaves
+// span of it to hear.
+func reelLift(c playback.Contour, span, lead time.Duration) time.Duration {
+	if c.Step <= 0 {
+		return 0
+	}
+	n, w, k := len(c.Power), int(span/c.Step), int(reelLiftRise/c.Step)
+	if w < 1 || k < 1 || n <= w {
+		return 0
+	}
+	sum := make([]float64, n+1) // sum[i]: the power of the first i steps
+	for i, p := range c.Power {
+		sum[i+1] = sum[i] + float64(p)
+	}
+	mean := func(a, b int) float64 { return (sum[b] - sum[a]) / float64(b-a) }
+	last := n - w // the last start that leaves span to hear
+	best := 0
+	for s := 1; s <= last; s++ {
+		if mean(s, s+w) > mean(best, best+w) {
+			best = s
+		}
+	}
+	loud := mean(best, best+w)
+	if loud <= 0 || loud < reelLiftGain*mean(0, w) {
+		return 0
+	}
+	first := 0
+	for mean(first, first+w) < reelLiftNear*loud {
+		first++
+	}
+	// The lift: the biggest rise from the second before to the second after.
+	const floor = 1e-10 // -100 dBFS, so silence before a rise divides
+	on, rise := first, 0.0
+	for t := max(first-k, k); t <= min(best+k, n-k); t++ {
+		if r := (mean(t, t+k) + floor) / (mean(t-k, t) + floor); r > rise {
+			on, rise = t, r
+		}
+	}
+	return min(max(time.Duration(on)*c.Step-lead, 0), time.Duration(last)*c.Step)
 }
 
 // engineLocked is the reel's engine, made on first use: nil while an update
@@ -698,8 +781,13 @@ func (s *ReelSoundService) attempt(ss *reelSession, p *reelPage) reelStep {
 		return reelIdle
 	}
 	var start time.Duration
+	select {
+	case <-f.measured:
+		start = f.start
+	default: // not measured yet: the page doesn't wait for it
+	}
 	if resume {
-		start = time.Since(p.at)
+		start += time.Since(p.at)
 	}
 	ctx, cancel := context.WithCancel(ss.ctx)
 	defer cancel()

@@ -31,9 +31,10 @@ const (
 	// reelQuery is the route's query that asks for the reel.
 	reelQuery = "reel"
 	// pageFor is how long a page stands before the deck moves on, its
-	// transition included; guessFor how long the guess waits while the
-	// visitor is idle before it moves on unanswered.
-	pageFor  = 9 * time.Second
+	// transition included (the service picks where each preview starts by
+	// it); guessFor how long the guess waits while the visitor is idle
+	// before it moves on unanswered.
+	pageFor  = services.ReelPage
 	guessFor = 10 * time.Second
 	// reelIdle is how long the pointer and the keys stay still before the
 	// strip goes, while the deck runs.

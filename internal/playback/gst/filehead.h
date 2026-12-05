@@ -78,4 +78,12 @@ int sona_file_pop(sona_file* f, int64_t timeout_ns, sona_file_msg* out);
 void sona_file_wake(sona_file* f);
 void sona_file_free_text(char* text);
 
+// sona_file_contour decodes the complete file data[:len] as fast as it
+// decodes, without playing it, and writes the mean power (full scale 1) of
+// its mono mix at rate per window frames to out, at most max values; *n is
+// how many (a last, shorter window is left out). Returns 0 on success, -1
+// with the reason in err when it does not decode within timeout_ns.
+int sona_file_contour(const uint8_t* data, size_t len, int rate, int window, float* out, size_t max, size_t* n,
+                      int64_t timeout_ns, char* err, size_t errlen);
+
 #endif  // SONA_FILEHEAD_H_

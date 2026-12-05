@@ -17,7 +17,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 ### Non-goals
 
-- **Decrypting protected media by any means other than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, "Parent and child"). Sona hosts Google's CDM, downloaded from Google ("CDM download"). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory, and so do three loudness numbers per 20 ms (bass, mids, highs) for the now-playing bars, which are not audio ("Band levels").
+- **Decrypting protected media by any means other than the Widevine CDM's own APIs.** Those are `Decrypt` for audio and, for music video pictures, the CDM's own video decoder (`DecryptAndDecodeFrame`, "Parent and child"). Sona hosts Google's CDM, downloaded from Google ("CDM download"). It never extracts keys, never uses reimplemented CDMs, and never lets decrypted audio or the video bitstream leave the CDM host process. Decoded pictures leave it for display only, in memory, and so do three loudness numbers per 20 ms (bass, mids, highs) for the now-playing bars, which are not audio ("Band levels"). A clear host, which loads no CDM, also sends the Replay reel one loudness number per 100 ms of a song's preview ("The Replay reel's sound").
 - **Shipping secrets or the CDM.** No Apple private keys, user tokens or Widevine CDM binary go in the repository, the binary or the packages; Sona never redistributes or patches the CDM.
 - **Features Apple does not allow a client**:
   - HD and 4K music videos (Apple licenses a software CDM for SD only: `docs/apple-music-reference.md`, "Music video").
@@ -84,7 +84,7 @@ Sona runs as three parts:
 | --- | --- |
 | UI (`internal/ui`) | Main process, main thread. Calls the services directly and subscribes to their events. Holds no credentials and makes no requests to `*.apple.com`. Artwork, motion and a music video's picture come from `artwork.Cache`, `motion.Cache` and the video surface, in memory. |
 | Go core | Start-up, per-OS configuration, `log/slog` with token redaction; the developer-token and Music User Token lifecycle and the only Apple Music HTTP client; the SQLite cache, sync worker and playback coordinator; MPRIS, single instance and `music://`/`itms://` handling; the desktop shell and integrations; the artwork cache. |
-| CDM host child | The same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). Loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; what does leave is a music video's pictures and the band loudness ("Parent and child"). While the Replay reel sounds, a second host with no CDM plays only its song previews ("The Replay reel's sound"). |
+| CDM host child | The same executable re-executed with `SONA_CDMHOST=1` (`cdmhost.ChildMain()` runs first in `main`). Loads the downloaded Widevine CDM, decrypts, decodes and plays, and makes no network requests. Decrypted audio never leaves it; what does leave is a music video's pictures and the band loudness ("Parent and child"). While the Replay reel sounds, a second host with no CDM plays only its song previews and measures how loud each is ("The Replay reel's sound"). |
 
 ### Features of the Go core
 
@@ -269,7 +269,7 @@ flowchart LR
 
 The approach depends on the CDM host ABI staying stable and on Apple's licence server accepting Sona's host. If it regresses, 30-second previews (unencrypted) still play.
 
-**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only ("Music videos"). Band loudness derived from the audio (three numbers per 20 ms) may leave it for the now-playing bars ("Band levels").
+**Decisions**: Sona hosts Google's own CDM in a sandboxed child and nothing else (no key extraction, no reimplemented or patched CDM, no bundling). The CDM's video decoder is allowed in the child for music videos, with decoded pictures leaving it for display in memory only ("Music videos"). Band loudness derived from the audio (three numbers per 20 ms) may leave it for the now-playing bars ("Band levels"). A clear host (no CDM) may send a preview's loudness contour, one number per 100 ms, for the Replay reel ("The Replay reel's sound").
 
 ### 4.2 Parent and child
 
@@ -362,7 +362,7 @@ A video is a track whose audio is the video's audio rendition, fetched, licensed
 - **Display**: the parent drops pictures that are not valid I420 of at most 1920×1920 and keeps only the latest on a `video.Surface`, in memory; the UI draws it at its next frame (`docs/ui-architecture.md`, "Music videos (`features/video`)").
 - **Rules**: never joined gaplessly to neighbours, never reported to Apple as plays, never written to local history, never start AutoPlay.
 
-**Decision:** the maintainer allowed the CDM's video decoder in the sandboxed child and decoded pictures leaving it for display, in memory only, because a child-owned window can't follow the page on Wayland. The hard lines stay: no key extraction, no reimplemented or patched CDM, no bundling, no network requests from the child, never the bitstream or audio out of the child (besides pictures, only the band loudness below, which is not audio), nothing on disk.
+**Decision:** the maintainer allowed the CDM's video decoder in the sandboxed child and decoded pictures leaving it for display, in memory only, because a child-owned window can't follow the page on Wayland. The hard lines stay: no key extraction, no reimplemented or patched CDM, no bundling, no network requests from the child, never the bitstream or audio out of the child (besides pictures, only loudness: the band levels below and a clear host's preview contour, neither of which is audio), nothing on disk.
 
 #### Band levels (the now-playing bars)
 
@@ -395,6 +395,7 @@ The highlight reel plays a 30-second preview of a song under each page, as Apple
 - **Never the user's player**: it is never handed to the coordinator, so the queue, player bar, MPRIS, media keys, play activity, history, scrobbles, add-ons, Discord and notifications never hear of it, in or out of private mode. It follows the coordinator's volume and Settings → Audio's output device, nothing else.
 - **One song at a time**: opening the reel pauses the user's music if it plays (a muted reel waits for the first unmute) and closing never resumes it. If the user's own playback plays while the reel is open, the reel falls silent and that page stays silent; later pages sound only while the user's music isn't playing, and pause nothing.
 - **Pages**: the UI names each page's song and the next pages' (`Play(song, next)`); the engine keeps three prepared items (`Engine.Preload`), so a page sounds the moment it asks. A preview not ready `ReelSoundLate` (2 s) after its page asked leaves that page silent; a song with no preview is silent with no error; the same song on the next page doesn't restart. The host has no fade, so the service ramps the engine's volume from Go: up over 1 s, down over 0.4 s before it stops, a step every 25 ms (`SetVolume`).
+- **Where it starts**: Apple's excerpt can open on a quiet build that outlasts a 9 s page (`services.ReelPage`, the UI's `pageFor`). Once a prepared preview has downloaded in full, the engine (`native.Engine.Contour`, `playback.Contourer`) sends the clip to its clear host, which decodes it as fast as it decodes, without playing it (`gst.Contour`: `decodebin ! audioconvert ! audioresample ! appsink`, mono), and answers with the mean power per 100 ms (`opContour`; a host with a CDM refuses). `reelLift` keeps 0 unless some page-long stretch is at least 3 dB louder than the opening; otherwise it takes the earliest stretch within 0.5 dB of the loudest, finds the biggest rise in loudness from one second to the next around its head, and starts one fade-in (1 s) before it, so the fade ends on the beat, never so late that less than a page is left. A page that asks before its preview is measured plays from 0 rather than wait.
 - **Mute** (`config.Replay.ReelMuted`, exported) fades the preview out and keeps later pages silent. `ReelSoundState` (`reelsound:state`) carries `available` (false where `newReelEngine` is nil, so the UI hides the mute), `muted`, `playing`, `yielded` and an `error` code.
 
 ### 4.3 CDM download

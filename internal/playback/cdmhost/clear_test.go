@@ -83,6 +83,37 @@ func TestClearHostPlaysWithoutACDM(t *testing.T) {
 	}
 }
 
+// A clear host measures a whole plain file it is sent (the reel's
+// previews), within the span asked for; a host that may load a CDM
+// measures nothing.
+func TestClearHostMeasuresAFile(t *testing.T) {
+	if !gst.Have("decodebin") {
+		t.Skip("decodebin not installed")
+	}
+	data, err := os.ReadFile(filepath.Join("..", "gst", "testdata", "sine2s.m4a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := Start(ctx, Options{Clear: true, Sink: "fakesink"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	c, err := h.Contour(ctx, data, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c) != int(time.Second/gst.ContourStep) || c[len(c)/2] < 1e-3 {
+		t.Errorf("contour %v, want a second of a tone", c)
+	}
+
+	if r := (&server{}).contour(request{ID: 1, Data: data, Duration: time.Second}); r.Err == "" || r.Contour != nil {
+		t.Errorf("a host that isn't clear answered %+v", r)
+	}
+}
+
 // Probe with Clear reports the audio stack without a CDM.
 func TestProbeClear(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

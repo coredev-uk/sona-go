@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/coredev-uk/sona-go/internal/applemusic"
+	"github.com/coredev-uk/sona-go/internal/playback"
 	"github.com/coredev-uk/sona-go/internal/playback/fmp4"
+	"github.com/coredev-uk/sona-go/internal/playback/gst"
 )
 
 // Song previews (Options.Preview) are Apple's 30-second clips of catalog
@@ -66,4 +68,40 @@ func (e *Engine) preparePreview(ctx context.Context, m *media) error {
 	}
 	e.log.Info("prepared preview", "id", m.id, "storefront", sf, "duration", m.duration, "song", tSong.Sub(t0), "file", time.Since(tSong))
 	return nil
+}
+
+// previewContourSpan is the most of a preview its contour measures: Apple's
+// clips are 30 seconds.
+const previewContourSpan = time.Minute
+
+// Contour measures how loud the preview of id is over time
+// (playback.Contourer): it waits for the clip to download in full (Preload
+// starts that) and has the host, which loads no CDM in preview mode,
+// decode it. Outside preview mode it is errors.ErrUnsupported.
+func (e *Engine) Contour(ctx context.Context, id string) (playback.Contour, error) {
+	if !e.preview {
+		return playback.Contour{}, fmt.Errorf("native: contour of %s: only previews are measured: %w", id, errors.ErrUnsupported)
+	}
+	m, err := e.media(ctx, id, true)
+	if err != nil {
+		return playback.Contour{}, fmt.Errorf("native: contour of %s: %w", id, err)
+	}
+	var data []byte
+	for done := false; !done; {
+		if data, done, err = m.file.wait(ctx, len(data)); err != nil {
+			return playback.Contour{}, fmt.Errorf("native: contour of %s: %w", id, err)
+		}
+	}
+	h, _, err := e.ensureHost(ctx)
+	var p []float32
+	if err == nil {
+		p, err = h.Contour(ctx, data, previewContourSpan)
+	}
+	e.mu.Lock()
+	e.armIdle() // a host started here ends when idle
+	e.mu.Unlock()
+	if err != nil {
+		return playback.Contour{}, fmt.Errorf("native: contour of %s: %w", id, err)
+	}
+	return playback.Contour{Step: gst.ContourStep, Power: p}, nil
 }

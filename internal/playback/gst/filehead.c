@@ -2,6 +2,7 @@
 
 #include "gst.h"
 
+#include <gst/app/gstappsink.h>
 #include <gst/base/gstbasesrc.h>
 #include <gst/gst.h>
 #include <stdio.h>
@@ -715,4 +716,105 @@ int sona_file_set_sink_props(sona_file* f, const char* props) {
   gst_object_unref(pad);
   swap_unref(w);
   return r;
+}
+
+// contour_error writes the error m carries to err (why when m is NULL) and
+// drops m.
+static void contour_error(GstMessage* m, const char* why, char* err, size_t errlen) {
+  if (!m) {
+    snprintf(err, errlen, "%s", why);
+    return;
+  }
+  GError* e = NULL;
+  gst_message_parse_error(m, &e, NULL);
+  snprintf(err, errlen, "%s: %s", GST_OBJECT_NAME(GST_MESSAGE_SRC(m)), e ? e->message : "unknown");
+  if (e) g_error_free(e);
+  gst_message_unref(m);
+}
+
+int sona_file_contour(const uint8_t* data, size_t len, int rate, int window, float* out, size_t max, size_t* n,
+                      int64_t timeout_ns, char* err, size_t errlen) {
+  *n = 0;
+  const char* names[] = {"decodebin", "audioconvert", "audioresample", "appsink"};
+  GstElement* el[4];
+  for (int i = 0; i < 4; i++) el[i] = gst_element_factory_make(names[i], NULL);
+  for (int i = 0; i < 4; i++) {
+    if (el[i]) continue;
+    snprintf(err, errlen, "GStreamer element %s is not installed", names[i]);
+    for (int j = 0; j < 4; j++)
+      if (el[j]) gst_object_unref(el[j]);
+    return -1;
+  }
+  GstElement *dec = el[0], *conv = el[1], *res = el[2], *snk = el[3];
+  GstCaps* caps = gst_caps_new_simple("audio/x-raw", "format", G_TYPE_STRING,
+                                      G_BYTE_ORDER == G_LITTLE_ENDIAN ? "F32LE" : "F32BE", "layout", G_TYPE_STRING,
+                                      "interleaved", "channels", G_TYPE_INT, 1, "rate", G_TYPE_INT, rate, NULL);
+  // Unsynchronised: the sink takes each buffer the moment it is decoded.
+  g_object_set(snk, "caps", caps, "sync", FALSE, "max-buffers", 16, NULL);
+  gst_caps_unref(caps);
+
+  store* st = g_atomic_rc_box_new0(store);
+  g_mutex_init(&st->mu);
+  g_cond_init(&st->cond);
+  st->size = st->alloc = st->have = len;
+  st->data = g_malloc(len ? len : 1);
+  memcpy(st->data, data, len);
+  st->complete = TRUE;
+  SonaBytesSrc* src = g_object_new(sona_bytes_src_get_type(), NULL);
+  src->st = st;  // the source holds the only reference
+  g_signal_connect(dec, "pad-added", G_CALLBACK(pad_added), conv);
+
+  GstElement* pipe = gst_pipeline_new("sona-contour");
+  gst_bin_add_many(GST_BIN(pipe), GST_ELEMENT(src), dec, conv, res, snk, NULL);
+  GstBus* bus = gst_element_get_bus(pipe);
+  int rc = -1;
+  if (!gst_element_link(GST_ELEMENT(src), dec) || !gst_element_link_many(conv, res, snk, NULL)) {
+    snprintf(err, errlen, "cannot link source ! decodebin ! audioconvert ! audioresample ! appsink");
+    goto done;
+  }
+  if (gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+    contour_error(gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR), "the file does not decode", err, errlen);
+    goto done;
+  }
+  gint64 until = g_get_monotonic_time() + timeout_ns / 1000;
+  double sum = 0;
+  int frames = 0;
+  while (*n < max) {
+    gint64 left = until - g_get_monotonic_time();
+    if (left <= 0) {
+      snprintf(err, errlen, "the file did not decode in time");
+      goto done;
+    }
+    GstSample* smp = gst_app_sink_try_pull_sample(GST_APP_SINK(snk), MIN(left, 100 * G_TIME_SPAN_MILLISECOND) * 1000);
+    if (!smp) {
+      if (gst_app_sink_is_eos(GST_APP_SINK(snk))) break;
+      GstMessage* m = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
+      if (m) {
+        contour_error(m, "", err, errlen);
+        goto done;
+      }
+      continue;
+    }
+    GstBuffer* b = gst_sample_get_buffer(smp);
+    GstMapInfo mi;
+    if (b && gst_buffer_map(b, &mi, GST_MAP_READ)) {
+      const float* f = (const float*)mi.data;
+      for (size_t i = 0, k = mi.size / sizeof(float); i < k && *n < max; i++) {
+        sum += (double)f[i] * f[i];
+        if (++frames == window) {
+          out[(*n)++] = (float)(sum / window);
+          sum = 0;
+          frames = 0;
+        }
+      }
+      gst_buffer_unmap(b, &mi);
+    }
+    gst_sample_unref(smp);
+  }
+  rc = 0;
+done:
+  gst_element_set_state(pipe, GST_STATE_NULL);
+  gst_object_unref(bus);
+  gst_object_unref(pipe);
+  return rc;
 }

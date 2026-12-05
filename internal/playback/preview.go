@@ -1,8 +1,10 @@
 package playback
 
 import (
+	"context"
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // EnvPreview is the switch for preview playback: when on, the engine plays
@@ -25,4 +27,18 @@ func PreviewEnv(v string) (bool, error) {
 		return false, fmt.Errorf("playback: %s=%q is not a boolean; previews are off", EnvPreview, v)
 	}
 	return on, nil
+}
+
+// Contour is how loud a song's preview is over time: Power[i] is the mean
+// power (full scale 1) of its mono mix over [i·Step, (i+1)·Step). It is a
+// loudness contour, not audio.
+type Contour struct {
+	Step  time.Duration
+	Power []float32
+}
+
+// Contourer is an Engine in preview mode that measures a preview before it
+// plays it (Contour), so the Replay reel can start each where it lifts.
+type Contourer interface {
+	Contour(ctx context.Context, id string) (Contour, error)
 }
