@@ -266,8 +266,8 @@ type threeCard struct {
 // songs (the year's top three from the summary's song chart, in an order
 // shuffled from their IDs, not their ranks); the page is left out when the
 // chart has fewer than three. Its Lead is the question. Song is the catalog
-// ID of the song whose 30-second preview will play behind the page ("" for a
-// silent page: the guess is always silent, a preview would give it away);
+// ID of the song that will play behind the page, from its chorus ("" for a
+// silent page: the guess is always silent, the song would give it away);
 // no song is heard on two pages but the welcome's, which runs on into the
 // year's.
 type reelPage struct {

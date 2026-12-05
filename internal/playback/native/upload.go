@@ -133,8 +133,8 @@ func (e *Engine) prepareFile(ctx context.Context, m *media, url string, limit in
 const maxUploadBytes = 2 << 30
 
 // maxPreviewBytes bounds a song's preview held in memory: Apple's 30-second
-// AAC clip is about 1 MiB. The Replay reel fetches them in everyday use, so a
-// clip URL that answered more is refused rather than held.
+// AAC clip is about 1 MiB, so a clip URL that answered more is refused
+// rather than held.
 const maxPreviewBytes = 16 << 20
 
 // soundCheckHead is how much of a file is read for its Sound Check tag
