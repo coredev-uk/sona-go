@@ -21,15 +21,15 @@ git clone https://github.com/coredev-uk/sona-go.git
 cd sona-go
 devenv shell        # the first run downloads the toolchain
 dev                 # build and run Sona, rebuilding on every change
-check               # vet, type-checks, lint
+check               # lint (vet included), type-check, formatting
 tests               # go test -race
 ```
 
 Outside the shell, run any of these as `devenv shell -- <command>`. Everything runs in devenv's pinned toolchain.
 
-On Windows, where Nix doesn't run, install [just](https://just.systems) (`winget install Casey.Just`) and the tools in [docs/development.md](docs/development.md#on-windows), "On Windows", then run the same commands in PowerShell as `just dev`, `just check`, `just tests`. Each command has one definition, in the `justfile`, which devenv's scripts run too.
+On Windows, where Nix doesn't run, install [just](https://just.systems) (`winget install Casey.Just`) and the tools in [On Windows](https://sona.coredev.uk/contributing/setup/#on-windows), then run the same commands in PowerShell as `just dev`, `just check`, `just tests`. Each command has one definition, in the `justfile`, which devenv's scripts run too.
 
-Development tools: **Inspect** is in every item's right-click menu and shows the item's IDs, artwork, what Apple sent (from Go's cache) and what an add-on receives for it (see [Debugging the UI](docs/development.md#debugging-the-ui)). A development build (`dev` makes one) always has it; a release build has it while Settings → Diagnostics → Developer tools is on. `SONA_INSPECTOR=1 dev` opens MyGo's element inspector, which release builds never carry.
+Development tools: **Inspect** is in every item's right-click menu and shows the item's IDs, artwork, what Apple sent (from Go's cache) and what an add-on receives for it (see [Debug the UI](https://sona.coredev.uk/contributing/build-and-run/#debug-the-ui)). A development build (`dev` makes one) always has it; a release build has it while Settings → Diagnostics → Developer tools is on. `SONA_INSPECTOR=1 dev` opens MyGo's element inspector, which release builds never carry.
 
 ## Issues
 
@@ -73,7 +73,7 @@ One change per branch and pull request. Each step links to its page on the site.
 - **Go.** Format with `fmt` (gofumpt); `check` fails on any tracked Go file `fmt` would change. `check` also runs golangci-lint on the whole tree, which must pass clean.
 - **UI.** [UI conventions](https://sona.coredev.uk/contributing/ui-conventions/): modules, kit, tokens, performance and accessibility.
 - **Accessibility.** [Accessibility Rules](https://sona.coredev.uk/contributing/accessibility/): the keyboard and assistive-technology rules, and how they are checked.
-- **Docs.** [Writing docs](https://sona.coredev.uk/contributing/documentation/): lead with the task, keep it short.
+- **Docs.** [Writing docs](https://sona.coredev.uk/contributing/documentation/): add a page only where the next reader would otherwise guess wrong; short sections, lists and tables; no history, dated captures or issue narratives; evidence goes in the PR; fix or delete a doc your change makes wrong. Pages for users and contributors live in `site/src/content/docs/`; `docs/` is for agents and maintainers.
 - **Commits.** [Conventional Commits](https://www.conventionalcommits.org) for every commit and pull request title: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `build`, `chore` or `revert`.
 
 ## AI tools
@@ -87,11 +87,8 @@ You may use AI tools. A human reviews every change and can explain it, and you o
 | [docs/architecture.md](docs/architecture.md) | How Sona is built, and why |
 | [docs/ui-architecture.md](docs/ui-architecture.md) | The UI's modules, store, kit and tokens |
 | [docs/design.md](docs/design.md) | The visual direction |
-| [docs/development.md](docs/development.md) | The environment, every developer command, live playback, the Widevine CDM |
-| [docs/testing.md](docs/testing.md) | Checks, preview playback, sandbox and packaging tests, goldens, end-to-end, VM tests |
-| [docs/performance.md](docs/performance.md) | Measuring frame cost, start-up and memory |
-| [docs/platforms.md](docs/platforms.md) | Linux, macOS and Windows: seams, build tags, the title bar, macOS setup |
-| [docs/translations.md](docs/translations.md) | The string catalogues and Apple's translations |
+| [Contributor guides](https://sona.coredev.uk/contributing/setup/) | Setup, commands, tests, platforms, translations, performance (in `site/src/content/docs/contributing/`) |
+| [Add-on reference](https://sona.coredev.uk/reference/addons/) | The add-on protocol and manifest (`site/src/content/docs/reference/addons.md`) |
 | [docs/auth.md](docs/auth.md) | Sign-in |
 | [docs/apple-music-reference.md](docs/apple-music-reference.md) | The Apple Music endpoints Sona uses |
 | [docs/security-review.md](docs/security-review.md) | The threat model |

@@ -4,7 +4,7 @@
 // requests over a Unix domain socket that drive a running app through the
 // accessibility tree of its windows, its input and its frames. The e2e
 // smoke (e2e/) uses it to drive the built app from outside; the protocol is
-// documented in MyGo's docs/plugins/automation.md.
+// documented in the plugin's package docs.
 package automation
 
 import (

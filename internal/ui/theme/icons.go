@@ -18,7 +18,7 @@ import (
 // refresh; ALIASES.txt maps the names v0.2.0's React code used (lucide-react
 // component names, older kebab names) to the canonical ones.
 //
-//go:embed icons/*.svg icons/ALIASES.txt
+//go:embed icons/*.svg icons/ALIASES.txt icons/marks/*.svg
 var iconFiles embed.FS
 
 var icons struct {

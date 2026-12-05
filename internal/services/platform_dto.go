@@ -47,7 +47,7 @@ type Capabilities struct {
 	// build also needs a client ID: integrations:status discord.configured).
 	DiscordPresence bool `json:"discordPresence"`
 	// Addons: Sona can run add-ons here, ending their processes with it
-	// (docs/addons.md). Where false no add-on starts.
+	// (site/src/content/docs/reference/addons.md). Where false no add-on starts.
 	Addons bool `json:"addons"`
 	// DeveloperTools: MyGo's inspector is on for this run (a development
 	// build started with SONA_INSPECTOR=1); DesktopService.OpenDeveloperTools
@@ -115,7 +115,10 @@ type PlaybackCapabilities struct {
 	Equalizer  bool `json:"equalizer"`
 	SoundCheck bool `json:"soundCheck"`
 	// Spatial: the engine plays Spatial Audio (Audio.SpatialAudio).
-	Spatial      bool `json:"spatial"`
+	Spatial bool `json:"spatial"`
+	// SpatialAtmos: it can also play a song's Dolby Atmos stream for the
+	// system's own spatial renderer (Audio.SpatialOutput "atmos"); macOS only.
+	SpatialAtmos bool `json:"spatialAtmos"`
 	Crossfade    bool `json:"crossfade"`
 	OutputDevice bool `json:"outputDevice"`
 	// PrivateListening: Sona sends every play report itself, so private

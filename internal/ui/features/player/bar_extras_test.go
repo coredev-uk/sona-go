@@ -530,23 +530,29 @@ func TestBarChooserGolden(t *testing.T) {
 	}
 }
 
-// The Spatial badge shows only while the current item plays as its Spatial
-// Audio rendition, and says what it means to assistive technology.
+// The Spatial badge, Dolby's double-D, shows only while the current item
+// plays as its Spatial Audio rendition, and says what it means to assistive
+// technology.
 func TestBarSpatialBadgeFollowsTheState(t *testing.T) {
 	r := newRig(t, true)
-	if r.tt.HasText("Spatial") {
-		t.Fatalf("the badge shows for a stereo song: %q", r.tt.Texts())
+	badge := func() (access.Node, bool) { return access.Read(t, r.tt.Tester).Find(ui.RoleImage, "Dolby Atmos") }
+	if _, ok := badge(); ok {
+		t.Fatal("the badge shows for a stereo song")
 	}
 	r.seed(func(s *services.PlaybackState) { s.Spatial = true })
-	if !r.tt.HasText("Spatial") {
+	n, ok := badge()
+	if !ok {
 		t.Fatalf("no badge for a spatial song: %q", r.tt.Texts())
 	}
-	if n, ok := access.Read(t, r.tt.Tester).Find(ui.RoleText, "Spatial"); !ok || n.Description == "" {
+	if n.Description == "" {
 		t.Errorf("the badge has no description: %+v", n)
 	}
-	r.seed(func(s *services.PlaybackState) { s.Spatial = false })
 	if r.tt.HasText("Spatial") {
-		t.Fatalf("the badge stays after the song stops being spatial: %q", r.tt.Texts())
+		t.Errorf("the badge reads as words, not the symbol: %q", r.tt.Texts())
+	}
+	r.seed(func(s *services.PlaybackState) { s.Spatial = false })
+	if _, ok := badge(); ok {
+		t.Fatal("the badge stays after the song stops being spatial")
 	}
 }
 

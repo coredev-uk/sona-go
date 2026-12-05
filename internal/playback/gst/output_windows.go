@@ -12,6 +12,8 @@ import "C"
 import (
 	"errors"
 	"unsafe"
+
+	"github.com/coredev-uk/sona-go/internal/playback"
 )
 
 // routeEpoch moves when an endpoint is added or removed or changes state
@@ -34,7 +36,7 @@ func AudioSinks() ([]Device, error) {
 	defer C.sona_gst_free_devices(list, n)
 	out := make([]Device, 0, int(n))
 	for _, d := range unsafe.Slice(list, int(n)) {
-		out = append(out, Device{Name: C.GoString(d.name), Description: C.GoString(d.description), Default: d.is_default != 0})
+		out = append(out, Device{Name: C.GoString(d.name), Description: C.GoString(d.description), Default: d.is_default != 0, Kind: playback.OutputKindFromEndpoint(playback.EndpointFormFactor(d.form_factor))})
 	}
 	return out, nil
 }

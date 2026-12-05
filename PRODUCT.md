@@ -37,7 +37,7 @@ Open source (AGPL-3.0-only), with no web view. Widevine is hosted in a sandboxed
 
 - Real screenshots: `site/src/assets/hero-*.webp`.
 - Golden images per surface: `internal/ui/**/testdata/golden`.
-- No testimonials, user counts or benchmarks beyond `docs/performance.md`. Don't invent any.
+- No testimonials, user counts or benchmarks beyond `site/src/content/docs/contributing/performance.md`. Don't invent any.
 
 ## Product Principles
 

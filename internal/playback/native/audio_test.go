@@ -32,6 +32,7 @@ type fakeAudio struct {
 	fileEnded bool
 	fileDur   time.Duration // reported with EventStarted
 	gains     []float64     // Sound Check gain of each Load/LoadFile
+	matches   []float64     // loudness match of each Load
 	trackGain []bool        // SetTrackGain calls
 }
 
@@ -110,6 +111,7 @@ func (f *fakeHost) audioSnapshot() fakeAudio {
 	a.devices = append([]string(nil), a.devices...)
 	a.fileLoads = append([]fileLoad(nil), a.fileLoads...)
 	a.gains = append([]float64(nil), a.gains...)
+	a.matches = append([]float64(nil), a.matches...)
 	a.trackGain = append([]bool(nil), a.trackGain...)
 	a.file = append([]byte(nil), a.file...)
 	return a
@@ -127,8 +129,9 @@ func TestVolumeReachesHostThroughCurve(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := h.host(0).audioSnapshot().volumes
-	if len(got) != 2 || got[0] != 0.125 || fmt.Sprintf("%.3f", got[1]) != "0.512" {
-		t.Errorf("host volumes %v, want [0.125 0.512]", got)
+	// Half way is −18 dB; 80% is unity.
+	if len(got) != 2 || fmt.Sprintf("%.4f", got[0]) != "0.1259" || got[1] != 1 {
+		t.Errorf("host volumes %v, want [0.1259 1] (−18 dB, 0 dB)", got)
 	}
 	if v := h.e.Status().Volume; v != 0.8 {
 		t.Errorf("Status().Volume = %v, want the slider value 0.8", v)
@@ -417,5 +420,18 @@ func TestUploadGainFromItsSoundCheckTag(t *testing.T) {
 	a := h.host(0).audioSnapshot()
 	if len(a.gains) != 1 || fmt.Sprintf("%.4f", a.gains[0]) != "0.7071" {
 		t.Errorf("LoadFile gains %v, want [0.7071] (−3.01 dB)", a.gains)
+	}
+}
+
+// The host starts at unity gain (the slider's 80%): a host that starts with
+// the slider at the top (the engine's default) is told the +6 dB at once.
+func TestHostStartsAtTheSlidersGain(t *testing.T) {
+	h := newHarness(t, time.Minute, false)
+	if err := h.e.Play(ctx(t), "A", 0); err != nil {
+		t.Fatal(err)
+	}
+	got := h.host(0).audioSnapshot().volumes
+	if len(got) != 1 || fmt.Sprintf("%.4f", got[0]) != "1.9953" {
+		t.Errorf("host volumes %v, want [1.9953] (+6 dB at 100%%)", got)
 	}
 }

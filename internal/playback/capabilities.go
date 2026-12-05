@@ -12,13 +12,16 @@ const KindCDM = "cdm"
 // Capabilities is what an engine supports beyond playing, for the
 // UI's capability list.
 type Capabilities struct {
-	Kind         string // KindCDM, or "" for no engine (Unsupported)
-	Volume       bool   // SetVolume changes the level
-	Equalizer    bool   // the engine applies an equalizer.Curve
-	SoundCheck   bool   // the engine applies tracks' Sound Check gain
-	Spatial      bool   // the engine can play a song's Spatial Audio rendition
-	Crossfade    bool   // the engine crossfades into an armed Next
-	OutputDevice bool   // the engine plays to a chosen OutputDevice
+	Kind       string // KindCDM, or "" for no engine (Unsupported)
+	Volume     bool   // SetVolume changes the level
+	Equalizer  bool   // the engine applies an equalizer.Curve
+	SoundCheck bool   // the engine applies tracks' Sound Check gain
+	Spatial    bool   // the engine can play a song's Spatial Audio rendition
+	// SpatialAtmos: it can play a song's Dolby Atmos E-AC-3 rendition for
+	// the system's own spatial renderer (macOS only for now).
+	SpatialAtmos bool
+	Crossfade    bool // the engine crossfades into an armed Next
+	OutputDevice bool // the engine plays to a chosen OutputDevice
 	// PrivateListening: Sona itself sends every play report for this
 	// engine, so private listening can withhold them.
 	PrivateListening bool
@@ -42,6 +45,9 @@ type OutputDevice struct {
 	Name        string // the engine's target id (PipeWire node.name, Core Audio device UID)
 	Description string // human-readable name
 	Default     bool   // the system's default output
+	// Kind is what the system says the output is; OutputUnknown when it
+	// doesn't say.
+	Kind OutputKind
 }
 
 // Diagnosis is an engine's check of its playback stack, shown in

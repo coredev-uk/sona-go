@@ -30,7 +30,70 @@ func New(env *module.Env) module.Module {
 }
 ```
 
-Shortcut IDs (`<module>.<action>`) are stored in users' settings, so never rename one. See [UI Conventions](/contributing/ui-conventions/) and the full contract in [docs/ui-architecture.md](https://github.com/coredev-uk/sona-go/blob/main/docs/ui-architecture.md).
+## What a module declares
+
+`module.Module` has these fields. A route or nav item exists only when its module is registered, so nothing links to a page that is missing (`env.HasRoute(path)` says whether a path is routed).
+
+| Field | What it is |
+| --- | --- |
+| `ID` | Unique. A duplicate panics at start-up |
+| `Routes` | `Pattern` (MyGo router: `/album/{id}`, `/settings/{section...}`), `Title`, `Build`. The shell owns route memory, titles and the back and forward buttons |
+| `Nav` | Sidebar entries: `Section` (`NavPrimary`, `NavLibrary`, `NavFooter`), `Label`, `Icon`, `To` (one of your patterns), `Order`, `Exact`, `Keys`. Each gets a go-to shortcut. An entry is always shown |
+| `Shortcuts` | `ID` (`<module>.<action>`), `Label`, `Group`, `Keys`, `Scope`, `When`, `Unavailable`, `NoPalette`, `Run`. The shell's one dispatcher runs the first match |
+| `Actions` | `[]kit.ActionDef`: item actions (one kind, or `Target: kit.KindSelection` for bulk). Menus, shortcuts and the palette share them by ID. A duplicate ID panics |
+| `Slots` | Places in the shell (below) |
+| `Init` | Runs once after the shell connects, on the main thread: subscribe to events and take first snapshots |
+
+Shortcut IDs are stored in users' settings, so never rename one. `Keys` use the dispatcher's spelling: `Space`, `Ctrl+K`, `Shift+ArrowRight`.
+
+## Slots
+
+Each slot func builds nothing when it has nothing to show.
+
+| Slot | Where it builds |
+| --- | --- |
+| `Aside` | Right of the page |
+| `Overlay` | Over the page column. `Close` runs when the page changes while it is open |
+| `Bottom` | The player bar |
+| `Layer`, `LayerOpen` | Over the whole window. While `LayerOpen` is true it is modal: the window behind takes no input |
+| `SidebarSection` | The sidebar's scrolling middle |
+| `TopBarSearch`, `TopBarAccount` | The top bar's search field and trailing end (the first module's wins) |
+| `TopBarNotices`, `Activity` | The notification centre's bell, and the module's live rows in it |
+| `Mini` | The mini player window's content (the first module's wins) |
+
+## What `module.Env` gives you
+
+| Field | Use it for |
+| --- | --- |
+| `Core` | `services.Service[services.LibraryService](env.Core)`: a typed service |
+| `Bus`, `Queries`, `Play` | Events, cached queries and the playback mirror (next section) |
+| `Post` | Hand a goroutine's result to the view: runs on the main thread and redraws |
+| `Actions`, `Art`, `Players`, `ItemStates`, `Queue` | The shared item machinery. Play and queue through `Queue` and `Players`, and read item state through `ItemStates`; never keep your own |
+| `Surfaces`, `Video` | Open the account dialog (`OpenAccount`) or the music video view (`Open`) |
+| `Copy`, `OpenURL` | The clipboard and the system browser |
+
+## Events and queries
+
+All callbacks run on the main thread. A goroutine reaches the view only through `env.Post` or the store.
+
+```go
+// In Init: a typed subscription.
+store.On(env.Bus, services.EventPlaybackState, func(s services.PlaybackState) { … })
+
+// In the view, every frame: the cached result.
+lib := services.Service[services.LibraryService](l.env.Core)
+r := store.Use(l.env.Queries, store.Key{"library", "albums", l.sort},
+    func(ctx context.Context) (services.AlbumPage, error) { return lib.Albums(ctx, l.sort, false, "", 0, 1000) },
+    store.Options{Stale: store.Forever})
+// r.Data, r.Err, r.HasData, r.Loading, r.Fetching
+```
+
+- A key is a path and holds every input of the fetch. `Invalidate(prefixes…)` marks everything below a prefix stale.
+- Use the shared keys in `store` (`KeyLibrary…`, `CatalogAlbum`…) so prefix invalidation reaches your query.
+- `store.Options`: `Stale` (`store.Forever` never goes stale), `Keep`, `NoRetry`.
+- `Set` writes optimistic data. `env.Play.State()`, `Queue()` and `Position()` read playback.
+
+The full contract, with every `Env` field and the rules behind each, is in [docs/ui-architecture.md](https://github.com/coredev-uk/sona-go/blob/main/docs/ui-architecture.md). See also [UI Conventions](/contributing/ui-conventions/).
 
 ## Add settings
 

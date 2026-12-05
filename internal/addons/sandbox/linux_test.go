@@ -399,7 +399,7 @@ func TestUnixSocketOnlyWhenNamed(t *testing.T) {
 // The exception is a socket, not its folder: the sockets beside the one
 // named (the session bus in the same runtime folder, another of Discord's)
 // and in the folders below it stay out of reach. This is the Discord add-on's
-// case (docs/security-review.md, "Add-ons").
+// case (docs/security-review.md, "Discord IPC sockets").
 func TestOnlyTheNamedSocketNotItsNeighbours(t *testing.T) {
 	dir, err := os.MkdirTemp("", "sbx")
 	if err != nil {
@@ -496,7 +496,7 @@ func TestKillEndsEverythingInItsNamespace(t *testing.T) {
 func skipIfRefused(t *testing.T, err error) {
 	t.Helper()
 	if reason, ok := ReasonOf(err); ok && (reason == ReasonUserNamespaceRestricted || reason == ReasonNoUserNamespace) && os.Getenv(envRequire) != "1" {
-		t.Skipf("this system refuses the sandbox: %v (see docs/testing.md)", err)
+		t.Skipf("this system refuses the sandbox: %v (see site/src/content/docs/contributing/test-reference.md, Sandbox tests)", err)
 	}
 }
 

@@ -34,7 +34,7 @@ import (
 //
 // It also runs in Sona's address space, so its CPU and memory are Sona's.
 // What is capped, in WasmLimits: its linear memory, and the CPU it may
-// burn. What is not: see docs/addons.md, "WebAssembly add-ons".
+// burn. What is not: see site/src/content/docs/reference/addons.md, "WebAssembly add-ons".
 
 // WasmLimits are what a module may use. The defaults suit a small
 // integration; tests lower them.

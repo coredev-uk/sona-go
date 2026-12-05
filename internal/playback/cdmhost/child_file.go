@@ -32,6 +32,9 @@ func (s *server) outLocked() output {
 	if s.file != nil {
 		return s.file
 	}
+	if s.surroundLocked() {
+		return s.sur
+	}
 	if s.pipe != nil {
 		return s.pipe
 	}
@@ -79,7 +82,11 @@ func (s *server) loadFile(r request) error {
 	s.applyVolumeLocked()
 	go s.watchFile(f)
 	if s.levels {
-		go s.forwardLevels(f.Levels(), f)
+		go s.forwardLevels(f.Levels(), func() (uint64, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.track, s.file == f
+		})
 	}
 	return f.Pause() // prerolls; watchFile seeks and plays from there
 }
@@ -215,17 +222,15 @@ func (s *server) watchFile(f *gst.FilePipeline) {
 
 // forwardLevels sends the parent each batch of band loudness ch delivers
 // until it closes: three bytes per 20 ms of what plays, and nothing else of
-// the audio. A file's batches (file non-nil) are of the file's own timeline
-// and carry no track: they are given the one current while the file is, and
-// dropped once it is not (a later upload's levels must not be taken for its
-// predecessor's). The CDM pipeline's carry the generation of the track they
-// measured.
-func (s *server) forwardLevels(ch <-chan levels.Batch, file *gst.FilePipeline) {
+// the audio. A file's or an Atmos stream's batches (own non-nil) are of that
+// player's own timeline and carry no track: own says the one current while the
+// player is, and whether it is, and they are dropped once it is not (a later
+// upload's levels must not be taken for its predecessor's). The CDM
+// pipeline's carry the generation of the track they measured.
+func (s *server) forwardLevels(ch <-chan levels.Batch, own func() (track uint64, current bool)) {
 	for b := range ch {
-		if file != nil {
-			s.mu.Lock()
-			current, track := s.file == file, s.track
-			s.mu.Unlock()
+		if own != nil {
+			track, current := own()
 			if !current {
 				continue
 			}

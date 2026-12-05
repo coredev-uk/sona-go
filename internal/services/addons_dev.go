@@ -18,7 +18,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/cli"
 )
 
-// `sona addons dev <folder>` (docs/addons.md, "Developing an add-on") runs an
+// `sona addons dev <folder>` (site/src/content/docs/reference/addons.md, "Developing an add-on") runs an
 // add-on from a folder without installing it. The rules, each with a test:
 //
 //   - the folder is checked as an installed one is (the user's, not writable by

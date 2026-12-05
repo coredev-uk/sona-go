@@ -8,6 +8,13 @@ static char* dup_prop(const GstStructure* s, const char* key) {
   return v ? g_strdup(v) : NULL;
 }
 
+// dup_prop2 is dup_prop for a property that PipeWire spells with a hyphen
+// and PulseAudio's compatibility layer with an underscore.
+static char* dup_prop2(const GstStructure* s, const char* a, const char* b) {
+  char* v = dup_prop(s, a);
+  return v ? v : dup_prop(s, b);
+}
+
 int sona_gst_audio_sinks(sona_device** out, int* n) {
   *out = NULL;
   *n = 0;
@@ -32,6 +39,9 @@ int sona_gst_audio_sinks(sona_device** out, int* n) {
       res[k].name = name;
       res[k].description = gst_device_get_display_name(d);
       res[k].is_default = def;
+      res[k].form_factor = -1;
+      res[k].form = dup_prop2(props, "device.form-factor", "device.form_factor");
+      res[k].icon = dup_prop2(props, "device.icon-name", "device.icon_name");
       k++;
     }
     if (props) gst_structure_free(props);
@@ -47,6 +57,8 @@ void sona_gst_free_devices(sona_device* d, int n) {
   for (int i = 0; i < n; i++) {
     g_free(d[i].name);
     g_free(d[i].description);
+    g_free(d[i].form);
+    g_free(d[i].icon);
   }
   g_free(d);
 }

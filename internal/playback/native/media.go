@@ -49,6 +49,10 @@ type media struct {
 	file        *upload             // a library upload (no playlist, key or licence)
 	broadcast   *broadcastMedia     // a local broadcaster's clear live stream (broadcast.go)
 	gain        float64             // Sound Check gain (linear; 0 = none known)
+	// match levels a Spatial Audio rendition that stands in for the stereo
+	// stream with it while Sound Check is off (linear; 0 = none known;
+	// spatial.go).
+	match float64
 	// trim: duration is the audio between the encoder's priming and
 	// padding, which the host trims (songs; streams play every sample).
 	trim bool
@@ -58,11 +62,12 @@ type media struct {
 	// video: a music video's video rendition (video.go); the fields above
 	// describe its audio rendition, which plays like a song.
 	video *videoTrack
-	// wantSpatial: the Spatial Audio setting when this was prepared; spatial
-	// is set when it plays the song's binaural rendition (spatial.go).
-	wantSpatial bool
-	spatial     *spatialMedia
-	// spatialMiss is why a song prepared with wantSpatial plays stereo
+	// wantMix: the mix the Spatial Audio setting and the output asked for
+	// when this was prepared (MixStereo: none); spatial is set when it
+	// plays the song's Spatial Audio rendition (spatial.go).
+	wantMix playback.SpatialMix
+	spatial *spatialMedia
+	// spatialMiss is why a song prepared with a wantMix plays stereo
 	// (playback.Status.SpatialMiss); "" otherwise. With mu held once the
 	// media is current.
 	spatialMiss string
@@ -81,12 +86,13 @@ func (m *media) done() bool {
 // setting than the current ones that the current item is not playing from;
 // with mu held.
 func (e *Engine) outdated(m *media) bool {
-	return m.stream == nil && m.broadcast == nil && (m.quality != e.quality || m.wantSpatial != e.spatial) && (e.cur == nil || e.cur.m != m)
+	return m.stream == nil && m.broadcast == nil && (m.quality != e.quality || m.wantMix != e.wantMixLocked()) && (e.cur == nil || e.cur.m != m)
 }
 
 // media returns the prepared item id, preparing it (or waiting for a
 // concurrent preparation) as needed. withSeg0 also fetches segment 0.
 func (e *Engine) media(ctx context.Context, id string, withSeg0 bool) (*media, error) {
+	e.refreshOutputIfStale()
 	for attempt := 0; ; attempt++ {
 		e.mu.Lock()
 		m := e.cache[id]
@@ -96,7 +102,7 @@ func (e *Engine) media(ctx context.Context, id string, withSeg0 bool) (*media, e
 		}
 		owner := m == nil
 		if owner {
-			m = &media{id: id, quality: e.quality, wantSpatial: e.spatial, ready: make(chan struct{})}
+			m = &media{id: id, quality: e.quality, wantMix: e.wantMixLocked(), ready: make(chan struct{})}
 			e.cache[id] = m
 			e.evict()
 		}
@@ -204,7 +210,7 @@ func (e *Engine) prepare(ctx context.Context, m *media) error {
 	// A catalogue song's traits are looked up while webPlayback answers; a
 	// library song's catalogue ID comes with its answer.
 	var assets *songAssets
-	if m.wantSpatial && !applemusic.IsLibrarySongID(m.id) {
+	if m.wantMix != playback.MixStereo && !applemusic.IsLibrarySongID(m.id) {
 		assets = e.assetsOf(m.id)
 	}
 	info, err := e.api.WebPlayback(ctx, m.id, m.quality)
@@ -215,12 +221,12 @@ func (e *Engine) prepare(ctx context.Context, m *media) error {
 		return e.prepareUpload(ctx, m, info)
 	}
 	tInfo := time.Now()
-	if m.wantSpatial {
+	if m.wantMix != playback.MixStereo {
 		err := e.prepareSpatial(ctx, m, info, assets)
 		var fb *spatialFallback
 		if !errors.As(err, &fb) {
 			if err == nil {
-				e.log.Info("prepared", "id", m.id, "rendition", m.spatial.rendition, "keys", len(m.spatial.keys), "soundCheckGain", m.gain, "webPlayback", tInfo.Sub(t0), "spatial", time.Since(tInfo))
+				e.log.Info("prepared", "id", m.id, "rendition", m.spatial.rendition, "mix", m.spatial.mix, "keys", len(m.spatial.keys), "soundCheckGain", m.gain, "webPlayback", tInfo.Sub(t0), "spatial", time.Since(tInfo))
 			}
 			return err
 		}
@@ -703,7 +709,7 @@ func (e *Engine) feed(ctx context.Context, it *item, tok uint64, h host, m *medi
 
 // hostMedia describes m for Host.Load and Host.Next.
 func (m *media) hostMedia(init []byte) cdmhost.Media {
-	hm := cdmhost.Media{Init: init, Gain: m.gain}
+	hm := cdmhost.Media{Init: init, Gain: m.gain, Match: m.match}
 	if m.trim {
 		hm.Duration = m.duration
 	}

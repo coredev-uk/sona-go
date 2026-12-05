@@ -4,8 +4,8 @@
 // output pipeline:
 //
 //	lane ×2: appsrc (AAC access units) ! avdec_aac ! audioconvert ! audioresample ! appsink
-//	mixer:   joins the lanes' decoded tracks gaplessly or with a crossfade
-//	output:  appsrc (PCM) ! tail (equaliser, volume; tail.c) ! sink
+//	mixer:   joins the lanes' decoded tracks gaplessly or with a crossfade that lands on the music
+//	output:  appsrc (PCM) ! tail (equaliser, volume, limiter; tail.c) ! sink
 //
 // The sink is pipewiresink on Linux, osxaudiosink on macOS and wasapi2sink
 // on Windows (Sinks, output_<os>.go).
@@ -32,15 +32,19 @@ package gst
 import "C"
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
 
+	"github.com/coredev-uk/sona-go/internal/playback"
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
+	"github.com/coredev-uk/sona-go/internal/playback/limiter"
 )
 
 // Decoders tried in order when Options leaves Decoder empty.
@@ -95,10 +99,18 @@ func Have(factory string) bool {
 
 // Options configures a Pipeline.
 type Options struct {
-	Decoder  string        // "" picks the first installed of Decoders
-	Sink     string        // "" picks the first of Sinks that reaches READY
-	AppName  string        // client/application name, default "Sona"
-	MaxQueue time.Duration // per-lane queue of access units before Push blocks, default 12s
+	Decoder string // "" picks the first installed of Decoders
+	Sink    string // "" picks the first of Sinks that reaches READY
+	AppName string // client/application name, default "Sona"
+	// MaxQueue is the per-lane queue of access units before Push blocks,
+	// default 30 s: a crossfade of the longest setting, the silence its
+	// start may skip and the margin the mixer reads ahead by (scan.go) must
+	// all be queued by the time the feed of the track is done, which is
+	// when the next track is queued behind it.
+	MaxQueue time.Duration
+	// Log receives the mixer's debug notes (how each crossfade was placed
+	// and whether it was shortened); nil logs nothing.
+	Log *slog.Logger
 	// Device is the output to play to; "" follows the default. A
 	// PipeWire node.name (pipewiresink), a Core Audio device UID
 	// (osxaudiosink) or a WASAPI endpoint ID (wasapi2sink); one that is
@@ -115,6 +127,9 @@ type Device struct {
 	Name        string // PipeWire node.name; Core Audio device UID; WASAPI endpoint ID (Options.Device)
 	Description string // human-readable name
 	Default     bool   // the system's default output
+	// Kind is what the system says the output is (headphones, speakers),
+	// OutputUnknown when it says nothing. Device metadata only.
+	Kind playback.OutputKind
 }
 
 // State is a GstState.
@@ -166,6 +181,10 @@ type Track struct {
 	Priming  time.Duration
 	Duration time.Duration
 	Gain     float64 // Sound Check gain (linear), applied while SetTrackGain is on; 0 = unity
+	// Match is a gain (linear; 0 = unity) that levels a rendition standing in
+	// for the stereo one with it, applied while SetTrackGain is off (Sound
+	// Check's Gain levels it on its own).
+	Match float64
 }
 
 // Pipeline is the output with its lanes and mixer.
@@ -223,6 +242,7 @@ const (
 	chunkFrames   = 1024                  // frames per output buffer
 	levelsBacklog = 64                    // batches of levels that wait for the receiver before the newest are dropped: about two seconds
 	pullWait      = 10 * time.Millisecond // a lane read's wait for decoded audio
+	scanWait      = time.Millisecond      // a read-ahead's: the audio is not due
 	// Output rebuilds tolerated in rebuildWindow before an output failure
 	// is reported as fatal.
 	maxRebuilds   = 3
@@ -308,7 +328,7 @@ func New(o Options) (*Pipeline, error) {
 		o.AppName = "Sona"
 	}
 	if o.MaxQueue <= 0 {
-		o.MaxQueue = 12 * time.Second
+		o.MaxQueue = 30 * time.Second
 	}
 	dec := o.Decoder
 	if dec == "" {
@@ -678,7 +698,7 @@ func (p *Pipeline) flushLane(l *lane, t *Track) {
 }
 
 func newTrack(t *Track, l *lane) *track {
-	tr := &track{gen: t.Gen, r: l, gain: float32(t.Gain), start: frames(t.Start)}
+	tr := &track{gen: t.Gen, r: l, gain: float32(t.Gain), match: float32(t.Match), start: frames(t.Start)}
 	if t.Duration > 0 {
 		tr.length = max(frames(t.Duration)-tr.start, 0)
 	}
@@ -804,6 +824,8 @@ func (p *Pipeline) run() {
 		dst := unsafe.Slice((*float32)(unsafe.Pointer(out.data)), chunkFrames*Channels)
 		out0 := p.mix.out
 		n, done := p.mix.fill(dst)
+		began := p.mix.began
+		p.mix.began = nil
 		pts := duration(out0)
 		var spans [4]span
 		var heard []span
@@ -812,6 +834,9 @@ func (p *Pipeline) run() {
 		}
 		p.mix.commit(n)
 		p.mu.Unlock()
+		if began != nil {
+			p.logFade(began)
+		}
 		if p.meter != nil {
 			// What the mixer produced, as it goes to the output (before the
 			// volume and the equaliser, which belong to the listener, not the
@@ -853,7 +878,13 @@ func (l *lane) release() {
 	}
 }
 
-func (l *lane) peek(max int) ([]float32, bool) {
+func (l *lane) peek(max int) ([]float32, bool) { return l.read(max, pullWait) }
+
+func (l *lane) poll(max int) ([]float32, bool) { return l.read(max, scanWait) }
+
+// read returns up to max frames of the lane's decoded audio, waiting at
+// most wait for each buffer.
+func (l *lane) read(max int, wait time.Duration) ([]float32, bool) {
 	for tries := 0; ; tries++ {
 		if l.held && l.off < int(l.pcm.frames) {
 			n := min(max, int(l.pcm.frames)-l.off)
@@ -864,7 +895,7 @@ func (l *lane) peek(max int) ([]float32, bool) {
 		if tries > 8 {
 			return nil, false
 		}
-		switch C.sona_lane_pull(l.l, C.int64_t(pullWait.Nanoseconds()), &l.pcm) {
+		switch C.sona_lane_pull(l.l, C.int64_t(wait.Nanoseconds()), &l.pcm) {
 		case C.SONA_PULL_OK:
 			if uint64(l.pcm.gen) != l.expect {
 				C.sona_pcm_release(&l.pcm) // decoded before the flush that made expect current
@@ -964,7 +995,10 @@ func (p *Pipeline) Position() (gen uint64, pos time.Duration, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	f := frames(t)
+	// What the sink plays now left the mixer as long ago as the output's
+	// limiter delays it (and the last of it is drained after the mixer's
+	// end).
+	f := max(frames(t)-int64(limiter.Latency(Rate)), 0)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if f > p.mix.out {
@@ -980,8 +1014,9 @@ func (p *Pipeline) Position() (gen uint64, pos time.Duration, ok bool) {
 	return gen, duration(at), true
 }
 
-// Queued returns the duration of track gen's access units waiting in its
-// lane.
+// Queued returns the duration of track gen's audio waiting to play: its
+// access units in the lane and the decoded audio the mixer holds ahead
+// (scan.go).
 func (p *Pipeline) Queued(gen uint64) time.Duration {
 	if !p.use() {
 		return 0
@@ -991,7 +1026,31 @@ func (p *Pipeline) Queued(gen uint64) time.Duration {
 	if l == nil {
 		return 0
 	}
-	return time.Duration(C.sona_lane_queued_ns(l.l))
+	q := time.Duration(C.sona_lane_queued_ns(l.l))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, t := range [...]*track{p.mix.cur, p.mix.next} {
+		if t != nil && t.gen == gen {
+			q += duration(int64(t.ahead.frames()))
+		}
+	}
+	return q
+}
+
+// logFade notes at debug how a crossfade was placed: the fade asked for
+// and played, how late its start was and what the measurements of the
+// tracks' silence cut (scan.go). A fade shorter than asked for says so.
+func (p *Pipeline) logFade(f *fadeLog) {
+	log := p.opts.Log
+	if log == nil || !log.Enabled(context.Background(), slog.LevelDebug) {
+		return
+	}
+	msg := "gst: crossfade"
+	if f.got < f.planned {
+		msg = "gst: crossfade shortened"
+	}
+	log.Debug(msg, "planned", duration(f.planned), "played", duration(f.got), "late", duration(f.late),
+		"endTrimmed", duration(f.trimmed), "startSkipped", duration(f.skipped), "endMeasured", f.tail, "startMeasured", f.head)
 }
 
 // Close stops and frees the pipeline. It waits for calls in flight, first

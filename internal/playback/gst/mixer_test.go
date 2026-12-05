@@ -9,10 +9,12 @@ import (
 
 // fakeLane serves frames in uneven blocks, like decoder output.
 type fakeLane struct {
-	data  []float32 // interleaved
-	pos   int       // frames consumed
-	block int
-	stall int // peeks that return nothing before data flows
+	data   []float32 // interleaved
+	pos    int       // frames consumed
+	block  int
+	stall  int  // peeks that return nothing before data flows
+	nopoll bool // reading ahead finds nothing: the decoder is not ahead
+	polls  int  // reads ahead made
 }
 
 func ramp(start, n int) *fakeLane {
@@ -36,6 +38,18 @@ func (f *fakeLane) peek(max int) ([]float32, bool) {
 		f.stall--
 		return nil, false
 	}
+	return f.serve(max)
+}
+
+func (f *fakeLane) poll(max int) ([]float32, bool) {
+	f.polls++
+	if f.nopoll {
+		return nil, false
+	}
+	return f.serve(max)
+}
+
+func (f *fakeLane) serve(max int) ([]float32, bool) {
 	left := len(f.data)/2 - f.pos
 	if left == 0 {
 		return nil, true
@@ -99,7 +113,7 @@ func TestLoadStartsTimelineAtTrackPosition(t *testing.T) {
 	}
 }
 
-func TestCrossfadeIsEqualPower(t *testing.T) {
+func TestCrossfadeFollowsTheCurve(t *testing.T) {
 	const la, lb, fade = 4000, 3000, 1000
 	var m mixer
 	m.load(&track{gen: 1, r: constant(1, la), length: la})
@@ -111,8 +125,8 @@ func TestCrossfadeIsEqualPower(t *testing.T) {
 	for i := range len(out) / 2 {
 		want := 1.0
 		if i >= la-fade && i < la {
-			x := float64(i-(la-fade)) / fade
-			want = math.Cos(x*math.Pi/2) + math.Sin(x*math.Pi/2)
+			o, s := fadeGains(float64(i-(la-fade)) / fade)
+			want = o + s
 		}
 		if math.Abs(float64(out[2*i])-want) > 1e-4 {
 			t.Fatalf("frame %d = %v, want %v", i, out[2*i], want)
@@ -124,14 +138,17 @@ func TestCrossfadeIsEqualPower(t *testing.T) {
 }
 
 func TestCrossfadeOutlivesShortTrack(t *testing.T) {
-	// The current track ends earlier than its expected length: the new one
-	// keeps ramping up alone, without a jump.
+	// The current track ends earlier than its expected length, and its end
+	// was not read ahead (nominal timing): the new one keeps rising alone,
+	// without a step beyond the curve's own first sample.
+	cur := constant(0, 35000)
+	cur.nopoll = true
 	var m mixer
-	m.load(&track{gen: 1, r: constant(0, 3500), length: 4000})
-	m.queue(&track{gen: 2, r: constant(1, 3000), length: 3000}, 1000)
+	m.load(&track{gen: 1, r: cur, length: 40000})
+	m.queue(&track{gen: 2, r: constant(1, 30000), length: 30000}, 10000)
 	out := drain(t, &m, 256)
 	for i := 1; i < len(out)/2; i++ {
-		if d := out[2*i] - out[2*i-2]; d > 0.01 || d < -0.01 {
+		if d := out[2*i] - out[2*i-2]; d > 0.05 || d < -0.05 {
 			t.Fatalf("jump of %v at frame %d", d, i)
 		}
 	}
@@ -158,6 +175,32 @@ func TestTrackGainRampsAndSwitchesAtBoundary(t *testing.T) {
 	out := drain(t, &m, 1024)
 	if out[0] != 0.25 {
 		t.Fatalf("track 2 starts at gain %v, want its own 0.25 at once", out[0])
+	}
+}
+
+// A rendition's loudness match plays while Sound Check is off; with it on the
+// track's own Sound Check gain takes the track to the target alone, and a
+// track with neither plays at unity.
+func TestLoudnessMatchPlaysWhileSoundCheckIsOff(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		trackGain   bool
+		gain, match float32
+		want        float32
+	}{
+		{"match, Sound Check off", false, 0.5, 2, 2},
+		{"Sound Check on: the match is not stacked on it", true, 0.5, 2, 0.5},
+		{"Sound Check on, no gain known: the match plays", true, 0, 2, 2},
+		{"neither", false, 0, 0, 1},
+		{"Sound Check off, no match", false, 0.5, 0, 1},
+	} {
+		var m mixer
+		m.trackGain = tc.trackGain
+		m.load(&track{gen: 1, r: constant(1, 1024), gain: tc.gain, match: tc.match, length: 1024})
+		out := drain(t, &m, 512)
+		if out[0] != tc.want {
+			t.Errorf("%s: played at %v, want %v", tc.name, out[0], tc.want)
+		}
 	}
 }
 

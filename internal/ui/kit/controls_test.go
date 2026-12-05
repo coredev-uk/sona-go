@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/auth"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
+	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
 
 // controlsTester runs view, in light, in a window w×h under 20 DIPs of
@@ -209,13 +211,46 @@ func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 	tt = controlsTester(t, 500, 100, func(c *ui.Context) {
 		Badges(c, BadgesOpts{Explicit: true, Traits: services.Traits{Atmos: true, Spatial: true, HiResLossless: true, Lossless: true, AppleDigitalMaster: true}, Extra: []string{"4K"}})
 	})
-	for _, want := range []string{"Explicit", "Dolby Atmos", "Hi-Res Lossless", "Apple Digital Master", "4K"} {
+	for _, want := range []string{"Explicit", "Hi-Res Lossless", "4K"} {
 		controlsFind(t, tt, want)
 	}
 	for _, text := range tt.Texts() {
 		if text == "Spatial Audio" || text == "Lossless" {
 			t.Errorf("Badges shows %q beside the more specific label", text)
 		}
+	}
+}
+
+// A release mastered in Atmos shows the Dolby Atmos logo, and an Apple
+// Digital Master Apple's badge, each an image named for it, not the words;
+// one that is only Spatial keeps its words.
+func TestBadgesShowTheirMarks(t *testing.T) {
+	read := func(traits services.Traits) (images, texts []string) {
+		tt := controlsTester(t, 500, 100, func(c *ui.Context) { Badges(c, BadgesOpts{Traits: traits}) })
+		tree := access.Read(t, tt)
+		for _, name := range []string{"Dolby Atmos", "Apple Digital Master", "Spatial Audio"} {
+			if _, ok := tree.Find(ui.RoleImage, name); ok {
+				images = append(images, name)
+			}
+			if _, ok := tree.Find(ui.RoleText, name); ok {
+				texts = append(texts, name)
+			}
+		}
+		return images, texts
+	}
+	images, texts := read(services.Traits{Atmos: true, Spatial: true, Lossless: true, AppleDigitalMaster: true})
+	if !slices.Equal(images, []string{"Dolby Atmos", "Apple Digital Master"}) {
+		t.Errorf("an Atmos Apple Digital Master shows the images %q, want both logos", images)
+	}
+	if len(texts) > 0 {
+		t.Errorf("the words %q show beside the logos", texts)
+	}
+	images, texts = read(services.Traits{Spatial: true})
+	if len(images) > 0 {
+		t.Errorf("a release that is only Spatial shows %q", images)
+	}
+	if !slices.Contains(texts, "Spatial Audio") {
+		t.Errorf("a Spatial release lost its words: %q", texts)
 	}
 }
 

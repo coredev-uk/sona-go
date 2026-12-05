@@ -72,7 +72,7 @@ type Platform struct {
 	// container (or ALL APPLICATION PACKAGES): that list is Discord's to set,
 	// and Sona's sandbox grants folders and files, not another program's
 	// pipe. Where it is true the add-on isn't listed or started
-	// (docs/security-review.md, "Add-ons").
+	// (docs/security-review.md, "Discord IPC sockets").
 	DiscordInProcess bool
 	// MotionArtwork: the build decodes motion artwork (internal/ui/media
 	// has a decoder: GStreamer on Linux, MyGo's ui/video on macOS
@@ -197,6 +197,7 @@ func newPlatformService(e *Env) *PlatformService {
 			Equalizer:        pc.Equalizer,
 			SoundCheck:       pc.SoundCheck,
 			Spatial:          pc.Spatial,
+			SpatialAtmos:     pc.SpatialAtmos,
 			Crossfade:        pc.Crossfade,
 			OutputDevice:     pc.OutputDevice,
 			PrivateListening: pc.PrivateListening,

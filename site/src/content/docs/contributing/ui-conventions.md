@@ -27,6 +27,40 @@ A feature reaches another's state only through `store` or a hook on `module.Env`
 
 Components are functions that take the `*ui.Context`: `kit.Button(c, label, kit.ButtonOpts{...})`. Give repeated elements a stable key with `c.Key(id)`. Reuse a kit component before building a new one. Browse them all in the [gallery](/contributing/build-and-run/#browse-the-component-gallery), and add a gallery section with any new kit component.
 
+| Need | Use |
+| --- | --- |
+| A button, icon button, toggle | `Button`, `IconButton`, `PlayButton`, `CopyButton` |
+| A form field | `Input`, `SearchField`, `TextArea`, `Combobox`, `Select`, `Switch`, `Slider`, `Segmented`, `Tabs` |
+| A tooltip, badge, avatar | `Tooltip`, `Badge`, `Avatar`, `PersonAvatar` |
+| A page that scrolls | `PageFrame` and its `Scroll` |
+| An empty, loading or failed state | `EmptyState`, `Skeleton`, `ErrorBlock`, `QueryError` |
+| A page header | `PageHeader`, `CollectionHeader` |
+| Cover art, with motion | `Artwork`, `FluidArtwork`, `MotionCover`, `TileMotion` |
+| Covers in a grid, row or shelf | `CoverGrid`, `CoverRow`, `CoverShelf` |
+| A track table | `TrackList` (sort, selection, drag and a row menu included) |
+| A dialog, confirm, menu, popover | `Dialog`, `Confirm`, `Menu`, `Popover` |
+| An item's "more" menu | `ActionMenus.Trigger`, which also wires right-click and Shift+F10 |
+| A toast | `ShowToast`, `ToastSuccessf`, `ToastErrorf` |
+| Markdown from outside | `NewMarkdown` (only `http`, `https` and `mailto` links open) |
+| Delaying typed input or a loading state | `Debounce`, `SlowLoad` |
+
+Slow, ambient motion (a spinner, a level meter) asks for paints with `kit.AmbientFrames`; only what follows the eye or the pointer uses the display's rate.
+
+## Strings
+
+Every string a person reads goes through `internal/ui/i18n`:
+
+```go
+i18n.T("Add music by {name} to collect it here.", "name", artist)
+i18n.TC("verb", "Play")                                      // with a context
+i18n.T("{0, plural, one {# album} other {# albums}}", 0, n)  // ICU MessageFormat
+```
+
+- The message and the context must be string literals; the English text is the message ID. `go run ./cmd/i18ntool extract` writes `en.po`, and `extract -check` (part of `check`) fails when it is stale.
+- Format dates, numbers, durations and relative times with the `i18n.Format…` and `RelativeTime` helpers, never your own.
+- Go sends error codes, not text. Word one with `i18n.ErrorText`.
+- Details: [Translations](/contributing/translations/).
+
 ## Tokens
 
 `internal/ui/theme/tokens.json` is the one source of colours, type, radii, space and motion, light and dark. Read them by name and never hard-code a colour or a size:
@@ -55,7 +89,7 @@ Call `theme.Apply(c)` at the top of every view. A development build reloads the 
 - Pre-blur backdrops in Go. Never blur live.
 - Respect Reduce effects and reduced motion (`theme.ReduceEffects()`, `theme.ReducedMotion()`).
 
-To measure a change, see [docs/performance.md](https://github.com/coredev-uk/sona-go/blob/main/docs/performance.md).
+To measure a change, see [Performance](/contributing/performance/).
 
 ## Accessibility
 

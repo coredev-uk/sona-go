@@ -23,19 +23,18 @@ The main checkout is read-only: it stays on `main` and you never edit, build or 
 
 ## Commands
 
-Run everything as `devenv shell -- <cmd>` (devenv 2.4+; it sets `CGO_ENABLED`, `GOFLAGS=-tags=sqlite_fts5`, GStreamer paths, `.env`). Without it, `-tags` replaces `GOFLAGS`: name `sqlite_fts5` too. Each command is a recipe in the `justfile` (the devenv scripts run `just <cmd>`); on Windows, where Nix doesn't run, run `just <cmd>` with the cgo environment (`docs/development.md`, "On Windows").
+Run everything as `devenv shell -- <cmd>` (devenv 2.4+; it sets `CGO_ENABLED`, `GOFLAGS=-tags=sqlite_fts5`, GStreamer paths, `.env`). Without it, `-tags` replaces `GOFLAGS`: name `sqlite_fts5` too. Each command is a recipe in the `justfile` (the devenv scripts run `just <cmd>`); on Windows, where Nix doesn't run, run `just <cmd>` with the cgo environment (`site/src/content/docs/contributing/setup.md`, "On Windows").
 
-- `check`: vet (also `dev` and `probe` tags), Windows and macOS type-checks, golangci-lint on the whole tree in six builds (host, `dev`, `probe`, `e2e`, Windows, macOS), `mygo vet internal/ui`, i18n extract check, path case. `tests`: `go test -race` in `dbus-run-session`, `ui.Tester` and golden images included.
+- `check`: golangci-lint (go vet's analyzers included) on the whole tree in six builds (host, `dev`, `probe`, `e2e`, Windows, macOS), the macOS type-check, `mygo vet internal/ui`, i18n extract check, path case. `tests`: `go test -race` in `dbus-run-session`, `ui.Tester` and golden images included.
 - `fmt` (gofumpt), `gen` (sqlc into `internal/db/dbq`), `go run ./cmd/i18ntool extract` (English `.po` catalogues; a test fails when stale).
 - One test: `devenv shell -- go test -race ./internal/<pkg> -run '^TestName$'`.
-- The rest (`dev`, `build`, `headless`, `e2e`, `probe`, `release`, spikes): `docs/development.md`, "Developer commands". DRM regression after CDM, playback or Apple changes: `go run ./cmd/playspike -seek 90`.
+- The rest (`dev`, `build`, `headless`, `e2e`, `probe`, `release`, spikes): `site/src/content/docs/contributing/commands.md`. DRM regression after CDM, playback or Apple changes: `go run ./cmd/playspike -seek 90`.
 
 ## Repo map and where to look
 
 - `cmd/sona` entry; `internal/services` Go services (contracts in `internal/services/doc.go`); `internal/ui` MyGo UI; `internal/db` SQLite, goose migrations (dense from `00001`, applied in order), sqlc. `VERSION` is the version source.
-- `docs/architecture.md`: scope, process model, playback and DRM, layout (§6), data, performance, platforms, testing: the why behind every rule here.
-- `docs/ui-architecture.md` UI modules; `docs/design.md` visual direction; `site/src/content/docs/contributing/accessibility.md` keyboard and assistive-technology contracts; `site/src/content/docs/reference/theme-format.md` theme files; `site/src/content/docs/reference/cli.md` the `sona` CLI; `site/` the public docs.
-- `docs/auth.md` sign-in; `docs/apple-music-reference.md` Apple endpoints (functionality only); `docs/security-review.md` threat model; `docs/development.md` setup and scripts; `docs/testing.md` checks and tests; `docs/platforms.md`; `docs/translations.md` strings; `docs/maintainers/ci-workflows.md` CI; `CONTRIBUTING.md` and `site/src/content/docs/contributing/` the contributor pages.
+- `docs/` is for agents and maintainers: `architecture.md` (scope, process model, playback and DRM, layout, data, performance, platforms, testing: the why behind every rule here), `ui-architecture.md` UI modules, `design.md` visual direction, `auth.md` sign-in, `apple-music-reference.md` Apple endpoints (functionality only), `security-review.md` threat model, `maintainers/` the merge bot, releases, CI, repository and Flatpak.
+- `site/src/content/docs/` is for users and contributors, and is the public site: `guide/` using Sona; `contributing/` setup, commands, tests, platforms, translations, performance, accessibility (keyboard and assistive-technology contracts), UI conventions, adding a feature and the PR flow; `reference/` the add-on protocol (`addons.md`), the `sona` CLI (`cli.md`) and theme files (`theme-format.md`). `CONTRIBUTING.md` is the entry point.
 - A new page is a service (`internal/services/<feature>.go`, `<feature>_dto.go`, one `registry.go` line) plus a UI package (`internal/ui/features/<name>`, one `internal/ui/app/modules.go` line).
 - Design every page fresh with `skill://impeccable` and `skill://design-taste-frontend`; never copy Apple's layouts.
 - Work comes from the project board (<https://github.com/users/coredev-uk/projects/3>) and its issues. Milestones are releases (`0.7.0`, `0.8.0`): an issue or PR in one is wanted for that release, and the release PR waits until its milestone has nothing else open; no milestone is the backlog. Labels: `area/*` and `platform/*` say where; `decision` needs the maintainer's call, `needs-hardware` a real machine, `upstream` MyGo or Apple; `needs-triage` is a new report. `state/*`, `verdict/*`, `kind/*`, `type/*` and `clarence:*` are the bots'; leave them.
@@ -55,12 +54,12 @@ Rationale: `docs/architecture.md`.
 - Write a file Sona replaces in place with `fsutil.WriteFileAtomic`, never hand-rolled temp-and-rename.
 - Performance: MyGo draws on the GPU, so no layout, text shaping or image work per frame; narrow invalidation; `Scroll` virtualises lists.
 - Decode artwork at its shown size, off the main thread, cached. Pre-blur backdrops in Go, never live. Cold start reads SQLite only; network and playback host start after first paint.
-- Platforms: OS-specific code goes behind the seams (`cmd/sona/platform_*.go`, `services.Platform`, `docs/platforms.md`). Where a platform lacks a feature, report it (`errors.ErrUnsupported`, `PlatformService.Capabilities`) and hide or explain the control; never a stub that pretends.
+- Platforms: OS-specific code goes behind the seams (`cmd/sona/platform_*.go`, `services.Platform`, `site/src/content/docs/contributing/platforms.md`). Where a platform lacks a feature, report it (`errors.ErrUnsupported`, `PlatformService.Capabilities`) and hide or explain the control; never a stub that pretends.
 
 ## Process
 
 - Private mode: every test, smoke or live check that plays runs with `SONA_PRIVATE=1`; never play against Apple without it. `SONA_PREVIEW=1` or `playspike -preview` play 30-second previews with no account.
-- Live audio goes to your own PipeWire null sink, never the default sink or source; destroy only nodes you created. Recipe: `docs/development.md`, "Live playback and the session bus".
+- Live audio goes to your own PipeWire null sink, never the default sink or source; destroy only nodes you created. Recipe: `site/src/content/docs/contributing/test.md`, "Check live playback".
 - Only one Sona may own the real session bus. Everything else runs under `dbus-run-session` with private XDG dirs, never the real `~/.config/sona` or `~/.local/share/sona`. Concurrent dev builds also set `SONA_DEV_INSTANCE=<name>`.
 - Personal data stays on the machine. Nothing that identifies or describes the maintainer or any user goes into commits, branches, PRs, issues, comments, docs, tests, fixtures, goldens or screenshots:
   - **identity:** names, Apple ID or email, handles, profile, account or storefront IDs, avatars, artwork or profile URLs;
@@ -69,6 +68,16 @@ Rationale: `docs/architecture.md`.
 
   Use made-up data instead ("Alex Morgan", the fixture library in `internal/ui/uitest/fixture`). Report what a real library or account showed as its shape and outcome ("a combined artist kept a credited album; the fix moves it"), not its values. GitHub keeps every edit, so check before posting; if something slips out, delete the issue or comment and post it again clean, since editing leaves the old text in the history.
 - Commits and PR titles are Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `build`, `chore`, `revert`; scope optional); CI fails other PR titles and squash merges use the title.
+
+## Docs
+
+- Add a doc only where the next reader would otherwise guess wrong. Behaviour changes update their doc in the same PR; a doc made wrong by a change is fixed or deleted in that PR.
+- Where: what users or contributors need goes in `site/src/content/docs/` (`guide/`, `contributing/`, `reference/`); it renders and the build checks its links. What only agents or maintainers need goes in `docs/`.
+- Short sections, lists and tables; a code block over a paragraph; each page opens with one sentence on what it is for. Aim for at most 300 lines in `docs/`, 150 on the site.
+- No history: no "we tried X", dated captures, run logs or issue-number narratives. A decision that still binds is a rule; its reason lives in the PR.
+- Evidence (screenshots, measurements, run output) goes in the PR, never in the repo outside `testdata/` goldens.
+- Cite a doc from code as `docs/<file>.md, "Heading"`, by heading, not section number. Renaming a cited heading means fixing every cite (`rg 'docs/<file>.md'`).
+- Check site changes with `cd site && npm run lint && npm run build` (`devenv shell -- docs` previews); `contributing/documentation.md` has the writing rules.
 
 ## Clarence (merge bot)
 

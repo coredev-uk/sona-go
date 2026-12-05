@@ -12,9 +12,15 @@ import (
 
 // sine3s.adts: 3 s of a 440 Hz sine, AAC-LC 44.1 kHz stereo, generated with
 // audiotestsrc ! avenc_aac.
-func testFrames(t *testing.T) [][]byte {
+func testFrames(t *testing.T) [][]byte { return adtsFrames(t, "testdata/sine3s.adts") }
+
+// silence2s.adts: 2.3 s of digital silence in the same format, generated
+// with audiotestsrc wave=silence ! avenc_aac.
+func silenceFrames(t *testing.T) [][]byte { return adtsFrames(t, "testdata/silence2s.adts") }
+
+func adtsFrames(t *testing.T, name string) [][]byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/sine3s.adts")
+	b, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,6 +296,57 @@ func TestCrossfadeOverlapsTracks(t *testing.T) {
 	out := playOut(t, p, 1, 2)
 	if want := 2*frames(trackDur) - frames(fade); out != want {
 		t.Errorf("mixer wrote %d frames, want %d (two 1 s tracks overlapping by %v)", out, want, fade)
+	}
+}
+
+// TestCrossfadeLandsOnMusicThroughTheDecoder places a crossfade by what the
+// real decoder produced: the first song is a sine and then digital silence,
+// the second digital silence and then a sine. The fade must end where the
+// first sine ends and start the second at its sine.
+func TestCrossfadeLandsOnMusicThroughTheDecoder(t *testing.T) {
+	p := newTest(t, 0)
+	sine, silent := testFrames(t), silenceFrames(t)
+	const au = 1024 // samples of an AAC access unit
+	join := func(parts ...[][]byte) [][]byte {
+		var all [][]byte
+		for _, part := range parts {
+			all = append(all, part...)
+		}
+		return all
+	}
+	song1 := join(sine[:45], silent[:45])                                    // a sine of ~1 s, then silence
+	song2 := join(silent[:24], sine[:45])                                    // ~0.5 s of silence, then a sine of ~1 s
+	dur := func(n int) time.Duration { return duration(int64(n*au) - 2112) } // audio after the priming
+	const fade = 400 * time.Millisecond
+	p.Load(Track{Gen: 1, Caps: testCaps, Priming: testPriming, Duration: dur(len(song1))})
+	if err := p.Queue(Track{Gen: 2, Caps: testCaps, Priming: testPriming, Duration: dur(len(song2))}, fade); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Play(); err != nil {
+		t.Fatal(err)
+	}
+	for g, f := range map[uint64][][]byte{1: song1, 2: song2} {
+		go func() {
+			if err := push(t, p, g, f, 0, len(f)); err != nil {
+				t.Error(err)
+			}
+			_ = p.EndOfStream(g)
+		}()
+	}
+	waitEvent(t, p, EventEOS, 10*time.Second)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// The first sine ends at 45 AUs less the priming; the second's starts
+	// after 24 AUs less the priming and runs 45 AUs.
+	end1, skip2 := int64(45*au-2112), int64(24*au-2112)
+	want := end1 + int64(len(song2)*au-2112) - skip2 - frames(fade)
+	if d := p.mix.out - want; d < -Rate/10 || d > Rate/10 {
+		t.Errorf("mixer wrote %d frames, want %d ±0.1 s (the fade placed on the music; unplaced it would write %d)",
+			p.mix.out, want, int64(len(song1)*au-2112)+int64(len(song2)*au-2112)-frames(fade))
+	}
+	last := p.mix.marks[len(p.mix.marks)-1]
+	if d := last.pos - skip2; last.gen != 2 || d < -Rate/20 || d > Rate/20 {
+		t.Errorf("the second song starts at its frame %d, want about %d: its silence skipped", last.pos, skip2)
 	}
 }
 

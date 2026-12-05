@@ -72,7 +72,7 @@ func TestLibSongMapping(t *testing.T) {
 		{"an artist named unknown on a song out", library.Song{LibraryID: "i.1", ArtistName: "unknown"}, true, "unknown"},
 		{"no ID", library.Song{}, false, ""},
 		// Apple answers "no longer available" for a library-only song with
-		// no playParams and a date of its own (docs/apple-music-reference.md §3.1).
+		// no playParams and a date of its own (docs/apple-music-reference.md, "A pre-added (unreleased) album in the library").
 		{"library-only, no playParams, dated", library.Song{LibraryID: "i.1", ArtistName: "Yung Lean", NoPlayParams: true, ReleaseDate: "2020-07-24"}, false, "Yung Lean"},
 		{"library-only, no playParams, no date: goes by its album", library.Song{LibraryID: "i.1", ArtistName: "Yung Lean", NoPlayParams: true}, true, "Yung Lean"},
 		{"with a catalogue copy, no playParams, dated", library.Song{LibraryID: "i.1", CatalogID: "1440", ArtistName: "Yung Lean", NoPlayParams: true, ReleaseDate: "2020-07-24"}, true, "Yung Lean"},

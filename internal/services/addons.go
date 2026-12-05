@@ -22,7 +22,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/scrobble"
 )
 
-// AddonsService supervises add-ons (docs/addons.md): it lists the folders of
+// AddonsService supervises add-ons (site/src/content/docs/reference/addons.md): it lists the folders of
 // the user's add-ons directory with their manifests, grants permissions when
 // the user enables one, and runs the enabled ones after the first paint,
 // restarting a crashed one with a growing wait and switching it off after
@@ -1203,8 +1203,8 @@ func (s *AddonsService) bundled() []addons.Entry {
 }
 
 // shareDiscord is the one sandbox exception (docs/security-review.md,
-// "Add-ons"): the `discord` add-on is shown the endpoints of Discord's IPC
-// that Sona finds now, by F4's checks (discord.Sockets), and told which they
+// "Discord IPC sockets"): the `discord` add-on is shown the endpoints of Discord's IPC
+// that Sona finds now, by the same ownership checks (discord.Sockets), and told which they
 // are. It is not given the network, and no other socket.
 func (r *addonRunner) shareDiscord(spec *addons.Spec) {
 	socks := discord.Sockets()

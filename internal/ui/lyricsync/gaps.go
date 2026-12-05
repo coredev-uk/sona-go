@@ -5,7 +5,7 @@ import "math"
 const (
 	// GapMinMs is how long a stretch with no line sung has to be, between one
 	// line's end and the next one's begin or before the first line, to be an
-	// instrumental gap that is shown as three dots (Cider's lyrics.ts).
+	// instrumental gap that is shown as three dots.
 	GapMinMs = 5_000
 	// GapStepMs is the grain of the dots' fill: about 12 steps a second.
 	GapStepMs = 1000 / 12

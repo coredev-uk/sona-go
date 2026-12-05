@@ -26,7 +26,7 @@ func TestNowPlayingSaysWhyASongIsNotSpatial(t *testing.T) {
 	r.play(14_500)
 	r.open("")
 	has := func() bool { return r.tt.HasText(spatialMissLine) }
-	tag := func() bool { _, ok := access.Read(t, r.tt.Tester).Find(ui.RoleText, "Spatial"); return ok }
+	tag := func() bool { _, ok := access.Read(t, r.tt.Tester).Find(ui.RoleImage, "Dolby Atmos"); return ok }
 	if has() || tag() {
 		t.Fatalf("a song with nothing to say shows %q", r.tt.Texts())
 	}

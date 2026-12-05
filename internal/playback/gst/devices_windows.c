@@ -14,12 +14,18 @@
 // the active render endpoints, each with its endpoint ID (wasapi2's device.id,
 // which wasapi2sink takes as its device) and friendly name, and the default
 // console endpoint, which is the one wasapi2's virtual "default device" entry
-// stands for (device.actual-id).
+// stands for (device.actual-id). Each endpoint's form factor (headphones,
+// speakers, ...) is read from its property store: device metadata, nothing
+// of what plays.
 
 static const CLSID clsid_enumerator = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
 static const IID iid_enumerator = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
 // PKEY_Device_FriendlyName.
 static const PROPERTYKEY key_friendly_name = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
+
+// PKEY_AudioEndpoint_FormFactor: an EndpointFormFactor (Speakers, Headphones,
+// Headset, ...), a VT_UI4.
+static const PROPERTYKEY key_form_factor = {{0x1DA5D803, 0xD492, 0x4EDD, {0x8C, 0x23, 0xE0, 0xC0, 0xFF, 0xEE, 0x7F, 0x0E}}, 0};
 
 // utf8 converts w to a malloc'd UTF-8 string; NULL for NULL or on failure.
 static char* utf8(const wchar_t* w) {
@@ -44,6 +50,19 @@ static char* friendly_name(IMMDevice* d) {
   PropVariantClear(&v);
   IPropertyStore_Release(props);
   return name;
+}
+
+// form_factor is the endpoint's EndpointFormFactor, -1 when it has none.
+static int form_factor(IMMDevice* d) {
+  IPropertyStore* props = NULL;
+  if (FAILED(IMMDevice_OpenPropertyStore(d, STGM_READ, &props))) return -1;
+  PROPVARIANT v;
+  PropVariantInit(&v);
+  int ff = -1;
+  if (SUCCEEDED(IPropertyStore_GetValue(props, &key_form_factor, &v)) && v.vt == VT_UI4) ff = (int)v.ulVal;
+  PropVariantClear(&v);
+  IPropertyStore_Release(props);
+  return ff;
 }
 
 static int list(IMMDeviceEnumerator* en, sona_device** out, int* n) {
@@ -80,6 +99,7 @@ static int list(IMMDeviceEnumerator* en, sona_device** out, int* n) {
       res[k].description = friendly_name(d);
       if (!res[k].description) res[k].description = _strdup(id);
       res[k].is_default = def && strcmp(def, id) == 0;
+      res[k].form_factor = form_factor(d);
       k++;
     }
     IMMDevice_Release(d);

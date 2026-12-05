@@ -28,4 +28,7 @@ type OutputDevice struct {
 	Description string `json:"description"`
 	// Default marks the system's default output.
 	Default bool `json:"default"`
+	// Kind is what the system says the output is: "headphones", "speakers"
+	// or "unknown" (it says nothing, or says something that is neither).
+	Kind string `json:"kind"`
 }

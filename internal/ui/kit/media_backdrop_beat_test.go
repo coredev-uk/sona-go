@@ -112,24 +112,22 @@ func run(tt *ui.Tester, d time.Duration) {
 	}
 }
 
-// Each band moves the wash its own way and a little: the bass swells it from
-// its centre by 2% (an edge 55 DIPs off the centre of the picture, drawn at
-// 110%, moves 1.1), the mids slide it towards the end by 0.6% of its width
-// (1.2 DIPs), the highs lift it by 0.5% of its height (1 DIP). It follows
-// where the levels say, and no further.
-func TestBackdropBeatMovesTheWashByBand(t *testing.T) {
+// The mids and the highs slide the wash: the mids towards the end by 3% of
+// its width (6 DIPs of 200), the highs up by 2.5% of its height (5 DIPs). It
+// follows where the levels say, and no further. (The bass swells the picture
+// and lights it: see TestBackdropBeatGlowsUnderTheScrim and
+// TestBeatEnvPoseStaysInsideThePicturesMargin.)
+func TestBackdropBeatSlidesTheWashByMidsAndHighs(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		art  edgeArt
 		l    levels.Levels
 		want float64 // how far the edge moves, in DIPs; positive towards the end
 	}{
-		{"bass swells from the centre", edgeArt{at: 12}, levels.Levels{1, 0, 0}, 1.1},
-		{"mids slide towards the end", edgeArt{at: 8}, levels.Levels{0, 1, 0}, 1.2},
-		{"highs lift", edgeArt{at: 8, rows: true}, levels.Levels{0, 0, 1}, -1},
-		{"the bass alone leaves the centre where it is", edgeArt{at: 8}, levels.Levels{1, 0, 0}, 0},
+		{"mids slide towards the end", edgeArt{at: 8}, levels.Levels{0, 1, 0}, 6},
+		{"highs lift", edgeArt{at: 8, rows: true}, levels.Levels{0, 0, 1}, -5},
 		{"quiet leaves the wash alone", edgeArt{at: 12}, levels.Levels{}, 0},
-		{"half the loudness half the move", edgeArt{at: 8}, levels.Levels{0, 0.5, 0}, 0.6},
+		{"half the loudness half the move", edgeArt{at: 8}, levels.Levels{0, 0.5, 0}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, tt, lp, _ := beatRig(t, c.art)
@@ -137,10 +135,114 @@ func TestBackdropBeatMovesTheWashByBand(t *testing.T) {
 			lp.ok, lp.l = true, c.l
 			tt.Frame()             // the view is built as the music starts
 			run(tt, 3*time.Second) // long enough for the slowest envelope to arrive
-			if got := edge(tt, c.art.rows) - rest; math.Abs(got-c.want) > 0.6 {
+			if got := edge(tt, c.art.rows) - rest; math.Abs(got-c.want) > 0.8 {
 				t.Errorf("the edge moved by %.2f DIPs from %.2f, want %.1f", got, rest, c.want)
 			}
 		})
+	}
+}
+
+// solidRig is a wash of a solid blue picture (30, 60, 200) under a scrim of
+// 1%, which shows the picture's colour as the beat's second drawing lightens
+// or deepens it, ready for sound.
+func solidRig(t *testing.T, dark bool, opts func(*BackdropOpts)) (*beatApp, *ui.Tester, *levelsPolicy) {
+	t.Helper()
+	theme.SetMode(theme.ModeLight)
+	t.Cleanup(func() {
+		theme.SetMode(theme.ModeSystem)
+		theme.SetReducedMotion(false)
+		theme.SetReduceEffects(false)
+	})
+	probe, stop := ProbeFrames(true)
+	_ = probe
+	t.Cleanup(stop)
+	lp := newLevelsPolicy(t)
+	mt := newMainThread()
+	a := &beatApp{l: newArtLoader(&fakeArt{}, mt.post, 2), opts: BackdropOpts{Src: "/art/k1/backdrop.jpg", Tone: ToneGround, Scrim: 0.01, Beat: lp.MotionPolicy}}
+	if opts != nil {
+		opts(&a.opts)
+	}
+	t.Cleanup(a.l.Close)
+	tt := ui.NewTester(a.view, 200, 200)
+	if dark {
+		theme.SetMode(theme.ModeDark)
+		tt.SetDark(true)
+	}
+	tt.Frame()
+	mt.run(t, 1)
+	tt.Frame()
+	tt.Advance(time.Second)
+	return a, tt, lp
+}
+
+// A kick lights the wash under the scrim where the scrim is dark and deepens
+// it where it is light, by the opacity of the glow at most: to the picture
+// brought towards white (1-(1-c)^3) or black (c^3) and no further, the covers
+// the text's contrast is worked out against. What a fade painted to match the
+// wash reads (Wash.AtGlow) is the colour drawn.
+func TestBackdropBeatGlowsUnderTheScrim(t *testing.T) {
+	blue := [3]float64{30, 60, 200}
+	for _, c := range []struct {
+		name    string
+		dark    bool
+		lighter bool
+	}{{"light scrim deepens", false, false}, {"dark scrim lights", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			a, tt, lp := solidRig(t, c.dark, nil)
+			rest := at(tt, 100, 100)
+			lp.ok, lp.l = true, levels.Levels{1, 0, 0}
+			tt.Frame()
+			run(tt, 3*time.Second)
+			got := at(tt, 100, 100)
+			g := float64(lp.beat.glow())
+			if want := beatGlow * float64(lp.beat.l[0]); math.Abs(g-want) > 1e-6 || g < 0.69 {
+				t.Fatalf("the glow after a long kick is %v, want %v (nearly %v)", g, want, beatGlow)
+			}
+			for i, ch := range []uint8{got.R, got.G, got.B} {
+				f := blue[i] / 255
+				want := 255 * (f + (pulseOf(f, c.lighter)-f)*g) // the 1% scrim is a little of the ground's
+				ground := theme.C("ground")
+				want = want*0.99 + 0.01*float64([]uint8{ground.R, ground.G, ground.B}[i])
+				if math.Abs(float64(ch)-want) > 4 {
+					t.Errorf("channel %d is %d, want %.0f (rest %v)", i, ch, want, rest)
+				}
+				// Never past white (lighter) or black (deeper): the covers the
+				// contrast floor is worked out against.
+				if c.lighter && float64(ch) < blue[i]-3 || !c.lighter && float64(ch) > blue[i]+3 {
+					t.Errorf("channel %d went the wrong way: %d from %v", i, ch, blue[i])
+				}
+			}
+			// What is painted to match the wash follows it.
+			w := a.l.WashOf(a.opts)
+			if m := w.AtGlow(ui.Rect{W: 200, H: 200}, 100, 100, float32(g)); !mediaWithin(color.RGBA{m.R, m.G, m.B, 255}, got, 4) {
+				t.Errorf("Wash.AtGlow is %v, the wash draws %v", m, got)
+			}
+			if m := w.At(ui.Rect{W: 200, H: 200}, 100, 100); !mediaWithin(color.RGBA{m.R, m.G, m.B, 255}, rest, 4) {
+				t.Errorf("Wash.At is %v, the wash at rest draws %v", m, rest)
+			}
+		})
+	}
+}
+
+// However the picture is posed (the drift at its far end, every band at its
+// loudest) its edge never comes into the box: the colour behind it, red here,
+// does not show anywhere along the box's edges.
+func TestBackdropBeatNeverShowsThePicturesEdge(t *testing.T) {
+	a, tt, lp := solidRig(t, true, func(o *BackdropOpts) {
+		o.Color = "#ff0000"
+		o.Drift = &BackdropDrift{Period: time.Hour, Scale: 1.08, X: -0.01, Y: -0.015}
+	})
+	a.opts.Drift.Start = tt.Now().Add(-time.Hour) // the far end of its path
+	tt.Frame()
+	for _, l := range []levels.Levels{{1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}} {
+		lp.ok, lp.l = true, l
+		tt.Frame()
+		run(tt, 3*time.Second)
+		for _, pt := range [][2]int{{0, 0}, {199, 0}, {0, 199}, {199, 199}, {100, 0}, {100, 199}, {0, 100}, {199, 100}} {
+			if c := at(tt, pt[0], pt[1]); c.R > 120 {
+				t.Errorf("levels %v: the box's edge at %v shows what is behind the picture: %v", l, pt, c)
+			}
+		}
 	}
 }
 
@@ -322,8 +424,8 @@ func TestBeatEnvFollowsEachBandAtItsOwnPace(t *testing.T) {
 	t0 := time.Unix(1000, 0)
 	var e beatEnv
 	e.follow(t0, levels.Levels{1, 1, 1}) // the first paint: one frame's worth
-	if got := e.l[0]; got < 0.2 || got > 0.3 {
-		t.Errorf("the bass after one frame is %v, want about 0.24", got)
+	if got := e.l[0]; got < 0.18 || got > 0.26 {
+		t.Errorf("the bass after one frame is %v, want about 0.21", got)
 	}
 	for i := 1; i < 3; i++ {
 		if e.l[i] >= e.l[i-1] {
@@ -343,20 +445,46 @@ func TestBeatEnvFollowsEachBandAtItsOwnPace(t *testing.T) {
 	}
 }
 
-// However loud, the wash never moves further than its few percent: far less
-// than the margin its picture is drawn with (backdropZoom).
-func TestBeatEnvPoseIsSmall(t *testing.T) {
+// However loud, the wash never moves further than its few percent, and not
+// out of its picture's margin: at any loudness the pose keeps the picture's
+// edge beatGuard beyond the box's (beatReach).
+func TestBeatEnvPoseStaysInsideThePicturesMargin(t *testing.T) {
 	r := ui.Rect{W: 1920, H: 1080}
-	e := beatEnv{l: [3]float32{1, 1, 1}}
-	s, dx, dy := e.pose(r)
-	if s > 1.0201 || dx > 0.0061*r.W || dy < -0.0051*r.H || dy > 0 {
+	s, dx, dy := (&beatEnv{l: [3]float32{1, 1, 1}}).pose(r)
+	if s > 1+beatScale+1e-6 || dx > beatPushX*r.W+1e-3 || dy < -beatLiftY*r.H-1e-3 || dy > 0 {
 		t.Errorf("the loudest pose is scale %v, offset %v, %v", s, dx, dy)
 	}
-	if margin := (backdropZoom - 1) / 2; float64(dx/r.W) > margin/2 || float64(-dy/r.H) > margin/2 {
-		t.Errorf("the pose offset %v, %v eats into the picture's margin", dx, dy)
+	if beatScale > 0.06 || beatPushX > 0.04 || beatLiftY > 0.04 {
+		t.Errorf("the pose is no longer small: %v, %v, %v", beatScale, beatPushX, beatLiftY)
+	}
+	for _, drift := range []float32{1, 1.04, 1.08} {
+		for bass := float32(0); bass <= 1; bass += 0.25 {
+			e := beatEnv{l: [3]float32{bass, 1, 1}}
+			bs, bx, by := e.pose(r)
+			sc := drift * bs
+			mx, my := beatReach(r, sc)
+			// The drift moves the other way, so the beat's own slide is what
+			// can come near the margin.
+			if bx > mx+1e-3 || -by > my+1e-3 {
+				t.Errorf("scale %v: the slide %v, %v is past the reach %v, %v", sc, bx, by, mx, my)
+			}
+		}
 	}
 	s, dx, dy = (&beatEnv{}).pose(r)
-	if s != 1 || dx != 0 || dy != 0 {
+	if s != 1 || dx != 0 || dy != 0 || (&beatEnv{}).glow() != 0 {
 		t.Errorf("at rest the pose is %v, %v, %v", s, dx, dy)
+	}
+}
+
+// The bass rises in no more than 80 ms to its first 63%, and falls over about
+// 300 ms: a kick swells the wash and settles, a beat at a time.
+func TestBeatEnvBassRisesFastAndFallsSlowly(t *testing.T) {
+	if beatTau[0].up > 80*time.Millisecond || beatTau[0].down < 250*time.Millisecond || beatTau[0].down > 350*time.Millisecond {
+		t.Errorf("the bass takes %v up and %v down", beatTau[0].up, beatTau[0].down)
+	}
+	for i := 1; i < 3; i++ {
+		if beatTau[i].up < beatTau[0].up || beatTau[i].down < beatTau[0].down {
+			t.Errorf("band %d is quicker than the bass", i)
+		}
 	}
 }

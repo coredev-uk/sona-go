@@ -39,7 +39,7 @@ func (n *jnode) container() bool { return n.kind == jObject || n.kind == jArray 
 // openByDefault is how many levels a tree is open when it first shows: the
 // containers of the top two levels show their contents and everything below
 // folds, so a payload reads at a glance and a large one is never built whole
-// (docs/architecture.md §8).
+// (docs/architecture.md, "Performance").
 const openByDefault = 3
 
 // maxPayload is the largest payload parsed for a tree: Apple's pages are a

@@ -160,8 +160,9 @@ func (p *player) stageView(c *ui.Context, st *stage, cur *services.QueueItem) {
 // and back. The wash works the pose out in its own paint and asks for the next
 // paint only when it has moved by about a device pixel (kit.BackdropDrift), so
 // it is a few repaints a second, not one per frame. It also follows the music
-// (kit.BackdropOpts.Beat): a breath on the bass, a slide on the mids and
-// highs, in its own paint too, at up to 60 frames a second while levels are
+// (kit.BackdropOpts.Beat): a swell and a glow of the picture's own colours
+// on the bass, a slide on the mids and highs, in its own paint too, at up to
+// 60 frames a second while levels are
 // heard and none otherwise. The drift stops under reduced motion and Reduce
 // effects (which draw no wash), on battery unless the user keeps motion going
 // there (kit.MotionPolicy), and, as every animation, while the window is not

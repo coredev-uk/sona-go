@@ -28,6 +28,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/playback/broadcast"
 	"github.com/coredev-uk/sona-go/internal/playback/cdmhost"
 	"github.com/coredev-uk/sona-go/internal/playback/equalizer"
+	"github.com/coredev-uk/sona-go/internal/playback/gst"
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
 	"github.com/coredev-uk/sona-go/internal/playback/video"
 	"github.com/coredev-uk/sona-go/internal/playback/widevine"
@@ -184,28 +185,44 @@ type Engine struct {
 	assetMu sync.Mutex
 	assets  map[string]*songAssets // catalogue songs' enhancedHls masters by ID (spatial.go)
 
+	// outputKind reads what the output is (gst.OutputKind: device
+	// metadata, nothing of the audio); outPoll is how often it is read
+	// while Spatial Audio is Automatic. Tests replace both.
+	outputKind func(device string) (playback.OutputKind, error)
+	outPoll    time.Duration
+
 	mu         sync.Mutex
 	closed     bool
 	st         playback.Status
-	quality    applemusic.Quality // flavor for items prepared from now on
-	eq         equalizer.Curve    // applied to every host
-	device     string             // output device for every host (SetOutputDevice); "" = default
-	soundCheck bool               // apply items' Sound Check gain
-	spatial    bool               // play songs' Spatial Audio rendition where Apple licenses it
-	mixGen     int                // counts SetSpatial changes, for switchMix
-	mixMu      sync.Mutex         // one switchMix at a time (spatial.go)
+	quality    applemusic.Quality   // flavor for items prepared from now on
+	eq         equalizer.Curve      // applied to every host
+	device     string               // output device for every host (SetOutputDevice); "" = default
+	soundCheck bool                 // apply items' Sound Check gain
+	spatial    playback.SpatialMode // Spatial Audio setting (SetSpatial)
+	outKind    playback.OutputKind  // what the output is, last read (spatial.go); only read in SpatialAutomatic
+	outAt      time.Time            // when outKind was last read
+	polling    bool                 // pollOutput is running
+	mixGen     int                  // counts changes of the mix wanted, for switchMix
+	mixMu      sync.Mutex           // one switchMix at a time (spatial.go)
 	h          host
 	hostGen    int
 	track      uint64        // last track generation handed to the host
 	next       playback.Next // armed to follow cur seamlessly
-	crossfade  time.Duration // into an armed next that is not Gapless
-	cur        *item
-	cache      map[string]*media
-	sessions   map[string]*media // CDM session → media, for renewals
-	idleT      *time.Timer
-	restarts   []time.Time
-	held       int // HoldHost calls not yet released
-	events     chan playback.Event
+	// warm is the item Preload last prepared and the item that was playing
+	// then: the armed next one is prepared at once, not when the current is
+	// fed (next.go).
+	warm struct {
+		it *item
+		id string
+	}
+	crossfade time.Duration // into an armed next that is not Gapless
+	cur       *item
+	cache     map[string]*media
+	sessions  map[string]*media // CDM session → media, for renewals
+	idleT     *time.Timer
+	restarts  []time.Time
+	held      int // HoldHost calls not yet released
+	events    chan playback.Event
 
 	retry  []time.Duration // waits between fetch attempts
 	bg     context.Context // background work (prefetches); cancelled by Close
@@ -261,6 +278,9 @@ func New(o Options) *Engine {
 		sf:         o.Storefront,
 		surface:    o.Video,
 		levels:     o.Levels,
+		spatial:    playback.SpatialOff,
+		outputKind: gst.OutputKind,
+		outPoll:    outputPollInterval,
 	}
 	e.bg, e.stopBG = context.WithCancel(context.Background())
 	e.spawn = func(ctx context.Context, lib string) (host, error) {
@@ -283,8 +303,12 @@ type item struct {
 	// pending is the armed next item, being prepared for or queued in the
 	// host to follow this one (next.go).
 	pending *item
-	cancel  context.CancelFunc
-	waiters []chan error // Play/Resume calls waiting for tok to start, fail or pause
+	// For a pending item (next.go): ctx is its preparation's; ready says m
+	// is prepared and queuing that its Host.Next has started.
+	ctx            context.Context
+	ready, queuing bool
+	cancel         context.CancelFunc
+	waiters        []chan error // Play/Resume calls waiting for tok to start, fail or pause
 }
 
 // waiter registers a wait for the item's next start; with mu held.
@@ -588,6 +612,8 @@ func (e *Engine) Preload(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("native: preload %s: %w", id, err)
 	}
+	e.warm.it, e.warm.id = e.cur, id
+	e.armLocked() // when it is the armed next item, prepare it before the current one is fed
 	return nil
 }
 
@@ -808,7 +834,8 @@ func (e *Engine) startFeed(ctx context.Context, it *item, tok uint64, h host, ge
 }
 
 // SetVolume sets the output volume (0..1, the slider position); the host
-// applies playback.VolumeGain of it.
+// applies playback.VolumeGain of it (up to +6 dB, which its output limiter
+// keeps from clipping).
 func (e *Engine) SetVolume(ctx context.Context, v float64) error {
 	v = playback.ClampVolume(v)
 	e.mu.Lock()
@@ -1011,9 +1038,8 @@ func (e *Engine) ensureHost(ctx context.Context) (host, int, error) {
 	e.log.Info("playback host started", "pid", info.PID, "cdm", info.CDMVersion, "cdm_path", info.CDMPath,
 		"preview", e.preview, "sink", info.Sink, "decoder", info.Decoder, "took", time.Since(t0))
 	go e.watch(h, gen)
-	if vol != 1 {
-		_ = h.SetVolume(ctx, playback.VolumeGain(vol))
-	}
+	// The host starts at unity gain, which is the slider's 80%, not its top.
+	_ = h.SetVolume(ctx, playback.VolumeGain(vol))
 	// The host started with the equaliser and device of when it was
 	// spawned; re-send them in case they changed meanwhile (no-ops if not).
 	if eq != (equalizer.Curve{}) {

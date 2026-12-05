@@ -190,8 +190,8 @@ func settingIndex(shortcuts []module.BoundShortcut) []settingEntry {
 			Keywords: i18n.T("loudness, volume"), When: playable,
 		},
 		{
-			ID: "spatial-audio", Section: secPlayback, Group: sound, Title: i18n.T("Spatial Audio for Headphones"),
-			Keywords: i18n.T("Dolby Atmos, surround, headphones, binaural"), When: playable,
+			ID: "spatial-audio", Section: secPlayback, Group: sound, Title: i18n.T("Spatial Audio"),
+			Keywords: i18n.T("Dolby Atmos, surround, headphones, speakers, binaural, stereo mix"), When: playable,
 		},
 		{ID: "equalizer", Section: secPlayback, Group: sound, Title: i18n.T("Equaliser"), When: playable},
 		{ID: "crossfade", Section: secPlayback, Group: sound, Title: i18n.T("Crossfade"), When: playable},

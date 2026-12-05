@@ -43,4 +43,4 @@ The parent fetches everything and passes bytes to the child. Decrypted audio nev
 - [docs/architecture.md](https://github.com/coredev-uk/sona-go/blob/main/docs/architecture.md): process model, playback and DRM, data and sync, performance, platforms.
 - [docs/auth.md](https://github.com/coredev-uk/sona-go/blob/main/docs/auth.md): sign-in.
 - [docs/security-review.md](https://github.com/coredev-uk/sona-go/blob/main/docs/security-review.md): the threat model.
-- [docs/platforms.md](https://github.com/coredev-uk/sona-go/blob/main/docs/platforms.md): build tags and per-OS setup.
+- [Platforms](/contributing/platforms/): build tags and per-OS setup.

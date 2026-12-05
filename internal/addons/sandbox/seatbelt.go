@@ -51,7 +51,7 @@ var seatbeltKeychainServices = []string{
 //
 // Later rules win over earlier ones, so each exception follows its rule.
 // This is a deny-list over `(allow default)`, as the playback host's: what it
-// doesn't name stays reachable (docs/security-review.md, "Add-ons").
+// doesn't name stays reachable (docs/security-review.md, "Native add-ons").
 func seatbeltProfile(in seatbeltInput) string {
 	var b strings.Builder
 	list := func(op string, paths []string, form string) {

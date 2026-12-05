@@ -213,10 +213,13 @@ func (in *Init) parseEdts(edts box) error {
 }
 
 // Priming is the media time of the track's first audible sample: the edit
-// list's start, else the AAC encoder delay.
+// list's start, else the AAC encoder delay (none for E-AC-3).
 func (in *Init) Priming() time.Duration {
 	if in.HasEdit {
 		return Time(in.EditStart, in.Timescale)
+	}
+	if in.Codec == CodecEAC3 {
+		return 0 // an E-AC-3 stream is cut sample-exact: no encoder delay to trim
 	}
 	return Time(AACEncoderDelay, in.Timescale)
 }
@@ -269,7 +272,15 @@ func (in *Init) parseSampleEntry(e box) error {
 			return err
 		}
 	}
-	if in.Codec != "mp4a" {
+	switch in.Codec {
+	case "mp4a":
+	case "ec-3":
+		dec3, ok := find(kids, "dec3")
+		if !ok {
+			return errors.New("fmp4: ec-3 without dec3")
+		}
+		return in.parseDEC3(dec3.body)
+	default:
 		return fmt.Errorf("fmp4: unsupported codec %q", in.Codec)
 	}
 	esds, ok := find(kids, "esds")
@@ -359,6 +370,60 @@ func (in *Init) parseSinf(sinf box) error {
 	}
 	if in.IVSize != 0 && in.IVSize != 8 && in.IVSize != 16 {
 		return fmt.Errorf("fmp4: tenc: IV size %d", in.IVSize)
+	}
+	return nil
+}
+
+// CodecEAC3 is the sample entry format of E-AC-3 (Dolby Digital Plus, and
+// Dolby Atmos's E-AC-3 JOC), Init.Codec.
+const CodecEAC3 = "ec-3"
+
+// eac3Channels is the number of full-bandwidth channels of an E-AC-3
+// substream's audio coding mode (ETSI TS 102 366 table 4.3), acmod 0..7.
+var eac3Channels = [8]int{2, 1, 2, 3, 3, 4, 4, 5}
+
+// eac3Rates is the sample rate of an E-AC-3 substream's fscod, 0..2.
+var eac3Rates = [3]int{48000, 44100, 32000}
+
+// parseDEC3 reads the EC3SpecificBox (ETSI TS 102 366 annex F.6) of an
+// E-AC-3 sample entry: the sample rate, the channels of the first
+// independent substream (its full-bandwidth channels and the LFE; the 5.1
+// bed of an Atmos stream) and whether it carries the Joint Object Coding
+// extension. AudioConfig is the box's body, which Core Audio takes as the
+// format's magic cookie.
+func (in *Init) parseDEC3(b []byte) error {
+	r := bitReader{b: b}
+	r.read(13) // data_rate
+	nInd := r.read(3) + 1
+	fscod := r.read(2)
+	r.read(5 + 1 + 1 + 3) // bsid, reserved, asvc, bsmod
+	acmod := r.read(3)
+	lfe := r.read(1)
+	r.read(3) // reserved
+	numDep := r.read(4)
+	if numDep > 0 {
+		r.read(9) // chan_loc
+	} else {
+		r.read(1)
+	}
+	if r.err {
+		return errors.New("fmp4: dec3 truncated")
+	}
+	if fscod >= len(eac3Rates) {
+		return fmt.Errorf("fmp4: dec3: sample rate code %d", fscod)
+	}
+	in.AudioConfig = b
+	in.SampleRate = eac3Rates[fscod]
+	in.Channels = eac3Channels[acmod] + lfe
+	// What follows the last substream (the first, for the stream Apple
+	// serves) is an extension: reserved(7) flag_ec3_extension_type_a(1)
+	// and complexity_index_type_a(8) when it is set.
+	if nInd == 1 {
+		r.read(7)
+		in.JOC = r.read(1) == 1
+		if r.err {
+			in.JOC = false
+		}
 	}
 	return nil
 }

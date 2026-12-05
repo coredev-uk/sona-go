@@ -10,7 +10,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/auth/store"
 )
 
-// Native sign-in (docs/auth.md §4.7): Sona's own form collects the Apple
+// Native sign-in (docs/auth.md, "Native sign-in"): Sona's own form collects the Apple
 // Account name, password and two-factor code, and package appleid speaks
 // Apple's sign-in protocol. An attempt spans several calls:
 // SignInWithPassword, then (when Apple asks for one) SubmitSecurityCode,

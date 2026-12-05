@@ -126,20 +126,84 @@ func (s *settings) soundCheckRow(c *ui.Context, st config.Settings, caps service
 	})
 }
 
-// spatialAudioRow is the Spatial Audio switch.
+// spatialAudioRow is the Spatial Audio choice: Off, Automatic (the mix for the
+// output in use), Headphones (always Apple's binaural headphone mix) or
+// Speakers (always its stereo fold-down).
 func (s *settings) spatialAudioRow(c *ui.Context, st config.Settings, caps services.Capabilities) {
-	title := i18n.T("Spatial Audio for Headphones")
+	title := i18n.T("Spatial Audio")
 	if !caps.Playback.Spatial {
 		s.unavailableRow(c, "spatial-audio", title, "")
 		return
 	}
-	s.switchRow(c, rowOpts{
-		ID:    "spatial-audio",
-		Title: title,
-		Desc:  i18n.T("Plays Apple's own headphone mix of songs made in Dolby Atmos. It works for many of them but not all, because Apple keeps some for its own apps; the Spatial tag beside the title shows when it's playing."),
-	}, st.Audio.SpatialAudio, false, func(on bool) {
-		s.save(func(x *config.Settings) { x.Audio.SpatialAudio = on })
+	mode := st.Audio.SpatialMode()
+	items := []kit.SelectItem{
+		kit.SelectOption(string(config.SpatialOff), i18n.T("Off")),
+		kit.SelectOption(string(config.SpatialAutomatic), i18n.T("Automatic")),
+		kit.SelectOption(string(config.SpatialHeadphones), i18n.T("Headphones")),
+		kit.SelectOption(string(config.SpatialSpeakers), i18n.T("Speakers")),
+	}
+	switch {
+	case caps.Playback.SpatialAtmos:
+		items = append(items, kit.SelectOption(string(config.SpatialAtmos), i18n.T("Dolby Atmos (system spatializer)")))
+	case mode == config.SpatialAtmos: // a setting from another computer: kept, and said
+		items = append(items, kit.SelectItem{Value: string(config.SpatialAtmos), Label: i18n.T("Dolby Atmos (not available here)"), Disabled: true})
+	}
+	desc := i18n.T("Plays Apple's mix of songs made in Dolby Atmos, where Apple offers one.")
+	var note string
+	switch mode {
+	case config.SpatialAutomatic:
+		note = s.spatialOutputNote(c, st, caps)
+	case config.SpatialHeadphones:
+		note = i18n.T("Always the headphone mix.")
+	case config.SpatialSpeakers:
+		note = i18n.T("Always the speaker mix.")
+	case config.SpatialAtmos:
+		if caps.Playback.SpatialAtmos {
+			note = i18n.T("Rendered by macOS, as in Music. No crossfade or equaliser.")
+		} else {
+			note = i18n.T("Not available here; plays as Automatic.")
+		}
+	}
+	o := rowOpts{ID: "spatial-audio", Title: title, Desc: desc}
+	if note != "" {
+		o.Notes = func() { descText(c.Key("spatial-note"), note, "") }
+	}
+	s.selectRow(c, o, string(mode), items, false, func(v string) {
+		s.save(func(x *config.Settings) { x.Audio.SetSpatialMode(config.SpatialMode(v)) })
 	})
+}
+
+// spatialOutputNote says which mix Automatic plays to the output in use:
+// the chosen output, or the system default's, as the platform classified it
+// (headphones, speakers, or not at all); until the outputs are listed it says
+// what Automatic does in general.
+func (s *settings) spatialOutputNote(c *ui.Context, st config.Settings, caps services.Capabilities) string {
+	if !caps.Playback.OutputDevice {
+		return i18n.T("Can't tell the output here, so it uses the speaker mix.")
+	}
+	r := store.Use(s.env.Queries, keyOutputs, func(context.Context) ([]services.OutputDevice, error) {
+		return s.outputDevices()
+	})
+	if r.Data == nil {
+		return i18n.T("Headphones get Apple's headphone mix, speakers its speaker mix.")
+	}
+	kind := ""
+	for _, d := range r.Data {
+		if d.Name == st.Audio.OutputDevice && st.Audio.OutputDevice != "" {
+			kind = d.Kind
+			break
+		}
+		if d.Default && kind == "" {
+			kind = d.Kind
+		}
+	}
+	switch kind {
+	case "headphones":
+		return i18n.T("Headphones now, so the headphone mix.")
+	case "speakers":
+		return i18n.T("Speakers now, so the speaker mix.")
+	}
+	return i18n.T("Can't tell this output, so the speaker mix.")
 }
 
 // equalizerRow is the way to the equaliser: a link where its page exists,

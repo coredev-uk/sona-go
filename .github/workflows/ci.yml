@@ -26,8 +26,9 @@ on:
     inputs:
       only:
         description: >-
-          Which jobs to run: all (what a push to main runs), pr (what a pull
-          request runs), macos, windows, uiprobe or orca
+          Which jobs to run: all (what the nightly runs: every job and the
+          full UI race pass), pr (every check and test job, a pull request's
+          UI shards), macos, windows, uiprobe or orca (that job alone)
         type: choice
         options: [all, pr, macos, windows, uiprobe, orca]
         default: all
@@ -49,19 +50,34 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# How the work is spread (docs/maintainers/ci-workflows.md, "CI workflows"): every check
-# still runs, including the golden images; a pull request and a push to main run
-# -race on the packages that start goroutines, the nightly, a release and a
-# dispatch with only=all on all of them. Each
-# test runs once and the jobs run side by side. The test jobs take their packages from
-# .github/ci/shard.sh (packed by measured time, .github/ci/timings.txt); Go's
-# build and test caches come from the last run on main; the system packages'
-# .debs are cached. The five required checks keep their names: where a job is
-# a matrix, a small job of the required name gathers its results.
+# How the work is spread (docs/maintainers/ci-workflows.md, "CI workflows"):
+# the budget is five minutes from a push to the last per-commit job, and what
+# runs depends on what the change touches (.github/ci/changes.sh, the table in
+# "What runs when"):
+#   every commit  the check: build, lint and type-check for Linux, Windows and
+#                 macOS (cross-compiled and linted on Linux runners), gofumpt,
+#                 mygo vet, the message catalogues, path case, govulncheck
+#   shared code   + the Linux tests (core and playback under -race, the UI
+#                 shards and goldens, the end-to-end smoke)
+#   Linux files   + the Linux tests; Windows files + the Windows job; macOS
+#                 files + the macOS job (and only then)
+#   ci.yml, go.mod, the CI image, devenv, the justfile, the nightly, a release
+#   and a dispatch: everything. Docs only: nothing heavy.
+# Each test runs once and the jobs run side by side. The test jobs take their
+# packages from .github/ci/shard.sh (packed by measured time,
+# .github/ci/timings.txt); Go's build and test caches come from the last run
+# on main; the system packages' .debs are cached. The required checks keep
+# their names: where a job is a matrix, a small job of the required name
+# gathers its results.
 jobs:
-  # What changed. A documentation-only pull request skips the heavy jobs; the
-  # required checks still report, because a job skipped by `if` counts as
-  # passed (a workflow-level `paths-ignore` would leave them pending).
+  # What changed, and so which jobs run (.github/ci/changes.sh; its test runs
+  # first). A documentation-only change skips them all; the required checks
+  # still report, because a job skipped by `if` counts as passed (a
+  # workflow-level `paths-ignore` would leave them pending). The files come
+  # from the API: the pull request's, or a push's range (an unknown change,
+  # say a force-push, runs everything). The job reads the script from the
+  # checkout, which a pull request can change like any code it runs; the token
+  # is read-only and only the first step has it.
   changes:
     name: Changed files
     runs-on: ubuntu-26.04
@@ -70,51 +86,50 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      heavy: ${{ steps.files.outputs.heavy }}
-      ui-matrix: ${{ steps.files.outputs.ui-matrix }}
+      check: ${{ steps.what.outputs.check }}
+      linux: ${{ steps.what.outputs.linux }}
+      windows: ${{ steps.what.outputs.windows }}
+      macos: ${{ steps.what.outputs.macos }}
+      ui-matrix: ${{ steps.what.outputs.ui-matrix }}
     steps:
-      - name: Does the change reach the code?
-        id: files
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which files changed?
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          list=$RUNNER_TEMP/changed-files.txt
+          case $EVENT in
+          pull_request) endpoint="repos/$REPO/pulls/$PR/files" jq='.[]' ;;
+          push) endpoint="repos/$REPO/compare/$BEFORE...$SHA" jq='.files[]?' ;;
+          esac
+          if [ -n "${endpoint:-}" ]; then
+            # No list, or one the API cut short (it stops at 3000 files):
+            # the script then takes the change as unknown.
+            if gh api --paginate "$endpoint" --jq "$jq | .filename, (.previous_filename // empty)" >"$list" && [ "$(wc -l <"$list")" -lt 2900 ]; then
+              sed 's/^/  /' "$list"
+            else
+              rm -f "$list"
+              echo "the changed files are unknown"
+            fi
+          fi
+
+      - name: What does the change need?
+        id: what
         env:
           EVENT: ${{ github.event_name }}
           ONLY: ${{ inputs.only }}
           RELEASE: ${{ inputs.linux-only }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
-          heavy=true
-          # A dispatch that names only the macOS, Windows or probe jobs (release.yml's
-          # call has no `only`).
-          if [ "$EVENT" = workflow_dispatch ] && [ -n "$ONLY" ] && [ "$ONLY" != all ] && [ "$ONLY" != pr ]; then
-            heavy=false
-          fi
-          if [ "$EVENT" = pull_request ]; then
-            if files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
-              if ! grep -qvE '^(docs/.*|[^ ]*\.md)$' <<<"$files"; then
-                heavy=false
-              fi
-            fi
-          fi
-          echo "heavy=$heavy" >>"$GITHUB_OUTPUT"
-          echo "heavy: $heavy"
-          # The UI shards (shard.sh pools: ui-race holds the packages that
-          # start goroutines, ui the rest). A pull request and a push to main
-          # run ui without -race and ui-race with it, a couple of minutes per
-          # shard: main's merge commit gets the same check its pull request
-          # passed, so Clarence's one-at-a-time queue isn't paced by the full
-          # pass. The nightly, a release (release.yml calls this with
-          # linux-only) and a dispatch with only=all also run all of ui under
-          # -race, in four shards of up to 20 min (the release of 18 Nov had
-          # two of three shards cut at 10 min once Full-Screen Lyrics' and
-          # Inspect's tests landed); too long for every merge. The same pool,
-          # shard count and mode make the same cache flavour, so a pull
-          # request restores what main saved.
-          ui='{"pool":"ui","index":1,"count":2,"race":"0"},{"pool":"ui","index":2,"count":2,"race":"0"},{"pool":"ui-race","index":1,"count":1,"race":"1"}'
-          if [ "$EVENT" = schedule ] || [ "$RELEASE" = true ] || { [ "$EVENT" = workflow_dispatch ] && { [ -z "$ONLY" ] || [ "$ONLY" = all ]; }; }; then
-            ui="$ui"',{"pool":"ui","index":1,"count":4,"race":"1"},{"pool":"ui","index":2,"count":4,"race":"1"},{"pool":"ui","index":3,"count":4,"race":"1"},{"pool":"ui","index":4,"count":4,"race":"1"}'
-          fi
-          echo "ui-matrix=[$ui]" >>"$GITHUB_OUTPUT"
+          .github/ci/changes_test.sh
+          .github/ci/changes.sh "$RUNNER_TEMP/changed-files.txt" | tee -a "$GITHUB_OUTPUT"
 
   # The image the Linux jobs below run in (build/ci/Containerfile, published
   # by images.yml). The tag follows the Containerfile and go.mod; a change to
@@ -127,7 +142,7 @@ jobs:
   image:
     name: CI image
     needs: changes
-    if: ${{ needs.changes.outputs.heavy == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'uiprobe' || inputs.only == 'orca')) }}
+    if: ${{ needs.changes.outputs.check == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'uiprobe' || inputs.only == 'orca')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -149,20 +164,145 @@ jobs:
         run: build/ci/find-image.sh
 
   # What `check` runs (justfile; devenv shell -- check), so a change that
-  # fails it can't merge green: go vet for the host, the development build
-  # (-tags dev) and the probe build (-tags probe), then the macOS and Windows
-  # seams (docs/platforms.md, "Type-check and cross-build"): every package must
-  # type-check there with cgo off, which needs no system packages, and paths
-  # that differ only by case break macOS and Windows checkouts. Then the lint
-  # (golangci-lint on the whole tree, once for each of the six builds: the
-  # host, dev, probe, e2e, Windows and macOS; MyGo's lifetime check), the
-  # message catalogue and gofumpt formatting. The steps share compiled
-  # dependencies, so one job beats several that each compile them. A step added
-  # to `check` is added here, and the other way round.
-  vet:
-    name: Vet and type-check
+  # fails it can't merge green, in four parallel legs that each finish in
+  # about two minutes (the whole check in series took four and a half warm,
+  # eleven cold). golangci-lint's `govet` linter, with golangci-lint's
+  # defaults, runs go vet's analyzers (the same set as `go vet`, plus
+  # `inline`), so a vet pass beside each lint would only repeat work: `check`
+  # runs no separate `go vet` for the builds the lint covers. The legs:
+  #   host   golangci-lint of the host build and of the e2e build
+  #   tags   golangci-lint of the development (-tags dev) and probe builds
+  #   cross  golangci-lint for Windows and for macOS, cgo off: every package
+  #          must type-check there (site/src/content/docs/contributing/platforms.md, "Type-check and
+  #          cross-build"), which needs no system packages and no cross
+  #          compiler; a package lints only in the build that compiles it, so
+  #          a finding in Windows-only, macOS-only or tag-gated code shows
+  #          only there
+  #   static cmd/typecheck for macOS (from source, cgo off), path case (paths
+  #          that differ only by case break macOS and Windows checkouts),
+  #          MyGo's lifetime check, the message catalogues and gofumpt
+  # The golangci-lint binary is in the CI image, at the version devenv pins
+  # (build/ci/golangci-lint.sha256). Its analysis cache is saved with Go's, so
+  # a run lints what changed. These jobs run no tests, so their caches
+  # restore across CI image updates. A step added to `check` is added here,
+  # and the other way round.
+  lint:
+    name: Lint (${{ matrix.leg }})
     needs: [changes, image]
-    if: ${{ needs.changes.outputs.heavy == 'true' }}
+    if: ${{ needs.changes.outputs.check == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read # pull the image
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [host, tags, cross, static]
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_fts5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # MyGo loads GTK, libepoxy and the tray by soname at run time (purego):
+      # building and linting need only GStreamer's headers.
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: lint-${{ matrix.leg }}
+          across-images: "true"
+          extra-paths: ${{ matrix.leg != 'static' && '~/.cache/golangci-lint' || '' }}
+
+      - name: golangci-lint
+        if: ${{ matrix.leg == 'host' }}
+        run: golangci-lint run ./...
+
+      - name: golangci-lint (e2e build)
+        if: ${{ matrix.leg == 'host' }}
+        run: golangci-lint run --build-tags e2e,sqlite_fts5 ./...
+
+      - name: golangci-lint (development build)
+        if: ${{ matrix.leg == 'tags' }}
+        run: golangci-lint run --build-tags dev,sqlite_fts5 ./...
+
+      - name: golangci-lint (probe build)
+        if: ${{ matrix.leg == 'tags' }}
+        run: golangci-lint run --build-tags probe,sqlite_fts5 ./...
+
+      - name: golangci-lint (Windows, cgo off)
+        if: ${{ matrix.leg == 'cross' }}
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: golangci-lint run ./...
+
+      - name: golangci-lint (macOS, cgo off)
+        if: ${{ matrix.leg == 'cross' }}
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: golangci-lint run ./...
+
+      # cmd/typecheck checks Sona's packages from source for macOS, where cgo
+      # is off (MyGo is pure Go there).
+      - name: Type-check macOS (cgo off)
+        if: ${{ matrix.leg == 'static' }}
+        run: go run ./cmd/typecheck -os darwin -arch arm64 ./...
+
+      - name: Check path case
+        if: ${{ matrix.leg == 'static' }}
+        run: go run ./cmd/pathcase
+
+      # Build values kept past their frame (MyGo's lifetime check).
+      - name: MyGo vet (internal/ui)
+        if: ${{ matrix.leg == 'static' }}
+        run: go tool mygo vet internal/ui
+
+      # Both message catalogues match the source (site/src/content/docs/contributing/translations.md,
+      # "Add or change a string").
+      - name: Check the message catalogues
+        if: ${{ matrix.leg == 'static' }}
+        run: go run ./cmd/i18ntool extract -check
+
+      # Lists the files that gofumpt would change, and fails. The same script
+      # as `check` and `fmt` (go.mod's gofumpt; every tracked Go file but
+      # internal/db/dbq).
+      - name: gofumpt
+        if: ${{ matrix.leg == 'static' }}
+        run: sh build/gofumpt.sh
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # Fails on a vulnerability the code can reach (govulncheck exits 3 only for
+  # those; `-show verbose` also lists the ones in imported or required code
+  # that is never called, which do not fail it). The tool is pinned in go.mod
+  # (`go tool`), and the Go release in go.mod is part of the scan: a
+  # standard-library finding is fixed by moving to the release it names. A job
+  # of its own, beside the lint legs. Not on a push to main: a new advisory
+  # would fail a merge that did nothing wrong, and Clarence would revert it;
+  # the nightly covers main. The policy is in docs/maintainers/ci-workflows.md,
+  # "Vulnerability scan".
+  vuln:
+    name: Vulnerability scan
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.check == 'true' && github.event_name != 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -182,98 +322,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # MyGo loads GTK, libepoxy and the tray by soname at run time (purego):
-      # building and vetting need only GStreamer's headers.
       - uses: ./.github/actions/setup-linux
         id: setup
         with:
           packages: none
-          flavor: vet
+          flavor: vuln
+          across-images: "true"
 
-      - name: go vet
-        run: go vet ./...
-
-      - name: go vet (development build)
-        run: go vet -tags dev,sqlite_fts5 ./...
-
-      - name: go vet (probe build)
-        run: go vet -tags probe,sqlite_fts5 ./...
-
-      - name: Check path case
-        run: go run ./cmd/pathcase
-
-      - name: Type-check Windows (go vet, cgo off)
-        env:
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "0"
-        run: go vet ./...
-
-      # cmd/typecheck checks Sona's packages from source for macOS, where cgo
-      # is off (MyGo is pure Go there).
-      - name: Type-check macOS (cgo off)
-        run: go run ./cmd/typecheck -os darwin -arch arm64 ./...
-
-      # The whole tree, on every run (a pull request, a push to main, the
-      # nightly, a release), as `check` runs it, once for each build: a
-      # package lints only in the build that compiles it, so a finding in
-      # Windows-only, macOS-only or tag-gated code shows only there. The
-      # binary is in the CI image, at the version devenv pins
-      # (build/ci/golangci-lint.sha256). The runs share golangci-lint's cache
-      # and Go's build cache, so the later ones only compile what differs.
-      - name: golangci-lint
-        run: golangci-lint run ./...
-
-      - name: golangci-lint (development build)
-        run: golangci-lint run --build-tags dev,sqlite_fts5 ./...
-
-      - name: golangci-lint (probe build)
-        run: golangci-lint run --build-tags probe,sqlite_fts5 ./...
-
-      - name: golangci-lint (e2e build)
-        run: golangci-lint run --build-tags e2e,sqlite_fts5 ./...
-
-      # Cgo off, as the type-checks above: no cross C compiler is needed, and
-      # MyGo is pure Go there.
-      - name: golangci-lint (Windows)
-        env:
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "0"
-        run: golangci-lint run ./...
-
-      - name: golangci-lint (macOS)
-        env:
-          GOOS: darwin
-          GOARCH: arm64
-          CGO_ENABLED: "0"
-        run: golangci-lint run ./...
-
-      # Build values kept past their frame (MyGo's lifetime check).
-      - name: MyGo vet (internal/ui)
-        run: go tool mygo vet internal/ui
-
-      # Both message catalogues match the source (docs/translations.md,
-      # "Add or change a UI string").
-      - name: Check the message catalogues
-        run: go run ./cmd/i18ntool extract -check
-
-      # Lists the files that gofumpt would change, and fails. The same script
-      # as `check` and `fmt` (go.mod's gofumpt; every tracked Go file but
-      # internal/db/dbq).
-      - name: gofumpt
-        run: sh build/gofumpt.sh
-
-      # Fails on a vulnerability the code can reach (govulncheck exits 3 only
-      # for those; `-show verbose` also lists the ones in imported or required
-      # code that is never called, which do not fail it). The tool is pinned in
-      # go.mod (`go tool`), and the Go release in go.mod is part of the scan: a
-      # standard-library finding is fixed by moving to the release it names.
-      # Not on a push to main: a new advisory would fail a merge that did
-      # nothing wrong, and Clarence would revert it; the nightly covers main.
-      # The policy is in docs/maintainers/ci-workflows.md, "Vulnerability scan".
       - name: govulncheck
-        if: ${{ github.event_name != 'push' }}
         run: go tool govulncheck -show verbose -tags sqlite_fts5 ./...
 
       - name: Save Go's caches
@@ -283,11 +339,12 @@ jobs:
           path: ${{ steps.setup.outputs.cache-path }}
           key: ${{ steps.setup.outputs.cache-key }}
 
-  # The tests, split into shards of packages (shard.sh). A pull request and a
-  # push to main run the goroutine-heavy packages under -race and the rest
-  # without; the nightly, a release and a dispatch with only=all run
-  # everything under -race (the `race` of each matrix row; the rows come from
-  # the changes job).
+  # The Linux tests, which run for shared code and Linux files (the changes
+  # job's `linux`), split into shards of packages (shard.sh). A pull request
+  # and a push to main run the goroutine-heavy packages under -race and the
+  # rest without, in three shards (about two minutes of tests each); the
+  # nightly, a release and a dispatch with only=all run everything under
+  # -race (the `race` of each matrix row; the rows come from the changes job).
   #
   # The native UI's tests: the ui.Tester tests of internal/ui, which include the
   # golden images (the shell and Albums, light and dark;
@@ -298,12 +355,12 @@ jobs:
   test-ui:
     name: Tests, UI (${{ matrix.pool }} ${{ matrix.index }}/${{ matrix.count }}${{ matrix.race == '1' && ', race' || '' }})
     needs: [changes, image]
-    if: ${{ needs.changes.outputs.heavy == 'true' }}
+    if: ${{ needs.changes.outputs.linux == 'true' }}
     runs-on: ubuntu-26.04
     # The full race pass (the ui pool's four shards) gets 20 min; every other
     # shard keeps 10. Its packages get 18 of them (TEST_FLAGS), not go test's
     # 10: features/player alone took 9m40s in v0.7.0-rc.9's run and was cut
-    # at 10 in rc.10's (docs/testing.md, "Timing in tests").
+    # at 10 in rc.10's (site/src/content/docs/contributing/test-reference.md, "Timing in tests").
     timeout-minutes: ${{ matrix.pool == 'ui' && matrix.race == '1' && 20 || 10 }}
     permissions:
       contents: read
@@ -370,7 +427,7 @@ jobs:
   test-core:
     name: Race tests, core
     needs: [changes, image]
-    if: ${{ needs.changes.outputs.heavy == 'true' }}
+    if: ${{ needs.changes.outputs.linux == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -428,7 +485,7 @@ jobs:
   test-playback:
     name: Race tests, playback
     needs: changes
-    if: ${{ needs.changes.outputs.heavy == 'true' }}
+    if: ${{ needs.changes.outputs.linux == 'true' }}
     runs-on: ubuntu-26.04
     # The job takes about 2 minutes, but it installs GStreamer and PipeWire
     # with apt first. On 18 Nov the runners' EC2 mirror stalled that install
@@ -487,11 +544,12 @@ jobs:
           path: ${{ steps.setup.outputs.cache-path }}
           key: ${{ steps.setup.outputs.cache-key }}
 
-  # The required check of this name: vet, the type-checks and every test shard
-  # but the UI's. Skipped jobs (a documentation-only change) pass.
+  # The required check of this name: the lint legs, the vulnerability scan and
+  # every test shard but the UI's. Skipped jobs (a documentation-only change, a
+  # change that needs no Linux tests) pass.
   go:
     name: Go vet and test (-race)
-    needs: [changes, image, vet, test-core, test-playback]
+    needs: [changes, image, lint, vuln, test-core, test-playback]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -527,7 +585,7 @@ jobs:
   e2e-headless:
     name: E2E (headless sway)
     needs: [changes, image]
-    if: ${{ needs.changes.outputs.heavy == 'true' }}
+    if: ${{ needs.changes.outputs.linux == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -582,7 +640,7 @@ jobs:
   # library page, an album, Now Playing, the queue, the account dialog and the
   # first-run setup, and what Orca says for each, from its debug log (it logs
   # every utterance, so no audio is needed), checked against
-  # docs/accessibility.md. Run by hand (workflow_dispatch, only=orca or all),
+  # site/src/content/docs/contributing/accessibility.md. Run by hand (workflow_dispatch, only=orca or all),
   # never on a pull request or a push, and not a required check: it depends on
   # Orca's own speech and timing, which change with its version.
   #
@@ -648,7 +706,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The native UI's numbers after a merge (plan §15): the Albums scroll table,
+  # The native UI's numbers after a merge: the Albums scroll table,
   # first paint over 5 starts, PSS and idle CPU, from cmd/uiprobe against the
   # probe build in the same headless sway as the e2e job, on the fixture
   # profile. Posted as the job summary. Not on pull requests. The probe has no
@@ -658,7 +716,7 @@ jobs:
   uiprobe:
     name: UI probe (headless sway)
     needs: [changes, image]
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'uiprobe')) }}
+    if: ${{ (github.event_name == 'push' && needs.changes.outputs.linux == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'uiprobe')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -722,29 +780,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The macOS and Windows builds (docs/platforms.md, "Platform support"). They run
-  # after a merge to main and when dispatched (Actions → CI → Run workflow);
-  # a pull request that reaches the code runs the macOS build too, and nothing
-  # of either runs from release.yml (linux-only: it builds the release
-  # artefacts of each platform itself). macOS uses the official GStreamer
-  # packages release.yml's build uses, not devenv: entering the devenv shell
-  # took twelve minutes of the job.
+  # The macOS and Windows builds (site/src/content/docs/contributing/platforms.md, "Platform support"). They
+  # run only when a change touches that platform's files (the changes job's
+  # `macos` and `windows`: *_darwin.go, build/darwin, setup-macos for the Mac;
+  # *_windows.go, build/windows, setup-windows and the CDM shim for Windows),
+  # when ci.yml, go.mod, the CI image, devenv or the justfile change, in the
+  # nightly and on dispatch (Actions → CI → Run workflow). Every commit still
+  # builds, type-checks and lints both platforms on Linux (the lint "cross" leg
+  # and "static" leg), and shared code runs the Linux tests. Nothing of either
+  # runs from release.yml (linux-only: it builds the release artefacts of each
+  # platform itself). macOS uses the official GStreamer packages release.yml's
+  # build uses, not devenv: entering the devenv shell took twelve minutes of
+  # the job.
   # GitHub runs at most five macOS jobs at a time for the whole account (every
-  # repository's), so a push to main or a pull request runs one: this one (the
+  # repository's), so a change that needs the Mac runs one: this one (the
   # production build, go vet, and the core and playback tests with the real
-  # CDM and Seatbelt, so a change that breaks the Mac is seen before it
-  # merges). The UI shards below run on macOS only in the nightly and on
-  # dispatch; the same tests run on Linux on every push. Five jobs a push took
-  # every slot, and two merges in a row, or a merge while another repository
-  # built on macOS, queued for half an hour.
-  # A push, the nightly and a dispatch wait a few seconds for `changes` but do not
-  # depend on its result; a pull request runs the job only when the change
-  # reaches the code (a documentation-only one skips it). It saves Go's caches on main and on dispatch, and restores them
-  # in a pull request.
+  # CDM and Seatbelt). The UI shards below run on macOS only in the nightly and
+  # on dispatch; the same tests run on Linux on every change to shared code.
+  # Five jobs a push took every slot, and two merges in a row, or a merge while
+  # another repository built on macOS, queued for half an hour.
+  # Go's caches are saved on main (once a day) and restored everywhere.
   macos-build:
     name: macOS build, vet, core and playback tests
     needs: changes
-    if: ${{ !cancelled() && !inputs.linux-only && ((github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'macos')) || (!github.event.repository.private && ((github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch') || (needs.changes.outputs.heavy == 'true' && (github.event_name == 'pull_request' || inputs.only == 'pr'))))) }}
+    if: ${{ !cancelled() && !inputs.linux-only && needs.changes.outputs.macos == 'true' && (github.event_name == 'workflow_dispatch' || !github.event.repository.private) }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -790,7 +849,7 @@ jobs:
           check: ${{ job.status == 'success' }}
 
       - name: Save Go's caches
-        if: ${{ always() && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.cache-path }}
@@ -814,7 +873,7 @@ jobs:
       GOFLAGS: -tags=sqlite_fts5
       # A UI package under -race beside the shard's other packages on a shared
       # macOS runner can pass go test's 10 minutes (the player's did on the
-      # nightly of 2026-11-22): a hang guard, not a speed limit (docs/testing.md,
+      # nightly of 2026-11-22): a hang guard, not a speed limit (site/src/content/docs/contributing/test-reference.md,
       # "Timing in tests"), kept under the job's 30 minutes so a hang still
       # dumps its goroutines.
       TEST_FLAGS: -timeout 25m
@@ -844,16 +903,18 @@ jobs:
           check: ${{ job.status == 'success' }}
 
       - name: Save Go's caches
-        if: ${{ always() && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.setup.outputs.cache-path }}
           key: ${{ steps.setup.outputs.cache-key }}
 
+  # Reports on every change: green when the macOS jobs ran and passed, and
+  # also when they were skipped (nothing of the Mac's changed).
   macos:
     name: macOS build and test
-    needs: [macos-build, macos-test]
-    if: ${{ always() && !inputs.linux-only && ((github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'macos')) || (github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && !github.event.repository.private)) }}
+    needs: [changes, macos-build, macos-test]
+    if: ${{ always() && !inputs.linux-only }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -864,10 +925,12 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null
 
+  # As the macOS jobs: when a change touches Windows, in the nightly and on
+  # demand only.
   windows:
     name: Windows build
-    # As the macOS jobs: after a merge to main and on demand only.
-    if: ${{ !inputs.linux-only && ((github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'windows')) || (github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && !github.event.repository.private)) }}
+    needs: changes
+    if: ${{ !cancelled() && !inputs.linux-only && needs.changes.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || !github.event.repository.private) }}
     runs-on: windows-2025
     timeout-minutes: 45
     env:
@@ -892,15 +955,30 @@ jobs:
           echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
 
       # The key follows install-gstreamer.sh too: Go reuses a linked test binary
-      # from its cache without noticing that cgo's link flags changed.
-      - name: Cache Go modules and builds
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # from its cache without noticing that cgo's link flags changed. The date
+      # in it makes a run on main save at most once a day (setup-linux does
+      # the same for the Linux jobs); a pull request only restores.
+      - name: Work out the cache key
+        id: keys
+        env:
+          HASH: ${{ hashFiles('go.mod', 'go.sum', 'build/windows/install-gstreamer.sh') }}
+        run: |
+          stamp=$(date -u +%Y%m%d)
+          {
+            echo "key=go-windows-$HASH-$stamp-$GITHUB_RUN_ID"
+            echo "restore=go-windows-$HASH-"
+            echo "fresh=go-windows-$HASH-$stamp-"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Restore Go's modules and builds
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ steps.dirs.outputs.build }}
             ${{ steps.dirs.outputs.mod }}
-          key: go-windows-${{ hashFiles('go.mod', 'go.sum', 'build/windows/install-gstreamer.sh') }}-${{ github.run_id }}
-          restore-keys: go-windows-${{ hashFiles('go.mod', 'go.sum', 'build/windows/install-gstreamer.sh') }}-
+          key: ${{ steps.keys.outputs.key }}
+          restore-keys: ${{ steps.keys.outputs.restore }}
 
       # The official GStreamer packages (cgo links them) and the CDM shim DLL
       # (built with MSVC, the ABI of Google's CDM).
@@ -980,7 +1058,7 @@ jobs:
       # Discord presence over a named pipe (internal/discord/ipc_windows.go):
       # a pipe this test serves carries the handshake and the activity, and
       # one whose server is another user's gets nothing (docs/security-review.md,
-      # F4).
+      # "Discord IPC sockets").
       - name: Discord pipe tests
         run: go test -count=1 -timeout 5m -v ./internal/discord/
 
@@ -1018,3 +1096,12 @@ jobs:
           .github/ci/strict-test.sh "$RUNNER_TEMP/cdmhost.log" -- go test -count=1 -timeout 10m -v ./internal/playback/cdmhost/ || rc=1
           go test -count=1 -timeout 20m ./internal/playback/gst/ ./internal/playback/native/ ./internal/playback/gstbundle/ || rc=1
           exit $rc
+
+      - name: Save Go's modules and builds
+        if: ${{ always() && github.ref == 'refs/heads/main' && !startsWith(steps.cache.outputs.cache-matched-key, steps.keys.outputs.fresh) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.dirs.outputs.build }}
+            ${{ steps.dirs.outputs.mod }}
+          key: ${{ steps.keys.outputs.key }}

@@ -276,7 +276,7 @@ func (a *artist) trackOpts(menus *kit.ActionMenus) kit.TrackListOpts {
 
 // band is a band of the page: its heading at the page-title size with a
 // hairline running on to the column's edge, then its shelves
-// (docs/design.md, Artist). It takes the focus for a jump (Read more)
+// (docs/design.md, "Artist page"). It takes the focus for a jump (Read more)
 // without being a Tab stop.
 func (a *artist) band(c *ui.Context, id, title string, content func()) ui.Element {
 	sec := ui.Column(c.Key(id)).Margin(56, 0, 0, 0).Role(ui.RoleGroup).Label(title).TabStop(false)

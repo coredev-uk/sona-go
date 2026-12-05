@@ -53,12 +53,14 @@ Press Ctrl+Shift+M, or use the mini player button, for a small window that stays
 
 - **Equaliser**: press Ctrl+Shift+E for ten bands, presets and a preamp. You hear changes as you move them.
 - **Crossfade** and **Sound Check** (every song at about the same loudness): Settings → Playback → Sound.
-- **Spatial Audio**: Settings → Playback → Sound. It is for headphones: it plays Apple's own headphone mix of songs made in Dolby Atmos. It works for many of them but not all, because Apple offers some only to its own apps; those play in stereo. It applies at once, so you can turn it on and off while a song plays and hear the two mixes at the same place in the song. A quiet **Spatial** badge beside the title in the player bar (and under the title in Now Playing) shows when the song playing is the Spatial Audio one. When it is on and a song that has a Spatial Audio mix plays in stereo, Now Playing says why under the album, such as "Stereo · Apple keeps this song's Spatial Audio mix for its own apps".
+- **Spatial Audio**: Settings → Playback → Sound. It plays Apple's mix of songs made in Dolby Atmos, where Apple offers one; some it keeps for its own apps, and those play in stereo. **Automatic** (the usual choice) gives headphones the headphone mix and speakers the speaker mix, because the headphone mix sounds thin on speakers; Bluetooth earbuds such as AirPods count as headphones, and an output your computer can't identify gets the speaker mix. **Headphones** and **Speakers** always play one of them, and **Off** plays stereo. On a Mac, **Dolby Atmos (system spatializer)** plays the Atmos stream itself and lets macOS render it, as Music does, with head tracking and room on AirPods; those songs are mastered about 10 dB quieter than the stereo mix, so Sound Check can only turn them down and the volume can't be raised past 80%, and they have no crossfade or equaliser. The choice applies at once, to the song playing too, and follows a change of output. A quiet **Spatial** badge beside the title in the player bar (and under the title in Now Playing) shows when the song playing is the Spatial Audio one; when Spatial Audio is on and a song with a mix plays in stereo, Now Playing says why under the album, such as "Stereo · Apple keeps this song's Spatial Audio mix for its own apps". Albums and songs mastered in Dolby Atmos carry the Dolby Atmos logo among their labels. Dolby, Dolby Atmos and the double-D symbol are trademarks of Dolby Laboratories Licensing Corporation.
 - **Output device**: choose it in Settings → Playback. Switching moves the music without a pause. If the device is unplugged, Sona plays to the system default until it returns.
 
 ## Set volume
 
 Drag the Volume slider, scroll the mouse wheel or swipe over it, or press Ctrl+↑ and Ctrl+↓. M mutes.
+
+At 80% (where it starts) Sona plays a song at its own level. Above that the volume boosts by up to 6 dB at 100%, with a limiter that keeps loud songs from distorting, so a loud song may sound a little compressed at the very top. Keep the volume at or below 80% for the song exactly as it was mastered.
 
 ## Set a sleep timer
 

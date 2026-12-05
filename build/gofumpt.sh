@@ -1,7 +1,7 @@
 #!/bin/sh
 # gofumpt over every tracked Go file except internal/db/dbq (sqlc's output),
 # with the version go.mod pins (`go tool gofumpt`), so a machine, `check`, `fmt`
-# and CI (.github/workflows/ci.yml, "Vet and type-check") agree on one
+# and CI (.github/workflows/ci.yml, the "Lint" jobs) agree on one
 # formatting (#409). One definition of the file list, run from any directory:
 #
 #   build/gofumpt.sh        lists the unformatted files and fails if there are any

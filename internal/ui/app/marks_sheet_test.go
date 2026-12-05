@@ -17,7 +17,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/fixture"
 )
 
-// The marks contact sheet (docs/testing.md, "The marks contact sheet"): every
+// The marks contact sheet (site/src/content/docs/contributing/test-reference.md, "The marks contact sheet"): every
 // small mark that sits on artwork or beside it (play discs and glyphs, the
 // playing glyph, badges, checks, chevrons, focus rings, hover washes), over
 // the synthetic library's generated covers, at 1x and 2x in light and dark,
