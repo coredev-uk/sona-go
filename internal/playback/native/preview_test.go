@@ -219,10 +219,8 @@ func TestPreviewDiagnoseProbesWithoutCDM(t *testing.T) {
 	}
 }
 
-// The Replay reel's engine prepares the next page's preview ahead
-// (services.ReelSoundService, Preload): the play that follows makes no
-// request and starts at once on the host the preload started, and Close ends
-// that host.
+// A preview prepared ahead (Preload) plays with no request, at once, on the
+// host the preload started, and Close ends that host.
 func TestPreviewPreloadedPlaysWithoutRequests(t *testing.T) {
 	file := previewFile(fileChunk + 99)
 	ps := newPreviewServer(t, file)
@@ -257,8 +255,7 @@ func TestPreviewPreloadedPlaysWithoutRequests(t *testing.T) {
 }
 
 // A preview is a clip of about 1 MiB; a clip URL that answers more than
-// maxPreviewBytes is refused before anything is held, since the Replay reel
-// fetches previews in everyday use.
+// maxPreviewBytes is refused before anything is held.
 func TestPreviewRefusesAnOversizedClip(t *testing.T) {
 	ps := newPreviewServer(t, make([]byte, maxPreviewBytes+1))
 	h := newPreviewHarness(t, ps, "gb", 30*time.Second)

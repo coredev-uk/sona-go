@@ -309,10 +309,10 @@ func run(started time.Time) error {
 			log.Warn("shutdown: close playback engine", "err", err)
 		}
 	}()
-	// The Replay highlight reel's own preview-only engine, made when a reel
-	// first sounds and closed with it (services.ReelSoundService, which also
-	// closes it at quit, before this function's engine.Close).
-	reelEngine := e2eReelEngine(newReelEngine(api, log, storefront))
+	// The Replay highlight reel's own engine, made when a reel first sounds
+	// and closed with it (services.ReelSoundService, which also closes it at
+	// quit, before this function's engine.Close).
+	reelEngine := e2eReelEngine(newReelEngine(api, log, cdmMgr, storefront))
 
 	// GStreamer's plugin registry is readied in a child after the first
 	// paint, off the play path: on a computer's first run its scan can

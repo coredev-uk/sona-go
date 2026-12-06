@@ -29,7 +29,7 @@ func newEngine(*applemusic.Client, config.Settings, *slog.Logger, *cdm.Manager, 
 
 // newReelEngine is nil: with no playback host the Replay highlight reel is
 // silent, says so (services.ReelSoundState.Available) and hides its mute.
-func newReelEngine(*applemusic.Client, *slog.Logger, func() string) func() playback.Engine {
+func newReelEngine(*applemusic.Client, *slog.Logger, *cdm.Manager, func() string) func() playback.Engine {
 	return nil
 }
 

@@ -187,18 +187,18 @@ func reelPages(in reelInput) []reelPage {
 	return out
 }
 
-// assignSongs sets each page's preview (reelPage.Song) from the summary's
+// assignSongs sets each page's song (reelPage.Song) from the summary's
 // song chart, so the song is about the page and the deck has variety.
 //
 // Locked pages keep their song, whoever its artist: the top artist's page
 // plays their most played song; the song page the top song; the album page
-// its most played song (when that is the top song, the song page's preview
+// its most played song (when that is the top song, the song page's song
 // carries on: the only time one plays under two pages), else a chart song
 // from the album. Every other page plays an artist the deck has not heard:
 // not one an earlier page played, and not one a locked page still to come
 // plays.
 //
-//   - Welcome and the year: one preview across both, by an artist with no
+//   - Welcome and the year: one song across both, by an artist with no
 //     page of their own (not the top artist, nor the top song's or album's).
 //   - Month by month: one of the months' leaders, the artist the lead names
 //     first, then the latest months' leaders; else any unheard artist.
@@ -429,7 +429,7 @@ func onAlbum(it, album services.Item) bool {
 	return it.Song.Album != "" && it.Song.Album == album.Name
 }
 
-// catalogID is the ID a song's preview plays by: its catalogue ID, else its
+// catalogID is the ID a song plays by in the reel: its catalogue ID, else its
 // ID.
 func catalogID(it services.Item) string {
 	if it.Song != nil && it.Song.CatalogID != "" {

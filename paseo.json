@@ -1,0 +1,15 @@
+{
+  "worktree": {
+    "setup": ["git config core.hooksPath .githooks", "devenv shell -- true"]
+  },
+  "scripts": {
+    "check": { "command": "devenv shell -- check" },
+    "tests": { "command": "devenv shell -- tests" },
+    "fmt": { "command": "devenv shell -- fmt" },
+    "gen": { "command": "devenv shell -- gen" },
+    "docs": {
+      "type": "service",
+      "command": "devenv shell -- docs --host \"$HOST\" --port \"$PASEO_PORT\""
+    }
+  }
+}

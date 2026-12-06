@@ -8,11 +8,11 @@ const EventReelSound = "reelsound:state"
 // The reel's sound timing (ReelSoundService).
 const (
 	// ReelSoundLate is how long after a page asks for its song (Play) the
-	// preview may still start. A preview that isn't ready by then leaves its
+	// song may still start. A song that isn't ready by then leaves its
 	// page silent: it never starts late over the next page. Announce the
 	// next page's song a page ahead (Play's next) so it is ready on time.
 	ReelSoundLate = 2 * time.Second
-	// ReelSoundFadeIn is how long a preview takes to rise to the volume
+	// ReelSoundFadeIn is how long a song takes to rise to the volume
 	// from silence as it starts; ReelSoundFadeOut how long it takes to fall
 	// silent when its page ends, the reel is muted or closed.
 	ReelSoundFadeIn  = time.Second
@@ -21,7 +21,7 @@ const (
 
 // ReelSoundState is the highlight reel's sound, for its mute control.
 type ReelSoundState struct {
-	// Available: this build and platform can play the reel's previews (a
+	// Available: this build and platform can play the reel's songs (a
 	// playback host is there). When false every other field is zero but
 	// Muted, Start and Play fail with CodeUnsupported (Stop does nothing and
 	// SetMuted only saves the mute), and the reel hides its mute control.
@@ -31,18 +31,18 @@ type ReelSoundState struct {
 	// Muted is the saved mute (config.Replay.ReelMuted): the reel plays
 	// nothing and leaves the user's music alone.
 	Muted bool `json:"muted"`
-	// Playing is the catalog song ID whose preview is heard now, "" while
-	// the reel is silent: muted, a page without a song or whose song has no
-	// preview, a preview that wasn't ready in time (ReelSoundLate) or has
-	// played out, the user's own music playing (Yielded).
+	// Playing is the catalog song ID heard now, "" while the reel is
+	// silent: muted, a page without a song or whose song Apple won't play,
+	// a song that wasn't ready in time (ReelSoundLate) or has played out,
+	// the user's own music playing (Yielded).
 	Playing string `json:"playing"`
 	// Yielded: the user's own playback started while this reel was open
 	// (the player bar, a media key, MPRIS). The reel is silent while it
 	// plays, never pauses it again, and sounds from the next page that asks
 	// once it is paused.
 	Yielded bool `json:"yielded"`
-	// Error is why the last preview that should have sounded did not play
+	// Error is why the last song that should have sounded did not play
 	// (the playback host failed, the network); "" once one sounds. A song
-	// without a preview is not an error: its page is just silent.
+	// Apple won't play is not an error: its page is just silent.
 	Error ErrorCode `json:"error,omitempty"`
 }
