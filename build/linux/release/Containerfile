@@ -12,7 +12,7 @@
 # this line names: a release never builds on whatever the tag points at that
 # day. Renovate moves the digest (never the Ubuntu release: the baseline is
 # chosen by hand, for the glibc the packages run on).
-FROM docker.io/library/ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 LABEL org.opencontainers.image.source="https://github.com/coredev-uk/sona-go"
 
