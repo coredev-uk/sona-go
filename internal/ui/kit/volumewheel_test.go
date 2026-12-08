@@ -11,8 +11,8 @@ import (
 )
 
 // scrolled is a wheel notch (precise false) or a touchpad's scrolling.
-func scrolled(dx, dy float32, precise bool) ui.InputEvent {
-	return ui.InputEvent{Kind: ui.InputScroll, DX: dx, DY: dy, Precise: precise}
+func scrolled(dx, dy float32, precise bool) ui.ScrollEvent {
+	return ui.ScrollEvent{DX: dx, DY: dy, Precise: precise}
 }
 
 // start is the volume transportOver begins at.
@@ -187,9 +187,6 @@ func TestVolumeWheelLeavesZoomAndOtherInputAlone(t *testing.T) {
 			t.Errorf("scrolling with %v held was taken", m)
 		}
 	}
-	if w.input(tr, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUp}, false) {
-		t.Error("a key was taken")
-	}
 	// Shift is a wheel turned sideways on some systems; it still counts.
 	ev := scrolled(0, -40, false)
 	ev.Mods = ui.Shift
@@ -205,10 +202,8 @@ func TestVolumeWheelTellsTheOwnerOfEachScroll(t *testing.T) {
 	tr, _ := transportOver(newRecordingSvc(), nil)
 	at := time.UnixMilli(7)
 	var got []time.Time
-	w := VolumeWheel{OnScroll: func(t time.Time) { got = append(got, t) }}
-	ev := scrolled(0, 0, true) // no travel: still a touch of the control
-	ev.Time = at
-	w.input(tr, ev, false)
+	w := VolumeWheel{OnScroll: func(t time.Time) { got = append(got, t) }, now: func() time.Time { return at }}
+	w.input(tr, scrolled(0, 0, true), false) // no travel: still a touch of the control
 	if len(got) != 1 || !got[0].Equal(at) {
 		t.Errorf("OnScroll got %v, want [%v]", got, at)
 	}

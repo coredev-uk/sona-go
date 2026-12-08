@@ -141,7 +141,7 @@ var collectionsScenes = []struct {
 		tt.Frame()
 		a.st.Sel.Click(6, ClickMods{})
 		a.st.Sel.Click(7, ClickMods{Toggle: true})
-		tt.Move(100, 120)
+		tt.MoveTo(pt(100, 120))
 		tt.Advance(300 * time.Millisecond)
 		return tt
 	}},
@@ -162,56 +162,58 @@ var collectionsScenes = []struct {
 		a.items[0].Play = &CoverPlay{Label: "Album 0", Run: func() {}}
 		a.items[1].Round = true
 		a.items[2].Explicit = true
-		tt.SetSize(820, 330)
+		tt.Resize(820, 330)
 		tt.Frame()
 		tt.Frame()
-		tt.Move(100, 140)
+		tt.MoveTo(pt(100, 140))
 		tt.Advance(300 * time.Millisecond)
 		return tt
 	}},
 	{"tracks", func(t *testing.T) *ui.Tester {
-		a, tt := newCollTrackApp(t, 9, 820, 460)
-		a.current = &services.QueueItem{ID: "s1"}
-		a.songs[2].Explicit = true
-		a.songs[4].Playable = false
-		a.opts.Popular = map[string]bool{"c3": true}
+		a, tt := newCollTrackApp(t, 9, 820, 460, func(a *collTrackApp) {
+			a.current.Set(&services.QueueItem{ID: "s1"})
+			a.song(2).Explicit = true
+			a.song(4).Playable = false
+			a.opts.Popular = func() map[string]bool { return map[string]bool{"c3": true} }
+		})
 		tt.Frame()
 		a.st.Sel.Click(3, ClickMods{})
 		a.st.Sel.Click(5, ClickMods{Range: true})
 		x, y := collRowPos(t, tt, "Song 0")
-		tt.Move(x, y)
+		tt.MoveTo(pt(x, y))
 		tt.Advance(300 * time.Millisecond)
 		return tt
 	}},
 	{"tracks-playlist", func(t *testing.T) *ui.Tester {
-		a, tt := newCollTrackApp(t, 7, 820, 420)
-		a.opts.Columns = TrackColumns{RowNumbers: true, Artwork: true, Album: true}
-		a.opts.Discs = true
-		for i := 4; i < 7; i++ {
-			a.songs[i].DiscNumber = 2
-		}
-		a.opts.AddedBy = func(i int) *services.SocialProfile {
-			if i%2 == 0 {
-				return &services.SocialProfile{ID: "sp." + strconv.Itoa(i), Name: "Kim Lee"}
+		_, tt := newCollTrackApp(t, 7, 820, 420, func(a *collTrackApp) {
+			a.opts.Columns = TrackColumns{RowNumbers: true, Artwork: true, Album: true}
+			a.opts.Discs = true
+			for i := 4; i < 7; i++ {
+				a.song(i).DiscNumber = 2
 			}
-			return nil
-		}
-		a.opts.Sort = &TrackSortState{Key: SortAlbum, Desc: true}
+			a.opts.AddedBy = func(i int) *services.SocialProfile {
+				if i%2 == 0 {
+					return &services.SocialProfile{ID: "sp." + strconv.Itoa(i), Name: "Kim Lee"}
+				}
+				return nil
+			}
+			a.opts.Sort = &TrackSortState{Key: SortAlbum, Desc: true}
+		})
 		tt.Frame()
 		return tt
 	}},
 	{"drag", func(t *testing.T) *ui.Tester {
 		d, tt := newDropApp(t)
 		_ = d
-		tt.SetSize(820, 420)
+		tt.Resize(float32(820), float32(420))
 		x, y := collPos(t, tt, "Artist 2")
 		y -= 100
 		tx, ty := collPos(t, tt, "Road trip")
-		tt.Press(x, y)
-		tt.Move(x+10, y)
-		tt.Move(x+20, y+10)
-		tt.Move(tx-40, ty+80)
-		tt.Move(tx-39, ty+81)
+		tt.Press(pt(x, y), 0)
+		tt.MoveTo(pt(x+10, y))
+		tt.MoveTo(pt(x+20, y+10))
+		tt.MoveTo(pt(tx-40, ty+80))
+		tt.MoveTo(pt(tx-39, ty+81))
 		return tt
 	}},
 }

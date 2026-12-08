@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/library"
@@ -22,21 +23,21 @@ type pageRig struct {
 func newPageRig(t *testing.T, dark bool, w, h int, edit ...func(*fakeCat)) *pageRig {
 	t.Helper()
 	pr := &pageRig{}
-	pr.rig = newRig(t, dark, func(r *rig) func(c *ui.Context) {
+	pr.rig = newRig(t, dark, func(r *rig) func() {
 		r.cat.vid = catalogVideo()
 		for _, e := range edit {
 			e(r.cat)
 		}
 		pr.router = ui.NewRouter("/music-video/mv.1")
-		return func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() {
-				pr.router.View(c, func(rt *ui.Route) {
+		return func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				pr.router.View(func(rt *ui.Route) {
 					if rt.Match(videoPath) {
-						r.v.page(c, rt)
+						r.v.page(rt)
 					}
 				})
 			})
-			kit.OverlayLayer(c)
+			kit.OverlayLayer()
 		}
 	}, w, h)
 	return pr
@@ -240,6 +241,7 @@ func TestTilesOpenTheirPageAndPlayWhereVideosPlay(t *testing.T) {
 	// Tall enough that the second shelf is on screen under the lead picture.
 	p := newPageRig(t, false, 1132, 1500)
 	p.loaded()
+	p.tt.Settle() // the shelves lay out their tiles
 	p.tt.MustClick("Play Rain Video")
 	if len(p.queue.videos) != 1 || p.queue.videos[0][0].ID != "mv.2" {
 		t.Errorf("a tile's play control played %v", p.queue.videos)
@@ -312,6 +314,7 @@ func TestPageShowsNoPlayControlOrNoteBeforeCapabilitiesAnswer(t *testing.T) {
 		t.Error("the item menu before capabilities are known")
 	}
 	p.unknown = false
+	p.capsVer.Set(p.capsVer.Peek() + 1)
 	p.tt.Frame()
 	if !p.tt.HasText("Play Sky Video") {
 		t.Errorf("no Play once capabilities answered: %q", p.tt.Texts())

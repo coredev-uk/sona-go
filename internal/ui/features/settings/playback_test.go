@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -97,16 +98,17 @@ func newPBRigBefore(t *testing.T, caps services.Capabilities, cdm services.CDMSt
 			{Name: "alsa_output.headset", Description: "Headset"},
 		}, nil
 	}
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
 		})
-		kit.Toaster(c)
+		kit.Toaster()
 		// A song page's lyrics query, to see it refetched.
 		store.Use(hn.Env.Queries, store.Key{"catalog", "lyrics", "song"}, func(context.Context) (int, error) {
 			return int(p.lyricsQs.Add(1)), nil
@@ -478,6 +480,7 @@ func TestEqualizerRowIsALinkOnlyWhereItsPageExists(t *testing.T) {
 
 	q := newPBRig(t, pbCaps(), pbReadyCDM())
 	*stateOf[func(string) bool](q.s, "seam:hasRoute") = func(path string) bool { return path == "/equalizer" }
+	q.remake()
 	q.shows("Open equaliser")
 	q.focus("Open equaliser")
 	q.tt.Key(0, ui.KeyEnter)
@@ -540,7 +543,7 @@ func TestReplaceQueueModeIsSaved(t *testing.T) {
 
 func TestIdleMinutesAreSavedAndAnUnlistedValueIsAdded(t *testing.T) {
 	p := newPBRig(t, pbCaps(), pbReadyCDM())
-	p.tt.SetSize(1132, 1100) // the open list needs room under the last row
+	p.tt.Resize(float32(1132), float32(1100)) // the open list needs room under the last row
 	p.shows("After 10 minutes")
 	// The save lands on disk before Go announces it; wait for that
 	// announcement (handlers run in subscription order, so the feature has

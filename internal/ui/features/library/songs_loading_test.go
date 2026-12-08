@@ -86,12 +86,17 @@ func (w *loadingWatch) look() bool {
 	return now
 }
 
-// run moves the clock on by d in frames of step, looking after each.
+// run moves the clock on by d in frames of step, looking after each. The
+// Advance and the Drain each end with a frame of their own, which moves the
+// clock on by 16 ms.
 func (w *loadingWatch) run(d, step time.Duration) {
-	for left := d; left > 0; left -= step {
-		w.r.tt.Advance(min(step, left))
+	const frames = 32 * time.Millisecond
+	for left := d; left > frames; {
+		adv := min(step, left-frames)
+		w.r.tt.Advance(adv)
 		w.r.tt.Drain()
 		w.look()
+		left -= adv + frames
 	}
 }
 
@@ -121,6 +126,7 @@ func TestSongsFindAFastAnswerNeverShowsLoading(t *testing.T) {
 	held.hold()
 	r.tt.Type("blue")
 	r.tt.Advance(kit.TypingRest + time.Millisecond) // the words rest: the URL and the read follow
+	r.tt.Until("the read", func() bool { return len(held.asked()) > 0 })
 	if got := held.asked(); !slices.Equal(got, []string{"blue"}) {
 		t.Fatalf("asked %q, want one read of %q", got, "blue")
 	}
@@ -148,13 +154,13 @@ func TestSongsFindASlowAnswerShowsLoadingAfterTheDelayAndKeepsItUntilItLands(t *
 	r.tt.Type("blue")
 	r.tt.Advance(kit.TypingRest + time.Millisecond)
 
-	// Up to the delay: the last rows, no loading rows.
-	w.run(kit.LoadingDelay-20*time.Millisecond, 10*time.Millisecond)
+	// Up to the delay (the tester's frames move the clock on beyond each step): the last rows, no loading rows.
+	w.run(kit.LoadingDelay-80*time.Millisecond, 10*time.Millisecond)
 	if w.shown || !keptRows(r) {
 		t.Fatalf("before the delay: loading rows %v, rows kept %v; texts %q", w.shown, keptRows(r), r.tt.Texts())
 	}
 	// Past it: the loading rows take the table's place, and stay.
-	w.run(40*time.Millisecond, 10*time.Millisecond)
+	w.run(110*time.Millisecond, 10*time.Millisecond)
 	if !w.shown {
 		t.Fatalf("no loading rows %v after the read began; texts %q", kit.LoadingDelay, r.tt.Texts())
 	}
@@ -216,7 +222,9 @@ func TestSongsFindTypingOnWhileLoadingKeepsTheLoadingRowsSteady(t *testing.T) {
 	// Another keystroke, and another query behind it: the state is neither
 	// taken back for the delay nor shown again.
 	r.tt.Type("e")
-	w.run(kit.TypingRest+50*time.Millisecond, 10*time.Millisecond)
+	w.run(kit.TypingRest+120*time.Millisecond, 10*time.Millisecond)
+	// The read starts on a goroutine: wait until it has asked, however busy the machine is.
+	r.tt.Until("the second read", func() bool { return len(held.asked()) >= 2 })
 	if got := held.asked(); !slices.Equal(got, []string{"blu", "blue"}) {
 		t.Fatalf("asked %q, want %q then %q", got, "blu", "blue")
 	}

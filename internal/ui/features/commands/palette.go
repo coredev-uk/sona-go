@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -25,11 +26,6 @@ const (
 	// minTerm is the shortest term the library is asked about.
 	minTerm = 2
 )
-
-// follow moves the debounced term to the typed one once it has rested.
-func (m *commands) follow(c *ui.Context) {
-	m.term, _ = m.rest.Follow(c, strings.TrimSpace(m.pal.Query()))
-}
 
 // available are the commands the palette offers: every shortcut but the
 // ones kept out of it, whose When fails or that say they are unavailable.
@@ -53,11 +49,10 @@ func (m *commands) available() []module.BoundShortcut {
 const tileSize = 32
 
 // iconTile draws an icon in the quiet tile.
-func iconTile(icon string) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		ui.Row(c.Key("tile")).Size(tileSize, tileSize).Shrink(0).Center().Radius(theme.Current().Radius["md"]).
-			Background(theme.C("surface")).Role(ui.RoleNone).Children(func() {
-			theme.Glyph(c, icon, 16, theme.GlyphOpts{Color: theme.C("ink-muted")})
+func iconTile(icon string) func() {
+	return func() {
+		ui.Row().Key("tile").Style(style.Width(tileSize), style.Height(tileSize), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Radius(theme.Current().Radius["md"]), style.Background(theme.C("surface"))).Role(ui.RoleNone).Children(func() {
+			theme.Glyph(icon, 16, theme.GlyphOpts{Color: theme.C("ink-muted")})
 		})
 	}
 }
@@ -81,7 +76,7 @@ var paletteGroups = []module.ShortcutGroup{"pages", "playback", "view", "navigat
 // sections is the palette's source: with nothing typed, every available
 // command by group; with a query, the best matching commands, then library
 // items from the local index, then a search of Apple Music for the text.
-func (m *commands) sections(c *ui.Context) kit.PaletteSource {
+func (m *commands) sections() kit.PaletteSource {
 	return func(query string) []kit.PaletteSection {
 		cmds := m.available()
 		q := strings.TrimSpace(query)
@@ -116,7 +111,7 @@ func (m *commands) sections(c *ui.Context) kit.PaletteSource {
 			}
 			out = append(out, kit.PaletteSection{Title: i18n.T("Commands"), Entries: entries})
 		}
-		if items := m.libraryEntries(c, q); len(items) > 0 {
+		if items := m.libraryEntries(q); len(items) > 0 {
 			out = append(out, kit.PaletteSection{Title: i18n.T("In Your Library"), Entries: items})
 		}
 		if m.env.Routed("/search") {
@@ -132,12 +127,15 @@ func (m *commands) sections(c *ui.Context) kit.PaletteSource {
 // libraryEntries are the library items matching the term the typing has
 // settled on: the first maxLibrary of artists, albums, playlists and songs.
 // The last answer stays until the next one arrives.
-func (m *commands) libraryEntries(c *ui.Context, q string) []kit.PaletteEntry {
-	if m.lib == nil || utf8.RuneCountInString(m.term) < minTerm || q == "" {
+func (m *commands) libraryEntries(q string) []kit.PaletteEntry {
+	term := ""
+	if m.rest != nil {
+		term = m.rest.Text()
+	}
+	if m.lib == nil || utf8.RuneCountInString(term) < minTerm || q == "" {
 		m.shown = nil
 		return nil
 	}
-	term := m.term
 	r := store.Use(m.env.Queries, store.LibrarySearch(term, libraryPerKind),
 		func(ctx context.Context) (services.LibrarySearch, error) {
 			return m.lib.Library(ctx, term, libraryPerKind)
@@ -148,16 +146,16 @@ func (m *commands) libraryEntries(c *ui.Context, q string) []kit.PaletteEntry {
 	var out []kit.PaletteEntry
 	add := func(e kit.PaletteEntry) { out = append(out, e) }
 	for _, a := range r.Data.Artists {
-		add(m.itemEntry(c, "artist", a.ID, a.Name, a.Genre, a.Art, true, "/artist/"+url.PathEscape(a.ID), nil))
+		add(m.itemEntry("artist", a.ID, a.Name, a.Genre, a.Art, true, "/artist/"+url.PathEscape(a.ID), nil))
 	}
 	for _, a := range r.Data.Albums {
-		add(m.itemEntry(c, "album", a.ID, a.Name, a.Artist, a.Art, false, "/album/"+url.PathEscape(a.ID), nil))
+		add(m.itemEntry("album", a.ID, a.Name, a.Artist, a.Art, false, "/album/"+url.PathEscape(a.ID), nil))
 	}
 	for _, p := range r.Data.Playlists {
-		add(m.itemEntry(c, "playlist", p.ID, p.Name, p.Curator, p.Art, false, "/playlist/"+url.PathEscape(p.ID), nil))
+		add(m.itemEntry("playlist", p.ID, p.Name, p.Curator, p.Art, false, "/playlist/"+url.PathEscape(p.ID), nil))
 	}
 	for _, s := range r.Data.Songs {
-		add(m.itemEntry(c, "song", s.ID, s.Name, s.Artist, s.Art, false, "", &s))
+		add(m.itemEntry("song", s.ID, s.Name, s.Artist, s.Art, false, "", &s))
 	}
 	// A page another feature has not ported has no entry: nothing pretends.
 	out = slices.DeleteFunc(out, func(e kit.PaletteEntry) bool { return e.Run == nil })
@@ -172,13 +170,13 @@ func (m *commands) libraryEntries(c *ui.Context, q string) []kit.PaletteEntry {
 // opens its page (when a module registered it) and Shift+Enter plays a song;
 // a song with no page here (an upload) plays instead. The Cue says which.
 // A nil Run says there is nothing to do.
-func (m *commands) itemEntry(c *ui.Context, kind, id, name, subtitle string, art services.Art, round bool, path string, song *services.Song) kit.PaletteEntry {
+func (m *commands) itemEntry(kind, id, name, subtitle string, art services.Art, round bool, path string, song *services.Song) kit.PaletteEntry {
 	e := kit.PaletteEntry{
 		Key:    "i:" + kind + ":" + id,
 		Label:  name,
 		Detail: itemMeta(kind, subtitle),
-		Leading: func(c *ui.Context) {
-			kit.Artwork(c.Key("art"), m.env.Art, art.Small, 32, kit.ArtOpts{Round: round, Edge: true})
+		Leading: func() {
+			kit.Artwork(m.env.Art, art.Small, 32, kit.ArtOpts{Round: round, Edge: true}).Key("art")
 		},
 	}
 	if song != nil {

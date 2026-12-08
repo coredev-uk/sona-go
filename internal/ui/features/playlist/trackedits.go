@@ -16,8 +16,8 @@ import (
 func (p *playlists) editTracks(id string, apply func(services.PlaylistDetail) services.PlaylistDetail, call func(ctx context.Context) (services.PlaylistDetail, error), what string) {
 	q := p.env.Queries
 	key := keyDetail(id)
-	if prev := p.detail(id); prev.HasData {
-		store.Set(q, key, apply(prev.Data))
+	if prev, ok := store.Peek[services.PlaylistDetail](q, key); ok {
+		store.Set(q, key, apply(prev))
 	}
 	p.edits.serial(id, func() (services.PlaylistDetail, error) { return call(context.Background()) },
 		func(d services.PlaylistDetail, err error, _ bool) {

@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/db/dbq"
@@ -40,7 +42,7 @@ func (r *rig) seedApple(t *testing.T, body string) {
 func (r *rig) openOn(t *testing.T, name string, tab int) {
 	t.Helper()
 	r.run(t, r.items[name])
-	r.in.tab = tab
+	r.in.tab.Set(tab)
 	r.tt.Settle()
 }
 
@@ -48,8 +50,8 @@ func (r *rig) openOn(t *testing.T, name string, tab int) {
 func (r *rig) paths(t *testing.T, tree *jtree) []string {
 	t.Helper()
 	var out []string
-	for i := range tree.state.Rows() {
-		out = append(out, tree.state.Item(i).path)
+	for _, n := range tree.rows() {
+		out = append(out, n.path)
 	}
 	return out
 }
@@ -103,7 +105,7 @@ func TestTreeFilter(t *testing.T) {
 	tree := r.in.data.apple
 	all := r.paths(t, tree)
 
-	tree.query = "gbaye"
+	tree.query.Set("gbaye")
 	r.tt.Settle()
 	got := r.paths(t, tree)
 	want := []string{"data", "data[0]", "data[0].attributes", "data[0].attributes.isrc"}
@@ -115,24 +117,24 @@ func TestTreeFilter(t *testing.T) {
 	}
 
 	// A key matches, and every word must be in the key or the value of one row.
-	tree.query = "artwork"
+	tree.query.Set("artwork")
 	r.tt.Settle()
 	if got := r.paths(t, tree); !slices.Contains(got, "data[0].attributes.artwork") || slices.Contains(got, "data[0].attributes.isrc") {
 		t.Errorf("filter artwork: %v", got)
 	}
-	tree.query = "name airbag"
+	tree.query.Set("name airbag")
 	r.tt.Settle()
 	if got := r.paths(t, tree); !slices.Contains(got, "data[0].attributes.name") || slices.Contains(got, "data[0].attributes.artistName") {
 		t.Errorf("filter name airbag: %v", got)
 	}
 
-	tree.query = "no such thing"
+	tree.query.Set("no such thing")
 	r.tt.Settle()
 	if !r.tt.HasText("No matches") {
 		t.Errorf("no empty state: %q", r.tt.Texts())
 	}
 
-	tree.query = ""
+	tree.query.Set("")
 	r.tt.Settle()
 	if got := r.paths(t, tree); !slices.Equal(got, all) {
 		t.Errorf("clearing the filter: %v, want %v", got, all)
@@ -148,7 +150,7 @@ func TestFilterFieldTypesAndControlFFocusesIt(t *testing.T) {
 	r.tt.Settle()
 	r.tt.Type("isrc")
 	r.tt.Settle()
-	if got := r.in.data.apple.query; got != "isrc" {
+	if got := r.in.data.apple.query.Get(); got != "isrc" {
 		t.Fatalf("the filter holds %q after typing", got)
 	}
 	if !slices.Contains(r.paths(t, r.in.data.apple), "data[0].attributes.isrc") {
@@ -163,7 +165,7 @@ func TestCopyValueAndPath(t *testing.T) {
 	r.seedApple(t, appleSong)
 	r.openOn(t, "song", tabApple)
 	tree := r.in.data.apple
-	tree.query = "isrc"
+	tree.query.Set("isrc")
 	r.tt.Settle()
 	if err := r.tt.Click("isrc"); err != nil {
 		t.Fatal(err)
@@ -194,7 +196,7 @@ func TestCopyValueAndPath(t *testing.T) {
 		t.Errorf("no toast: %q", r.tt.Texts())
 	}
 	// A container copies as JSON.
-	tree.query = "genrenames"
+	tree.query.Set("genrenames")
 	r.tt.Settle()
 	if err := r.tt.Click("genreNames"); err != nil {
 		t.Fatal(err)
@@ -266,7 +268,7 @@ func TestTabsWithNoDataAreDisabledWithAReason(t *testing.T) {
 		if _, ok := tc.want[tabLibrary]; ok {
 			_ = r.tt.Click("Library")
 			r.tt.Settle()
-			if r.in.tab != tabOverview {
+			if r.in.tab.Get() != tabOverview {
 				t.Errorf("%s: a click chose the disabled Library tab", tc.item)
 			}
 		}
@@ -363,9 +365,9 @@ func TestOverviewShowsTheArtworkTemplateAndItsURLs(t *testing.T) {
 	if want := "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd/ef/airbag.jpg/1000x1000bb.jpg"; url != want {
 		t.Errorf("url %q, want %q", url, want)
 	}
-	r.in.view = 0
+	r.in.view.Set(0)
 	last := len(r.in.data.overview) - 1
-	r.in.lists[0].list.ScrollTo(last, ui.Start)
+	r.in.lists[0].list.ScrollTo(last, style.Start)
 	r.tt.Settle()
 	// The link opens on a click, from the row's own button as from its text.
 	r.tt.Hover("art.large · 1000×1000")
@@ -401,6 +403,9 @@ func TestFooterCopiesTheTabAndEverything(t *testing.T) {
 	r.seedApple(t, appleSong)
 	r.openOn(t, "song", tabApple)
 	r.tt.MustClick("Copy")
+	r.tt.MoveTo(ui.Point{}) // the pointer leaves, and its tooltip with it
+	r.tt.Advance(10 * time.Second)
+	r.tt.Settle()
 	r.tt.MustClick("Copy as JSON")
 	got := r.h.Copied()
 	if len(got) != 2 {
@@ -438,6 +443,9 @@ func TestAddonTabHoldsTheProtocolsJSON(t *testing.T) {
 			Invoke     *struct{ Target json.RawMessage } `json:"invoke"`
 			NowPlaying *struct{ Track json.RawMessage }  `json:"now-playing"`
 		}
+		r.tt.MoveTo(ui.Point{})
+		r.tt.Advance(10 * time.Second)
+		r.tt.Settle()
 		r.tt.MustClick("Copy")
 		copied := r.h.Copied()
 		if err := json.Unmarshal([]byte(copied[len(copied)-1]), &doc); err != nil {
@@ -483,7 +491,7 @@ func TestNoTokenOrHeaderInThePanelOrItsCopies(t *testing.T) {
 		r.openOn(t, name, tabOverview)
 		texts := []string{r.in.report.Mapped, r.in.report.Raw, r.in.report.Row, r.in.report.RawKey, r.in.asJSON(), r.in.addonJSON(), strings.Join(r.tt.Texts(), "\n")}
 		for _, tab := range []int{tabApple, tabAddon} {
-			r.in.tab = tab
+			r.in.tab.Set(tab)
 			r.tt.Settle()
 			texts = append(texts, strings.Join(r.tt.Texts(), "\n"))
 		}
@@ -581,7 +589,7 @@ func TestAccessibilityWalk(t *testing.T) {
 	r.openOn(t, "song", tabApple)
 	tr := access.Read(t, r.tt.Tester)
 	for _, want := range []struct {
-		role  ui.Role
+		role  ui.AccessRole
 		label string
 	}{
 		{ui.RoleDialog, "Inspect Airbag"},
@@ -643,8 +651,8 @@ func TestPanelGoldens(t *testing.T) {
 			r.run(t, r.items["song"])
 			r.tt.Settle()
 			uitest.Golden(t, r.tt.Image(), "inspect-overview-"+tc.name)
-			r.in.tab = tabApple
-			r.in.data.apple.query = ""
+			r.in.tab.Set(tabApple)
+			r.in.data.apple.query.Set("")
 			r.tt.Settle()
 			uitest.Golden(t, r.tt.Image(), "inspect-apple-"+tc.name)
 		})

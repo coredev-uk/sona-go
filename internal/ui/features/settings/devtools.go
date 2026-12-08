@@ -15,33 +15,29 @@ import (
 // exist): its Open button works where capabilities.DeveloperTools says the
 // inspector is on for this run (a development build started with
 // SONA_INSPECTOR=1); elsewhere the row says so.
-func (s *settings) developerTools(c *ui.Context, enabled bool) {
+func (s *settings) developerTools(enabled bool) {
 	title := i18n.T("Open the inspector")
-	s.group(c, "developer-tools", i18n.T("Developer Tools"), "", func() {
-		if cfg := s.cfg(); cfg.HasData {
-			s.switchRow(c, rowOpts{
+	s.group("developer-tools", i18n.T("Developer Tools"), "", func() {
+		ui.Show(func() bool { return s.cfg().HasData }, func() {
+			s.switchRow(rowOpts{
 				ID: "developer-inspect", Title: i18n.T("Developer tools"),
 				Desc: i18n.T("Adds Inspect to every item's menu: its IDs, artwork, what Apple sent, and what an add-on receives for it."),
-			}, cfg.Data.DeveloperTools, false, func(on bool) {
+			}, func() bool { return s.st().DeveloperTools }, false, func(on bool) {
 				s.save(func(st *config.Settings) { st.DeveloperTools = on })
 			})
-		}
+		})
 		if !enabled {
-			s.unavailableRow(c, "developer-tools", title,
+			s.unavailableRow("developer-tools", title,
 				i18n.T("Available in development builds started with SONA_INSPECTOR=1."))
 			return
 		}
-		s.row(c, rowOpts{
+		s.row(rowOpts{
 			ID: "developer-tools", Title: title,
 			Desc: i18n.T("Shows the inspector of Sona's window: its elements and what each one draws, for debugging and for writing plugins."),
 		}, func() ui.Element {
-			b := kit.Button(c.Key("open"), i18n.T("Open"), kit.ButtonOpts{
+			return kit.Button(i18n.T("Open"), kit.ButtonOpts{
 				Variant: kit.Outline, Size: kit.SizeSM, Icon: "square-terminal", A11yLabel: title,
-			})
-			if b.Clicked() {
-				s.openInspector()
-			}
-			return b
+			}).OnClick(s.openInspector)
 		})
 	})
 }

@@ -19,13 +19,13 @@ Sona's interface is Go all the way down: no web view and no IPC. A view calls a 
 
 A feature reaches another's state only through `store` or a hook on `module.Env`. To add one, see [Add a Feature](/contributing/add-a-feature/).
 
-- Views are methods on the feature's state struct. Never store a build value (`ui.Element`); `go tool mygo vet internal/ui` (part of `check`) finds one kept past its frame.
+- A view is a `func()` on the feature's state struct and runs once. What changes is a signal, memo or followed store read bound in it; an element needed later is kept with `.Ref`. `go tool mygo vet internal/ui` (part of `check`) finds the mistakes this model allows, such as a read that is never followed.
 - Service calls, decoding and file I/O run off the main thread. Results come back through `store` or the Poster.
 - Logs never carry tokens or personal data.
 
 ## Kit
 
-Components are functions that take the `*ui.Context`: `kit.Button(c, label, kit.ButtonOpts{...})`. Give repeated elements a stable key with `c.Key(id)`. Reuse a kit component before building a new one. Browse them all in the [gallery](/contributing/build-and-run/#browse-the-component-gallery), and add a gallery section with any new kit component.
+Components are functions that run once and make elements: `kit.Button(label, kit.ButtonOpts{...}).OnClick(fn)`. A parameter that can change while the component lives takes a plain value, a function, a signal or a memo. Give repeated elements a key with `.Key(id)` or their `ui.For`'s key. Reuse a kit component before building a new one. Browse them all in the [gallery](/contributing/build-and-run/#browse-the-component-gallery), and add a gallery section with any new kit component.
 
 | Need | Use |
 | --- | --- |
@@ -44,7 +44,7 @@ Components are functions that take the `*ui.Context`: `kit.Button(c, label, kit.
 | Markdown from outside | `NewMarkdown` (only `http`, `https` and `mailto` links open) |
 | Delaying typed input or a loading state | `Debounce`, `SlowLoad` |
 
-Slow, ambient motion (a spinner, a level meter) asks for paints with `kit.AmbientFrames`; only what follows the eye or the pointer uses the display's rate.
+Slow, ambient motion (a spinner, a level meter) paints from the clock in a `Draw` and asks for its paints with `kit.AmbientFrames`; only what follows the eye or the pointer uses the display's rate.
 
 ## Strings
 
@@ -70,7 +70,7 @@ theme.C("ink")
 theme.Current().Radius["md"]
 ```
 
-Call `theme.Apply(c)` at the top of every view. A development build reloads the tokens file without a rebuild. Themes users write are described in [Theme File Format](/reference/theme-format/).
+Colours, type and radii are plain values read when an element is made: the shell makes the window's content again when the theme, accent, mode or language changes, so keep state in signals and stores, not in what a view makes. A development build reloads the tokens file without a rebuild. Themes users write are described in [Theme File Format](/reference/theme-format/).
 
 ## Design rules
 
@@ -83,8 +83,8 @@ Call `theme.Apply(c)` at the top of every view. A development build reloads the 
 
 ## Performance rules
 
-- Do no layout, text shaping or image work per frame. Invalidate narrowly.
-- Use `Scroll` (or your own virtualisation) for long lists.
+- Do no layout, text shaping or image work per frame. Bind what changes to signals; keep `ui.Dynamic` small.
+- Use `ui.List` or `Scroll` (or your own virtualisation) for long lists.
 - Decode artwork at the size it is shown, off the main thread, and cache it.
 - Pre-blur backdrops in Go. Never blur live.
 - Respect Reduce effects and reduced motion (`theme.ReduceEffects()`, `theme.ReducedMotion()`).

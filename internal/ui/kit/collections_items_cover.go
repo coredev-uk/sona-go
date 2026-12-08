@@ -49,10 +49,35 @@ type ItemsCtx struct {
 	// Current is the queue's current item (nil: none), which marks a song or
 	// a station that is it; Playing is whether it plays or is paused; OnAir
 	// is what the playing station's stream names; Toggle pauses or resumes.
-	Current *services.QueueItem
-	Playing bool
-	OnAir   *services.OnAir
+	//
+	// They are functions the components follow (read from store.Playback), so
+	// that the context is made once; nil: nothing plays.
+	Current func() *services.QueueItem
+	Playing func() bool
+	OnAir   func() *services.OnAir
 	Toggle  func()
+}
+
+// playingFn is playing as a function, for what takes one.
+func (x *ItemsCtx) playingFn() func() bool { return x.playing }
+
+// current is the queue's current item (nil: none).
+func (x *ItemsCtx) current() *services.QueueItem {
+	if x.Current == nil {
+		return nil
+	}
+	return x.Current()
+}
+
+// playing reports whether what is current plays (else it is paused).
+func (x *ItemsCtx) playing() bool { return x.Playing != nil && x.Playing() }
+
+// onAir is what the playing station's stream names (nil: nothing).
+func (x *ItemsCtx) onAir() *services.OnAir {
+	if x.OnAir == nil {
+		return nil
+	}
+	return x.OnAir()
 }
 
 func (x *ItemsCtx) nav(path string) {
@@ -142,7 +167,7 @@ func CoverItemOf(it services.Item, ctx ItemsCtx, index int) CoverItem {
 		if play := ctx.Players.CoverPlayOf(it); play != nil {
 			run, runFrom := play.Run, play.RunFrom
 			play.Run = func() { ctx.opened(it); run() }
-			play.RunFrom = func(h *ui.Handle) { ctx.opened(it); runFrom(h) }
+			play.RunFrom = func(h ui.Element) { ctx.opened(it); runFrom(h) }
 			tile.Play = play
 		}
 	}

@@ -41,7 +41,7 @@ meant for major releases; run them locally for everything else.
 mode) and installs the desktop entry, icons, licence notices, shell
 completions and manual page as nfpm does; it is the flake's `sona-source`
 (on the flake's `nix` branch, `sona` on x86_64 is the release, `release.nix`). MyGo loads
-GTK3, epoxy, EGL and the other libraries by soname, so `makeWrapper` puts
+GTK 4, the Vulkan loader, epoxy, EGL and the other libraries by soname, so `makeWrapper` puts
 them on `LD_LIBRARY_PATH` (`runtime.nix`, shared with `release.nix`). After a
 change to `go.sum`, set the hash it names to an empty string, run
 `nix-build tests/vm -A sona` (or `nix build .#sona-source`), and copy the
@@ -91,7 +91,7 @@ is large at 150 % and 200 %.
 | `sona private status` | `private listening: on (forced by SONA_PRIVATE=1)` | same |
 | D5 MPRIS | one `org.mpris.MediaPlayer2.sona`; `playerctl` title, status, `DesktopEntry`; the calendar panel's media card shows the track (OCR of the panel) | same bus checks; the tray's media player icon appears (screenshot only: opening Plasma's media popup needs a pointer click, so the widget's contents stay a manual check) |
 | D6 notifications | through Sona's client: the shell's notification service owns the name, holds one Sona notification (the second replaced the first), shows it in the notification list (OCR of the panel), and a click (`activate()`) reaches the client as `default` | Plasma owns the name and pops the notification up (OCR of the popup, which stays 30 s: `plasmanotifyrc`) |
-| D7 tray | AppIndicator extension active; Sona's item (Title "Sona", menu with Show Sona, Mini player, Quit Sona) is in the panel; the extension lists it by its object path alone | Sona's item is registered with Plasma's watcher, same menu |
+| D7 tray | AppIndicator extension active; Sona's item (Title "Sona", menu with Show Sona, Mini player, Quit Sona) is in the panel; the watcher lists the item's bus name, `org.kde.StatusNotifierItem-<pid>-<n>-…` (item at `/StatusNotifierItem`, menu at `/MenuBar`), which MyGo registers by name alone | Sona's item is registered with Plasma's watcher, same menu |
 | D8 single instance | `sona music://…` exits at once, logs `forwarded to the running instance`; one process, one window, one MPRIS name | same |
 | D10 scaling | scale 200 % (`gdctl`): the window fits the 1280×800 logical screen; the first-run setup's heading is read (OCR); text sharp (screenshot) | 200 % at start, then 150 % live (`kscreen-doctor`): the window's width fits the logical screen, not its height (below); the heading read (OCR); screenshots |
 | D11 X11 | `GDK_BACKEND=x11` on XWayland: an X11 client (Mutter), in `xwininfo`; title bar, MPRIS, tray, single instance again | same on KWin's XWayland, with kwinrc's buttons: kded's gtkconfig (kde-gtk-config) serves them as the XSettings value `Gtk/DecorationLayout` (`dump_xsettings` shows it before Sona starts), which GTK prefers to `settings.ini` |

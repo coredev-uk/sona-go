@@ -1,6 +1,7 @@
 package search
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -26,30 +27,26 @@ func recentEntries(all []services.RecentSearch, scope string) []services.RecentS
 
 // recentShelf is v0.2.0's RecentSearches: the searches and opened results
 // remembered on this computer, for the scope on screen. It builds nothing
-// (false) when there are none; the first entry takes the field's ArrowDown.
-func (s *search) recentShelf(c *ui.Context, pg *pageView, scope string) bool {
-	r := s.recent()
-	entries := recentEntries(r.Data, scope)
-	if len(entries) == 0 {
-		return false
-	}
+// while shown (whether there are any, for the scope) does not hold; the first
+// entry takes the field's ArrowDown.
+func (s *search) recentShelf(pg *pageView, scope string, shown *ui.Memo[bool]) {
 	title := i18n.T("Recently Searched")
-	kit.Shelf(c, kit.ShelfOpts{Title: title, First: true, Actions: func() {
-		if kit.Button(c.Key("clear"), i18n.T("Clear"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXS}).Clicked() {
-			s.clearRecent()
-		}
-	}}, func() {
-		cols, _ := kit.CoverColumns(pg.Inner(), 260)
-		grid(c, "recent", title, cols, 24, 4, len(entries), func(i int) {
-			s.recentEntry(c, pg, entries[i], scope)
+	entries := func() []services.RecentSearch { return recentEntries(s.recent().Data, scope) }
+	ui.Show(shown.Get, func() {
+		kit.Shelf(kit.ShelfOpts{Title: title, First: true, Actions: func() {
+			kit.Button(i18n.T("Clear"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXS}).OnClick(s.clearRecent)
+		}}, func() {
+			cols := func() int { cols, _ := kit.CoverColumns(pg.Inner(), 260); return cols }
+			grid("recent", title, cols, 24, 4, entries, func(e services.RecentSearch) {
+				s.recentEntry(pg, e, scope)
+			})
 		})
 	})
-	return true
 }
 
 // recentEntry is one remembered entry: a link that opens it again, and an X
 // that forgets it, shown on hover and focus.
-func (s *search) recentEntry(c *ui.Context, pg *pageView, e services.RecentSearch, scope string) {
+func (s *search) recentEntry(pg *pageView, e services.RecentSearch, scope string) {
 	tk := theme.Current()
 	var (
 		path   string
@@ -63,8 +60,8 @@ func (s *search) recentEntry(c *ui.Context, pg *pageView, e services.RecentSearc
 		path = searchLocation(e.Term, scope)
 		onOpen = func() { s.rememberTerm(e.Term, scope) }
 		art = func() {
-			ui.Row(c).Size(40, 40).Shrink(0).Center().Radius(tk.Radius["sm"]).Background(theme.C("hover")).Children(func() {
-				ui.Icon(c, theme.Icon("clock")).FontSize(16).TextColor(theme.C("ink-faint"))
+			ui.Row().Style(style.Width(40), style.Height(40), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Radius(tk.Radius["sm"]), style.Background(theme.C("hover"))).Children(func() {
+				ui.Icon(theme.Icon("clock")).Style(style.FontSize(16), style.TextColor(theme.C("ink-faint")))
 			})
 		}
 	} else {
@@ -73,63 +70,56 @@ func (s *search) recentEntry(c *ui.Context, pg *pageView, e services.RecentSearc
 		it := recentItem(e)
 		plays = kit.PlaysWhenOpened(it, s.env.Players)
 		onOpen = func() { s.rememberItem(it, e.Source) }
-		art = func() { kit.Artwork(c, s.env.Art, e.Art, 40, kit.ArtOpts{Round: kit.ItemRound(it), Edge: true}) }
+		art = func() { kit.Artwork(s.env.Art, e.Art, 40, kit.ArtOpts{Round: kit.ItemRound(it), Edge: true}) }
 	}
 	linked := e.Kind == services.RecentTerm || (path != "" && s.env.Routed(path))
 
-	row := ui.Row(c.Key(e.Key)).FillWidth().AlignItems(ui.Center).Radius(tk.Radius["md"]).PaddingEnd(4)
+	row := ui.Row().Key(e.Key).Style(style.Width(style.Fill), style.Align(style.Center), style.Radius(tk.Radius["md"]), style.PaddingEnd(4))
 	shown := kit.HoverRow(row)
 	row.Children(func() {
 		body := func() {
 			art()
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Margin(0, 0, 0, 12).Children(func() {
-				theme.Text(c, label, "body").TextColor(theme.C("ink")).SingleLine()
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Margin(0, 0, 0, 12)).Children(func() {
+				theme.Text(label, "body").Style(style.TextColor(theme.C("ink")), style.SingleLine(true))
 				if e.Kind != services.RecentTerm {
 					if meta := itemMeta(recentItem(e)); meta != "" {
-						theme.Text(c, meta, "secondary").TextColor(theme.C("ink-muted")).SingleLine()
+						theme.Text(meta, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
 					}
 				}
 			})
 		}
 		if linked || plays {
-			main := ui.ButtonBase(c.Key("open")).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Padding(6, 8).
-				Radius(tk.Radius["md"]).Role(ui.RoleLink)
+			main := ui.ButtonBase().Key("open").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Center), style.Padding(6, 8), style.Radius(tk.Radius["md"])).Role(ui.RoleLink)
 			if plays {
 				// Named by its visible text (WCAG 2.5.3), with the action after it.
 				main.Role(ui.RoleButton).Label(e.Name + ", " + i18n.T("Play"))
 			}
-			if pg.claim() {
-				main.Focus()
-			}
+			hov := ui.NewSignal(false)
+			main.OnHover(hov.Set)
 			main.Children(func() {
 				body()
 				if plays {
-					glyph := kit.PlayGlyph(c, 14, theme.GlyphOpts{Color: theme.C("ink-muted")}).Shrink(0)
-					if !main.Hovered() && !main.FocusVisible() {
-						glyph.Opacity(0)
-					}
+					kit.Fade(kit.PlayGlyph(14, theme.GlyphOpts{Color: theme.C("ink-muted")}).Style(style.NoShrink(true)),
+						func() bool { return hov.Get() || main.FocusVisible() })
 				}
 			})
-			if main.Clicked() {
+			pg.claim(func() { main.Focus() })
+			main.OnClick(func() {
 				onOpen()
 				if plays {
 					kit.OpenWithoutPage(recentItem(e), s.env.ItemsCtx(nil))
 				} else {
 					s.env.Nav.Push(path)
 				}
-			}
+			})
 		} else {
-			ui.Row(c.Key("body")).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Padding(6, 8).Children(body)
+			ui.Row().Key("body").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Center), style.Padding(6, 8)).Children(body)
 		}
-		x := kit.Button(c.Key("forget"), "", kit.ButtonOpts{
+		x := kit.Button("", kit.ButtonOpts{
 			Variant: kit.Ghost, Size: kit.SizeXS, Icon: "x", Muted: true,
 			A11yLabel: i18n.T("Remove {label} from recent searches", "label", label),
 		})
-		if !shown {
-			x.Opacity(0)
-		}
-		if x.Clicked() {
-			s.forget(e.Key)
-		}
+		kit.Fade(x, shown)
+		x.OnClick(func() { s.forget(e.Key) })
 	})
 }

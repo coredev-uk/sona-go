@@ -22,7 +22,7 @@ func editingRig(t *testing.T) *pageRig {
 	r.click("Edit")
 	r.shows("Done", "Edit the songs in Road Trip")
 	r.click("Song A")
-	r.tt.Frame()
+	r.tt.Drain()
 	return r
 }
 
@@ -43,22 +43,22 @@ func TestEditorArrowsMoveFocusAndHomeEnd(t *testing.T) {
 		t.Fatal("clicking a row did not focus it")
 	}
 	r.tt.Key(0, ui.KeyDown)
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song B") {
 		t.Error("Down did not focus the next row")
 	}
 	r.tt.Key(0, ui.KeyEnd)
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song C") {
 		t.Error("End did not focus the last row")
 	}
 	r.tt.Key(0, ui.KeyUp)
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song B") {
 		t.Error("Up did not focus the previous row")
 	}
 	r.tt.Key(0, ui.KeyHome)
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song A") {
 		t.Error("Home did not focus the first row")
 	}
@@ -72,7 +72,7 @@ func TestEditorAltArrowsMoveTheSongAndKeepTheFocus(t *testing.T) {
 	r := editingRig(t)
 	r.api.gate = make(chan struct{}) // keeps the edit in flight
 	r.tt.Key(ui.Alt, ui.KeyDown)
-	r.tt.Frame()
+	r.tt.Drain()
 	// Shown at once, before Go answers.
 	if got := r.order(abc...); !slices.Equal(got, []string{"Song B", "Song A", "Song C"}) {
 		t.Errorf("optimistic order %v", got)
@@ -86,7 +86,7 @@ func TestEditorAltArrowsMoveTheSongAndKeepTheFocus(t *testing.T) {
 	}
 
 	r.tt.Key(ui.Alt, ui.KeyUp)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.order(abc...); !slices.Equal(got, abc) {
 		t.Errorf("order after moving back %v", got)
 	}
@@ -115,14 +115,14 @@ func TestEditorAltArrowsMoveTheSongAndKeepTheFocus(t *testing.T) {
 func TestEditorAltArrowsDoNothingAtTheEnds(t *testing.T) {
 	r := editingRig(t)
 	r.tt.Key(ui.Alt, ui.KeyUp)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.calls("MoveTrack"); len(got) != 0 {
 		t.Errorf("moved the first song up: %v", got)
 	}
 	r.tt.Key(0, ui.KeyEnd)
-	r.tt.Frame()
+	r.tt.Drain()
 	r.tt.Key(ui.Alt, ui.KeyDown)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.calls("MoveTrack"); len(got) != 0 {
 		t.Errorf("moved the last song down: %v", got)
 	}
@@ -153,7 +153,7 @@ func TestEditorDeleteRemovesTheFocusedSongAndFocusesTheNext(t *testing.T) {
 	r.click("Song B")
 	r.api.gate = make(chan struct{})
 	r.tt.Key(0, ui.KeyDelete)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.order(abc...); !slices.Equal(got, []string{"Song A", "Song C"}) {
 		t.Errorf("order after Delete %v", got)
 	}
@@ -161,7 +161,7 @@ func TestEditorDeleteRemovesTheFocusedSongAndFocusesTheNext(t *testing.T) {
 	if got := r.tt.Announcements(); !slices.Contains(got, "Removed Song B") {
 		t.Errorf("announcements %q", got)
 	}
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song C") {
 		t.Error("the focus did not go to the next song")
 	}
@@ -172,10 +172,10 @@ func TestEditorDeleteRemovesTheFocusedSongAndFocusesTheNext(t *testing.T) {
 func TestEditorBackspaceRemovesAndTheLastRowFocusesThePrevious(t *testing.T) {
 	r := editingRig(t)
 	r.tt.Key(0, ui.KeyEnd)
-	r.tt.Frame()
+	r.tt.Drain()
 	r.tt.Key(0, ui.KeyBackspace)
 	r.did("RemoveTracks p.1 [2] [c]")
-	r.tt.Frame()
+	r.tt.Drain()
 	if !r.tt.Focused("Song B") {
 		t.Error("the focus did not go to the previous song")
 	}
@@ -209,12 +209,12 @@ func TestEditorDragHandleReordersWithAnInsertionSlot(t *testing.T) {
 	}
 	// Just above the bottom edge of the last row, in the list: the slot after it.
 	ty := last.Y + last.H - 4
-	r.tt.Press(hx, hy)
+	r.tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	r.tt.Move(hx, hy+4)
 	r.tt.Move(hx, hy+10)
 	r.tt.Move(hx+2, ty)
 	r.tt.Move(hx+2, ty+1)
-	r.tt.Release(hx+2, ty+1)
+	r.tt.Release(ui.Point{X: hx + 2, Y: ty + 1})
 	r.did("MoveTrack p.1 0 2 a")
 	r.tt.Until("the order", func() bool { return slices.Equal(r.order(abc...), []string{"Song B", "Song C", "Song A"}) })
 }
@@ -223,12 +223,12 @@ func TestEditorDropAtTheSongsOwnPositionMovesNothing(t *testing.T) {
 	r := editingRig(t)
 	handle, _ := r.tt.Find("Drag Song B to reorder")
 	hx, hy := handle.X+handle.W/2, handle.Y+handle.H/2
-	r.tt.Press(hx, hy)
+	r.tt.Press(ui.Point{X: hx, Y: hy}, 0)
 	r.tt.Move(hx, hy+4)
 	r.tt.Move(hx, hy+10)
 	r.tt.Move(hx, hy+12)
-	r.tt.Release(hx, hy+12)
-	r.tt.Frame()
+	r.tt.Release(ui.Point{X: hx, Y: hy + 12})
+	r.tt.Drain()
 	if got := r.calls("MoveTrack"); len(got) != 0 {
 		t.Errorf("a drop on the song's own place moved it: %v", got)
 	}

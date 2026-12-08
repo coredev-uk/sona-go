@@ -3,6 +3,7 @@ package playlist
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -14,11 +15,6 @@ import (
 // stackFaces is how many faces the header's stack shows before the count
 // says the rest.
 const stackFaces = 4
-
-// collaborators is the state of the byline's dialog.
-type collaborators struct {
-	open bool
-}
 
 // personName is what a profile is called: its name, else @handle.
 func personName(pr services.SocialProfile) string {
@@ -73,58 +69,51 @@ func roleLine(v services.CollaborationRole) string {
 
 // collaboratorsByline is a collaborative playlist's byline (Collaborators.tsx):
 // the collaborators' faces and "Owner & n others", a button that opens the
-// full list.
-func (p *playlists) collaboratorsByline(c *ui.Context, collab services.PlaylistCollaboration) {
-	st := &p.page.collab
+// full list. It is made again when the words or the faces change.
+func (p *playlists) collaboratorsByline(pg *page) {
 	tk := theme.Current()
+	collab := pg.collab.Peek().c
 	label := collaboratorsLabel(collab)
 	// A button that opens a dialog; named by the words alone (the faces'
 	// initials stay out of the name) and described once, by the tooltip.
-	btn := ui.ButtonBase(c.Key("collaborators")).HasPopup(ui.PopupDialog).Label(label).Row().AlignItems(ui.Center).Gap(10).Margin(0, 0, 0, -4).Padding(2, 4).
-		Radius(tk.Radius["md"]).MinWidth(0).Tooltip(i18n.T("View playlist collaborators"))
-	hovered := btn.Hovered()
+	btn := ui.ButtonBase().Key("collaborators").HasPopup(ui.PopupDialog).Label(label).Group().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Margin(0, 0, 0, -4), s.Padding(2, 4), s.Radius(tk.Radius["md"]), s.MinWidth(0)).Tooltip(i18n.T("View playlist collaborators"))
 	btn.Children(func() {
-		faces := ui.Row(c.Key("faces")).Shrink(0).Role(ui.RoleNone)
+		faces := ui.Row().Key("faces").Style(s.NoShrink(true)).Role(ui.RoleNone)
 		faces.Children(func() {
 			for i, pr := range collab.Collaborators[:min(stackFaces, len(collab.Collaborators))] {
-				ring := ui.Box(c.Key(pr.ID)).Size(28, 28).Radius(14).Shrink(0).Background(theme.C("ground")).Padding(2)
+				ring := ui.Box().Key(pr.ID).Style(s.Width(28), s.Height(28), s.Radius(14), s.NoShrink(true), s.Background(theme.C("ground")), s.Padding(2))
 				if i > 0 {
-					ring.MarginStart(-6)
+					ring.Style(s.MarginStart(-6))
 				}
 				ring.Children(func() {
-					kit.PersonAvatar(c, p.env.Art, personName(pr), pr.Art.Small, 24)
+					kit.PersonAvatar(p.env.Art, personName(pr), pr.Art.Small, 24)
 				})
 			}
 		})
-		t := ui.Text(c, label).FontSize(tk.Type["heading"].Size).FontWeight(500).TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
-		if hovered {
-			t.Underline()
-		}
+		ui.Text(label).Style(s.FontSize(tk.Type["heading"].Size), s.FontWeight(500), s.TextColor(theme.C("ink")), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			s.GroupHover(s.Underline(true)))
 	})
-	if btn.Clicked() {
-		st.open = true
-	}
-	p.collaboratorsDialog(c, collab)
+	btn.OnClick(func() { pg.collabOpen.Set(true) })
 }
 
-// collaboratorsDialog lists everyone who works on the playlist.
-func (p *playlists) collaboratorsDialog(c *ui.Context, collab services.PlaylistCollaboration) {
-	st := &p.page.collab
-	// translators: {0} is the number of collaborators.
-	desc := i18n.T("{0, plural, one {# person can add songs to this playlist.} other {# people can add songs to this playlist.}}", "0", len(collab.Collaborators))
-	if role := roleLine(collab.Viewer); role != "" {
-		desc += " " + role
-	}
-	kit.Dialog(c, &st.open, kit.DialogOpts{
-		Title: i18n.T("Collaborators"), Description: desc, MaxWidth: 420, Padding: 20, Gap: 20,
+// collaboratorsDialog lists everyone who works on the playlist; it is made
+// once with the page and its content as it opens.
+func (p *playlists) collaboratorsDialog(pg *page) {
+	kit.DialogFunc(pg.collabOpen, func() kit.DialogOpts {
+		collab := pg.collab.Peek().c
+		// translators: {0} is the number of collaborators.
+		desc := i18n.T("{0, plural, one {# person can add songs to this playlist.} other {# people can add songs to this playlist.}}", "0", len(collab.Collaborators))
+		if role := roleLine(collab.Viewer); role != "" {
+			desc += " " + role
+		}
+		return kit.DialogOpts{Title: i18n.T("Collaborators"), Description: desc, MaxWidth: 420, Padding: 20, Gap: 20}
 	}, func() {
-		p.peopleList(c, "people", i18n.T("Collaborators"), collab.Collaborators, collab.OwnerID)
+		collab := pg.collab.Peek().c
+		p.peopleList(pg, "people", i18n.T("Collaborators"), collab.Collaborators, collab.OwnerID)
 		if len(collab.Former) > 0 {
-			ui.Column(c.Key("former")).Gap(8).Role(ui.RoleGroup).Children(func() {
-				tk := theme.Current()
-				ui.Text(c, i18n.T("Former Collaborators")).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-					FontWeight(600).TextColor(theme.C("ink-muted")).SingleLine().Role(ui.RoleHeading).Level(3)
-				p.peopleList(c, "former-people", i18n.T("Former Collaborators"), collab.Former, "")
+			ui.Column().Key("former").Style(s.Gap(8)).Role(ui.RoleGroup).Children(func() {
+				ui.Text(i18n.T("Former Collaborators")).Style(theme.Type("sub"), s.FontWeight(600), s.TextColor(theme.C("ink-muted")), s.SingleLine(true)).Role(ui.RoleHeading).Level(3)
+				p.peopleList(pg, "former-people", i18n.T("Former Collaborators"), collab.Former, "")
 			})
 		}
 	})
@@ -133,46 +122,40 @@ func (p *playlists) collaboratorsDialog(c *ui.Context, collab services.PlaylistC
 // peopleList is one scrollable list of people: round picture, name or
 // @handle with the @handle under it, an "Owner" tag on the owner, each a link
 // to the person's profile where Sona has the page.
-func (p *playlists) peopleList(c *ui.Context, key, label string, people []services.SocialProfile, ownerID string) {
+func (p *playlists) peopleList(pg *page, key, label string, people []services.SocialProfile, ownerID string) {
 	tk := theme.Current()
-	_, wh := c.Size()
+	win := ui.Current().Size()
 	linked := p.env.Routed("/profile/x")
-	ui.Scroll(c.Key(key)).MaxHeight(min(wh*0.6, 420)).Margin(0, -8).Children(func() {
-		ui.Column(c).Role(ui.RoleList).Label(label).Children(func() {
+	ui.ScrollView().Key(key).Style(s.MaxHeight(func() float32 { return min(win.Get().Height*0.6, 420) }), s.Margin(0, -8)).Children(func() {
+		ui.Column().Role(ui.RoleList).Label(label).Children(func() {
 			for _, pr := range people {
 				// A person is a list item; a link to their profile is its
 				// only child, named by everything the row shows.
-				item := ui.Column(c.Key(pr.ID)).FillWidth().Role(ui.RoleListItem)
+				item := ui.Column().Key(pr.ID).Style(s.Width(s.Fill)).Role(ui.RoleListItem)
 				item.Children(func() {
 					var row ui.Element
 					if linked {
-						row = ui.ButtonBase(c.Key("link")).Role(ui.RoleLink).Label(personLabel(pr, pr.ID == ownerID)).Cursor(ui.CursorPointer)
+						row = ui.ButtonBase().Key("link").Role(ui.RoleLink).Label(personLabel(pr, pr.ID == ownerID)).Style(s.Cursor(s.CursorPointer), s.Hover(s.Background(theme.C("hover"))))
+						row.OnClick(func() {
+							pg.collabOpen.Set(false)
+							p.env.Nav.Push("/profile/" + pr.ID)
+						})
 					} else {
-						row = ui.Row(c.Key("row"))
+						row = ui.Row().Key("row")
 					}
-					row.Row().AlignItems(ui.Center).Gap(12).Padding(6, 8).Radius(tk.Radius["md"]).FillWidth()
-					if linked && row.Hovered() {
-						row.Background(theme.C("hover"))
-					}
+					row.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(6, 8), s.Radius(tk.Radius["md"]), s.Width(s.Fill))
 					row.Children(func() {
-						kit.PersonAvatar(c, p.env.Art, personName(pr), pr.Art.Small, 40)
-						ui.Column(c.Key("names")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							ui.Text(c, personName(pr)).FontSize(tk.Type["ui"].Size).FixedLineHeight(tk.Type["ui"].LineHeight).
-								TextColor(theme.C("ink")).SingleLine()
+						kit.PersonAvatar(p.env.Art, personName(pr), pr.Art.Small, 40)
+						ui.Column().Key("names").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+							ui.Text(personName(pr)).Style(theme.Type("ui"), s.TextColor(theme.C("ink")), s.SingleLine(true))
 							if pr.Name != "" && pr.Handle != "" {
-								ui.Text(c, "@"+pr.Handle).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-									TextColor(theme.C("ink-muted")).SingleLine()
+								ui.Text("@"+pr.Handle).Style(theme.Type("sub"), s.TextColor(theme.C("ink-muted")), s.SingleLine(true))
 							}
 						})
 						if pr.ID == ownerID {
-							ui.Text(c, i18n.T("Owner")).FontSize(tk.Type["meta"].Size).FixedLineHeight(tk.Type["meta"].LineHeight).
-								TextColor(theme.C("ink-faint")).SingleLine().Shrink(0)
+							ui.Text(i18n.T("Owner")).Style(theme.Type("meta"), s.TextColor(theme.C("ink-faint")), s.SingleLine(true), s.NoShrink(true))
 						}
 					})
-					if linked && row.Clicked() {
-						p.page.collab.open = false
-						p.env.Nav.Push("/profile/" + pr.ID)
-					}
 				})
 			}
 		})

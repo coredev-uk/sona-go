@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,28 +13,28 @@ import (
 // fields Read reads, this fails first. It also pins what the helpers
 // report: a control beside an opener is on the tree, one inside it is not.
 func TestReadSeesTheTree(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(8).Gap(8).Children(func() {
-			ui.Button(c.Key("beside"), "Beside").Clicked()
-			ui.Row(c.Key("row")).Children(func() {
-				opener := ui.ButtonBase(c.Key("opener")).Label("Opener")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Padding(8), s.Gap(8)).Children(func() {
+			ui.Button("Beside").Key("beside").OnClick(func() {})
+			ui.Row().Key("row").Children(func() {
+				opener := ui.ButtonBase().Key("opener").Label("Opener")
 				opener.Children(func() {
-					ui.Button(c.Key("inner"), "Inner").Clicked()
+					ui.Button("Inner").Key("inner").OnClick(func() {})
 				})
 			})
-			ui.Link(c.Key("link"), "A link", "https://example.org").Clicked()
-			ui.Text(c.Key("title"), "Title").Role(ui.RoleHeading).Level(2)
+			ui.Link("A link", "https://example.org").Key("link").OnClick(func() {})
+			ui.Text("Title").Key("title").Role(ui.RoleHeading).Level(2)
 			// Roles the platform's do not follow in order (a list box is a
 			// list to it, an option a list item), and one after them.
-			ui.Column(c.Key("choices")).Role(ui.RoleListBox).Label("Choices").Children(func() {
-				ui.Row(c.Key("one")).Role(ui.RoleOption).Label("One").Checked(true)
+			ui.Column().Key("choices").Role(ui.RoleListBox).Label("Choices").Children(func() {
+				ui.Row().Key("one").Role(ui.RoleOption).Label("One").Checked(true)
 			})
-			ui.Text(c.Key("gone"), "Gone").Role(ui.RoleDeletion)
+			ui.Text("Gone").Key("gone").Role(ui.RoleDeletion)
 		})
 	}, 320, 240)
 	tr := Read(t, tt)
 	for _, w := range []struct {
-		role  ui.Role
+		role  ui.AccessRole
 		label string
 	}{{ui.RoleButton, "Beside"}, {ui.RoleButton, "Opener"}, {ui.RoleLink, "A link"}, {ui.RoleHeading, "Title"}, {ui.RoleListBox, "Choices"}, {ui.RoleOption, "One"}, {ui.RoleDeletion, "Gone"}} {
 		if _, ok := tr.Find(w.role, w.label); !ok {
@@ -53,11 +54,11 @@ func TestReadSeesTheTree(t *testing.T) {
 }
 
 func TestTabWalkListsTheStopsAndFlagsWhatTheTreeHides(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(8).Gap(8).Children(func() {
-			ui.Button(c.Key("a"), "First").Clicked()
-			ui.ButtonBase(c.Key("opener")).Label("Opener").Children(func() {
-				ui.Button(c.Key("inner"), "Inner").Clicked()
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Padding(8), s.Gap(8)).Children(func() {
+			ui.Button("First").Key("a").OnClick(func() {})
+			ui.ButtonBase().Key("opener").Label("Opener").Children(func() {
+				ui.Button("Inner").Key("inner").OnClick(func() {})
 			})
 		})
 	}, 320, 240)
@@ -80,22 +81,23 @@ type fakeT struct {
 func (f *fakeT) Errorf(string, ...any) { f.failed = true }
 
 // TestPinnedMyGo fails when MyGo is bumped: the helper mirrors constants of
-// MyGo's ui/element.go (flag bits), ui/access.go (leaf roles) and
-// internal/platform/access.go (states, actions), which a bump may move.
+// MyGo's ui/node.go (flag bits and kinds), ui/accessprops.go (the roles read
+// as one piece) and internal/platform/access.go (states, actions), which a bump
+// may move.
 // Re-check them against the new version, then update this pin.
 func TestPinnedMyGo(t *testing.T) {
 	mod, err := os.ReadFile("../../../../go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(mod), "github.com/egoist/mygo v0.9.0\n") {
-		t.Fatal("MyGo is not v0.9.0 any more: re-check the constants of internal/ui/uitest/access/access.go against ui/element.go, ui/access.go and internal/platform/access.go, then update this pin")
+	if !strings.Contains(string(mod), "github.com/egoist/mygo v1.0.0-beta.7\n") {
+		t.Fatal("MyGo is not v1.0.0-beta.7 any more: re-check the constants of internal/ui/uitest/access/access.go against ui/element.go, ui/access.go and internal/platform/access.go, then update this pin")
 	}
 }
 
 // routed is a page of a router, as the features' pages are.
-func routed(c *ui.Context, r *ui.Router, page func()) {
-	r.View(c, func(rt *ui.Route) {
+func routed(r *ui.Router, page func()) {
+	r.View(func(rt *ui.Route) {
 		switch {
 		case rt.Match("/a"), rt.Match("/b"):
 			page()
@@ -107,14 +109,14 @@ func routed(c *ui.Context, r *ui.Router, page func()) {
 // check: it once skipped every routed page (the wrong bit for "inert").
 func TestNestedControlsAreFoundInRoutedPages(t *testing.T) {
 	r := ui.NewRouter("/a")
-	tt := ui.NewTester(func(c *ui.Context) {
-		routed(c, r, func() {
-			ui.ButtonBase(c.Key("opener")).Label("Opener").Children(func() {
-				ui.Button(c.Key("inner"), "Inner").Clicked()
+	tt := ui.NewTester(func() {
+		routed(r, func() {
+			ui.ButtonBase().Key("opener").Label("Opener").Children(func() {
+				ui.Button("Inner").Key("inner").OnClick(func() {})
 			})
 			// A clickable that takes no focus is found too.
-			ui.ButtonBase(c.Key("second")).Label("Second").Children(func() {
-				ui.Row(c.Key("quiet")).Label("Quiet").Clicked()
+			ui.ButtonBase().Key("second").Label("Second").Children(func() {
+				ui.Row().Key("quiet").Label("Quiet").OnClick(func() {})
 			})
 		})
 	}, 320, 240)
@@ -127,13 +129,15 @@ func TestNestedControlsAreFoundInRoutedPages(t *testing.T) {
 // TestALeavingPageIsNotChecked: a page going away is inert, off the tree.
 func TestALeavingPageIsNotChecked(t *testing.T) {
 	r := ui.NewRouter("/a")
-	tt := ui.NewTester(func(c *ui.Context) {
-		routed(c, r, func() {
+	tt := ui.NewTester(func() {
+		routed(r, func() {
 			if r.Path() == "/a" {
-				ui.ButtonBase(c.Key("old")).Label("Old").Children(func() { ui.Button(c.Key("x"), "In old").Clicked() })
+				ui.ButtonBase().Key("old").Label("Old").Children(func() {
+					ui.Button("In old").Key("x").OnClick(func() {})
+				})
 				return
 			}
-			ui.Button(c.Key("fresh"), "Fresh").Clicked()
+			ui.Button("Fresh").Key("fresh").OnClick(func() {})
 		})
 	}, 320, 240)
 	r.Push("/b")
@@ -147,15 +151,15 @@ func TestALeavingPageIsNotChecked(t *testing.T) {
 }
 
 func TestInvisibleHiddenAndIgnoredInputAreHandledAsMyGoDoes(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			ui.ButtonBase(c.Key("a")).Label("A").Children(func() {
-				ui.Button(c.Key("hidden"), "Hidden").Hidden(true).Clicked()
-				ui.Button(c.Key("invisible"), "Invisible").Invisible().Clicked()
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			ui.ButtonBase().Key("a").Label("A").Children(func() {
+				ui.Button("Hidden").Key("hidden").Hidden(true).OnClick(func() {})
+				ui.Button("Invisible").Key("invisible").Style(s.Invisible(true)).OnClick(func() {})
 			})
 			// Ignoring the pointer and Tab still leaves the control on the
 			// tree as a sibling.
-			ui.Button(c.Key("ignored"), "Ignored").IgnoreInput(true).Opacity(0).Clicked()
+			ui.Button("Ignored").Key("ignored").IgnoreInput(true).Style(s.Opacity(0)).OnClick(func() {})
 		})
 	}, 320, 240)
 	if got := NestedControls(t, tt); len(got) != 0 {
@@ -173,7 +177,7 @@ func TestInvisibleHiddenAndIgnoredInputAreHandledAsMyGoDoes(t *testing.T) {
 // own, not a nested control, and the dump names them.
 func TestLandmarksAndTabPanelsHoldControls(t *testing.T) {
 	roles := []struct {
-		role ui.Role
+		role ui.AccessRole
 		name string
 	}{
 		{ui.RoleTabPanel, "tabpanel"},
@@ -182,11 +186,11 @@ func TestLandmarksAndTabPanelsHoldControls(t *testing.T) {
 		{ui.RoleContentInfo, "contentinfo"},
 		{ui.RoleComplementary, "complementary"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(4).Children(func() {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Gap(4)).Children(func() {
 			for _, r := range roles {
-				ui.Column(c.Key(r.name)).Role(r.role).Label(r.name).Children(func() {
-					ui.Button(c.Key(r.name+"-button"), "In "+r.name).Clicked()
+				ui.Column().Key(r.name).Role(r.role).Label(r.name).Children(func() {
+					ui.Button("In " + r.name).Key(r.name + "-button").OnClick(func() {})
 				})
 			}
 		})
@@ -211,25 +215,25 @@ func TestLandmarksAndTabPanelsHoldControls(t *testing.T) {
 }
 
 func TestStatesAndActionsAreReadInMyGosOrder(t *testing.T) {
-	on, off, vol := true, false, 30.0
-	text := "x"
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(4).Children(func() {
-			ui.Switch(c.Key("on"), &on).Label("On")
-			ui.Switch(c.Key("off"), &off).Label("Off").Disabled(true)
-			ui.Slider(c.Key("slider"), &vol, 0, 100).Label("Vol")
-			ui.ButtonBase(c.Key("exp")).Label("Menu").Expanded(true)
-			ui.TextInput(c.Key("in"), &text).Label("Field").Error("bad")
-			ui.ButtonBase(c.Key("here")).Label("Here").Current(ui.CurrentPage)
-			ui.ButtonBase(c.Key("held")).Label("Held").AccessDisabled(true)
-			ui.Column(c.Key("loading")).Role(ui.RoleStatus).Label("Loading").Busy(true)
-			ui.Text(c.Key("news"), "News").Role(ui.RoleAlert)
-			region := ui.Column(c.Key("region")).Role(ui.RoleRegion).Label("Region")
-			ui.ButtonBase(c.Key("opens")).Label("Opens").HasPopup(ui.PopupDialog).Controls(region)
+	on, off, vol := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(30.0)
+	text := ui.NewSignal("x")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Switch(on, "On").Key("on")
+			ui.Switch(off, "Off").Key("off").Disabled(true)
+			ui.Slider(vol, 0, 100).Key("slider").Label("Vol")
+			ui.ButtonBase().Key("exp").Label("Menu").Expanded(true)
+			ui.TextInput(text).Key("in").Label("Field").Error("bad")
+			ui.ButtonBase().Key("here").Label("Here").Current(ui.CurrentPage)
+			ui.ButtonBase().Key("held").Label("Held").AccessDisabled(true)
+			ui.Column().Key("loading").Role(ui.RoleStatus).Label("Loading").Busy(true)
+			ui.Text("News").Key("news").Role(ui.RoleAlert)
+			region := ui.Column().Key("region").Role(ui.RoleRegion).Label("Region")
+			ui.ButtonBase().Key("opens").Label("Opens").HasPopup(ui.PopupDialog).Controls(region)
 		})
 	}, 320, 400)
 	tr := Read(t, tt)
-	check := func(role ui.Role, label string, has, not State) {
+	check := func(role ui.AccessRole, label string, has, not State) {
 		t.Helper()
 		n, ok := tr.Find(role, label)
 		if !ok {

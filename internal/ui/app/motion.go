@@ -138,30 +138,6 @@ func (a *App) overlayOpen() bool {
 	return false
 }
 
-// overlayGivesWay reports whether a module's overlay covers the page column,
-// after closing it if the page changed since it opened: the page that came
-// (back, forward, a swipe, a link) is behind it, where nothing shows it.
-func (a *App) overlayGivesWay() bool {
-	if !a.overlayOpen() {
-		a.overlayAt = ""
-		return false
-	}
-	// The location, query included: the same path with another query is
-	// another entry of the history (a second search, another artist).
-	loc := a.router.Location()
-	if a.overlayAt == "" || a.overlayAt == loc {
-		a.overlayAt = loc
-		return true
-	}
-	a.overlayAt = ""
-	for _, m := range a.mods {
-		if o := m.Slots.Overlay; o != nil && o.Open != nil && o.Open() && o.Close != nil {
-			o.Close()
-		}
-	}
-	return a.overlayOpen()
-}
-
 // layerOpen reports whether a module's layer is over the window.
 func (a *App) layerOpen() bool {
 	for _, m := range a.mods {
@@ -172,64 +148,101 @@ func (a *App) layerOpen() bool {
 	return false
 }
 
-// afterFrame runs at the end of every frame the shell builds: it tells the
-// motion policy whether a layer, an overlay or a modal dialog covers the page
-// (the playing videos pause under them, as React paused when the page went
-// inert), and keeps MotionService's report current for the bug-report bundle.
-func (a *App) afterFrame(c *ui.Context, layerOpen, overlayOpen bool) {
-	covered := layerOpen || overlayOpen || kit.TakeDialogsBuilt() > 0
-	if covered != (a.uncover != nil) {
+// reportMotion keeps MotionService's report of the native side of motion
+// artwork current for the bug-report bundle (v0.2.0's Diagnostics sent it
+// before it built a bundle; there is no such moment here yet, so the shell
+// keeps the service's copy current: it sends when the report changed). It
+// starts reportSettle after the window opens, and follows what the policy
+// follows.
+func (a *App) reportMotion(c *ui.Context) {
+	if a.sendReport == nil {
+		return
+	}
+	settled := ui.NewSignal(false)
+	ui.OnCleanup(c.After(reportSettle, func() { settled.Set(true) }))
+	ui.Watch(func() services.MotionReport {
+		if !settled.Get() {
+			return services.MotionReport{}
+		}
+		a.env.Motion.Allowed() // the report is made again as the policy changes
+		return a.env.Motion.Report()
+	}, func(r, _ services.MotionReport) {
+		if !settled.Peek() || a.reported && r == a.lastReport {
+			return
+		}
+		a.reported, a.lastReport = true, r
+		a.sendReport(r)
+	})
+}
+
+// coverMotion tells the motion policy whether a layer, an overlay or a
+// modal dialog covers the page (the playing videos pause under them, as
+// React paused when the page went inert).
+func (a *App) coverMotion(st *shellState) {
+	ui.Watch(func() bool {
+		return st.layerOpen.Get() || st.overlayOpen.Get() || kit.DialogShown()
+	}, func(covered, _ bool) {
+		if covered == (a.uncover != nil) {
+			return
+		}
 		if covered {
 			a.uncover = a.env.Motion.Cover()
 		} else {
 			a.uncover()
 			a.uncover = nil
 		}
-		// What was built this frame saw the old state.
-		c.Invalidate()
-	}
-	a.reportMotion()
+	})
 }
 
-// reportMotion sends MotionService the native side of motion artwork
-// (v0.2.0's Diagnostics sent it before it built a bundle; there is no such
-// moment here yet, so the shell keeps the service's copy current: it sends
-// when the report changed). It waits for reportSettle after the first frame.
-func (a *App) reportMotion() {
-	if a.sendReport == nil {
-		return
-	}
-	now := a.now()
-	if a.reportAt.IsZero() {
-		a.reportAt = now.Add(reportSettle)
-	}
-	if now.Before(a.reportAt) {
-		return
-	}
-	r := a.env.Motion.Report()
-	if a.reported && r == a.lastReport {
-		return
-	}
-	a.reported, a.lastReport = true, r
-	a.sendReport(r)
+// heardChanged tells the policy's drawings that follow the music when what is
+// heard changes: a track begins or ends, a pause, a load.
+func (a *App) heardChanged() {
+	type heard struct{ state, id string }
+	ui.Watch(func() heard {
+		st := a.env.Play.State()
+		h := heard{state: st.State}
+		if st.Current != nil {
+			h.id = st.Current.ID
+		}
+		return h
+	}, func(heard, heard) { a.env.Motion.HeardChanged() })
 }
 
-func (a *App) now() time.Time {
-	if a.opts.Now != nil {
-		return a.opts.Now()
+// closeOverlayWithPage closes a module's overlay when the page changes while
+// it is open: the page that came (back, forward, a swipe, a link) is behind
+// it, where nothing shows it. overlayAt is the location the overlay opened
+// over ("" while none is open).
+func (a *App) closeOverlayWithPage(st *shellState) {
+	type at struct {
+		open bool
+		loc  string
 	}
-	return time.Now()
+	ui.Watch(func() at {
+		// The location, query included: the same path with another query is
+		// another entry of the history (a second search, another artist).
+		return at{st.overlayOpen.Get(), a.router.Location()}
+	}, func(v, _ at) {
+		if !v.open {
+			a.overlayAt = ""
+			return
+		}
+		if a.overlayAt == "" || a.overlayAt == v.loc {
+			a.overlayAt = v.loc
+			return
+		}
+		a.overlayAt = ""
+		for _, m := range a.mods {
+			if o := m.Slots.Overlay; o != nil && o.Open != nil && o.Open() && o.Close != nil {
+				o.Close()
+			}
+		}
+	})
 }
 
 // followVisibility tells the motion policy when the window hides or shows
 // (minimised, hidden to the tray): playing videos pause meanwhile.
 func (a *App) followVisibility(win *mygo.Window) {
-	set := func(v bool) func() {
-		return func() {
-			a.env.Motion.SetVisible(v)
-			a.post(func() {})
-		}
-	}
+	set := func(v bool) func() { return func() { a.env.Motion.SetVisible(v) } }
 	win.OnShow(set(true))
 	win.OnRestore(set(true))
 	win.OnHide(set(false))

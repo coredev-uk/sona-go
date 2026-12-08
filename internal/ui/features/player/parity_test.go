@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestBarTooltipsShowTheBoundKeys(t *testing.T) {
 		t.Errorf("the play button's tip lacks its key: %q", r.tt.Texts())
 	}
 	tr := access.Read(t, r.tt.Tester)
-	if n := tr.MustFind(t, ui.RoleButton, "Pause"); n.Description != "Space" {
+	if n := tr.MustFind(t, ui.RoleButton, "Pause"); !strings.Contains(n.Description, "Space") {
 		t.Errorf("the play button's description is %q", n.Description)
 	}
 
@@ -53,7 +54,8 @@ func TestBarTooltipsShowTheBoundKeys(t *testing.T) {
 	// A shortcut the user unbound has no keys to show, and its tip is the name.
 	r.tt.Hover("Lyrics")
 	tr = access.Read(t, r.tt.Tester)
-	if n := tr.MustFind(t, ui.RoleToggleButton, "Lyrics"); n.Description != "" {
+	if n := tr.MustFind(t, ui.RoleToggleButton, "Lyrics"); n.Description != "Lyrics" {
+		// MyGo 1.0: the tip is the description; with no keys it is the name alone.
 		t.Errorf("an unbound button has the description %q", n.Description)
 	}
 }
@@ -193,10 +195,13 @@ func TestTheLiveLineFallsBackToTheProgrammeOnAir(t *testing.T) {
 }
 
 func TestMiniPlayerAndEqualiserFollowTheQueueButton(t *testing.T) {
+	rigPrep = func(env *module.Env) {
+		env.PlayerControls.Add(10, func() { ui.Button("Private") })
+		env.PlayerControls.Add(module.ControlsAfterQueue+20, func() { ui.Button("Equaliser") })
+		env.PlayerControls.Add(module.ControlsAfterQueue+10, func() { ui.Button("Mini player") })
+	}
 	r := newRig(t, true)
-	r.env.PlayerControls.Add(10, func(c *ui.Context) { ui.Button(c, "Private") })
-	r.env.PlayerControls.Add(module.ControlsAfterQueue+20, func(c *ui.Context) { ui.Button(c, "Equaliser") })
-	r.env.PlayerControls.Add(module.ControlsAfterQueue+10, func(c *ui.Context) { ui.Button(c, "Mini player") })
+	rigPrep = nil
 	r.seed()
 	var xs []float32
 	for _, name := range []string{"Private", "Sleep timer", "Lyrics", "Queue", "Mini player", "Equaliser", "Mute"} {

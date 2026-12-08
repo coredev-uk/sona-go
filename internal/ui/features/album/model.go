@@ -17,6 +17,11 @@ const maxWriters = 8
 
 // fact is one line of the fine print: what it is ("Label") and the record's
 // entry.
+// virtualFrom is how long a list may be to have headings: kit's track list
+// shows none from 200 songs in a page's scroll (a long upcoming album's
+// rows say when themselves).
+const virtualFrom = 200
+
 type fact struct{ label, value string }
 
 // model is everything the page derives from the album's data: the part of
@@ -36,7 +41,7 @@ type model struct {
 	// reloads it (page.go) and says so meanwhile.
 	justOut bool
 	// headed: an upcoming album's list has a heading before each group of
-	// its songs (a list over kit.VirtualFrom is virtual and builds none, so
+	// its songs (a list over virtualFrom is virtual and builds none, so
 	// its rows say when themselves).
 	headed bool
 	// mixed: some of a headed album's songs are out and some are not. The
@@ -150,7 +155,7 @@ func newModel(detail services.AlbumDetail, page *services.CatalogAlbum, catalogu
 	m.upcoming = kit.IsUpcoming(album, now)
 	m.justOut = album.Prerelease && !m.upcoming
 	m.list = withoutPlaceholderCredits(detail.Tracks, m.upcoming || m.justOut)
-	m.headed = m.upcoming && len(m.list) <= kit.VirtualFrom
+	m.headed = m.upcoming && len(m.list) <= virtualFrom
 	if m.headed {
 		m.list, m.mixed = outNowFirst(m.list)
 	}
@@ -187,7 +192,7 @@ func newModel(detail services.AlbumDetail, page *services.CatalogAlbum, catalogu
 		m.composers = len(m.writers)
 	}
 	// A list long enough to be virtualised has no disc headings to jump to.
-	if len(m.list) <= kit.VirtualFrom && !m.mixed {
+	if len(m.list) <= virtualFrom && !m.mixed {
 		m.discs = discsOf(m.list)
 	}
 

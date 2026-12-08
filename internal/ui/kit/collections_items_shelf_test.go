@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -42,8 +43,8 @@ func shelfApp(t *testing.T, title string, items []services.Item, o ItemShelfOpts
 	t.Helper()
 	st := &CoverShelfState{}
 	o.First = true
-	a, tt := newItemsApp(t, 3*160+2*24+48, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		ItemShelf(c, st, title, items, ctx, o)
+	a, tt := newItemsApp(t, 3*160+2*24+48, 500, nil, func(ctx ItemsCtx) {
+		ItemShelf(st, title, items, ctx, o)
 	})
 	a.load(t, tt, 0)
 	return a, tt, st
@@ -66,15 +67,15 @@ func TestItemShelfShowsOneRowOfTilesAndTheShowAllToggleOpensTheRest(t *testing.T
 		t.Fatalf("no \"Show all 8\" toggle: %v (%q)", err, tt.Texts())
 	}
 	tt.Frame()
-	if !st.Open || !tt.HasText("Album 8") || !tt.HasText("Album 4") {
-		t.Errorf("open %v, texts %q", st.Open, tt.Texts())
+	if !st.IsOpen() || !tt.HasText("Album 8") || !tt.HasText("Album 4") {
+		t.Errorf("open %v, texts %q", st.IsOpen(), tt.Texts())
 	}
 	if err := tt.Click("Show fewer"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if st.Open || tt.HasText("Album 4") {
-		t.Errorf("open %v after Show fewer, texts %q", st.Open, tt.Texts())
+	if st.IsOpen() || tt.HasText("Album 4") {
+		t.Errorf("open %v after Show fewer, texts %q", st.IsOpen(), tt.Texts())
 	}
 }
 
@@ -119,7 +120,7 @@ func TestItemShelfTilesOpenPlayAndLabelTheRow(t *testing.T) {
 		t.Errorf("played %v", a.rec.played)
 	}
 	r, _ := tt.Find("Artist 1")
-	tt.ClickAt(r.X+100, r.Y-60) // on the cover, clear of its play button
+	tt.ClickAt(pt(r.X+100, r.Y-60)) // on the cover, clear of its play button
 	if !slices.Equal(a.rec.nav, []string{"/album/1"}) || !slices.Equal(a.rec.opened, []string{"album:2", "album:1"}) {
 		t.Errorf("nav %v, opened %v", a.rec.nav, a.rec.opened)
 	}
@@ -128,9 +129,10 @@ func TestItemShelfTilesOpenPlayAndLabelTheRow(t *testing.T) {
 func TestItemShelfRowAspectIsVideoOnlyWhenEveryItemIsAVideo(t *testing.T) {
 	// 6 items in three columns, two rows when open: the y of two subtitles.
 	ys := func(items []services.Item, a, b string) (float32, float32) {
-		st := &CoverShelfState{Open: true}
-		app, tt := newItemsApp(t, 3*160+2*24+48, 600, nil, func(c *ui.Context, ctx ItemsCtx) {
-			ItemShelf(c, st, "Shelf", items, ctx, ItemShelfOpts{First: true})
+		st := &CoverShelfState{}
+		st.SetOpen(true)
+		app, tt := newItemsApp(t, 3*160+2*24+48, 600, nil, func(ctx ItemsCtx) {
+			ItemShelf(st, "Shelf", items, ctx, ItemShelfOpts{First: true})
 		})
 		app.load(t, tt, 0)
 		ra, oka := tt.Find(a)
@@ -179,20 +181,20 @@ func TestItemShelfBuildsNothingForNoItems(t *testing.T) {
 type gridApp struct {
 	*itemsApp
 	st     ItemGridState
-	pos    ui.ScrollState
+	pos    *ui.ScrollState
 	items  []*services.Item
 	ranges [][2]int
 }
 
 func newGridApp(t *testing.T, items []*services.Item) (*gridApp, *ui.Tester) {
 	t.Helper()
-	g := &gridApp{items: items}
+	g := &gridApp{items: items, pos: ui.NewScrollState()}
 	var tt *ui.Tester
-	g.itemsApp, tt = newItemsApp(t, 3*160+2*24+76, 700, nil, func(c *ui.Context, ctx ItemsCtx) {
-		sc := ui.Scroll(c).TrackScroll(&g.pos).Grow(1).Basis(0)
+	g.itemsApp, tt = newItemsApp(t, 3*160+2*24+76, 700, nil, func(ctx ItemsCtx) {
+		sc := ui.ScrollView().TrackScroll(g.pos).Style(style.Grow(1), style.Basis(0))
 		sc.Children(func() {
-			ItemGrid(c, &g.st, len(g.items), func(i int) *services.Item { return g.items[i] }, ctx, ItemGridOpts{
-				Label: "Albums", Pane: &Pane{Pos: &g.pos, Bounds: func() ui.Rect { return sc.Bounds() }},
+			ItemGrid(&g.st, func() int { return len(g.items) }, func(i int) *services.Item { return g.items[i] }, ctx, ItemGridOpts{
+				Label: "Albums", Pane: &Pane{Pos: g.pos, Bounds: sc.Bounds},
 				OnRange: func(s, e int) { g.ranges = append(g.ranges, [2]int{s, e}) },
 			})
 		})
@@ -234,7 +236,7 @@ func TestItemGridAspectComesFromTheLoadedItems(t *testing.T) {
 		g.load(t, tt, 0)
 		a, _ := tt.Find("Artist 1")
 		b, _ := tt.Find("Artist 4")
-		_, tile = CoverColumns(g.st.width, 0)
+		_, tile = CoverColumns(3*160+2*24+76-48, 0)
 		return b.Y - a.Y, tile
 	}
 	var videos, loading []*services.Item
@@ -321,7 +323,7 @@ func TestItemShelfHasTheLoaderDecodeItsNextRowWithoutBuildingIt(t *testing.T) {
 
 func TestItemGridHasTheLoaderDecodeTheRowsPastItsBuiltOnesFromTheItemsOnly(t *testing.T) {
 	var items []*services.Item
-	for i := 1; i <= VirtualFrom+100; i++ {
+	for i := 1; i <= 200+100; i++ {
 		it := albumItem(i)
 		items = append(items, &it)
 	}

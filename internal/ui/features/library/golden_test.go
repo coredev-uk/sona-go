@@ -20,7 +20,7 @@ func TestLibraryPagesGolden(t *testing.T) {
 	}{
 		{"albums", albumsPath, "24 albums"},
 		{"songs", songsPath, "Songs in your library"},
-		{"artists", artistsPath, "Filter artists"},
+		{"artists", artistsPath, "Artists in your library"},
 	} {
 		for _, mode := range []struct {
 			name string

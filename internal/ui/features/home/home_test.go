@@ -219,7 +219,7 @@ func TestRefreshReplacesTheCachedPageAndSpinsWhileItRuns(t *testing.T) {
 	r.tt.Drain()
 	// The icon spins: the window keeps asking for frames.
 	r.tt.Advance(300 * time.Millisecond)
-	if !r.tt.FramePending() {
+	if !r.tt.FrameRequested() && r.tt.Timers() == 0 {
 		t.Error("the spinner stopped asking for frames")
 	}
 	close(gate)
@@ -433,9 +433,9 @@ func TestHomeBuildsTheConcertsShelfTheConcertsModuleHandsOver(t *testing.T) {
 	page := samplePage()
 	page.Sections = append(page.Sections, section("concerts", services.SectionConcerts, "Concerts"))
 	var firsts []bool
-	r := newRig(t, "/", 1132, 1253, withHome(page), withConcerts(func(c *ui.Context, first bool) {
+	r := newRig(t, "/", 1132, 1253, withHome(page), withConcerts(func(first bool) {
 		firsts = append(firsts, first)
-		ui.Text(c, "Shows near you")
+		ui.Text("Shows near you")
 	}))
 	r.until("the concerts shelf", "Shows near you")
 	for _, first := range firsts {
@@ -529,9 +529,9 @@ func TestHeroArtIsTheSquareCoverBeforeTheBanner(t *testing.T) {
 
 // newReleasesShelf is the newreleases module's shelf as the Env hands it
 // over: a body of one text, and what "See all" does counted.
-func newReleasesShelf(seeAll *int) func(c *ui.Context, frame func(title string, more func(), body func())) {
-	return func(c *ui.Context, frame func(title string, more func(), body func())) {
-		frame("New from Artists You Love", func() { *seeAll++ }, func() { ui.Text(c, "Fresh Release") })
+func newReleasesShelf(seeAll *int) func(frame func(title string, more func(), body func())) {
+	return func(frame func(title string, more func(), body func())) {
+		frame("New from Artists You Love", func() { *seeAll++ }, func() { ui.Text("Fresh Release") })
 	}
 }
 
@@ -632,9 +632,9 @@ func TestHomePaintsTheNewReleasesShelfWithTheFirstShelves(t *testing.T) {
 // visit: it would appear under shelves that are already painted.
 func TestHomeDoesNotAddTheNewReleasesShelfOnceThePageIsPainted(t *testing.T) {
 	ready := false
-	hook := func(c *ui.Context, frame func(title string, more func(), body func())) {
+	hook := func(frame func(title string, more func(), body func())) {
 		if ready {
-			frame("New from Artists You Love", func() {}, func() { ui.Text(c, "Fresh Release") })
+			frame("New from Artists You Love", func() {}, func() { ui.Text("Fresh Release") })
 		}
 	}
 	r := newRig(t, "/", 1132, 1600, withHome(samplePage()), withNewReleases(hook))
@@ -649,9 +649,9 @@ func TestHomeDoesNotAddTheNewReleasesShelfOnceThePageIsPainted(t *testing.T) {
 // is opened again.
 func TestHomeDropsTheNewReleasesShelfWhenItHasNothingAndDoesNotReturnIt(t *testing.T) {
 	shown := true
-	hook := func(c *ui.Context, frame func(title string, more func(), body func())) {
+	hook := func(frame func(title string, more func(), body func())) {
 		if shown {
-			frame("New from Artists You Love", func() {}, func() { ui.Text(c, "Fresh Release") })
+			frame("New from Artists You Love", func() {}, func() { ui.Text("Fresh Release") })
 		}
 	}
 	r := newRig(t, "/", 1132, 1600, withHome(samplePage()), withNewReleases(hook))

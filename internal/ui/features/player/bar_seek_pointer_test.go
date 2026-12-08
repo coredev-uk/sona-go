@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,19 +53,19 @@ func TestTheSeekBarTakesThePointerAlongTheWholeTopEdge(t *testing.T) {
 		want := float64(p.x-start) / float64(edge.W-seekThumb) * durMs
 		r.tt.Move(p.x, y)
 		r.tt.Frame()
-		if got := r.tt.Cursor(); got != ui.CursorPointer {
+		if got := r.tt.Cursor(); got != s.CursorPointer {
 			t.Errorf("%s: the cursor over the seek bar is %v, want the pointer's: the pointer is over something else", p.what, got)
 		}
-		r.tt.Press(p.x, y)
+		r.tt.Press(ui.Point{X: p.x, Y: y}, 0)
 		r.tt.Frame()
-		r.tt.Release(p.x, y)
+		r.tt.Release(ui.Point{X: p.x, Y: y})
 		r.tt.Frame()
 		if got := float64(r.env.Play.State().PositionMs); math.Abs(got-want) > slack {
 			t.Errorf("%s: pressing the seek bar at %.0f put the song at %.0f ms, want about %.0f", p.what, p.x, got, want)
 		}
 		// Back to the start, so that the next press is a change.
-		r.tt.Press(start, y)
-		r.tt.Release(start, y)
+		r.tt.Press(ui.Point{X: start, Y: y}, 0)
+		r.tt.Release(ui.Point{X: start, Y: y})
 		r.tt.Frame()
 	}
 	if t.Failed() {

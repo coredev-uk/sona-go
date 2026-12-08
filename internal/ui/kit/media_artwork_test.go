@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -62,9 +63,9 @@ func TestArtworkContainRequestsTheArtworksOwnShapeInsideTheBox(t *testing.T) {
 
 func TestArtworkFallbackReplacesTheGlyphAndTheSquare(t *testing.T) {
 	built := 0
-	a := &artApp{src: "", size: 60, opts: ArtOpts{Edge: true, Fallback: func(c *ui.Context) {
+	a := &artApp{src: "", size: 60, opts: ArtOpts{Edge: true, Fallback: func() {
 		built++
-		ui.Row(c).Size(60, 60).Background(ui.RGB(0, 128, 0))
+		ui.Row().Style(s.Width(60), s.Height(60)).Style(s.Background(s.RGB(0, 128, 0)))
 	}}}
 	tt, _ := newArtApp(t, &fakeArt{}, a)
 	tt.Frame()
@@ -83,11 +84,11 @@ type mediaFluidApp struct {
 	aspect float32
 }
 
-func (a *mediaFluidApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(10).Children(func() {
-		ui.Box(c.Key("cell")).Width(a.width).Children(func() {
-			FluidArtwork(c.Key("f"), a.l, "/art/k1/300x300.jpg", a.size, ArtOpts{Aspect: a.aspect})
+func (a *mediaFluidApp) view() {
+	theme.Apply()
+	ui.Column().Style(s.Padding(10)).Children(func() {
+		ui.Box().Key("cell").Style(s.Width(a.width)).Children(func() {
+			FluidArtwork(a.l, "/art/k1/300x300.jpg", a.size, ArtOpts{Aspect: a.aspect})
 		})
 	})
 }
@@ -150,10 +151,10 @@ func TestArtLoaderBackdropDecodesTheTinyImageOnce(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	defer l.Close()
-	if l.backdrop(nil, "") != nil {
+	if l.backdrop("") != nil {
 		t.Error("a backdrop of nothing")
 	}
-	cv := l.backdrop(nil, "/art/k1/backdrop.jpg")
+	cv := l.backdrop("/art/k1/backdrop.jpg")
 	mt.run(t, 1)
 	if cv.bitmap() == nil {
 		t.Fatal("the backdrop did not decode")
@@ -161,7 +162,7 @@ func TestArtLoaderBackdropDecodesTheTinyImageOnce(t *testing.T) {
 	if w, h := cv.bitmap().Size(); w != 16 || h != 16 {
 		t.Errorf("backdrop is %d×%d, its own size is 16×16", w, h)
 	}
-	if again := l.backdrop(nil, "/art/k1/backdrop.jpg"); again != cv {
+	if again := l.backdrop("/art/k1/backdrop.jpg"); again != cv {
 		t.Error("a second ask made a new cover")
 	}
 	// A cover of the same artwork is another picture.
@@ -171,7 +172,7 @@ func TestArtLoaderBackdropDecodesTheTinyImageOnce(t *testing.T) {
 		t.Errorf("requests %v: one backdrop, one cover", got)
 	}
 	// Not one of ours: failed for good, nothing asked.
-	if bad := l.backdrop(nil, "/elsewhere/backdrop.jpg"); bad.state != coverFailed {
+	if bad := l.backdrop("/elsewhere/backdrop.jpg"); bad.state != coverFailed {
 		t.Errorf("a foreign backdrop is %v", bad.state)
 	}
 }

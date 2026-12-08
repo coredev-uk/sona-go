@@ -1,8 +1,10 @@
 package settings
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -15,22 +17,30 @@ import (
 // narrows the rest.
 const maxResults = 12
 
-// findState is Find a setting's field and what it announced last.
+// findState is Find a setting's field and what it found.
 type findState struct {
-	query string
-	// focus asks the next frame to focus a result (0..n-1) or the field
-	// (focusField); focusNone is no request.
-	focus  int
-	status string
+	query *ui.Signal[string]
+	// field is the field made now, and results the result buttons made now,
+	// by setting ID: the arrows move the focus between them.
+	field   *ui.TextInputElement
+	results map[string]ui.Element
 	// index is the setting index for the language and shortcuts it was made
 	// with, folded once.
 	index *findIndex
 }
 
-const (
-	focusNone  = -1
-	focusField = -2
-)
+func newFindState() findState {
+	return findState{query: ui.NewSignal(""), results: map[string]ui.Element{}}
+}
+
+// resultAt is the button of the i-th result shown now, if it is made.
+func (f *findState) resultAt(shown []settingEntry, i int) (ui.Element, bool) {
+	if i < 0 || i >= len(shown) {
+		return ui.Element{}, false
+	}
+	b, ok := f.results[shown[i].ID]
+	return b, ok
+}
 
 // findIndex is the setting index of the language, translations and shortcuts, made again
 // only when either changes.
@@ -48,11 +58,14 @@ func (f *findState) findIndex(shortcuts []module.BoundShortcut, locale string) *
 // goes from the field into the results, Up and Down, Home and End move
 // between them, Enter in the field takes the first, Escape clears the
 // query. The count is announced.
-func (s *settings) findPanel(c *ui.Context, narrow bool, list func()) {
+func (s *settings) findPanel(narrow bool, list func()) {
+	c := ui.Current()
 	f := &s.find
-	q := f.query
-	var found []settingEntry
-	if trimmed := strings.TrimSpace(q); trimmed != "" {
+	found := ui.NewMemoFunc(func() []settingEntry {
+		trimmed := strings.TrimSpace(f.query.Get())
+		if trimmed == "" {
+			return nil
+		}
 		st, caps := s.cfg(), s.caps()
 		ctx := findContext{languageRow: s.languageRow()}
 		if st.HasData {
@@ -61,127 +74,152 @@ func (s *settings) findPanel(c *ui.Context, narrow bool, list func()) {
 		if caps.HasData {
 			ctx.caps = &caps.Data
 		}
-		found = f.findIndex(s.shortcuts(), i18n.Locale()).find(trimmed, ctx)
-	}
-	shown := found
-	if len(shown) > maxResults {
-		shown = shown[:maxResults]
-	}
-	status := ""
-	switch {
-	case strings.TrimSpace(q) == "":
-	case len(found) > 0:
-		status = i18n.T("{count, plural, one {# setting found} other {# settings found}}", "count", len(found))
-	default:
-		status = i18n.T("No setting matches “{q}”.", "q", strings.TrimSpace(q))
-	}
-	if status != f.status {
-		f.status = status
-		if status != "" {
-			c.Announce(status)
+		return f.findIndex(s.shortcuts(), i18n.Locale()).find(trimmed, ctx)
+	}, func(a, b []settingEntry) bool {
+		return slices.EqualFunc(a, b, func(x, y settingEntry) bool { return x.ID == y.ID })
+	})
+	shown := ui.NewMemoFunc(func() []settingEntry { return found.Get()[:min(len(found.Get()), maxResults)] }, nil)
+	status := ui.NewMemo(func() string {
+		q := strings.TrimSpace(f.query.Get())
+		switch n := len(found.Get()); {
+		case q == "":
+			return ""
+		case n > 0:
+			return i18n.T("{count, plural, one {# setting found} other {# settings found}}", "count", n)
+		default:
+			return i18n.T("No setting matches “{q}”.", "q", q)
 		}
-	}
+	})
+	seen := false
+	ui.Watch(status.Get, func(msg, _ string) {
+		if msg != "" && (seen || f.query.Peek() != "") {
+			c.Announce(msg)
+		}
+		seen = true
+	})
+	mode := ui.NewMemo(func() int { // 0 the sections, 1 nothing found, 2 results
+		switch {
+		case strings.TrimSpace(f.query.Get()) == "":
+			return 0
+		case len(found.Get()) == 0:
+			return 1
+		}
+		return 2
+	})
 
 	pick := func(e settingEntry) {
-		f.query = ""
-		f.focus = focusNone
+		f.query.Set("")
 		if e.Section != s.last {
-			s.pos = ui.ScrollState{}
-			s.last = e.Section
 			s.env.Nav.Replace(settingsPath + "?section=" + e.Section)
 		}
 		s.focusSetting(e.ID)
 	}
 
-	ui.Column(c.Key("find")).FillWidth().Gap(12).Children(func() {
+	ui.Column().Key("find").Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
 		var head ui.Element
 		if narrow {
-			head = ui.Row(c.Key("head")).FillWidth().Gap(20).AlignItems(ui.Center).Justify(ui.SpaceBetween)
+			head = ui.Row().Key("head").Style(style.Width(style.Fill), style.Gap(20), style.Align(style.Center), style.Justify(style.SpaceBetween))
 		} else {
-			head = ui.Column(c.Key("head")).FillWidth().Gap(20).Margin(0, 0, 8, 0)
+			head = ui.Column().Key("head").Style(style.Width(style.Fill), style.Gap(20), style.Margin(0, 0, 8, 0))
 		}
-		var field ui.Element
 		head.Children(func() {
-			theme.Text(c, i18n.T("Settings"), "page").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(1)
+			theme.Text(i18n.T("Settings"), "page").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(1)
 			w := float32(0)
 			if narrow {
 				w = 288
 			}
-			field = kit.SearchField(c, &f.query, kit.SearchFieldOpts{
+			f.field = kit.SearchField(f.query, kit.SearchFieldOpts{
 				Placeholder: i18n.T("Find a setting"), A11yLabel: i18n.T("Find a setting"), Width: w,
 			})
+			f.field.OnSubmit(func() {
+				if r := shown.Get(); len(r) > 0 {
+					pick(r[0])
+				}
+			})
+			f.field.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Key == ui.KeyDown && ev.Mods == 0 {
+					if b, ok := f.resultAt(shown.Peek(), 0); ok {
+						b.Focus()
+						return true
+					}
+				}
+				return false
+			})
+			ui.OnCleanup(func() { f.field = nil })
 		})
-		if f.focus == focusField {
-			field.Focus()
-			if field.Focused() {
-				f.focus = focusNone
-			}
-		}
-		if len(shown) > 0 {
-			switch {
-			case field.Shortcut(0, ui.KeyDown):
-				f.focus = 0
-			case field.Submitted():
-				pick(shown[0])
-			}
-		}
 
-		switch {
-		case strings.TrimSpace(q) == "":
-			list()
-		case len(shown) == 0:
-			theme.Text(c, status, "secondary").TextColor(theme.C("ink-muted")).Padding(6, 12)
-		default:
-			s.results(c, shown, pick)
-		}
+		ui.Show(func() bool { return mode.Get() == 0 }, list)
+		ui.Show(func() bool { return mode.Get() == 1 }, func() {
+			theme.Text(status.Get, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Padding(6, 12))
+		})
+		ui.Show(func() bool { return mode.Get() == 2 }, func() { s.results(shown, pick) })
 	})
 }
 
 // results is the list of settings found.
-func (s *settings) results(c *ui.Context, shown []settingEntry, pick func(settingEntry)) {
+func (s *settings) results(shown *ui.Memo[[]settingEntry], pick func(settingEntry)) {
 	f := &s.find
-	ui.Column(c.Key("results")).FillWidth().Role(ui.RoleList).Label(i18n.T("Settings found")).Children(func() {
-		for i, e := range shown {
+	ui.Column().Key("results").Style(style.Width(style.Fill)).Role(ui.RoleList).Label(i18n.T("Settings found")).Children(func() {
+		ui.For(shown.Get, func(e settingEntry) string { return e.ID }, func(e settingEntry) {
 			section := sectionTitle(e.Section)
 			where := section
 			if e.Group != section {
 				where = i18n.Meta(section, e.Group)
 			}
-			b := ui.ButtonBase(c.Key("r:"+e.ID)).Label(e.Title).Description(where).FillWidth().
-				Radius(theme.Current().Radius["md"]).Padding(6, 12).AlignItems(ui.Start).Cursor(ui.CursorPointer)
-			if f.focus == i {
-				b.Focus()
-				if b.Focused() {
-					f.focus = focusNone
+			// at is where this result stands now: the arrows move from it.
+			at := func() int {
+				for i, x := range shown.Peek() {
+					if x.ID == e.ID {
+						return i
+					}
+				}
+				return 0
+			}
+			b := ui.ButtonBase().Key("r:"+e.ID).Label(e.Title).Description(where).Style(
+				style.Width(style.Fill), style.Radius(theme.Current().Radius["md"]), style.Padding(6, 12), style.Align(style.Start), style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(theme.C("hover"))), style.Focused(style.Background(theme.C("hover"))))
+			f.results[e.ID] = b
+			ui.OnCleanup(func() {
+				if f.results[e.ID] == b {
+					delete(f.results, e.ID)
+				}
+			})
+			// focus moves to the i-th result, or to the field above the first.
+			focus := func(i int) {
+				if i < 0 {
+					f.field.Focus()
+				} else if r, ok := f.resultAt(shown.Peek(), i); ok {
+					r.Focus()
 				}
 			}
-			if b.Hovered() || b.Focused() {
-				b.Background(theme.C("hover"))
-			}
-			switch {
-			case b.Clicked():
-				pick(e)
-			case b.Shortcut(0, ui.KeyDown):
-				f.focus = min(i+1, len(shown)-1)
-			case b.Shortcut(0, ui.KeyUp):
-				f.focus = i - 1
-				if i == 0 {
-					f.focus = focusField
+			b.OnClick(func() { pick(e) })
+			b.OnKey(func(ev ui.KeyEvent) bool {
+				if ev.Mods != 0 {
+					return false
 				}
-			case b.Shortcut(0, ui.KeyHome):
-				f.focus = 0
-			case b.Shortcut(0, ui.KeyEnd):
-				f.focus = len(shown) - 1
-			case b.Shortcut(0, ui.KeyEscape):
-				f.query = ""
-				f.focus = focusField
-			}
+				switch ev.Key {
+				case ui.KeyDown:
+					focus(min(at()+1, len(shown.Peek())-1))
+				case ui.KeyUp:
+					focus(at() - 1)
+				case ui.KeyHome:
+					focus(0)
+				case ui.KeyEnd:
+					focus(len(shown.Peek()) - 1)
+				case ui.KeyEscape:
+					f.query.Set("")
+					f.field.Focus()
+				default:
+					return false
+				}
+				return true
+			})
 			b.Children(func() {
-				ui.Column(c.Key("c:" + e.ID)).Shrink(1).MinWidth(0).Children(func() {
-					theme.Text(c, e.Title, "body").TextColor(theme.C("ink"))
-					theme.Text(c, where, "meta").TextColor(theme.C("ink-muted"))
+				ui.Column().Key("c:"+e.ID).Style(style.Shrink(1), style.MinWidth(0)).Children(func() {
+					theme.Text(e.Title, "body").Style(style.TextColor(theme.C("ink")))
+					theme.Text(where, "meta").Style(style.TextColor(theme.C("ink-muted")))
 				})
 			})
-		}
+		})
 	})
 }

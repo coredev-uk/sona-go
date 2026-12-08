@@ -42,7 +42,7 @@ func (p *player) nowPlayingShortcuts() []module.Shortcut {
 		{
 			ID: "player.close-overlay", Group: "view", Keys: []string{"Escape"}, Icon: "x", Scope: "now-playing", NoPalette: true,
 			Label: func() string { return i18n.T("Close now playing") },
-			When:  func() bool { return p.ui.overlay != overlayNone },
+			When:  func() bool { return p.ui.overlay.Get() != overlayNone },
 			Run:   func() { p.ui.closeOverlay() },
 		},
 		{

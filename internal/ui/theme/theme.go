@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -62,7 +63,8 @@ var state struct {
 }
 
 type themeKey struct {
-	dark         bool
+	dark, fixed  bool
+	rev          uint64
 	textScale    float32
 	highContrast bool
 }
@@ -90,6 +92,7 @@ func SetDocument(d *Document) {
 	state.base = d
 	resolveLocked()
 	state.mu.Unlock()
+	changed()
 }
 
 // Reload reads a tokens.json from path and uses it; on an error the
@@ -119,8 +122,12 @@ const SourceFile = "internal/ui/theme/tokens.json"
 // SetMode sets the appearance: ModeSystem follows the desktop.
 func SetMode(m Mode) {
 	state.mu.Lock()
+	was := state.mode
 	state.mode = m
 	state.mu.Unlock()
+	if was != m {
+		changed()
+	}
 }
 
 // Dark reports whether frames draw dark now: the polarity a one-variant
@@ -190,7 +197,7 @@ func currentLocked() *Tokens {
 // C returns a colour token of the current mode. An unknown name is a bug:
 // it panics in tests and development builds, and in production is magenta
 // so it shows.
-func C(name string) ui.Color {
+func C(name string) s.Color {
 	state.mu.Lock() // one lock for the scopes and the tokens: C runs thousands of times a frame
 	c, ok := scopedLocked(name)
 	if !ok {
@@ -203,19 +210,23 @@ func C(name string) ui.Color {
 	if strict() {
 		panic(fmt.Sprintf("theme: no colour token %q", name))
 	}
-	return ui.RGB(255, 0, 255)
+	return s.RGB(255, 0, 255)
 }
 
 // SetReduceEffects is the Reduce effects setting (Settings → Appearance):
 // no backdrops, solid surfaces, no motion.
 func SetReduceEffects(on bool) {
-	state.reduceEffects.Store(on)
+	if state.reduceEffects.Swap(on) != on {
+		changed()
+	}
 }
 
 // SetReducedMotion is the setting that keeps motion to a minimum besides
 // the desktop's own preference; Reduce effects implies it.
 func SetReducedMotion(on bool) {
-	state.reduceMotion.Store(on)
+	if state.reduceMotion.Swap(on) != on {
+		changed()
+	}
 }
 
 // ReduceEffects reports that surfaces are solid: no backdrops, no blur
@@ -223,35 +234,122 @@ func SetReducedMotion(on bool) {
 func ReduceEffects() bool { return state.reduceEffects.Load() }
 
 // ReducedMotion reports that nothing should move: the settings or the
-// desktop's preference (as the last Apply saw it).
+// desktop's preference (as Apply last saw it).
 func ReducedMotion() bool {
 	return state.reduceEffects.Load() || state.reduceMotion.Load() || state.prefsMotion.Load()
 }
 
-// Apply sets the window's ui.Theme from the tokens, as MyGo's widgets take
-// it: Sona's colours and type, whatever the desktop's own look. Call it at
-// the top of every view; it also reads the desktop's appearance and
-// preferences (MyGo starts each frame from a theme following them), and
-// makes a new theme only when the tokens, the mode or the preferences
-// changed.
-func Apply(c *ui.Context) {
-	sys := c.Theme()
-	prefs := c.Preferences()
+// Look is what Sona's views are made from: the tokens in use (Rev), the
+// polarity they draw in, and the effects and motion settings. Views read
+// colours, type and radii as plain values when they are made (C, Current),
+// so the shell makes its windows' content again when the Look changes
+// (ui.DynamicOn(theme.CurrentLook, …)): a theme, accent or mode chosen, the
+// desktop turning dark, a reloaded token file. Those are rare, and a view
+// keeps its state in signals and stores outside that content.
+type Look struct {
+	Rev                         uint64
+	Dark                        bool
+	ReduceEffects, ReduceMotion bool
+}
+
+// lookSig is what CurrentLook's readers follow; changed wakes them. Main
+// thread, as every signal.
+var lookSig = ui.NewSignal[uint64](0)
+
+// changed tells what follows CurrentLook that the look may have changed.
+// Main thread, as every setter is called (the settings apply in handlers
+// and posted functions); state.mu is not held.
+func changed() { lookSig.Update(func(n uint64) uint64 { return n + 1 }) }
+
+// CurrentLook is the look now, followed: a binding, memo or DynamicOn that
+// reads it runs again when it changes. Main thread.
+func CurrentLook() Look {
+	lookSig.Get()
 	state.mu.Lock()
-	state.systemDark = sys.Dark
-	state.prefsMotion.Store(prefs.ReduceMotion)
-	dark := darkLocked()
-	key := themeKey{dark, prefs.TextScale, prefs.HighContrast}
-	t := state.themes[key]
-	if t == nil {
-		t = build(currentLocked(), prefs)
-		if state.themes == nil {
-			state.themes = map[themeKey]*ui.Theme{}
+	defer state.mu.Unlock()
+	return Look{Rev: state.rev, Dark: darkLocked(), ReduceEffects: state.reduceEffects.Load(), ReduceMotion: ReducedMotion()}
+}
+
+// appearance is what Apply follows of the window: its theme's polarity
+// (the desktop's, under ModeSystem) and the desktop's preferences.
+type appearance struct {
+	dark         bool
+	reduceMotion bool
+	textScale    float32
+	highContrast bool
+}
+
+// Apply gives the window of the view being made Sona's ui.Themes, as
+// MyGo's widgets take them: Sona's colours and type, whatever the
+// desktop's own look. Call it once at the top of every window's view. It
+// follows the desktop's appearance and preferences, which CurrentLook then
+// reports, and gives the window new themes when the look or the
+// preferences change.
+func Apply() {
+	c := ui.Current()
+	ui.Watch(func() appearance {
+		th, pr := c.Theme(), c.Preferences()
+		return appearance{dark: th.Dark, reduceMotion: pr.ReduceMotion, textScale: pr.TextScale, highContrast: pr.HighContrast}
+	}, func(a, _ appearance) {
+		state.mu.Lock()
+		_, fixed := fixedLocked()
+		was := state.systemDark
+		if !fixed {
+			// Under a fixed mode the window's theme is Sona's choice, not
+			// the desktop's: what it says is not the desktop's appearance.
+			state.systemDark = a.dark
 		}
-		state.themes[key] = t
+		now := state.systemDark
+		motion := state.prefsMotion.Swap(a.reduceMotion)
+		state.mu.Unlock()
+		if was != now || motion != a.reduceMotion {
+			changed()
+		}
+	})
+	ui.Watch(func() themeKey {
+		CurrentLook()
+		pr := c.Preferences()
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		_, fixed := fixedLocked()
+		return themeKey{dark: darkLocked(), fixed: fixed, rev: state.rev, textScale: pr.TextScale, highContrast: pr.HighContrast}
+	}, func(k, _ themeKey) {
+		pr := ui.Preferences{TextScale: k.textScale, HighContrast: k.highContrast}
+		if k.fixed {
+			t := themeFor(k.dark, pr)
+			c.SetThemes(t, t)
+			return
+		}
+		c.SetThemes(themeFor(false, pr), themeFor(true, pr))
+	})
+}
+
+// themeFor is the ui.Theme of the tokens of one polarity under the
+// desktop's preferences, made once per tokens.
+func themeFor(dark bool, prefs ui.Preferences) *ui.Theme {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	key := themeKey{dark: dark, rev: state.rev, textScale: prefs.TextScale, highContrast: prefs.HighContrast}
+	if t := state.themes[key]; t != nil {
+		return t
 	}
-	state.mu.Unlock()
-	c.SetTheme(t)
+	i := 0
+	if dark {
+		i = 1
+	}
+	if state.tokens[i] == nil {
+		tk, err := state.doc.Tokens(dark)
+		if err != nil {
+			panic(err) // Parse resolved both modes
+		}
+		state.tokens[i] = tk
+	}
+	t := build(state.tokens[i], prefs)
+	if state.themes == nil {
+		state.themes = map[themeKey]*ui.Theme{}
+	}
+	state.themes[key] = t
+	return t
 }
 
 // build maps the tokens onto a ui.Theme, which the widgets (inputs,
@@ -261,7 +359,7 @@ func build(tk *Tokens, prefs ui.Preferences) *ui.Theme {
 	if tk.Dark {
 		t = ui.DarkTheme()
 	}
-	col := func(name string) ui.Color { return tk.Color[name] }
+	col := func(name string) s.Color { return tk.Color[name] }
 	t.Dark = tk.Dark
 	t.Background = col("ground")
 	t.Surface, t.SurfaceHover, t.SurfacePressed = col("hover"), col("line"), col("active")
@@ -289,5 +387,10 @@ func build(tk *Tokens, prefs ui.Preferences) *ui.Theme {
 	// them: a larger font, and under high contrast stronger borders and muted
 	// text, an opaque focus ring and bolder scroll bars. The accent is left
 	// zero: amber is Sona's, not the desktop's.
-	return t.WithPreferences(ui.Preferences{HighContrast: prefs.HighContrast, TextScale: prefs.TextScale})
+	t = t.WithPreferences(ui.Preferences{HighContrast: prefs.HighContrast, TextScale: prefs.TextScale})
+	if prefs.HighContrast {
+		// MyGo bolds the thumb at rest, not the hover colour Sona gives it.
+		t.ScrollbarStyle.Hover = t.ScrollbarStyle.Hover.Alpha(1.6)
+	}
+	return t
 }

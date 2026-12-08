@@ -30,7 +30,7 @@ func (e *swipeEvents) scroll(n int, dx, dy float32, momentum bool) bool {
 	var took bool
 	for range n {
 		e.now = e.now.Add(8 * time.Millisecond)
-		took = e.s.Input(ui.InputEvent{Kind: ui.InputScroll, DX: dx, DY: dy, Precise: true, Momentum: momentum, Time: e.now})
+		took = e.s.Input(ui.ScrollEvent{DX: dx, DY: dy, Precise: true, Momentum: momentum}, e.now)
 	}
 	return took
 }
@@ -85,13 +85,11 @@ func TestSwipeLeavesOtherScrollingAlone(t *testing.T) {
 		t.Error("a vertical gesture is taken")
 	}
 	e.now = e.now.Add(time.Second)
-	for _, ev := range []ui.InputEvent{
-		{Kind: ui.InputScroll, DX: -400, Precise: false},
-		{Kind: ui.InputScroll, DX: -400, Precise: true, Mods: ui.Shift},
-		{Kind: ui.InputPointerDown},
+	for _, ev := range []ui.ScrollEvent{
+		{DX: -400, Precise: false},
+		{DX: -400, Precise: true, Mods: ui.Shift},
 	} {
-		ev.Time = e.now
-		if e.s.Input(ev) {
+		if e.s.Input(ev, e.now) {
 			t.Errorf("%+v is taken", ev)
 		}
 	}

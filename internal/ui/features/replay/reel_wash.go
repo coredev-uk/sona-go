@@ -2,13 +2,16 @@ package replay
 
 import (
 	"hash/fnv"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -126,18 +129,18 @@ func (m washMask) most(r ui.Rect) float32 {
 // layers is the mask as the zone element's: the two ramps across zone,
 // intersected.
 func (m washMask) layers(zone ui.Rect) []ui.Mask {
-	black := ui.RGB(0, 0, 0)
+	black := style.RGB(0, 0, 0)
 	u := func(v float32) float32 { return min(max((v-zone.X)/max(zone.W, 1), 0), 1) }
 	w := func(v float32) float32 { return min(max((v-zone.Y)/max(zone.H, 1), 0), 1) }
-	across := []ui.GradientStop{{Color: ui.Transparent, At: u(m.Clear)}, {Color: black, At: u(m.Whole)}}
+	across := []ui.GradientStop{{Color: style.Transparent, At: u(m.Clear)}, {Color: black, At: u(m.Whole)}}
 	if m.Whole < m.Clear {
 		across[0], across[1] = across[1], across[0]
 	}
 	down := []ui.GradientStop{
-		{Color: ui.Transparent, At: w(m.Top0)},
+		{Color: style.Transparent, At: w(m.Top0)},
 		{Color: black, At: w(m.Top1)},
 		{Color: black, At: w(m.Bot1)},
-		{Color: ui.Transparent, At: w(m.Bot0)},
+		{Color: style.Transparent, At: w(m.Bot0)},
 	}
 	return []ui.Mask{
 		{Image: ui.LinearGradient{Angle: 90, Stops: across}, Composite: ui.MaskIntersect},
@@ -147,9 +150,9 @@ func (m washMask) layers(zone ui.Rect) []ui.Mask {
 
 // gradient is a field's feather across its box.
 func (f washField) gradient() ui.LinearGradient {
-	black := ui.RGB(0, 0, 0)
+	black := style.RGB(0, 0, 0)
 	u := func(v float32) float32 { return min(max((v-f.Rect.X)/max(f.Rect.W, 1), 0), 1) }
-	stops := []ui.GradientStop{{Color: ui.Transparent, At: u(f.Clear)}, {Color: black, At: u(f.Whole)}}
+	stops := []ui.GradientStop{{Color: style.Transparent, At: u(f.Clear)}, {Color: black, At: u(f.Whole)}}
 	if f.Whole < f.Clear {
 		stops[0], stops[1] = stops[1], stops[0]
 	}
@@ -620,9 +623,11 @@ type washLive struct {
 	in, out, shown time.Time
 }
 
-// washState is the background's: the scene shown and the one leaving.
+// washState is the background's: the scene shown and the one leaving, and
+// the version what shows them follows.
 type washState struct {
 	cur, prev washLive
+	ver       store.Version
 }
 
 // step moves the background to scene at now: a new one holds while the
@@ -646,84 +651,170 @@ func (st *washState) step(scene washScene, now time.Time, shifting, reduced bool
 			st.cur.in = now
 		}
 	}
+	st.ver.Bump()
+}
+
+// live is the scene with key, whichever of the two it is (the zero washLive
+// for none). Followed.
+func (st *washState) live(key string) washLive {
+	st.ver.Track()
+	switch key {
+	case st.cur.scene.Key:
+		return st.cur
+	case st.prev.scene.Key:
+		return st.prev
+	}
+	return washLive{}
 }
 
 // washFade is how long a scene takes to fade in or out (kit.Plates').
 const washFade = 300 * time.Millisecond
 
+// washLayerKey names a scene's layer for the stage's For: the scene and the
+// window's geometry it was laid out for, so a layer is made anew when the
+// window changes size (its zone and mask are laid out once).
+type washLayerKey struct {
+	key string
+	g   reelGeom
+}
+
 // reelWash is the stage's background, under everything else: the page's
 // wash, and over it the page's own pictures where no words stand, or its
 // pictures' colours behind its words (washSceneOf); nothing but the ground
-// under Reduce effects. in is nil while the reel loads or failed, pg nil
-// while there is no page; now is the deck's clock, and shifting says the
-// page's transition is running: the page's pictures wait for it to settle.
-// It prefetches the next page's pictures a page ahead. Decoration: no
-// input, hidden from assistive technology.
-func (r *replay) reelWash(c *ui.Context, in *reelInput, pg *reelPage, g reelGeom, now time.Time, shifting bool) {
-	scrim := theme.TokensFor(true).Scalar["backdrop-scrim"]
-	opts := kit.BackdropOpts{Tone: kit.ToneGround, Scrim: scrim}
-	if it := washItemOf(in, pg); it != nil {
-		opts.Src, opts.Color = kit.BackdropURL(artOf(*it, true)), it.Color
-	}
-	box := ui.Box(c.Key("wash")).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).AccessHidden(true)
-	st := ui.Local(box, "reel-wash", func() washState { return washState{} })
-	if theme.ReduceEffects() {
-		*st = washState{}
+// under Reduce effects. It follows the deck's page: the page's pictures wait
+// for its transition to settle. It prefetches the next page's pictures a
+// page ahead. Decoration: no input, hidden from assistive technology.
+func (r *replay) reelWash(g *ui.Memo[reelGeom]) {
+	c := ui.Current()
+	d := &r.reel
+	box := ui.Box().Key("wash").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true).AccessHidden(true)
+	if plain() {
 		return
 	}
-	reduced := theme.ReducedMotion()
-	st.step(washSceneOf(in, pg, g), now, shifting, reduced)
-	if a := r.reel.arrived; st.cur.hold && !a.IsZero() {
-		// The pictures show once the transition has settled: a build then.
-		c.After(max(shiftFor-now.Sub(a), time.Second/60))
+	scrim := theme.TokensFor(true).Scalar["backdrop-scrim"]
+	reduced := calm()
+	st := &washState{}
+	// The page shown and where the transition to it stands.
+	type look struct {
+		key      string
+		g        reelGeom
+		shifting bool
 	}
-	if out := st.prev.out; !out.IsZero() {
-		if left := washFade - now.Sub(out); left > 0 {
-			c.After(left)
-		} else {
-			st.prev = washLive{}
+	pageAt := func() *reelPage {
+		if d.in == nil || len(d.pages) == 0 {
+			return nil
 		}
+		return &d.pages[d.at]
 	}
-	drift := !reduced && r.env.Motion.Ambient()
-	box.Children(func() {
-		kit.Backdrop(c.Key("base"), r.env.Art, opts, nil).Absolute().Top(0).Left(0).Right(0).Bottom(0)
-		r.washLayer(c, &st.prev, drift, scrim)
-		r.washLayer(c, &st.cur, drift, scrim)
+	var stop func()
+	ui.WatchFunc(func() look {
+		d.ver.Track()
+		gm := g.Get()
+		return look{key: washSceneOf(d.in, pageAt(), gm).Key, g: gm, shifting: d.shifting(c.Now())}
+	}, func(l, _ look) {
+		now := c.Now()
+		pg := pageAt()
+		st.step(washSceneOf(d.in, pg, l.g), now, l.shifting, reduced)
+		r.washPrefetch(d.in, pg, l.g)
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+		// The pictures show once the transition has settled; the scene that
+		// left is let go once it has faded out.
+		wait := time.Duration(0)
+		if a := d.arrived; st.cur.hold && !a.IsZero() {
+			wait = max(shiftFor-now.Sub(a), time.Second/60)
+		}
+		if out := st.prev.out; !out.IsZero() {
+			if left := washFade - now.Sub(out); left > 0 && (wait == 0 || left < wait) {
+				wait = left
+			}
+		}
+		if wait > 0 {
+			stop = c.After(wait, func() {
+				stop = nil
+				now := c.Now()
+				if !st.prev.out.IsZero() && now.Sub(st.prev.out) >= washFade {
+					st.prev = washLive{}
+				}
+				st.step(st.cur.scene, now, d.shifting(now), reduced)
+			})
+		}
+	}, func(a, b look) bool { return a == b })
+	ui.OnCleanup(func() {
+		if stop != nil {
+			stop()
+		}
 	})
-	r.washPrefetch(c, in, pg, g)
+	src := ui.NewMemo(func() string {
+		d.ver.Track()
+		if it := washItemOf(d.in, pageAt()); it != nil {
+			return kit.BackdropURL(artOf(*it, true))
+		}
+		return ""
+	})
+	color := ui.NewMemo(func() string {
+		d.ver.Track()
+		if it := washItemOf(d.in, pageAt()); it != nil {
+			return it.Color
+		}
+		return ""
+	})
+	layers := ui.NewMemoFunc(func() []washLayerKey {
+		gm := g.Get()
+		st.ver.Track()
+		var out []washLayerKey
+		for _, lv := range []washLive{st.prev, st.cur} {
+			if lv.scene.Key != "" {
+				out = append(out, washLayerKey{lv.scene.Key, gm})
+			}
+		}
+		return out
+	}, slices.Equal[[]washLayerKey])
+	box.Children(func() {
+		kit.Backdrop(r.env.Art, kit.BackdropOpts{Src: src.Get, Color: color.Get, Tone: kit.ToneGround, Scrim: scrim}, nil).
+			Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0))
+		var cur washLayerKey
+		kept := theme.Keep(func() { r.washLayer(st, cur.key, scrim) }) // in the reel's colours
+		ui.For(layers, func(k washLayerKey) string { return k.key }, func(k washLayerKey) {
+			cur = k
+			kept()
+		})
+	})
 }
 
-// washLayer builds a scene shown (or held): its pictures in their zone
-// under its mask, or its columns of colour, each under its feather, and the
-// scrim over them.
-func (r *replay) washLayer(c *ui.Context, lv *washLive, drift bool, scrim float32) {
-	s := lv.scene
-	if s.Key == "" {
-		return
-	}
-	base := kit.PlatesOpts{In: lv.in, Out: lv.out, Hold: lv.hold}
-	if len(s.Plates) > 0 {
-		o := base
-		o.Plates = s.Plates
-		if drift && s.Drift > 0 && !lv.shown.IsZero() {
-			o.Drift = &kit.PlateDrift{Start: lv.shown, Period: theme.Current().Motion["drift"].Duration, Y: -s.Drift}
+// washLayer makes the scene with key: its pictures in their zone under its
+// mask, or its columns of colour, each under its feather, and the scrim over
+// them. What the layer is (its fades, its drift) follows the state.
+func (r *replay) washLayer(st *washState, key string, scrim float32) {
+	drift := !calm() && ui.Untrack(func() bool { return r.env.Motion.Ambient() })
+	s := st.live(key).scene
+	opts := func(plates []kit.Plate, scrimOf float32, driftOn bool) func() kit.PlatesOpts {
+		return func() kit.PlatesOpts {
+			lv := st.live(key)
+			o := kit.PlatesOpts{Plates: plates, In: lv.in, Out: lv.out, Hold: lv.hold, Scrim: scrimOf}
+			if driftOn && drift && lv.scene.Drift > 0 && !lv.shown.IsZero() {
+				o.Drift = &kit.PlateDrift{Start: lv.shown, Period: theme.Current().Motion["drift"].Duration, Y: -lv.scene.Drift}
+			}
+			return o
 		}
-		kit.Plates(c.Key("plates:"+s.Key), r.env.Art, o).Absolute().Left(s.Zone.X).Top(s.Zone.Y).Width(s.Zone.W).Height(s.Zone.H).
-			Masks(s.Mask.layers(s.Zone)...)
+	}
+	if len(s.Plates) > 0 {
+		kit.Plates(r.env.Art, opts(s.Plates, 0, true)).Key("plates:"+key).
+			Style(style.Position(style.Absolute), style.Left(s.Zone.X), style.Top(s.Zone.Y), style.Width(s.Zone.W), style.Height(s.Zone.H)).
+			Mask(s.Mask.layers(s.Zone)...)
 	}
 	for i, f := range s.Fields {
-		o := base
-		o.Plates = []kit.Plate{f.Plate}
-		el := kit.Plates(c.Key("field:"+s.Key+":"+strconv.Itoa(i)), r.env.Art, o).Absolute().
-			Left(f.Rect.X).Top(f.Rect.Y).Width(f.Rect.W).Height(f.Rect.H)
+		el := kit.Plates(r.env.Art, opts([]kit.Plate{f.Plate}, 0, false)).Key("field:"+key+":"+strconv.Itoa(i)).
+			Style(style.Position(style.Absolute), style.Left(f.Rect.X), style.Top(f.Rect.Y), style.Width(f.Rect.W), style.Height(f.Rect.H))
 		if f.Clear != f.Whole {
-			el.MaskLinearGradient(f.gradient())
+			el.Mask(ui.Mask{Image: f.gradient()})
 		}
 	}
 	if len(s.Fields) > 0 {
-		o := base
-		o.Scrim = max(scrim, s.Scrim)
-		kit.Plates(c.Key("scrim:"+s.Key), r.env.Art, o).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		kit.Plates(r.env.Art, opts(nil, max(scrim, s.Scrim), false)).Key("scrim:"+key).
+			Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0))
 	}
 }
 
@@ -743,11 +834,12 @@ func washAhead(in *reelInput, pg *reelPage, g reelGeom) []kit.Plate {
 }
 
 // washPrefetch asks for the next page's background while this one shows,
-// so it never arrives without its pictures (see layerPrefetch).
-func (r *replay) washPrefetch(c *ui.Context, in *reelInput, pg *reelPage, g reelGeom) {
+// so it never arrives without its pictures (see layerPrefetch). Call it in a
+// watch's apply: the pictures are held until it runs again.
+func (r *replay) washPrefetch(in *reelInput, pg *reelPage, g reelGeom) {
 	d := &r.reel
 	if in == nil || pg == nil || d.at+1 >= len(d.pages) || pg != &d.pages[d.at] {
 		return
 	}
-	kit.PrefetchPlates(c, r.env.Art, washAhead(in, &d.pages[d.at+1], g))
+	kit.PrefetchPlates(r.env.Art, washAhead(in, &d.pages[d.at+1], g))
 }

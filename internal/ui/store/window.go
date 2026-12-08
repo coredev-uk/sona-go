@@ -3,8 +3,9 @@ package store
 // Window is the main window as the features see it (module.Env.Window):
 // whether it has the keyboard focus, whether it is full screen, and the call
 // that puts it in full screen or takes it out. The shell binds it to the
-// window once that exists and redraws the window on each change of either,
-// so a view that reads them builds again when they change.
+// window once that exists and calls SetFocused and FullScreenChanged as they
+// change; Focused and FullScreen are followed (Version), so a binding that
+// reads them runs again.
 //
 // Without a window (tests that build an Env by hand, before New opened it)
 // it is focused and never full screen, and SetFullScreen does nothing.
@@ -17,6 +18,7 @@ type Window struct {
 	hold      func(reason string) (release func())
 	// holds are the holds KeepScreenOn took, by the view that asked.
 	holds map[string]func()
+	ver   Version
 }
 
 // BindScreen connects what keeps the screen on: hold takes a hold with the
@@ -68,17 +70,33 @@ func (w *Window) Bind(full func() bool, set func(on bool)) {
 }
 
 // SetFocused records whether the main window has the keyboard focus; the
-// shell calls it from the window's focus and blur events.
-func (w *Window) SetFocused(on bool) { w.unfocused = !on }
+// shell calls it as the window's focus changes.
+func (w *Window) SetFocused(on bool) {
+	if w.unfocused == !on {
+		return
+	}
+	w.unfocused = !on
+	w.ver.Bump()
+}
+
+// FullScreenChanged tells what reads FullScreen that the window entered or
+// left full screen; the shell calls it as it does.
+func (w *Window) FullScreenChanged() { w.ver.Bump() }
 
 // Focused reports whether the main window has the keyboard focus: false
 // while another app (or Sona's mini player) has it, or the window is hidden.
-func (w *Window) Focused() bool { return !w.unfocused }
+func (w *Window) Focused() bool {
+	w.ver.Track()
+	return !w.unfocused
+}
 
-// FullScreen reports whether the main window is full screen now, whoever
-// put it there (the window manager's F11, a double click on the title bar,
-// a feature).
-func (w *Window) FullScreen() bool { return w.isFull != nil && w.isFull() }
+// FullScreen reports whether the main window is full screen now, whoever put
+// it there (the window manager's F11, a double click on the title bar, a
+// feature).
+func (w *Window) FullScreen() bool {
+	w.ver.Track()
+	return w.isFull != nil && w.isFull()
+}
 
 // SetFullScreen puts the main window in full screen, or takes it out. A
 // feature that enters it for a view of its own (the music video, full-screen

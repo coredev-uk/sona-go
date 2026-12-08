@@ -19,8 +19,8 @@ func TestTrackOptsTreatsLoadingAsPlaying(t *testing.T) {
 	} {
 		bus.Emit(services.EventPlaybackState, services.PlaybackState{State: state, Current: item})
 		o := env.TrackOpts(nil, true)
-		if o.Playing != want || o.Current != item || !o.Restricted {
-			t.Errorf("%s: Playing %v, Current %v, Restricted %v; want %v, %v, true", state, o.Playing, o.Current, o.Restricted, want, item)
+		if o.Playing() != want || o.Current() != item || !o.Restricted {
+			t.Errorf("%s: Playing %v, Current %v, Restricted %v; want %v, %v, true", state, o.Playing(), o.Current(), o.Restricted, want, item)
 		}
 	}
 }
@@ -29,7 +29,7 @@ func TestTrackOptsTreatsLoadingAsPlaying(t *testing.T) {
 // links need a route a module serves.
 func TestTrackOptsWithoutPlaybackOrRoutes(t *testing.T) {
 	o := (&Env{}).TrackOpts(nil, false)
-	if o.Current != nil || o.Playing || o.OpenArtist != nil || o.OpenAlbum != nil || o.OpenProfile != nil {
+	if o.Current != nil || o.Playing != nil || o.OpenArtist != nil || o.OpenAlbum != nil || o.OpenProfile != nil {
 		t.Errorf("a hand-built Env gives %+v", o)
 	}
 	env := &Env{HasRoute: func(p string) bool { return p == "/artist/x" }}

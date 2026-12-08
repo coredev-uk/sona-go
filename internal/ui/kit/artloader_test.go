@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -34,6 +35,14 @@ func (f *fakeArt) cancelled() int {
 // says which the loader took first.
 func askAs(l *ArtLoader, v *artWindow, r artRank, w int) *cover {
 	return l.cover(v, r, "/art/k1/x.jpg", float32(w), 1)
+}
+
+// holdAs is askAs by something that shows the cover: the claim ends with
+// l.release, as an Artwork's cleanup does.
+func holdAs(l *ArtLoader, r artRank, w int) *cover {
+	cv := askAs(l, nil, r, w)
+	l.hold(cv, nil)
+	return cv
 }
 
 func widths(src *fakeArt) []int {
@@ -103,27 +112,19 @@ func TestLoaderTakesTheMostWantedFirstThenTheEarliestAsked(t *testing.T) {
 	}
 }
 
-func TestLoaderCallsOffWhatAPassDoesNotAskAgain(t *testing.T) {
+func TestLoaderCallsOffWhatNothingHoldsAnyMore(t *testing.T) {
 	src := &fakeArt{gate: make(chan struct{}), entered: make(chan struct{}, 16)}
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 1)
 	defer l.Close()
-	v := &artWindow{}
-	a, b, c := askAs(l, v, rankBuilt, 10), askAs(l, v, rankBuilt, 20), askAs(l, v, rankBuilt, 30)
+	a, b, c := holdAs(l, rankBuilt, 10), holdAs(l, rankBuilt, 20), holdAs(l, rankBuilt, 30)
 	began(t, src, 1) // a is in flight, b and c are queued
-	l.painted(v, 1)  // the pass asked for all three
 	if l.Pending() != 3 {
-		t.Fatalf("%d pending after a pass that asked for every cover", l.Pending())
+		t.Fatalf("%d pending with every cover held", l.Pending())
 	}
 
-	// The next pass asks for a and c: b left the screen, and goes when the
-	// pass is painted, not before.
-	askAs(l, v, rankBuilt, 10)
-	askAs(l, v, rankBuilt, 30)
-	if b.state != coverQueued {
-		t.Fatalf("b is %v before the pass was painted", b.state)
-	}
-	l.painted(v, 1)
+	// b left the screen: its holder was cleaned up.
+	l.release(b, nil)
 	if b.state != coverIdle || a.state != coverQueued || c.state != coverQueued || l.Pending() != 2 {
 		t.Errorf("states a=%v b=%v c=%v, %d pending; want b called off and the others still wanted", a.state, b.state, c.state, l.Pending())
 	}
@@ -142,17 +143,15 @@ func TestLoaderCancelsACoverInFlightAndFetchesItAgainWhenAsked(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	defer l.Close()
-	v := &artWindow{}
-	a := askAs(l, v, rankView, 10)
+	a := holdAs(l, rankView, 10)
 	began(t, src, 1)
-	l.painted(v, 1)
 
-	// The next pass wants another cover only.
-	b := askAs(l, v, rankView, 20)
+	// The page wants another cover only.
+	b := holdAs(l, rankView, 20)
 	began(t, src, 1)
-	l.painted(v, 1)
+	l.release(a, nil)
 	if a.state != coverIdle {
-		t.Fatalf("a is %v after a pass without it", a.state)
+		t.Fatalf("a is %v after its last holder went", a.state)
 	}
 	mt.run(t, 1) // the worker's answer: the request ended with its context
 	if got := src.cancelled(); got != 1 {
@@ -163,7 +162,7 @@ func TestLoaderCancelsACoverInFlightAndFetchesItAgainWhenAsked(t *testing.T) {
 	}
 
 	// Back on screen: it is asked for again, and arrives.
-	askAs(l, v, rankView, 10)
+	holdAs(l, rankView, 10)
 	began(t, src, 1)
 	close(src.gate)
 	// Both requests are recorded only once they pass the gate: wait for
@@ -176,31 +175,31 @@ func TestLoaderCancelsACoverInFlightAndFetchesItAgainWhenAsked(t *testing.T) {
 	}
 }
 
-func TestLoaderEndsPassesOnlyWhenPaintedAndPerWindow(t *testing.T) {
+// A cover is called off only when its last holder is gone, and not when a page
+// that is made again held it again before the sweep: the old element's cleanup
+// comes first, the new one's hold after, and the sweep runs once both are done.
+func TestLoaderKeepsACoverAnyHolderStillWantsOrHoldsAgain(t *testing.T) {
 	src := &fakeArt{gate: make(chan struct{}), entered: make(chan struct{}, 16)}
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 1)
 	defer l.Close()
-	one, two := &artWindow{}, &artWindow{}
-	a := askAs(l, one, rankBuilt, 10)
-	b := askAs(l, one, rankBuilt, 20)
-	y := askAs(l, two, rankBuilt, 30)
+	a, b, y := holdAs(l, rankBuilt, 10), holdAs(l, rankBuilt, 20), holdAs(l, rankBuilt, 30)
+	l.hold(a, nil) // two elements show the same cover
 	began(t, src, 1)
-	l.painted(one, 1)
-	l.painted(two, 1)
-
-	// A pass of one window that is not painted ends nothing, whatever it left
-	// out, and another window's passes never touch its covers.
-	l.begin(two)
-	l.painted(two, 1)
-	l.begin(one)
-	if a.state != coverQueued || b.state != coverQueued || y.state != coverIdle {
-		t.Errorf("states a=%v b=%v y=%v: want y called off by its own window's painted pass, and a and b left alone by that and by their own unpainted one", a.state, b.state, y.state)
+	l.release(a, nil)
+	if a.state != coverQueued {
+		t.Errorf("a is %v with a holder left", a.state)
 	}
-	askAs(l, one, rankBuilt, 10)
-	l.painted(one, 1)
-	if a.state != coverQueued || b.state != coverIdle {
-		t.Errorf("states a=%v b=%v after the painted pass that asked for a only", a.state, b.state)
+	l.sweeping = true // a sweep is due, as it is inside a window
+	l.release(b, nil)
+	l.release(y, nil)
+	l.hold(b, nil) // the page was made again: b is held again
+	l.sweep()
+	if b.state != coverQueued || y.state != coverIdle {
+		t.Errorf("states b=%v y=%v: want b kept (held again) and y called off", b.state, y.state)
+	}
+	if b.rank == rankStale {
+		t.Errorf("b is still ranked as stale after it was asked for again")
 	}
 	close(src.gate)
 }
@@ -212,19 +211,17 @@ func TestLoaderCallsOffCoversWhenThePageThatFollowsHasNone(t *testing.T) {
 	defer l.Close()
 	theme.SetMode(theme.ModeLight)
 	defer theme.SetMode(theme.ModeSystem)
-	covers := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		end := l.Pass(c)
-		root := ui.Column(c).Fill()
-		root.Draw(func(p *ui.Painter, _ ui.Rect) { end(p) })
+	covers := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 		root.Children(func() {
-			if covers {
-				Artwork(c.Key("a"), l, "/art/k1/300x300.jpg", 50, ArtOpts{})
-				Artwork(c.Key("b"), l, "/art/k2/300x300.jpg", 50, ArtOpts{})
-			} else {
-				ui.Text(c, "Settings")
-			}
+			ui.Show(covers, func() {
+				Artwork(l, "/art/k1/300x300.jpg", 50, ArtOpts{})
+				Artwork(l, "/art/k2/300x300.jpg", 50, ArtOpts{})
+			}, func() {
+				ui.Text("Settings")
+			})
 		})
 	}, 200, 200)
 	tt.Frame()
@@ -232,10 +229,11 @@ func TestLoaderCallsOffCoversWhenThePageThatFollowsHasNone(t *testing.T) {
 	if l.Pending() != 2 {
 		t.Fatalf("%d covers pending on the page with two", l.Pending())
 	}
-	covers = false
+	covers.Set(false)
 	tt.Frame()
+	tt.Advance(time.Millisecond) // the window's clock runs the sweep
 	if l.Pending() != 0 {
-		t.Errorf("%d covers pending on a page that builds none: the pass ended without being told", l.Pending())
+		t.Errorf("%d covers pending on a page that shows none: the covers were not called off", l.Pending())
 	}
 	mt.run(t, 1)
 	if got := src.cancelled(); got != 1 {
@@ -250,11 +248,11 @@ func TestArtworkOnScreenIsWantedBeforeTheRestOfThePage(t *testing.T) {
 	defer l.Close()
 	theme.SetMode(theme.ModeLight)
 	defer theme.SetMode(theme.ModeSystem)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Scroll(c).Fill().Children(func() {
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			for i := range 10 {
-				Artwork(c.Key(i), l, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, ArtOpts{})
+				Artwork(l, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, ArtOpts{})
 			}
 		})
 	}, 200, 250)
@@ -276,16 +274,16 @@ func TestPrefetchAsksAtTheSizeArtworkWouldAndDrawsNothing(t *testing.T) {
 	defer l.Close()
 	theme.SetMode(theme.ModeLight)
 	defer theme.SetMode(theme.ModeSystem)
-	shown := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Fill().Children(func() {
-			PrefetchArtwork(c, l, "/art/k1/x.jpg", 40, ArtOpts{Aspect: 2})
-			PrefetchArtwork(c, l, "", 40, ArtOpts{})
-			PrefetchArtwork(c, nil, "/art/k1/x.jpg", 40, ArtOpts{})
-			if shown {
-				Artwork(c.Key("a"), l, "/art/k1/x.jpg", 40, ArtOpts{Aspect: 2})
-			}
+	shown := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			PrefetchArtwork(l, "/art/k1/x.jpg", 40, ArtOpts{Aspect: 2})
+			PrefetchArtwork(l, "", 40, ArtOpts{})
+			PrefetchArtwork(nil, "/art/k1/x.jpg", 40, ArtOpts{})
+			ui.Show(shown, func() {
+				Artwork(l, "/art/k1/x.jpg", 40, ArtOpts{Aspect: 2})
+			})
 		})
 	}, 100, 100)
 	tt.Frame()
@@ -296,8 +294,8 @@ func TestPrefetchAsksAtTheSizeArtworkWouldAndDrawsNothing(t *testing.T) {
 	if got := len(tt.Texts()); got != 0 {
 		t.Errorf("prefetching built %d texts", got)
 	}
-	// What a pass shows is not asked ahead of itself: the same cover, built.
-	shown = true
+	// What shows is not asked ahead of itself: the same cover, built.
+	shown.Set(true)
 	tt.Frame()
 	if len(l.covers) != 1 || cv.rank == rankAhead || l.covers[artKey{"/art/k1/x.jpg", 40, 20}] != cv {
 		t.Errorf("a cover shown and prefetched is still only ahead: %v", cv.rank)
@@ -471,75 +469,76 @@ func TestLoaderDropsTheLeastRecentlyAskedCoversOverItsByteBudget(t *testing.T) {
 	load(2)
 }
 
-// A page that asks for more than the budget at once (a large 2x window, a long
-// grid built whole) must keep every cover its pass asked for: dropping the
-// ones on screen would show their placeholders, decode them again and trim
-// again, for ever.
-func TestLoaderNeverTrimsWhatTheCurrentPassAsksFor(t *testing.T) {
+// A page that holds more than the budget at once (a large 2x window, a long
+// grid built whole) must keep every cover it holds: dropping the ones on screen
+// would show their placeholders, decode them again and trim again, for ever.
+func TestLoaderNeverTrimsWhatIsHeld(t *testing.T) {
 	src := &fakeArt{}
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	defer l.Close()
 	l.maxBytes = 3*40_000 + 3_000 // three of the six covers below
-	v := &artWindow{}
 	const n = 6
-	pass := func() {
-		for i := range n {
-			l.cover(v, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
-		}
+	var held []*cover
+	for i := range n {
+		cv := l.cover(nil, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
+		l.hold(cv, nil)
+		held = append(held, cv)
 	}
 	allReady := func(when string) {
 		t.Helper()
 		for i := range n {
 			if cv := l.covers[artKey{"/art/k" + strconv.Itoa(i) + "/x.jpg", 100, 100}]; cv == nil || cv.state != coverReady {
-				t.Fatalf("%s: cover %d is not ready: a pass that asks for it must keep it", when, i)
+				t.Fatalf("%s: cover %d is not ready: a held cover must be kept", when, i)
 			}
 		}
 	}
-	pass()
 	mt.run(t, n)
-	allReady("first pass")
+	allReady("first load")
 	gets := len(src.requests())
-	for round := range 3 { // frames painted and built again, the main thread run to idle
-		l.painted(v, 1)
-		pass()
+	for round := range 3 { // asked again as the page is built again, the main thread run to idle
+		for i := range n {
+			l.cover(nil, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
+		}
 		mt.run(t, 0)
-		allReady("later pass " + strconv.Itoa(round))
+		allReady("later ask " + strconv.Itoa(round))
 	}
 	if got := len(src.requests()); got != gets || got != n {
 		t.Errorf("%d requests for %d covers: the loader fetched covers again", got, n)
 	}
-	// Once the page moves on, the covers nobody asks for any more are what the
+	// Once the page moves on, the covers nobody holds any more are what the
 	// budget frees.
-	l.painted(v, 1)
-	l.cover(v, rankView, "/art/k9/x.jpg", 100, 100)
+	for _, cv := range held {
+		l.release(cv, nil)
+	}
+	l.cover(nil, rankView, "/art/k9/x.jpg", 100, 100)
 	mt.run(t, 1)
 	if l.bytes > l.maxBytes {
 		t.Errorf("%d bytes held after the page moved on, budget %d", l.bytes, l.maxBytes)
 	}
 }
 
-// A pass that is painted without a cover calls off all of what it left out
-// before a worker can take another: cancelling the one in flight frees its
-// worker at once, and a worker free between two call-offs would start a
-// cover that is about to be called off too (a request begun and cancelled
-// for nothing).
-func TestLoaderCallsOffAPassBeforeTheWorkerItFreesTakesAnother(t *testing.T) {
+// A page that goes calls off all of what it held before a worker can take
+// another: cancelling the one in flight frees its worker at once, and a worker
+// free between two call-offs would start a cover that is about to be called off
+// too (a request begun and cancelled for nothing).
+func TestLoaderCallsOffAPageBeforeTheWorkerItFreesTakesAnother(t *testing.T) {
 	src := &fakeArt{gate: make(chan struct{}), entered: make(chan struct{}, 512)}
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 1)
 	defer l.Close()
-	v := &artWindow{}
-	askAs(l, v, rankBuilt, 10)
+	held := []*cover{holdAs(l, rankBuilt, 10)}
 	began(t, src, 1)
 	for i := range 400 {
-		askAs(l, v, rankBuilt, 100+i) // queued behind the one in flight
+		held = append(held, holdAs(l, rankBuilt, 100+i)) // queued behind the one in flight
 	}
-	l.painted(v, 1)
-	l.begin(v)
-	l.painted(v, 1) // the next pass asks for nothing: all 401 are called off
+	l.sweeping = true // the sweep is due, as it is inside a window: it runs after every cleanup
+	for _, cv := range held {
+		l.release(cv, nil)
+	}
+	l.sweep() // all 401 are called off
 	if l.Pending() != 0 {
-		t.Fatalf("%d covers pending after a pass that asked for none", l.Pending())
+		t.Fatalf("%d covers pending after a page that held none", l.Pending())
 	}
 	mt.run(t, 1) // the worker's answer to the one in flight: its context ended
 
@@ -552,9 +551,9 @@ func TestLoaderCallsOffAPassBeforeTheWorkerItFreesTakesAnother(t *testing.T) {
 		mt.run(t, 1)
 	}
 	if got := src.cancelled(); got != 1 {
-		t.Errorf("%d requests begun and cancelled, want the one in flight: a cover called off in the same pass was started first", got)
+		t.Errorf("%d requests begun and cancelled, want the one in flight: a cover called off in the same sweep was started first", got)
 	}
 	if got := widths(src); len(got) != 1 || got[0] != 7 {
-		t.Errorf("requests %v, want only the cover asked after the pass", got)
+		t.Errorf("requests %v, want only the cover asked after the page", got)
 	}
 }

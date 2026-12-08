@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -17,14 +18,34 @@ type markdownApp struct {
 
 func newMarkdownApp(t *testing.T, src string) (*markdownApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
-	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	a := &markdownApp{src: src}
-	a.md = NewMarkdown(func(url string) { a.opened = append(a.opened, url) })
-	return a, ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Padding(20).Width(480).Children(func() { a.md.View(c, a.src) })
+	return a, a.run(t, func(url string) { a.opened = append(a.opened, url) })
+}
+
+// run shows the Markdown, its links opening through open, in a view made
+// again when the look changes, as the shell makes a window's content.
+func (a *markdownApp) run(t *testing.T, open func(url string)) *ui.Tester {
+	t.Helper()
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	a.md = NewMarkdown(open)
+	return ui.NewTester(func() {
+		theme.Apply()
+		ui.DynamicOn(theme.CurrentLook, func(theme.Look) {
+			ui.Column().Style(s.Padding(20), s.Width(480)).Children(func() { a.md.View(a.src) })
+		})
 	}, 560, 400)
+}
+
+// clickLink presses the link named name, which sits in a paragraph of its
+// own text: assistive technology tells where it is.
+func clickLink(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	l, ok := tt.AccessByRole(ui.RoleLink, name)
+	if !ok {
+		t.Fatalf("no link %q: %q", name, tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: l.Bounds.X + l.Bounds.W/2, Y: l.Bounds.Y + l.Bounds.H/2})
 }
 
 // What GitHub's release notes use: headings, bullet lists, bold, italic,
@@ -87,21 +108,15 @@ func TestMarkdownLookFollowsTheTokens(t *testing.T) {
 func TestMarkdownLinksOpenOnlyWebAddresses(t *testing.T) {
 	a, tt := newMarkdownApp(t, "[a](https://example.test/a) [b](http://example.test/b) [c](mailto:a@example.test) [d](file:///etc/passwd) [e](javascript:alert(1)) [f](C:\\Windows\\calc.exe) [g](relative/path) [h](#anchor)")
 	for _, text := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
-		r, ok := tt.Find(text)
-		if !ok {
-			t.Fatalf("no %q on screen: %q", text, tt.Texts())
-		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		clickLink(t, tt, text)
 	}
 	if got, want := strings.Join(a.opened, " "), "https://example.test/a http://example.test/b mailto:a@example.test"; got != want {
 		t.Errorf("opened %q, want %q", got, want)
 	}
-	a.md = NewMarkdown(nil)
-	a.opened = nil
-	tt.Frame()
-	r, _ := tt.Find("a")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	if len(a.opened) != 0 {
-		t.Errorf("a Markdown with no opener opened %q", a.opened)
+	b := &markdownApp{src: a.src}
+	tt = b.run(t, nil)
+	clickLink(t, tt, "a")
+	if len(b.opened) != 0 {
+		t.Errorf("a Markdown with no opener opened %q", b.opened)
 	}
 }

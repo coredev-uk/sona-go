@@ -9,15 +9,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/library"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
+
+// clickTimes presses and releases the pointer at p n times in a row, the
+// presses counted as a double or triple click (Tester.ClickAt counts one).
+func clickTimes(tt *uitest.Session, p ui.Point, n int) {
+	for i := 1; i <= n; i++ {
+		tt.PressButton(p, 0, i)
+		tt.ReleaseButton(p, 0)
+	}
+}
 
 // fakes: the services the page asks of, answering from the test's data and
 // noting what was asked. Hermetic: no network, no database.
@@ -231,9 +242,10 @@ type rig struct {
 	radio   *fakeRadio
 	states  *fakeStates
 	now     time.Time
-	routes  map[string]bool // what HasRoute says, by prefix
-	ready   bool            // the page is built once the test has set its data
-	animate bool            // a test that checks motion keeps the animations
+	routes  map[string]bool  // what HasRoute says, by prefix
+	ready   *ui.Signal[bool] // the page is built once the test has set its data
+	follow  bool             // a test that changes the theme: the content is made again with it, as the shell's is
+	animate bool             // a test that checks motion keeps the animations
 }
 
 // newRig shows /album/<path> in a w×h window. Every route is ported unless
@@ -245,7 +257,7 @@ func newRig(t *testing.T, path string, w, h int, opts ...uitest.Option) *rig {
 		cat:   &fakeCatalog{pages: map[string]services.CatalogAlbum{}},
 		lib:   &fakeLibrary{albums: map[string]services.AlbumDetail{}},
 		queue: &fakeQueue{}, radio: &fakeRadio{}, states: &fakeStates{inLib: map[string]bool{}, rating: map[string]int{}},
-		now: time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC),
+		now: time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC), ready: ui.NewSignal(false),
 	}
 	r.h = uitest.New(t, opts...)
 	// The covers come from a generator: nothing fails and is asked for again.
@@ -269,6 +281,7 @@ func (r *rig) start(path string, w, h int) *rig {
 	}
 	r.a = newAlbum(env)
 	env.Actions = kit.NewActionRegistry(r.a.module().Actions...)
+	env.Actions.SetPoster(r.h.Main.Post) // menu data loaded on a goroutine comes back on the test's main thread
 	r.a.menus = kit.NewActionMenus(env.Actions, nil)
 	r.a.lib, r.a.cat, r.a.radio = r.lib, r.cat, r.radio
 	// The sign-in state the auth module keeps in the cache.
@@ -276,21 +289,31 @@ func (r *rig) start(path string, w, h int) *rig {
 	env.Queue = kit.NewQueueCommands(kit.QueueDeps{Svc: r.queue, Play: env.Play, Post: env.Post})
 	env.ItemStates = kit.NewItemStates(env.Queries, env.Post, r.states)
 	r.a.now = func() time.Time { return r.now }
-	r.tt = r.h.Tester(r.t, func(c *ui.Context) {
+	r.tt = r.h.Tester(r.t, func() {
+		c := ui.Current()
 		if !r.animate {
 			c.DisableAnimations()
 		}
-		if !r.ready {
-			return // the test is still putting its data in place
-		}
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
-				if rt.Match(albumPath) {
-					r.a.page(c, rt)
-					kit.OverlayLayer(c)
-					return
+		// The test is still putting its data in place until it opens.
+		// The shell makes the content again when the look changes.
+		ui.Show(r.ready, func() {
+			look := func() theme.Look {
+				if !r.follow {
+					return theme.Look{}
 				}
-				ui.Text(c, "page "+rt.Path())
+				return theme.CurrentLook()
+			}
+			ui.DynamicOn(look, func(theme.Look) {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+					r.router.View(func(rt *ui.Route) {
+						if rt.Match(albumPath) {
+							r.a.page(rt)
+							kit.OverlayLayer()
+							return
+						}
+						ui.Text("page " + rt.Path())
+					})
+				})
 			})
 		})
 	}, w, h)
@@ -307,14 +330,14 @@ func (r *rig) unported(prefixes ...string) {
 
 // open lets the page build: the data the test put in place is what it loads.
 func (r *rig) open() {
-	r.ready = true
+	r.ready.Set(true)
 	r.tt.Drain()
 }
 
 // shows draws frames until every text is on screen.
 func (r *rig) shows(texts ...string) {
 	r.t.Helper()
-	if !r.ready {
+	if !r.ready.Peek() {
 		r.open()
 	}
 	r.tt.Until(fmt.Sprintf("%q on screen", texts), r.tt.Shows(texts...))

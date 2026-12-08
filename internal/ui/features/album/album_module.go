@@ -45,7 +45,7 @@ func New(env *module.Env) module.Module {
 // newAlbum is the page's state over an Env; the services are set by New
 // (tests set fakes).
 func newAlbum(env *module.Env) *album {
-	a := &album{env: env, now: time.Now}
+	a := &album{env: env, now: time.Now, scrolls: &kit.PageMemory[*ui.ScrollState]{}}
 	a.menus = kit.NewActionMenus(env.Actions, nil)
 	a.pageState = &pageState{}
 	if env.Surfaces != nil {

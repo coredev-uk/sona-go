@@ -1,63 +1,47 @@
 package kit
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
 // controlsPopupPanel styles the panel of a Select's or Combobox's options: a
-// popover with 4px inside, a border and the floating shadow, 4px off its
-// field.
+// popover with 4px inside, a border and the floating shadow. MyGo places it
+// 4px off its field and caps its height to the room there is.
 func controlsPopupPanel(panel ui.Element) ui.Element {
 	sh := theme.Current().Shadow["float"]
-	return panel.Margin(4, 0, 4, 0).Padding(4).Radius(controlsRadius("md")).
-		Background(theme.C("popover")).Border(1, theme.C("border")).Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color)
-}
-
-// controlsPopupHeight is how tall a popup's list may be: the room below its
-// anchor, or above it where that is more, less the panel's own padding
-// (items past it scroll). The first frame, with no bounds yet, gets 320.
-func controlsPopupHeight(c *ui.Context, anchor ui.Element) float32 {
-	_, wh := c.Size()
-	b := anchor.Bounds()
-	if b.H == 0 {
-		return 320
-	}
-	room := max(wh-(b.Y+b.H), b.Y)
-	return max(room-4-4-8-2-8, 96) // margin, padding, border and the window's edge
+	return panel.Style(style.Padding(4), style.Radius(controlsRadius("md")), style.Background(theme.C("popover")),
+		style.BorderWidth(1), style.BorderColor(theme.C("border")),
+		style.Shadow(style.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
 }
 
 // controlsOption styles an option row of a popup (SelectItem's classes): 8px
 // left, 32 right for the check at its end, 4px radius, accent tint while
 // highlighted, 50% when disabled. It builds its label and the check.
-func controlsOption(c *ui.Context, item ui.Element, label string, highlighted, chosen, disabled bool) {
-	item.Padding(6, 8, 6, 8).Gap(8).Radius(controlsRadius("sm")).AlignItems(ui.Center).FillWidth()
-	if highlighted && !disabled {
+// label is a string, or a function, signal or memo giving one; highlighted
+// and chosen follow state.
+func controlsOption(item ui.Element, label any, highlighted, chosen func() bool, disabled bool) {
+	item.Style(style.Padding(6, 8, 6, 8), style.Gap(8), style.Radius(controlsRadius("sm")), style.Align(style.Center), style.Width(style.Fill))
+	if !disabled {
 		// The tint alone is about 1.1:1 on the popover: the inset ring is the
 		// keyboard highlight (site/src/content/docs/contributing/accessibility.md, "Focus").
-		ring, radius := theme.C("ring"), controlsRadius("sm")
-		item.Background(theme.C("accent")).TextColor(theme.C("accent-foreground")).
-			DrawOver(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, ring, radius, 2) })
-	}
-	if disabled {
+		item.Style(style.When(highlighted,
+			style.Background(theme.C("accent")), style.TextColor(theme.C("accent-foreground")),
+			style.Shadow(style.BoxShadow{Spread: 2, Color: theme.C("ring"), Inset: true})))
+	} else {
 		item.Disabled(true)
 	}
 	item.Children(func() {
-		theme.Text(c, label, "body").SingleLine().Grow(1)
-		if chosen {
-			ui.Icon(c, theme.Icon("check")).FontSize(16).Shrink(0)
-		} else {
-			ui.Box(c).Size(16, 16).Shrink(0)
-		}
+		textOf(label, "body").Style(style.SingleLine(true), style.Grow(1))
+		ui.Icon(theme.Icon("check")).Style(style.FontSize(16), style.NoShrink(true), style.Opacity(func() float32 {
+			if chosen() {
+				return 1
+			}
+			return 0
+		}))
 	})
-}
-
-// optionRow makes a row of a select's list box an option, checked
-// (aria-selected) while chosen: a screen reader reads "Pro, selected", as
-// MyGo's SelectBase makes its popup a list box.
-func optionRow(item ui.Element, label string, chosen bool) ui.Element {
-	return item.Role(ui.RoleOption).Label(label).Checked(chosen)
 }
 
 // SelectItem is one row of a Select's list: an option, a group label or a
@@ -79,7 +63,7 @@ const (
 	selectSeparator
 )
 
-// SelectOption is a choosable row: Value is what *value gets, Label what
+// SelectOption is a choosable row: Value is what value gets, Label what
 // shows.
 func SelectOption(value, label string) SelectItem { return SelectItem{Value: value, Label: label} }
 
@@ -95,148 +79,128 @@ func SelectLabel(label string) SelectItem { return SelectItem{Label: label, kind
 // SelectSeparator is a line between groups of options.
 func SelectSeparator() SelectItem { return SelectItem{kind: selectSeparator} }
 
-// SelectOpts are the options of Select.
+// SelectOpts are the options of Select. The fields marked "any" take a
+// value, or a function, signal or memo giving one (see controls_common.go).
 type SelectOpts struct {
 	// Small makes the trigger 32 high instead of 36.
 	Small bool
-	// Placeholder shows (muted) while *value is none of the options.
-	Placeholder string
-	// A11yLabel names the select for assistive technology and tests.
-	A11yLabel string
-	Disabled  bool
-	// Invalid draws the destructive border and tells assistive technology
-	// the choice is not valid, reading Error ("Invalid" when empty).
-	Invalid bool
-	Error   string
+	// Placeholder (a string) shows (muted) while the value is none of the
+	// options.
+	Placeholder any
+	// A11yLabel (a string) names the select for assistive technology and
+	// tests.
+	A11yLabel any
+	// Disabled is a bool.
+	Disabled any
+	// Invalid (a bool) draws the destructive border and tells assistive
+	// technology the choice is not valid, reading Error (a string; "Invalid"
+	// when empty).
+	Invalid any
+	Error   any
 	// Width fixes the trigger's width; 0 fits its text.
 	Width float32
 }
 
-// Select is a drop-down choosing the Value of one of items into *value: the
-// trigger shows the choice and a chevron; a click, or Enter, Space or an
-// arrow with the focus on it, opens the list, where the arrows, Home and
-// End move, Enter, Space or a click chooses, and Escape closes and returns
-// the focus to the trigger. A long list scrolls. The chosen row ends with a
-// check. Changed reports a new choice. (shared/ui/select.tsx)
-func Select(c *ui.Context, value *string, items []SelectItem, o SelectOpts) ui.Element {
-	sel := ui.SelectBase(c, value)
+// selectItemsOf is a Select's items, given as a []SelectItem, or a function,
+// signal or memo giving one, as a function.
+func selectItemsOf(v any) func() []SelectItem {
+	switch x := v.(type) {
+	case []SelectItem:
+		return func() []SelectItem { return x }
+	case func() []SelectItem:
+		return x
+	case *ui.Signal[[]SelectItem]:
+		return x.Get
+	case *ui.Memo[[]SelectItem]:
+		return x.Get
+	}
+	panic("kit: Select's items are a []SelectItem, or a function, signal or memo giving one")
+}
+
+// selectShown is what a Select's trigger shows: the chosen option's label,
+// or the placeholder.
+type selectShown struct {
+	label, lang string
+	placeholder bool
+}
+
+// Select is a drop-down choosing the Value of one of items (a
+// []SelectItem, or a function, signal or memo giving one, read as the list
+// opens) into value: the trigger shows the choice and a chevron; a click, or
+// Enter, Space or an arrow with the focus on it, opens the list, where the
+// arrows, Home and End move, Enter, Space or a click chooses, and Escape
+// closes and returns the focus to the trigger. A long list scrolls. The
+// chosen row ends with a check. Read the choice from value.
+// (shared/ui/select.tsx)
+func Select(value *ui.Signal[string], items any, o SelectOpts) ui.Element {
+	list := selectItemsOf(items)
+	sel := ui.SelectBase(value)
 	h := float32(controlsFieldHeight)
 	if o.Small {
 		h = 32
 	}
 	trigger := sel.Trigger
-	trigger.Height(h).PaddingX(12).Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center)
+	trigger.Style(style.Height(h), style.PaddingX(12), style.Gap(8), style.Justify(style.SpaceBetween), style.Align(style.Center),
+		style.Hover(style.Background(theme.C("select-hover"))))
 	if o.Width > 0 {
-		trigger.Width(o.Width)
+		trigger.Style(style.Width(o.Width))
 	}
-	if o.A11yLabel != "" {
-		trigger.Label(o.A11yLabel)
-	}
-	shown, shownLang, placeholder := "", "", true
-	for _, it := range items {
-		if it.kind == selectOption && it.Value == *value {
-			shown, shownLang, placeholder = it.Label, it.Lang, false
+	setLabel(trigger, o.A11yLabel)
+	placeholder := getter[string](o.Placeholder)
+	shown := ui.NewMemo(func() selectShown {
+		v := value.Get()
+		for _, it := range list() {
+			if it.kind == selectOption && it.Value == v {
+				return selectShown{label: it.Label, lang: it.Lang}
+			}
 		}
-	}
-	if placeholder {
-		shown = o.Placeholder
-	}
-	trigger.Value(shown).Lang(shownLang)
-	controlsFieldFace(trigger, trigger.Focused(), o.Invalid, o.Disabled)
-	invalidFor(trigger, o.Invalid, o.Error)
-	if trigger.Hovered() && !o.Disabled {
-		trigger.Background(theme.C("select-hover"))
-	}
-	trigger.Children(func() {
-		t := theme.Text(c, shown, "body").SingleLine().Shrink(1).MinWidth(0)
-		if placeholder {
-			t.TextColor(theme.C("muted-foreground"))
-		}
-		theme.Glyph(c, "chevron-down", 16, theme.GlyphOpts{Color: theme.C("foreground"), Inherit: true}).Opacity(0.5).Shrink(0)
+		return selectShown{label: placeholder(), placeholder: true}
 	})
-	width := trigger.Bounds().W
-	align := ui.Local(trigger, "align", func() selectAlign { return selectAlign{} })
-	open := false
+	trigger.Value(func() string { return shown.Get().label }).Lang(func() string { return shown.Get().lang })
+	fieldFace(trigger, false, o.Disabled)
+	setError(trigger, o.Invalid, o.Error)
+	trigger.Children(func() {
+		theme.Text(func() string { return shown.Get().label }, "body").Style(style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
+			style.When(func() bool { return shown.Get().placeholder }, style.TextColor(theme.C("muted-foreground"))))
+		theme.Glyph("chevron-down", 16, theme.GlyphOpts{Color: theme.C("foreground"), Inherit: true}).Style(ui.LiveOpacity(0.5), style.NoShrink(true))
+	})
+	var seat *selectSeat
 	sel.Popup(func(panel ui.Element) {
-		open = true
-		controlsPopupPanel(panel).MinWidth(max(width, 128)).Modal().Label(o.A11yLabel)
-		align.place(c, panel, trigger, placeholder)
-		ui.Scroll(c).MaxHeight(controlsPopupHeight(c, trigger)).Role(ui.RoleGroup).Children(func() {
-			for i, it := range items {
+		width := trigger.Bounds().W
+		name, _ := split[string](o.A11yLabel)
+		controlsPopupPanel(panel).Style(style.MinWidth(max(width, 128))).Label(name)
+		// Tab (and Shift+Tab) keeps the keyboard in the list: only Escape, a
+		// choice or a press outside close it.
+		panel.OnKey(func(ev ui.KeyEvent) bool { return ev.Key == ui.KeyTab })
+		// shadcn's item-aligned popup: the chosen option sits over the
+		// trigger, so that the list reaches above it and below.
+		seat = newSelectSeat(panel, trigger, shown.Peek().placeholder)
+		ui.ScrollView().Children(func() {
+			for i, it := range list() {
 				switch it.kind {
 				case selectLabel:
-					theme.Text(c.Key(i), it.Label, "meta").TextColor(theme.C("muted-foreground")).Padding(6, 8)
+					theme.Text(it.Label, "meta").Style(style.TextColor(theme.C("muted-foreground")), style.Padding(6, 8)).Key(i)
 				case selectSeparator:
-					ui.Box(c.Key(i)).Height(1).FillWidth().Margin(4, -4, 4, -4).Background(theme.C("border"))
+					ui.Box().Key(i).Style(style.Height(1), style.Width(style.Fill), style.Margin(4, -4, 4, -4), style.Background(theme.C("border")))
 				case selectOption:
+					chosen := func() bool { return value.Get() == it.Value }
 					if it.Disabled {
 						// Not an Item: the arrows and Enter pass it by.
-						controlsOption(c, optionRow(ui.Row(c.Key(i)), it.Label, false), it.Label, false, false, true)
+						row := ui.Row().Key(i).Role(ui.RoleOption).Label(it.Label)
+						controlsOption(row, it.Label, nil, chosen, true)
 						continue
 					}
-					item := sel.Item(it.Value).Lang(it.Lang)
-					if it.Value == *value {
-						align.measure(c, panel, item, trigger)
+					item := sel.Item(it.Value).Lang(it.Lang).Key(i).Label(it.Label).FocusRing(false)
+					controlsOption(item, it.Label, item.Focused, chosen, false)
+					if it.Value == value.Peek() {
+						seat.option = item
 					}
-					controlsOption(c, optionRow(item, it.Label, it.Value == *value), it.Label, item.Highlighted(), it.Value == *value, false)
 				}
 			}
 		})
-	})
-	if !open {
-		*align = selectAlign{}
-	}
+		seat.start()
+	}, ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: -h})
 	return trigger
-}
-
-// selectAlign seats a Select's popup as shadcn's item-aligned one: the
-// chosen option over the trigger, the list reaching above and below it (the
-// window's edge moves it back in). The offset is read from the layout of the
-// frames before: the chosen option's place in the panel once the list has
-// scrolled it into view, kept from the second frame that agrees, so that
-// scrolling the list afterwards does not move the panel. Until then, and for
-// a Select showing its placeholder, the popup stays below the trigger.
-type selectAlign struct {
-	dy      float32 // panel top minus trigger top
-	seen    bool    // dy was measured at least once
-	settled bool    // two frames agreed (or measuring took too long): dy stays
-	frames  int
-}
-
-// place seats the panel: hidden, and asking for frames, until the offset is
-// known, so that the list never shows (or takes a press) where it is not
-// going to stay.
-func (a *selectAlign) place(c *ui.Context, panel, trigger ui.Element, placeholder bool) {
-	if placeholder {
-		a.settled = true
-		return
-	}
-	if a.seen {
-		panel.AttachTo(trigger, ui.AnchorTopStart, ui.AnchorTopStart).Top(a.dy)
-	}
-	if a.frames++; a.frames > 8 {
-		a.settled = true // a layout that never agrees shows where it is
-	}
-	if !a.settled {
-		panel.Opacity(0)
-		c.Invalidate()
-	}
-}
-
-func (a *selectAlign) measure(c *ui.Context, panel, option, trigger ui.Element) {
-	pb, ob, tb := panel.Bounds(), option.Bounds(), trigger.Bounds()
-	if a.settled || pb.H == 0 || ob.H == 0 || tb.H == 0 {
-		return
-	}
-	dy := (tb.H-ob.H)/2 - (ob.Y - pb.Y)
-	// The window's edge moves the panel back in: a trigger near the top has
-	// no room above it for the options before the chosen one.
-	_, wh := c.Size()
-	const edge = 4
-	top := min(max(tb.Y+dy, edge), max(wh-pb.H-edge, edge))
-	dy = top - tb.Y
-	a.settled = a.seen && dy == a.dy
-	a.dy, a.seen = dy, true
 }
 
 // SegmentOption is one segment of a Segmented control.
@@ -247,38 +211,93 @@ type SegmentOption[V comparable] struct {
 
 // Segmented is a short row of exclusive choices shown together (two to
 // four): the chosen one is raised, the others muted. For longer lists use
-// Select. label names the group for assistive technology. As in v0.2.0 it is
-// a group of toggle buttons, each its own stop of Tab and pressed while
-// chosen; Enter or Space or a click chooses, the arrows do not move the
-// choice. Changed reports a click on any segment, the chosen one too, as
-// v0.2.0's onChange did. (shared/components/Segmented.tsx)
-func Segmented[V comparable](c *ui.Context, value *V, options []SegmentOption[V], label string) ui.Element {
-	track := ui.Row(c).Height(32).Padding(2).Radius(controlsRadius("md")).Background(theme.C("hover")).
-		AlignItems(ui.Center).Shrink(0).Role(ui.RoleGroup).Label(label)
-	clicked := false
+// Select. label names the group for assistive technology (a string, or a
+// function, signal or memo giving one). As in v0.2.0 it is a group of toggle
+// buttons, each its own stop of Tab and pressed while chosen; Enter or Space
+// or a click chooses, the arrows do not move the choice. on, if given, is
+// told the value of every click on a segment, the chosen one too, as
+// v0.2.0's onChange was. (shared/components/Segmented.tsx)
+func Segmented[V comparable](value *ui.Signal[V], options []SegmentOption[V], label any, on ...func(V)) ui.Element {
+	track := ui.Row().Style(style.Height(32), style.Padding(2), style.Radius(controlsRadius("md")), style.Background(theme.C("hover")), style.Align(style.Center), style.NoShrink(true)).Role(ui.RoleGroup)
+	setLabel(track, label)
 	track.Children(func() {
 		for i, o := range options {
-			on := o.Value == *value
-			s := ui.ButtonBase(c.Key(i)).Height(28).PaddingX(12).Radius(5).Role(ui.RoleToggleButton).Checked(on).Label(o.Label)
-			fg := theme.C("ink-muted")
-			switch {
-			case on:
-				s.Background(theme.C("raised"))
-				fg = theme.C("ink")
-			case s.Hovered():
-				fg = theme.C("ink")
-			}
-			s.TextColor(fg)
-			theme.Fade(s, "press")
-			s.Children(func() { theme.Text(c, o.Label, "secondary").FontWeight(500).SingleLine() })
-			if s.Clicked() {
-				clicked = true
-				*value = o.Value
-			}
+			ui.ButtonBase().Key(i).Style(style.Height(28), style.Padding(0, 12, 0, 12), style.Radius(5), style.Align(style.Center),
+				style.TextColor(theme.C("ink-muted")), style.Hover(style.TextColor(theme.C("ink"))),
+				style.Checked(style.Background(theme.C("raised")), style.TextColor(theme.C("ink")))).
+				Role(ui.RoleToggleButton).Checked(func() bool { return value.Get() == o.Value }).Label(o.Label).
+				Children(func() { theme.Text(o.Label, "secondary").Style(style.FontWeight(500), style.SingleLine(true)) }).
+				OnClick(func() {
+					value.Set(o.Value)
+					for _, fn := range on {
+						fn(o.Value)
+					}
+				}).Style(theme.FadeStyle("press"))
 		}
 	})
-	if clicked {
-		track.SetChanged()
-	}
 	return track
+}
+
+// selectSeat seats a Select's popup as shadcn's item-aligned one: the chosen
+// option over the trigger, the list reaching above and below it (the window's
+// edge moves it back in). The popup is placed over the trigger and moved by
+// what the layout of the frames before says: the chosen option's place in the
+// panel once the list has scrolled it into view, kept from the second frame
+// that agrees, so that scrolling the list afterwards does not move the panel.
+// Until then it is not shown, so that the list never shows (or takes a press)
+// where it is not going to stay. For a Select showing its placeholder the
+// popup stays below the trigger.
+type selectSeat struct {
+	panel, trigger, option ui.Element
+	dy                     *ui.Signal[float32] // how far the panel moves from over the trigger
+	shown                  *ui.Signal[bool]
+	placeholder            bool
+	frames                 int
+	last                   float32
+	seen                   bool
+}
+
+// newSelectSeat starts seating panel, which is placed over trigger.
+func newSelectSeat(panel, trigger ui.Element, placeholder bool) *selectSeat {
+	a := &selectSeat{panel: panel, trigger: trigger, placeholder: placeholder, dy: ui.NewSignal[float32](0), shown: ui.NewSignal(placeholder)}
+	panel.Style(style.Y(a.dy), ui.LiveOpacity(func() float32 {
+		if a.shown.Get() {
+			return 1
+		}
+		return 0
+	}))
+	return a
+}
+
+// start runs the seating, a frame at a time, as the popup is made.
+func (a *selectSeat) start() {
+	if a.placeholder {
+		return
+	}
+	c := ui.Current()
+	size := c.Size()
+	ui.OnFrame(func(ui.Frame) bool {
+		pb, ob, tb := a.panel.Bounds(), a.option.Bounds(), a.trigger.Bounds()
+		if a.frames++; a.frames > 8 {
+			a.shown.Set(true) // a layout that never agrees shows where it is
+			return false
+		}
+		if pb.H == 0 || ob.H == 0 || tb.H == 0 {
+			return true
+		}
+		// Where the panel's top has to be, for the option's middle to be the
+		// trigger's; the window's edge moves it back in.
+		const edge = 4
+		top := tb.Y + (tb.H-ob.H)/2 - (ob.Y - pb.Y)
+		top = min(max(top, edge), max(size.Peek().Height-pb.H-edge, edge))
+		dy := a.dy.Peek() + (top - pb.Y)
+		agreed := a.seen && dy == a.last
+		a.last, a.seen = dy, true
+		a.dy.Set(dy)
+		if agreed {
+			a.shown.Set(true)
+			return false
+		}
+		return true
+	})
 }

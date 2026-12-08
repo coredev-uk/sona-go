@@ -5,9 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/media"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -37,19 +39,15 @@ const (
 	slotFailed                   // it did not load or decode: the still stays
 )
 
-// openPoll is how often a player that is not Ready yet is looked at again:
-// the system wakes the window when its state changes, but not for every
-// step to the first picture (AVFoundation's), and the fade must not wait for
-// some other redraw.
-const openPoll = 50 * time.Millisecond
-
 // motionSlot is one cover's or tile's motion: its decoder from open to
-// close. It lives in the element's Local state, which closes it (Close) once
-// a frame no longer builds the element: nothing needs to be built, painted
-// or polled for a visible slot to stay open, as a paused video or a playing
-// one that paints without building shows.
+// close. It is made with the element and closed (Close) with it, by the
+// element's ui.OnCleanup: nothing needs to be built, painted or polled for a
+// visible slot to stay open, as a paused video or a playing one that paints
+// without building shows. What changes is announced through ver: the layer
+// that shows the video follows it.
 type motionSlot struct {
 	p          *MotionPolicy
+	c          *ui.Context
 	registered bool // in the policy's registry (main thread only)
 
 	url     string
@@ -58,15 +56,27 @@ type motionSlot struct {
 	player  media.Motion
 	cancel  context.CancelFunc
 	attempt int  // tells a late answer from the current one
-	gen     int  // counts players: each fades in
+	gen     int  // counts players: each plays at once and fades in
 	live    bool // Play was the last call
 	err     error
+	failing bool // a clip's failure is on its way to fail
 
-	hotSince time.Time // tiles: when the dwell began
-	rank     int       // tiles: 2 while hovered, 1 with only the focus (see claim)
+	rank int // tiles: 2 while hovered, 1 with only the focus (see claim)
+
+	// ver changes with state and gen; fade is the video's opacity, 0 until it
+	// is Ready, then up over motionFade.
+	ver  store.Version
+	fade *ui.Animated
+	// video is the element showing the player: it paints again as the player
+	// plays or pauses (a paused clip asks for no frames of its own).
+	video ui.Element
 }
 
-func newMotionSlot(p *MotionPolicy) *motionSlot { return &motionSlot{p: p} }
+// newMotionSlot is the slot of the element being made: it belongs to its
+// owner, and the caller closes it with ui.OnCleanup(slot.Close).
+func newMotionSlot(p *MotionPolicy) *motionSlot {
+	return &motionSlot{p: p, c: ui.Current(), fade: ui.NewAnimated(0, ui.Animation{})}
+}
 
 // touch registers the slot with the policy while it holds a file or asks for
 // one.
@@ -77,18 +87,18 @@ func (s *motionSlot) touch() {
 	}
 }
 
-// Close is the element's unmount (ui.Local closes a state that is an
-// io.Closer once a frame no longer builds its element): the decoder goes.
-func (s *motionSlot) Close() error {
+// Close is the element's unmount: the decoder goes.
+func (s *motionSlot) Close() {
 	if s.p == nil { // no policy: nothing is ever opened
-		return nil
+		return
 	}
 	s.release()
-	return nil
 }
 
 // release closes the decoder and forgets the file: nothing wants this
 // motion now (the view is gone, motion is not allowed, the tile went cold).
+// It may run in a cleanup, where no signal is written: what it changes is
+// announced through the Poster.
 func (s *motionSlot) release() {
 	s.attempt++
 	if s.cancel != nil {
@@ -100,19 +110,23 @@ func (s *motionSlot) release() {
 		s.player = nil
 	}
 	s.live, s.state, s.err, s.url, s.px = false, slotIdle, nil, "", 0
-	s.hotSince = time.Time{}
 	if s.p.owner == s {
 		s.p.owner = nil
-		// Tiles that waited for it build again and may play.
-		s.p.post(func() {})
 	}
 	s.p.unregister(s)
 	s.registered = false
+	// Tiles that waited for the motion look again and may play, and what
+	// shows the video lets go of it.
+	s.p.post(func() {
+		s.ver.Bump()
+		s.p.ver.Bump()
+	})
 }
 
 // sync brings the slot to what the view wants: url at px when want, nothing
 // otherwise. It starts the load (off the main thread: the download, the
-// decoder and its first frame) and reads its outcome.
+// decoder and its first frame) and reads its outcome. Call it where a signal
+// may be written (a ui.Watch's apply).
 func (s *motionSlot) sync(url string, px int, want bool) {
 	if !want || url == "" {
 		if s.state != slotIdle {
@@ -128,8 +142,7 @@ func (s *motionSlot) sync(url string, px int, want bool) {
 		}
 		s.url, s.px = url, px
 	}
-	switch s.state {
-	case slotIdle:
+	if s.state == slotIdle {
 		s.state = slotLoading
 		s.attempt++
 		attempt := s.attempt
@@ -140,27 +153,25 @@ func (s *motionSlot) sync(url string, px int, want bool) {
 			player, err := open(ctx, url, px)
 			s.p.post(func() { s.arrived(attempt, player, err) })
 		}()
-	case slotOpening:
-		s.settle()
-	case slotReady:
-		if err := s.player.Err(); err != nil {
-			s.fail(err)
-		}
 	}
 }
 
 // fail ends a player that stopped (its engine's Err): the still stays.
 func (s *motionSlot) fail(err error) {
+	if s.player == nil {
+		return
+	}
 	s.p.outcome("media-error", err)
 	s.err = err
 	s.player.Close()
 	s.player, s.live, s.state = nil, false, slotFailed
+	s.ver.Bump()
 }
 
-// settle moves an opening player on, on the main thread: failed when its
-// system could not play the file, ready once it has its first picture (a
-// decoder's player has it at once). Only a built ui.Video loads a system's
-// player, so fill calls it after building one.
+// settle moves an opening player on: failed when its system could not play the
+// file, ready once it has its first picture (a decoder's player has it at
+// once). Only a built ui.Video loads a system's player, so the layer that
+// builds one calls it as the player becomes Ready.
 func (s *motionSlot) settle() {
 	if s.state != slotOpening {
 		return
@@ -173,7 +184,7 @@ func (s *motionSlot) settle() {
 		return
 	}
 	s.state = slotReady
-	s.gen++ // each player fades in
+	s.ver.Bump()
 	s.p.outcome("playing", nil)
 }
 
@@ -194,18 +205,22 @@ func (s *motionSlot) arrived(attempt int, player media.Motion, err error) {
 			// Feature Pack): nothing will, so motion is off.
 			s.p.codec = ""
 			s.p.outcome("media-error", err)
+			s.p.ver.Bump()
 		case errors.Is(err, media.ErrDecode):
 			s.p.outcome("media-error", err) // the file came, the decoder did not take it
 		default:
 			s.p.outcome("download-failed", err)
 		}
+		s.ver.Bump()
 		return
 	}
 	// A new player plays at once, whatever the view says: play pauses it
 	// when the cover is covered or out of view. The video shows once it is
 	// Ready (settle), which a system's player is not until it is built.
 	s.player, s.state, s.live = player, slotOpening, true
+	s.gen++
 	s.settle()
+	s.ver.Bump() // a clip is Ready already, a system's player is built to load
 }
 
 // play plays or pauses the player (while open) as the view says: a video
@@ -220,51 +235,88 @@ func (s *motionSlot) play(on bool) {
 	} else {
 		s.player.Pause()
 	}
+	if s.video.Valid() {
+		s.video.Repaint()
+	}
 }
 
-// fill builds the muted loop into host once the file is open, with the edge
-// outline of artwork, and fades it in over 300 ms once it is Ready: it has
-// its first picture. A clip (Linux) has it at once and paints its frames in a
-// Draw callback, at the clip's own frame times: a frame of the video paints
-// the cover again and nothing else, the view is not built or laid out for it.
-// A system's player (macOS, Windows) loads its first picture only while a
-// ui.Video builds it, so that video is built, transparent, from the open on,
-// and builds the view for every frame it shows (MyGo's engine players give
-// their pictures to a build only). round makes it a circle. host must be the
-// element the slot lives in or one built each frame.
-func (s *motionSlot) fill(c *ui.Context, host ui.Element, size float32, round bool) ui.Element {
-	if s.state != slotOpening && s.state != slotReady {
-		return host
-	}
+// fill makes host the motion's layer: while the file is open it builds the
+// muted loop into it, with the edge outline of artwork, and fades it in over
+// 300 ms once it is Ready: it has its first picture. A clip (Linux) has it at
+// once and paints its frames in a Draw callback, at the clip's own frame
+// times: a frame of the video paints the cover again and nothing else, the
+// view is not built or laid out for it. A system's player (macOS, Windows)
+// loads its first picture only while a ui.Video is built, so that video is
+// built, transparent, from the open on. round makes it a circle. host is
+// made with the slot's element and closes with it.
+func (s *motionSlot) fill(host ui.Element, size float32, round bool) ui.Element {
 	radius := theme.Current().Radius["sm"]
 	if round {
 		radius = size / 2
 	}
+	host.Style(style.Radius(radius), style.Overflow(style.Clip))
+	edge := theme.C("edge")
+	host.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if s.state == slotReady {
+			p.Border(r, edge.Alpha(s.fade.Peek()), 1, radius)
+		}
+	})
+	ui.Effect(func() {
+		s.fade.Get()
+		host.Repaint()
+	})
+	host.Children(func() {
+		ui.Show(func() bool {
+			s.ver.Track()
+			return s.state == slotOpening || s.state == slotReady
+		}, func() { s.layer(size) })
+	})
+	return host
+}
+
+// layer builds the video of the player open now.
+func (s *motionSlot) layer(size float32) {
 	player := s.player
 	var video ui.Element
-	host.Radius(radius).ClipX().ClipY()
-	host.Children(func() {
-		if clip, ok := player.(*media.Clip); ok {
-			video = ui.Box(c).Size(size, size)
-			video.Draw(func(pt *ui.Painter, r ui.Rect) { clip.Paint(pt, r) })
+	if clip, ok := player.(*media.Clip); ok {
+		video = ui.Box().Style(style.Width(size), style.Height(size)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			clip.Paint(pt, r)
+			if err := clip.Err(); err != nil && !s.failing && s.player == player {
+				// A clip's failure is not a signal: tell the slot after the paint.
+				s.failing = true
+				s.c.Post(func() {
+					s.failing = false
+					if s.player == player {
+						s.fail(err)
+					}
+				})
+			}
+		})
+	} else {
+		video = ui.Video(player.(*ui.VideoPlayer)).Fit(ui.Cover).Style(style.Width(size), style.Height(size))
+	}
+	video.Style(ui.LiveOpacity(s.fade))
+	s.video = video
+	// The video fades in once it has its first picture, and fails as its
+	// engine says it stopped.
+	ui.Watch(func() bool {
+		s.ver.Track()
+		return s.state == slotReady || (s.state == slotOpening && player.Ready())
+	}, func(ready, _ bool) {
+		if !ready {
 			return
 		}
-		video = ui.Video(c, player.(*ui.VideoPlayer)).Size(size, size).Fit(ui.Cover)
+		s.settle()
+		s.fade.Jump(0)
+		s.fade.Play([]ui.Keyframe{{At: 0, Value: 0}, {At: motionFade, Value: 1, Ease: theme.Current().Motion["backdrop"].Ease}})
 	})
-	s.settle() // the build may have loaded the first picture
-	switch s.state {
-	case slotOpening:
-		video.Opacity(0)
-		c.After(openPoll)
-	case slotReady:
-		fade := host.Keyframes(s.gen, []ui.Keyframe{{At: 0, Value: 0}, {At: motionFade, Value: 1, Ease: theme.Current().Motion["backdrop"].Ease}})
-		video.Opacity(fade)
-		edge := theme.C("edge")
-		host.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, edge.Alpha(fade), radius, 1) })
-	default: // it failed as it was built: the still stays
-		video.Opacity(0)
+	if vp, ok := player.(*ui.VideoPlayer); ok {
+		ui.Watch(func() bool { return vp.Err() != nil }, func(failed, _ bool) {
+			if failed && s.player == player {
+				s.fail(vp.Err())
+			}
+		})
 	}
-	return host
 }
 
 // MotionOpts are the options of MotionCover.
@@ -292,26 +344,49 @@ type MotionOpts struct {
 // Windows and GStreamer's on Linux, requested at VideoSize or size × the
 // window's scale (at most 2x). The video plays only while on screen, the
 // window shows and the page is not covered, and is dropped, decoder
-// included, when the policy stops allowing motion or the cover stops being
-// built. On Linux its frames paint at the clip's own frame times without
-// building the view (see fill).
-func MotionCover(c *ui.Context, p *MotionPolicy, l *ArtLoader, art, motion string, size float32, o MotionOpts) ui.Element {
-	root := ui.Box(c).Size(size, size)
-	slot := *ui.Local(root, "motion", func() *motionSlot { return newMotionSlot(p) })
-	v := l.view(c)
+// included, when the policy stops allowing motion or the cover goes. On Linux
+// its frames paint at the clip's own frame times without building the view
+// (see fill).
+func MotionCover(p *MotionPolicy, l *ArtLoader, art, motion string, size float32, o MotionOpts) ui.Element {
+	root := ui.Box().Style(style.Width(size), style.Height(size))
+	slot := newMotionSlot(p)
+	ui.OnCleanup(slot.Close)
+	v := l.view()
+	inView := root.InView(ui.InViewOptions{})
 	root.Draw(func(pt *ui.Painter, _ ui.Rect) { l.noteScale(v, pt.Scale()) })
 	root.Children(func() {
-		Artwork(c.Key("still"), l, art, size, ArtOpts{Round: o.Round, Edge: true, A11yLabel: o.A11yLabel})
+		Artwork(l, art, size, ArtOpts{Round: o.Round, Edge: true, A11yLabel: o.A11yLabel})
 		// Not before the window's scale is known: a first request at the
 		// wrong size would be dropped and the video opened again.
-		want := p.Allowed() && motion != "" && l.scaleKnown(v)
-		px := motionPx(mediaOr(o.VideoSize, size), l.scaleOf(v))
-		slot.sync(motion, px, want)
-		on := want && p.Visible() && (o.Overlay || !p.Covered()) && root.InView()
-		slot.play(on)
-		slot.fill(c, ui.Box(c.Key("video")).Absolute().Top(0).Left(0).Size(size, size).IgnoreInput(true), size, o.Round)
+		ui.Watch(func() motionWant {
+			l.scaleVer.Track()
+			want := p.Allowed() && motion != "" && l.scaleKnown(v)
+			return motionWant{want: want, px: motionPx(mediaOr(o.VideoSize, size), l.scaleOf(v))}
+		}, func(w, _ motionWant) {
+			if p != nil {
+				slot.sync(motion, w.px, w.want)
+			}
+		})
+		ui.Watch(func() motionPlay {
+			slot.ver.Track()
+			on := p.Allowed() && motion != "" && p.Visible() && (o.Overlay || !p.Covered()) && inView.Get()
+			return motionPlay{on: on, gen: slot.gen}
+		}, func(w, _ motionPlay) { slot.play(w.on) })
+		slot.fill(ui.Box().Key("video").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(size), style.Height(size)).IgnoreInput(true), size, o.Round)
 	})
 	return root
+}
+
+// motionWant is what a MotionCover asks of its slot: a file at a size, or none.
+type motionWant struct {
+	want bool
+	px   int
+}
+
+// motionPlay is whether the video plays, for the player that is open (gen).
+type motionPlay struct {
+	on  bool
+	gen int
 }
 
 func mediaOr(v, fallback float32) float32 {
@@ -326,11 +401,13 @@ type TileMotionOpts struct {
 	// Round is a round picture (artists).
 	Round bool
 	// Hot is whether the tile is hovered or has keyboard focus (read it from
-	// the tile's own element: Hovered() || FocusWithin()).
-	Hot bool
+	// the tile's own element: a function of its hover and focus, or a signal):
+	// a bool, or a function, signal or memo of one.
+	Hot any
 	// Focus says the tile is hot only by keyboard focus, not hovered: a hovered
-	// tile's motion plays before a focused one's, as in the reference.
-	Focus bool
+	// tile's motion plays before a focused one's, as in the reference. A bool,
+	// or a function, signal or memo of one.
+	Focus any
 }
 
 // TileMotion is a cover tile's motion artwork, played only after the tile
@@ -343,49 +420,72 @@ type TileMotionOpts struct {
 // cover, takes no input and draws nothing at rest. motion is the DTO's motion
 // URL; "" (Apple has none), a nil policy or motion that is not allowed make it
 // do nothing at all.
-func TileMotion(c *ui.Context, p *MotionPolicy, motion string, size float32, o TileMotionOpts) ui.Element {
-	host := ui.Box(c).Absolute().Top(0).Left(0).Size(size, size).IgnoreInput(true)
-	slot := *ui.Local(host, "tile-motion", func() *motionSlot { return newMotionSlot(p) })
-	if p != nil && p.opts.Art != nil {
-		art := p.opts.Art
-		v := art.view(c)
+func TileMotion(p *MotionPolicy, motion string, size float32, o TileMotionOpts) ui.Element {
+	c := ui.Current()
+	host := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(size), style.Height(size)).IgnoreInput(true)
+	if p == nil || motion == "" {
+		return host
+	}
+	slot := newMotionSlot(p)
+	ui.OnCleanup(slot.Close)
+	hotOf, focusOf := getter[bool](o.Hot), getter[bool](o.Focus)
+	var art *ArtLoader
+	var v *artWindow
+	if p.opts.Art != nil {
+		art = p.opts.Art
+		v = art.view()
 		host.Draw(func(pt *ui.Painter, _ ui.Rect) { art.noteScale(v, pt.Scale()) })
 	}
-	hot := p.Allowed() && motion != "" && o.Hot
-	if !hot {
-		slot.hotSince = time.Time{}
-		slot.sync("", 0, false) // cold: the decoder goes
-		return host
-	}
-	scale, known := p.scale(c)
-	if !known {
-		return host
-	}
-	now := c.Now()
-	if slot.hotSince.IsZero() {
-		slot.hotSince = now
-	}
-	if wait := tileDwell - now.Sub(slot.hotSince); wait > 0 {
-		c.After(wait)
-		return host
-	}
-	if !p.claim(slot, !o.Focus) {
-		// The owner's release wakes this tile, as does the close of an owner
-		// whose view was dropped (motionSlot.Close).
-		return host
-	}
-	slot.sync(motion, motionPx(size, scale), true)
-	slot.play(p.Visible() && !p.Covered() && host.InView())
-	return slot.fill(c, host, size, o.Round)
+	inView := host.InView(ui.InViewOptions{})
+
+	// The dwell: hot for tileDwell, as the window's clock counts it.
+	dwelt := ui.NewSignal(false)
+	ui.Watch(func() bool { return p.Allowed() && hotOf() }, func(hot, _ bool) {
+		dwelt.Set(false)
+		if !hot {
+			return
+		}
+		ui.OnCleanup(c.After(tileDwell, func() { dwelt.Set(true) }))
+	})
+	// The load: once the dwell is over and the tile may have the motion, at the
+	// window's scale once that is known. A tile that cannot play now looks again
+	// when the owner lets go (the policy changed).
+	ui.Watch(func() tileWant {
+		p.ver.Track()
+		active := p.Allowed() && hotOf() && dwelt.Get()
+		w := tileWant{}
+		if !active {
+			return w
+		}
+		scale, known := float32(1), true
+		if art != nil {
+			art.scaleVer.Track()
+			scale, known = art.scaleOf(v), art.scaleKnown(v)
+		}
+		hover := !focusOf()
+		w.active = known && p.claimable(slot, hover)
+		w.hover, w.px = hover, motionPx(size, scale)
+		return w
+	}, func(w, _ tileWant) {
+		if !w.active {
+			slot.sync("", 0, false) // cold: the decoder goes
+			return
+		}
+		if !p.claim(slot, w.hover) {
+			return
+		}
+		slot.sync(motion, w.px, true)
+	})
+	ui.Watch(func() motionPlay {
+		slot.ver.Track()
+		on := p.Visible() && !p.Covered() && inView.Get()
+		return motionPlay{on: on, gen: slot.gen}
+	}, func(w, _ motionPlay) { slot.play(w.on) })
+	return slot.fill(host, size, o.Round)
 }
 
-// scale is the device pixels per DIP of the window c builds and whether it is
-// known yet (MotionOptions.Art; without a loader, 1).
-func (p *MotionPolicy) scale(c *ui.Context) (float32, bool) {
-	art := p.opts.Art
-	if art == nil {
-		return 1, true
-	}
-	v := art.view(c)
-	return art.scaleOf(v), art.scaleKnown(v)
+// tileWant is what a TileMotion asks of its slot: the file at px when active.
+type tileWant struct {
+	active, hover bool
+	px            int
 }

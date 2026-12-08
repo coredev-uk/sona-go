@@ -21,74 +21,100 @@ const (
 	// rankAhead: asked for before the view needs it (PrefetchArtwork). It
 	// never starts while a cover on screen is being worked on.
 	rankAhead
-	// rankStale: not asked again since the last build pass began. It is
-	// called off when that pass has been painted, unless a later ask comes
-	// first, and like rankAhead it waits for the covers on screen.
+	// rankStale: nothing holds it any more. It is called off by the next
+	// sweep unless something holds it again first, and like rankAhead it
+	// waits for the covers on screen.
 	rankStale
 )
 
-// artWindow is what the loader knows of one window's build passes, which is
-// how a cover that left the screen is told from one still wanted. A pass is
-// the builds from one paint to the next: every ask of the pass marks its
-// cover as wanted, and the covers of the window that were not asked by the
-// time the pass is painted are no longer wanted. Nothing ends a cover's life
-// but a pass that was painted without asking for it, so a window that builds
-// nothing (or stops painting) leaves its covers loading.
+// artWindow is what the loader knows of one window: the device pixels per DIP
+// its paints told. Windows keep a scale of their own because the mini player
+// may sit on a screen of another density than the main window.
 type artWindow struct {
-	painted bool // the last pass has been painted: the next ask begins another
-	// scale is the window's own device pixels per DIP, learned from its paints
-	// (ArtLoader.scaleOf).
 	scale pixelScale
-	// since is the loader's clock when the current pass began: a cover asked
-	// for after it is wanted by the pass, and trim never drops it.
-	since uint64
 }
 
-// artWindowKey keys a loader's state of a window on the window's root element.
-type artWindowKey struct{ l *ArtLoader }
-
-// view is the state of the window c builds, nil for no window. It lives as long
-// as the window's root element.
-func (l *ArtLoader) view(c *ui.Context) *artWindow {
-	if c == nil {
-		return nil
+// view is the state of the window being made or run, nil for no window. The
+// loader keeps it as long as it lives: windows are few.
+func (l *ArtLoader) view() *artWindow {
+	c := ui.Current()
+	v := l.windows[c]
+	if v == nil {
+		if l.windows == nil {
+			l.windows = map[*ui.Context]*artWindow{}
+		}
+		v = &artWindow{}
+		l.windows[c] = v
 	}
-	return ui.Local(c.Root(), artWindowKey{l}, func() artWindow { return artWindow{} })
+	return v
 }
 
-// Pass is the app's hook for a window's root view: call it first thing in
-// the build, and call the func it returns from the root element's Draw. It
-// tells the loader where the window's build passes begin and end, so that the
-// covers a page stops asking for are called off even when the page that
-// follows builds no cover at all. Without it a pass begins with the window's
-// next Artwork and ends when one is painted.
-func (l *ArtLoader) Pass(c *ui.Context) (end func(*ui.Painter)) {
-	if l == nil {
-		return func(*ui.Painter) {}
-	}
-	v := l.view(c)
-	l.begin(v)
-	return func(p *ui.Painter) { l.painted(v, p.Scale()) }
-}
-
-// begin starts a build pass of v if the last one was painted: its covers still
-// in flight are stale until the pass asks for them again.
-func (l *ArtLoader) begin(v *artWindow) {
-	if v == nil || !v.painted {
+// hold is an element's claim on a cover: the loader keeps working on a cover
+// that something holds, and never trims it. c is the window of the element (nil
+// for none): its clock times the cover's retries and the sweep. Pair it with
+// release (an element's ui.OnCleanup); a cover asked for without holding
+// (Failed, a caller outside a view) is never called off.
+func (l *ArtLoader) hold(cv *cover, c *ui.Context) {
+	if cv == nil {
 		return
 	}
-	v.painted = false
-	v.since = l.clock
+	cv.holders++
+	cv.orphan = false
+	cv.win = c
+	if cv.state == coverQueued {
+		l.jobs.Lock()
+		if cv.rank == rankStale {
+			cv.rank = rankBuilt // wanted again
+		}
+		l.jobs.Unlock()
+	}
+}
+
+// release ends a claim. A cover that is still queued or in flight and has no
+// holder left is nobody's any more, but a page that is made again asks for it
+// again in the same breath: it falls to the back of the queue now, and is
+// called off by the next sweep, once whatever made the page anew has held it.
+func (l *ArtLoader) release(cv *cover, c *ui.Context) {
+	if cv == nil {
+		return
+	}
+	cv.holders--
+	if cv.holders > 0 || cv.state != coverQueued {
+		return
+	}
+	cv.orphan = true
+	l.jobs.Lock()
+	cv.rank = rankStale
+	l.jobs.Unlock()
+	if l.sweeping {
+		return
+	}
+	l.sweeping = true
+	if c != nil {
+		c.After(0, l.sweep)
+		return
+	}
+	l.sweep()
+}
+
+// sweep calls off the covers that lost their last holder and were not held
+// again. All of it is called off under one hold of the jobs lock: cancelling
+// the cover in flight frees its worker, which would otherwise take the next
+// cover before its turn to be called off came, and start a request only to
+// cancel it.
+func (l *ArtLoader) sweep() {
+	l.sweeping = false
 	if len(l.live) == 0 {
 		return
 	}
 	l.jobs.Lock()
+	defer l.jobs.Unlock()
 	for cv := range l.live {
-		if cv.view == v {
-			cv.rank = rankStale
+		if cv.orphan && cv.holders == 0 {
+			cv.orphan = false
+			l.callOff(cv)
 		}
 	}
-	l.jobs.Unlock()
 }
 
 // want raises a queued or running cover to r, if r is more than it has.
@@ -100,27 +126,6 @@ func (l *ArtLoader) want(cv *cover, r artRank) {
 	cv.rank = r
 	l.jobs.cond.Signal() // a worker that waited for it to be worth starting
 	l.jobs.Unlock()
-}
-
-// painted is the paint callback of what a pass built: the window's scale,
-// and the end of the pass, when what it no longer asks for is called off.
-// All of it is called off under one hold of the jobs lock: cancelling the
-// cover in flight frees its worker, which would otherwise take the next
-// cover of the pass before its turn to be called off came, and start a
-// request only to cancel it.
-func (l *ArtLoader) painted(v *artWindow, scale float32) {
-	l.noteScale(v, scale)
-	if v == nil || v.painted {
-		return
-	}
-	v.painted = true
-	l.jobs.Lock()
-	defer l.jobs.Unlock()
-	for cv := range l.live {
-		if cv.view == v && cv.rank == rankStale {
-			l.callOff(cv)
-		}
-	}
 }
 
 // callOff stops working on a cover nobody asks for: out of the queue if it

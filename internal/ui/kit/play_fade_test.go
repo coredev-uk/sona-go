@@ -65,10 +65,10 @@ func TestTrackRowWashFadesInOnHoverAndShowsOnKeyboardFocus(t *testing.T) {
 			}
 			fadesOver(t, tt, btn, func() {
 				if how == "hover" {
-					tt.Move(btn.X+btn.W+30, btn.Y+btn.H/2)
+					tt.MoveTo(ui.Point{X: btn.X + btn.W + 30, Y: btn.Y + btn.H/2})
 					return
 				}
-				tt.Move(2, 2)
+				tt.MoveTo(ui.Point{X: 2, Y: 2})
 				tt.Key(0, ui.KeyTab)
 			})
 			if how == "focus" && !tt.Focused("Song 1") {
@@ -93,10 +93,10 @@ func TestWideCardPlayDiscFadesInOnHoverAndFocus(t *testing.T) {
 			}
 			fadesOver(t, tt, disc, func() {
 				if how == "hover" {
-					tt.Move(disc.X+disc.W+20, disc.Y-20)
+					tt.MoveTo(ui.Point{X: disc.X + disc.W + 20, Y: disc.Y - 20})
 					return
 				}
-				tt.Move(2, 2)
+				tt.MoveTo(ui.Point{X: 2, Y: 2})
 				tt.Key(0, ui.KeyTab)
 				tt.Key(0, ui.KeyTab)
 			})

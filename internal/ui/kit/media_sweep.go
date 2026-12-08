@@ -5,8 +5,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf16"
+	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -28,13 +29,13 @@ const sweepFeatures = "liga=0, clig=0"
 // a glow on top (media_wordmotion.go). Build one per line and width, keep it
 // (shaping is the cost), and paint it from the clock in a Draw callback.
 type SweepText struct {
-	words  []sweepWord
-	layout *ui.TextLayout
-	lines  []ui.TextLine
-	font   ui.Font
-	width  float32
-	h      float32
-	size   float32
+	words []sweepWord
+	shape *shapedText
+	lines []textLine
+	font  ui.Font // the letters' glyphs are shaped in it (ui.Shape)
+	width float32
+	h     float32
+	size  float32
 
 	begin time.Duration // when the first word begins
 	end   time.Duration // when the last letter has come back down: nothing moves after it
@@ -111,13 +112,15 @@ func NewSweepTextItalic(words []lyrics.Word, lang string, size float32, weight i
 func newSweepText(words []lyrics.Word, lang string, size float32, weight int, italic bool, lineHeight, width float32) *SweepText {
 	spans := make([]ui.Span, len(words))
 	for i, w := range words {
-		spans[i] = ui.Span{Text: w.Text, Features: sweepFeatures}
+		spans[i] = ui.Span{Text: w.Text, Style: style.FontFeatures(sweepFeatures)}
 	}
-	font := ui.Font{Family: theme.FontFamily, Size: size, Weight: weight, Italic: italic, Lang: lang, LineHeight: lineHeight / size, Features: sweepFeatures}
+	font := ui.Font{Family: theme.FontFamily, Size: size, Weight: weight, Italic: italic, Lang: lang, Features: sweepFeatures}
 	s := &SweepText{words: make([]sweepWord, len(words)), width: width, size: size, font: font}
-	s.layout = ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: width})
-	_, s.h = s.layout.Size()
-	lines := s.layout.Lines()
+	// MyGo shapes a layout in the language of the window, not of the words
+	// (lang only picks the letters' own glyphs below).
+	s.shape = shapeText(spans, textAttrs(size, weight, italic, lineHeight, sweepFeatures), width)
+	s.h = s.shape.h
+	lines := s.shape.lines
 	s.lines = lines
 	at := 0
 	last := -1 // the last word with something to show
@@ -127,8 +130,8 @@ func newSweepText(words []lyrics.Word, lang string, size float32, weight int, it
 		}
 	}
 	for i, w := range words {
-		// The word's boxes, by UTF-16 offsets, without its trailing space.
-		units := utf16.Encode([]rune(w.Text))
+		// The word's boxes, by rune offsets, without its trailing space.
+		units := []rune(w.Text)
 		trimmed := len(units)
 		for trimmed > 0 && (units[trimmed-1] == ' ' || units[trimmed-1] == '\u00a0') {
 			trimmed--
@@ -140,7 +143,7 @@ func newSweepText(words []lyrics.Word, lang string, size float32, weight int, it
 		if w.Background {
 			sw.up = 2 * liftEm
 		}
-		sw.boxes = plainBoxes(s.layout.SelectionRects(ui.TextInputRange{Start: at, End: at + trimmed}), lines)
+		sw.boxes = plainBoxes(s.shape.selection(at, at+trimmed), lines)
 		for k := range sw.boxes {
 			sw.boxes[k].above, sw.boxes[k].below = sw.up*size, sw.up*size
 			sw.total += sw.boxes[k].r.W
@@ -176,18 +179,18 @@ func newSweepText(words []lyrics.Word, lang string, size float32, weight int, it
 // per grapheme, with their glyphs, and reports whether it could: not for a
 // word of a script read right to left, whose letters join, nor where the
 // layout does not give each letter a box of its own.
-func (s *SweepText) lettersOf(w *sweepWord, at int, lines []ui.TextLine) bool {
+func (s *SweepText) lettersOf(w *sweepWord, at int, lines []textLine) bool {
 	if hasRTL(w.text) {
 		return false
 	}
 	rest := strings.TrimSpace(w.text)
-	at += len(utf16.Encode([]rune(w.text[:len(w.text)-len(strings.TrimLeftFunc(w.text, unicode.IsSpace))]))) // past its leading space
+	at += utf8.RuneCountInString(w.text[:len(w.text)-len(strings.TrimLeftFunc(w.text, unicode.IsSpace))]) // past its leading space
 	var letters []sweepLetter
 	for rest != "" {
 		g := firstGrapheme(rest)
 		rest = rest[len(g):]
-		n := len(utf16.Encode([]rune(g)))
-		rects := s.layout.SelectionRects(ui.TextInputRange{Start: at, End: at + n})
+		n := utf8.RuneCountInString(g)
+		rects := s.shape.selection(at, at+n)
 		at += n
 		if len(rects) != 1 || rects[0].W <= 0 {
 			return false
@@ -216,7 +219,7 @@ func (s *SweepText) lettersOf(w *sweepWord, at int, lines []ui.TextLine) bool {
 
 // unitsOf gives word w one letter for each of its boxes, drawn with the
 // layout's own text.
-func (s *SweepText) unitsOf(w *sweepWord, lines []ui.TextLine) {
+func (s *SweepText) unitsOf(w *sweepWord, lines []textLine) {
 	w.letters = w.letters[:0]
 	for b := range w.boxes {
 		r := w.boxes[b].r
@@ -248,11 +251,11 @@ func (w *sweepWord) mark() {
 }
 
 // baselineAt is the baseline of the layout's line that starts at y.
-func baselineAt(lines []ui.TextLine, y float32) float32 {
+func baselineAt(lines []textLine, y float32) float32 {
 	if len(lines) == 0 {
 		return 0
 	}
-	return lines[lineAt(lines, y)].Baseline
+	return lines[lineAt(lines, y)].baseline
 }
 
 // padBoxes works out how far each box's ink may overhang it: 0.15 em either
@@ -382,12 +385,12 @@ func (w *sweepWord) progress(t time.Duration) (float32, bool) {
 // held word swells; the fill moves with its letters. It reports whether
 // anything is moving, which needs the next frame (Painter.AnimationFrame):
 // filling, rising, falling or swelling. rtl fills from the right.
-func (s *SweepText) Paint(p *ui.Painter, x, y float32, base, fill ui.Color, clock SweepClock, rtl bool) (moving bool) {
+func (s *SweepText) Paint(p *ui.Painter, x, y float32, base, fill style.Color, clock SweepClock, rtl bool) (moving bool) {
 	hi := mediaAlpha(fill, clock.Sung)
 	edge := s.size * 0.5
 	if !s.lifts(clock) {
 		if clock.Sung <= 0 || clock.T < s.begin {
-			p.TextLayout(s.layout, x, y, base)
+			s.shape.paint(p, x, y, base)
 			return false
 		}
 		segs := s.segs[:0]
@@ -401,7 +404,7 @@ func (s *SweepText) Paint(p *ui.Painter, x, y float32, base, fill ui.Color, cloc
 			segs = mediaSegments(segs, w.boxes, x, y, prog, edge, rtl, base, hi)
 		}
 		s.segs = segs
-		s.row = mediaBands(p, s.layout, s.lines, segs, s.row, x, y, s.width, s.h, 2*s.size, base)
+		s.row = mediaBands(p, s.shape.paint, s.lines, segs, s.row, x, y, s.width, s.h, 2*s.size, base)
 		return moving
 	}
 	for k := range s.words {
@@ -430,7 +433,7 @@ func (s *SweepText) Paint(p *ui.Painter, x, y float32, base, fill ui.Color, cloc
 // italic) and paint that of the letter on the move twice. Both are painted
 // by the word's stretches of colour at prog. It reports whether any is
 // moving.
-func (s *SweepText) paintWord(p *ui.Painter, x, y float32, w *sweepWord, c SweepClock, base, hi ui.Color, prog, edge float32, rtl bool) (moving bool) {
+func (s *SweepText) paintWord(p *ui.Painter, x, y float32, w *sweepWord, c SweepClock, base, hi style.Color, prog, edge float32, rtl bool) (moving bool) {
 	s.segs = mediaSegments(s.segs[:0], w.boxes, x, y, prog, edge, rtl, base, hi)
 	f := c.T - w.begin
 	swelling := w.emp != nil && f >= 0 && f < w.emp.run
@@ -474,7 +477,7 @@ func (s *SweepText) paintWord(p *ui.Painter, x, y float32, w *sweepWord, c Sweep
 // paintRun paints letters from to to-1 of word w, side by side in one box and
 // raised alike, with the layout's text, clipped to the run, in the colours of
 // the word's stretches (s.segs) there.
-func (s *SweepText) paintRun(p *ui.Painter, x, y float32, w *sweepWord, from, to int, lift float32, base ui.Color) {
+func (s *SweepText) paintRun(p *ui.Painter, x, y float32, w *sweepWord, from, to int, lift float32, base style.Color) {
 	a, b := &w.letters[from], &w.letters[to-1]
 	box := &w.boxes[a.box]
 	x0, x1 := x+a.x, x+b.x+b.w
@@ -487,7 +490,7 @@ func (s *SweepText) paintRun(p *ui.Painter, x, y float32, w *sweepWord, from, to
 	dy := -lift * s.size
 	top := y + box.r.Y - box.above
 	mediaRow(p, boxSegs(s.segs, a.box), x0, x1, top, top+box.r.H+box.above+box.below, base,
-		func(c ui.Color) { p.TextLayout(s.layout, x, y+dy, c) })
+		func(c style.Color) { s.shape.paint(p, x, y+dy, c) })
 }
 
 // paintLetter paints letter l of word w on the move from its own glyphs: raised
@@ -515,7 +518,7 @@ func (s *SweepText) paintRun(p *ui.Painter, x, y float32, w *sweepWord, from, to
 // through it (the seams of a held word, in its fill's soft edge). Only the
 // rise, vertical, is a translation round the clips. A glow of the fill's
 // colour is behind it.
-func (s *SweepText) paintLetter(p *ui.Painter, x, y float32, w *sweepWord, l *sweepLetter, lift float32, pose letterPose, base, fill ui.Color) {
+func (s *SweepText) paintLetter(p *ui.Painter, x, y float32, w *sweepWord, l *sweepLetter, lift float32, pose letterPose, base, fill style.Color) {
 	size := s.size
 	c0, cy := x+l.x+l.w/2, y+l.centre // the letter's centre, where it is laid out
 	cx := c0 + pose.dx*size           // and where the swell has spread it to
@@ -525,7 +528,7 @@ func (s *SweepText) paintLetter(p *ui.Painter, x, y float32, w *sweepWord, l *sw
 			fn()
 			return
 		}
-		p.Transform(ui.Scaling(pose.scale, pose.scale).Then(ui.Translation(pose.dx*size, 0)), c0, cy, fn)
+		p.Transform(ui.Scaling(pose.scale, pose.scale).Then(ui.Translation(pose.dx*size, 0)).Around(c0, cy), fn)
 	}
 	// The stretches of its box, scaled about the letter's centre as it is and
 	// spread with it.
@@ -535,13 +538,13 @@ func (s *SweepText) paintLetter(p *ui.Painter, x, y float32, w *sweepWord, l *sw
 		row = append(row, sg)
 	}
 	s.row = row
-	p.Transform(ui.Translation(0, (pose.dy-lift)*size), 0, 0, func() {
+	p.Transform(ui.Translation(0, (pose.dy-lift)*size).Around(0, 0), func() {
 		if fill.A > 0 && pose.glow > 0.01 {
 			scaled(func() { mediaGlow(p, l.glyphs, x+l.x, by, w.emp.glowEm()*size, fill, pose.glow) })
 		}
 		// Wider than its ink by an em each side: what lies outside its box
 		// is base.
-		mediaRow(p, row, cx-l.w*pose.scale/2-size, cx+l.w*pose.scale/2+size, by-2*size, by+2*size, base, func(c ui.Color) {
+		mediaRow(p, row, cx-l.w*pose.scale/2-size, cx+l.w*pose.scale/2+size, by-2*size, by+2*size, base, func(c style.Color) {
 			scaled(func() { p.Glyphs(l.glyphs, x+l.x, by, c) })
 		})
 	})
@@ -571,7 +574,7 @@ const (
 
 // mediaGlow paints a halo of col around glyphs drawn at (x, y): level (0 to
 // 1) is its strength and radius how far it reaches, in DIPs.
-func mediaGlow(p *ui.Painter, glyphs []ui.Glyph, x, y, radius float32, col ui.Color, level float32) {
+func mediaGlow(p *ui.Painter, glyphs []ui.Glyph, x, y, radius float32, col style.Color, level float32) {
 	c := mediaAlpha(col, level*glowTapAlpha)
 	for _, d := range glowTaps {
 		p.Glyphs(glyphs, x+d[0]*radius, y+d[1]*radius, c)

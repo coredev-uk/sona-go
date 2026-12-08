@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -50,6 +51,9 @@ func stageRig(t *testing.T, lines []services.LyricLine, posMs int64, opts []uite
 		return r.tt.HasText("Full-Screen Lyrics") && st != nil && st.lyr != nil && st.anchor >= 0
 	})
 	r.settle()
+	if !r.animate {
+		r.rest() // the stage comes in with a motion of its own
+	}
 	return r
 }
 
@@ -140,7 +144,7 @@ func TestFullScreenLyricsOpensFromShiftLAndTheOtherEntryPoints(t *testing.T) {
 	}
 	// And again to leave.
 	sc.Run()
-	if r.p.ui.overlay == overlayRoom {
+	if r.p.ui.overlay.Peek() == overlayRoom {
 		t.Error("Shift+L did not leave")
 	}
 	// Now Playing's button (its entry point stays; the tip carries the name).
@@ -150,8 +154,8 @@ func TestFullScreenLyricsOpensFromShiftLAndTheOtherEntryPoints(t *testing.T) {
 	r.tt.Until("the tip", r.tt.Shows("Full-Screen Lyrics"))
 	r.tt.MustClick("Full screen")
 	r.tt.Until("the view", r.tt.Shows("Full-Screen Lyrics", "Line 0 sung words"))
-	if r.p.ui.overlay != overlayRoom {
-		t.Errorf("the button opened %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayRoom {
+		t.Errorf("the button opened %v", r.p.ui.overlay.Peek())
 	}
 }
 
@@ -409,7 +413,7 @@ func TestTheStripHidesAfterThreeSecondsAndComesBackOnAKeyOrAMove(t *testing.T) {
 			t.Errorf("the strip lacks %q: %q", want, r.tt.Texts())
 		}
 	}
-	if r.tt.Cursor() == ui.CursorNone {
+	if r.tt.Cursor() == style.CursorNone {
 		t.Error("the pointer is hidden while the strip shows")
 	}
 	r.advance(2900 * time.Millisecond)
@@ -421,7 +425,7 @@ func TestTheStripHidesAfterThreeSecondsAndComesBackOnAKeyOrAMove(t *testing.T) {
 	if strip() {
 		t.Errorf("the strip stays after 3 s idle: %q", r.tt.Texts())
 	}
-	if r.tt.Cursor() != ui.CursorNone {
+	if r.tt.Cursor() != style.CursorNone {
 		t.Errorf("the pointer shows with the strip gone: %v", r.tt.Cursor())
 	}
 	// A key brings it back, and the pointer too.
@@ -712,7 +716,11 @@ func TestTheClimbAndTheSweepDoNotBuildTheViewPerFrame(t *testing.T) {
 	r := newNPRigWith(t, nil, func(r *npRig) {
 		r.width, r.height = 1920, 1080
 		r.animate = true
-		r.inspect = func(*ui.Context) { builds++ }
+		r.inspect = func() {
+			if r.tt != nil {
+				builds = r.tt.Stats().Made
+			}
+		}
 	})
 	lines := duetLines()
 	r.lyr.set(services.Lyrics{Timing: "Word", Lines: lines}, nil)
@@ -741,7 +749,11 @@ func TestTheCascadeBuildsTheStageOnceForALineNotPerFrame(t *testing.T) {
 	r := newNPRigWith(t, nil, func(r *npRig) {
 		r.width, r.height = 1920, 1080
 		r.animate = true
-		r.inspect = func(*ui.Context) { builds++ }
+		r.inspect = func() {
+			if r.tt != nil {
+				builds = r.tt.Stats().Made
+			}
+		}
 	})
 	lines := heldLines(2500, 2500, 2500, 2500, 2500, 2500, 2500)
 	r.lyr.set(services.Lyrics{Timing: "Line", Lines: lines}, nil)
@@ -791,7 +803,7 @@ func glideRig(t *testing.T, c glideCase, onBuild func()) *npRig {
 	r := newNPRigWith(t, nil, func(r *npRig) {
 		r.width, r.height = 1280, 720
 		r.animate = true
-		r.inspect = func(*ui.Context) { onBuild() }
+		r.inspect = func() { onBuild() }
 	})
 	r.lyr.set(services.Lyrics{Timing: c.timing, Lines: c.lines}, nil)
 	r.play(c.at)
@@ -856,9 +868,9 @@ func TestTheGlideNeverScalesALine(t *testing.T) {
 func TestTheGlideOfASweptLinePaintsOnly(t *testing.T) {
 	for _, c := range glideCases {
 		t.Run(c.name, func(t *testing.T) {
-			builds := 0
-			r := glideRig(t, c, func() { builds++ })
-			anchor, before := r.p.np.stage.anchor, builds
+			r := glideRig(t, c, func() {})
+			made := func() int { return r.tt.Stats().Made }
+			anchor, before := r.p.np.stage.anchor, made()
 			var frames int
 			for frames = 0; frames < 600 && r.p.np.stage.anchor == anchor; frames++ {
 				r.h.Clock.Advance(16 * time.Millisecond)
@@ -871,9 +883,9 @@ func TestTheGlideOfASweptLinePaintsOnly(t *testing.T) {
 				r.h.Clock.Advance(16 * time.Millisecond)
 				r.tt.Advance(16 * time.Millisecond)
 			}
-			t.Logf("%s: %d frames to the change and 100 after it built the stage %d times", c.name, frames, builds-before)
-			if got := builds - before; got > 6 {
-				t.Errorf("the stage was built %d times over %d frames of glide and sweep", got, frames+100)
+			t.Logf("%s: %d frames to the change and 100 after it made %d nodes", c.name, frames, made()-before)
+			if got := made() - before; got > 6 {
+				t.Errorf("the stage made %d nodes over %d frames of glide and sweep", got, frames+100)
 			}
 		})
 	}
@@ -1003,5 +1015,41 @@ func TestASongChangeStartsANewColumnAndKeepsTheChrome(t *testing.T) {
 	}
 	if r.tt.HasText("Held 0") {
 		t.Errorf("the old song's lines stay: %q", r.tt.Texts())
+	}
+}
+
+// At a song change only the lyrics are made again: the focus on the strip, the
+// view's own fade in and the idle clock go on, so the strip still hides after
+// its time with the next song.
+func TestASongChangeKeepsTheFocusOnTheStripAndItsIdleClock(t *testing.T) {
+	r := stageRig(t, heldLines(2500, 2500, 2500, 2500), 1500, nil)
+	r.wake()
+	r.tt.Until("the strip", r.tt.Shows("Exit full screen"))
+	r.rest()
+	if err := r.tt.Focus("Next"); err != nil || !r.tt.Focused("Next") {
+		t.Fatalf("no focus on Next: %v", err)
+	}
+	r.lyr.set(services.Lyrics{Timing: "Line", Lines: []services.LyricLine{
+		{BeginMs: 500, EndMs: 3000, Text: "Another song, first line", Agent: "v1", AgentType: "person"},
+		{BeginMs: 3200, EndMs: 6000, Text: "Another song, second line", Agent: "v1", AgentType: "person"},
+	}}, nil)
+	r.play(1000, func(s *services.PlaybackState) { s.Current.CatalogID = "1002" })
+	r.tt.Until("the new lyrics", r.tt.Shows("Another song, first line"))
+	r.settle()
+	if !r.tt.Focused("Next") {
+		t.Error("the focus left Next as the song changed")
+	}
+	// The view itself does not fade in again: it is painted whole the frame
+	// after the change.
+	img := r.tt.Image()
+	if c := img.RGBAAt(2, 2); c.R > 80 || c.G > 80 || c.B > 80 {
+		t.Errorf("the view's ground is %v after the change: it faded in from clear", c)
+	}
+	// Left alone, the strip goes after its time.
+	r.advance(idleAfter + time.Second)
+	r.settle()
+	r.rest()
+	if r.tt.HasText("Exit full screen") {
+		t.Error("the strip stays after the song changed and nothing moved")
 	}
 }

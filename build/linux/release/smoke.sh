@@ -14,9 +14,10 @@
 # needs exist, and the app, run headless under Xvfb, creates its window and
 # logs its first paint (MyGo's CPU renderer, MYGO_GPU=0).
 #
-# MyGo loads GTK3, libepoxy, EGL and AT-SPI by soname (purego), so ldd never
-# lists them: the smoke test checks each one resolves, from the package's
-# declared dependencies or from the AppImage.
+# MyGo loads GTK 4 (>= 4.14), libepoxy, EGL and the Vulkan loader by soname
+# (purego), so ldd never lists them: the smoke test checks each one resolves,
+# from the package's declared dependencies or from the AppImage (which bundles
+# GTK 4 and libepoxy, and leaves EGL and the Vulkan loader to the host).
 set -euo pipefail
 kind=$1
 smoke_name="smoke($kind)"
@@ -62,10 +63,11 @@ rpm)
 appimage)
   # Only what any desktop has: X/Xvfb, D-Bus, fonts, and the libraries the
   # AppImage excludelist leaves to the host (fontconfig, EGL/GLES, the
-  # Wayland client, fribidi, ALSA). No GTK or GStreamer from the distro; the
-  # AppImage must bring them.
+  # Wayland client, fribidi, ALSA) and the Vulkan loader, which appimage.sh
+  # excludes too. No GTK or GStreamer from the distro; the AppImage must
+  # bring them.
   dnf install -y -q --setopt=install_weak_deps=False xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon which findutils file \
-    fontconfig dejavu-sans-fonts libwayland-client libglvnd-egl libglvnd-gles mesa-libEGL fribidi alsa-lib
+    fontconfig dejavu-sans-fonts libwayland-client libglvnd-egl libglvnd-gles mesa-libEGL fribidi alsa-lib vulkan-loader
   cp /pkg/sona-*.AppImage /tmp/sona.AppImage
   chmod +x /tmp/sona.AppImage
   (cd /tmp && ./sona.AppImage --appimage-extract >/dev/null)
@@ -96,7 +98,7 @@ arch)
     # fails, except the run-time dependencies it cannot see. MyGo loads GTK
     # by soname (purego) and GStreamer loads its plugins, so namcap calls
     # them "may not be needed"; they are needed, and listed by name here.
-    namcap_allowed=(gtk3 gst-plugins-base gst-plugins-good gst-libav)
+    namcap_allowed=(gtk4 vulkan-icd-loader gst-plugins-base gst-plugins-good gst-libav)
     check_namcap() { # file...: namcap's output, minus the documented false positives
       local out line dep allowed re
       out=$(runuser -u builder -- namcap "$@" 2>&1) || fail "namcap failed: $out"
@@ -160,27 +162,23 @@ fi
 
 # The libraries MyGo loads by soname: each must resolve on this clean
 # system (installed by the package's dependencies) or be bundled.
-sonames=(libgtk-3.so.0 libgdk-3.so.0 libepoxy.so.0 libayatana-appindicator3.so.1
-  libatk-1.0.so.0 libatk-bridge-2.0.so.0)
+sonames=(libgtk-4.so.1 libepoxy.so.0)
 if [[ $kind == appimage ]]; then
   for so in "${sonames[@]}"; do
     [[ -e $root/usr/lib/$so ]] || fail "$so not bundled"
   done
-  find "$root" \( -iname 'libwebkit*' -o -iname 'libgtk-4*' -o -iname 'libsoup*' \) | grep -q . && fail "AppImage bundles WebKitGTK, GTK4 or libsoup"
+  find "$root" \( -iname 'libwebkit*' -o -iname 'libsoup*' -o -iname 'libgtk-3*' -o -iname 'libvulkan*' \) | grep -q . && fail "AppImage bundles WebKitGTK, libsoup, GTK 3 or the Vulkan loader"
 else
-  sonames+=(libEGL.so.1)
+  sonames+=(libEGL.so.1 libvulkan.so.1)
   ldconfig # a container may not have run the distro's cache hook after the install
   # Captured first: `grep -q` closing the pipe early makes ldconfig die of
   # SIGPIPE, which pipefail reports as a missing library.
   cache=$(ldconfig -p)
   for so in "${sonames[@]}"; do
-    # No package depends on the tray (a Recommends on the deb and rpm, an
-    # optdepends on Arch): Sona works without it.
-    [[ $so == libayatana-appindicator3.so.1 ]] && continue
     grep -qF "$so" <<<"$cache" || fail "$so not installed by the package's dependencies"
   done
-  # The package has no GTK4, WebKitGTK or libsoup 3 dependency.
-  if ldd "$exe" | grep -qE 'libgtk-4|libwebkit|libsoup'; then fail "binary links GTK4, WebKitGTK or libsoup"; fi
+  # GTK 4 is loaded, never linked; the binary has no WebKitGTK or libsoup 3 either.
+  if ldd "$exe" | grep -qE 'libgtk-|libwebkit|libsoup|libvulkan'; then fail "binary links GTK, WebKitGTK, libsoup or the Vulkan loader"; fi
 fi
 
 # Run it headless under Xvfb: MyGo's CPU renderer (MYGO_GPU=0), as no GPU

@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -96,9 +97,12 @@ type npRig struct {
 	// width and height are the window's size (1132×700 when zero).
 	width, height int
 	// inspect, when set, runs at the end of every frame (to read bounds).
-	inspect func(c *ui.Context)
-	// animate lets scrolls glide, as a window's do: a frozen test clock
-	// would redraw twenty frames per input, so most tests snap them.
+	inspect func()
+	// loop runs inspect in every frame while one is set (kick starts it).
+	loop *ui.FrameLoop
+	// animate marks a test that watches motion: stageRig leaves the stage's
+	// entrance in flight for it, where the others let it come to rest first
+	// (rest). Every window animates, as a user's does.
 	animate bool
 }
 
@@ -123,24 +127,23 @@ func newNPRigWith(t *testing.T, opts []uitest.Option, mutate ...func(*npRig)) *n
 	if r.width == 0 {
 		r.width, r.height = 1132, 700
 	}
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	r.tt = h.Tester(t, func() {
 		// A frozen fake clock never finishes a transition: every input would
 		// draw twenty frames.
-		if !r.animate {
-			c.DisableAnimations()
-		}
-		ui.Column(c).Fill().Children(func() {
-			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-				if slot := r.p.overlaySlot(); slot.Open() {
-					slot.Build(c)
-				}
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+				slot := r.p.overlaySlot()
+				ui.Show(slot.Open, slot.Build)
 			})
 		})
 		// The shell's layer wrapper: input only while the layer is open.
-		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(!r.p.roomOpen()).Children(func() { r.p.roomLayer(c) })
-		if r.inspect != nil {
-			r.inspect(c)
-		}
+		ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(func() bool { return !r.p.roomOpen() }).Children(func() { r.p.roomLayer() })
+		r.loop = ui.OnFrame(func(ui.Frame) bool {
+			if r.inspect != nil {
+				r.inspect()
+			}
+			return r.inspect != nil
+		})
 	}, r.width, r.height)
 	return r
 }
@@ -150,22 +153,46 @@ func (r *npRig) play(ms int64, mutate ...func(*services.PlaybackState)) {
 	r.h.Play(ms, append([]func(*services.PlaybackState){func(s *services.PlaybackState) { s.Current.Explicit = true }}, mutate...)...)
 }
 
+// kick starts the frame loop that runs inspect, once one is set.
+func (r *npRig) kick() {
+	if r.inspect != nil && r.loop != nil {
+		r.loop.Start()
+	}
+}
+
+// testerFrame is how far a ui.Tester's frame moves its clock: Advance ends
+// with one, so advance asks for d less than that and moves the clock by d in
+// all.
+const testerFrame = 16 * time.Millisecond
+
 // advance moves the song and the tester's clock on by d, drawing frames.
 func (r *npRig) advance(d time.Duration) {
+	r.kick()
 	r.h.Clock.Advance(d)
-	r.tt.Advance(d)
-	r.tt.Frame()
+	r.tt.Advance(max(d-testerFrame, 0))
 }
 
 func (r *npRig) open(pane paneKind) {
+	r.kick()
 	r.p.ui.openNowPlaying(pane)
 	r.tt.Until("Now Playing is up", func() bool { return r.tt.HasText("Now playing") })
+	// The view lays out as it opens, and its own box tells its layout.
+	r.tt.Frame()
+	r.tt.Frame()
 }
 
 func (r *npRig) settle() {
+	r.kick()
 	for range 4 {
 		r.tt.Drain()
 	}
+}
+
+// rest lets what moves (the stage's entrance, a glide) come to rest: the
+// tester's clock moves on, not the song's, so the sung line stays where it is.
+func (r *npRig) rest() {
+	r.kick()
+	r.tt.Advance(time.Second)
 }
 
 // wake moves the pointer over the window: Full-Screen Lyrics' strip comes
@@ -326,7 +353,7 @@ func TestNowPlayingShowsTheSongTabsAndTheLyricSheet(t *testing.T) {
 		t.Errorf("the sung line is %v at 5 s", r.p.np.sheet.active)
 	}
 	// Written by and the source close the sheet; scroll down to see them.
-	r.p.np.sheet.scroll.Y = r.p.np.sheet.scroll.MaxY
+	r.p.np.sheet.scroll.ScrollTo(0, r.p.np.sheet.scroll.MaxY())
 	r.advance(10 * time.Millisecond)
 	for _, w := range []string{"Written by A Writer, B Writer", "Lyrics from Apple Music"} {
 		if !r.tt.HasText(w) {
@@ -388,8 +415,8 @@ func TestTheSheetFollowsTheSungLine(t *testing.T) {
 	r.tt.Until("lyrics", r.tt.Shows("Line 0 sung words"))
 	r.settle()
 	sh := r.p.np.sheet
-	if sh.active != 0 || sh.scroll.Y != 0 {
-		t.Fatalf("at the start: active %d, scrolled %v", sh.active, sh.scroll.Y)
+	if sh.active != 0 || sh.scroll.Y() != 0 {
+		t.Fatalf("at the start: active %d, scrolled %v", sh.active, sh.scroll.Y())
 	}
 	// The voice moves on: the sung line follows the clock under the lead, one
 	// line at a time.
@@ -403,8 +430,8 @@ func TestTheSheetFollowsTheSungLine(t *testing.T) {
 	for range 40 {
 		r.advance(50 * time.Millisecond)
 	}
-	if sh.active < 40 || sh.scroll.Y <= 0 {
-		t.Errorf("at line 40: active %d, scrolled %v", sh.active, sh.scroll.Y)
+	if sh.active < 40 || sh.scroll.Y() <= 0 {
+		t.Errorf("at line 40: active %d, scrolled %v", sh.active, sh.scroll.Y())
 	}
 	if !r.tt.HasText(fmt.Sprintf("Line %d sung words", sh.active)) {
 		t.Errorf("the sung line %d is not in view: %q", sh.active, r.tt.Texts())
@@ -414,8 +441,8 @@ func TestTheSheetFollowsTheSungLine(t *testing.T) {
 	for range 60 {
 		r.advance(50 * time.Millisecond)
 	}
-	if sh.active != 0 || sh.scroll.Y > 1 {
-		t.Errorf("after a seek back: active %d, scrolled %v", sh.active, sh.scroll.Y)
+	if sh.active != 0 || sh.scroll.Y() > 1 {
+		t.Errorf("after a seek back: active %d, scrolled %v", sh.active, sh.scroll.Y())
 	}
 }
 
@@ -435,9 +462,9 @@ func (r *npRig) lineY(t *testing.T, i int) float32 {
 func TestTheSheetFollowsEachLineNotEachVerse(t *testing.T) {
 	var view ui.Rect
 	r := newNPRig(t, func(r *npRig) {
-		r.inspect = func(c *ui.Context) {
+		r.inspect = func() {
 			if sh := r.p.np.sheet; sh != nil {
-				view = sh.box.Bounds(c)
+				view = sh.box.Bounds()
 			}
 		}
 	})
@@ -454,7 +481,7 @@ func TestTheSheetFollowsEachLineNotEachVerse(t *testing.T) {
 	if want := view.Y + view.H*readAt; reading < want-2 || reading > want+24 {
 		t.Fatalf("the first line is at %v, want the reading position %v (a third down the sheet) under its padding", reading, want)
 	}
-	was := sh.scroll.Y
+	was := sh.scroll.Y()
 	for k := 1; k <= 12; k++ {
 		r.play(int64(1000 + k*4000 + 500))
 		for range 20 { // a second: the lines settle (cascadeSettle) and the scroll takes the place
@@ -463,10 +490,10 @@ func TestTheSheetFollowsEachLineNotEachVerse(t *testing.T) {
 		if sh.active != k {
 			t.Fatalf("line %d: active %d", k, sh.active)
 		}
-		if sh.scroll.Y <= was {
-			t.Errorf("line %d, in the verse of line 0: the scroll is %v, it was %v: it held still for the line", k, sh.scroll.Y, was)
+		if sh.scroll.Y() <= was {
+			t.Errorf("line %d, in the verse of line 0: the scroll is %v, it was %v: it held still for the line", k, sh.scroll.Y(), was)
 		}
-		was = sh.scroll.Y
+		was = sh.scroll.Y()
 		if got := r.lineY(t, k); math.Abs(float64(got-reading)) > 1 {
 			t.Errorf("line %d is sung at %v, want the reading position %v", k, got, reading)
 		}
@@ -496,7 +523,7 @@ func TestTheSheetsLinesGlideToTheReadingPositionOneByOne(t *testing.T) {
 	for _, i := range []int{6, 7, 8, 9, 10, 12} {
 		was[i] = r.lineY(t, i)
 	}
-	scrolled := sh.scroll.Y
+	scrolled := sh.scroll.Y()
 	// Line 9 begins.
 	r.play(1000 + 9*4000 + 500)
 	r.tt.Drain() // the view builds and the glide starts
@@ -504,8 +531,8 @@ func TestTheSheetsLinesGlideToTheReadingPositionOneByOne(t *testing.T) {
 	if sh.active != 9 || sh.off >= 0 || !sh.up {
 		t.Fatalf("after the change: active %d, posed %v off, up %v: the lines are not going up", sh.active, sh.off, sh.up)
 	}
-	if sh.scroll.Y != scrolled {
-		t.Errorf("the scroll jumped from %v to %v: the lines glide, the scroll takes the place afterwards", scrolled, sh.scroll.Y)
+	if sh.scroll.Y() != scrolled {
+		t.Errorf("the scroll jumped from %v to %v: the lines glide, the scroll takes the place afterwards", scrolled, sh.scroll.Y())
 	}
 	moved := func(i int) float32 { return was[i] - r.lineY(t, i) }
 	if m := moved(9); m < 0.5 {
@@ -533,8 +560,8 @@ func TestTheSheetsLinesGlideToTheReadingPositionOneByOne(t *testing.T) {
 	// At rest the lines are where the reading position puts them, and the
 	// scroll holds the place the pose did.
 	r.advance(cascadeSettle() + 100*time.Millisecond)
-	if sh.off != 0 || sh.scroll.Y <= scrolled {
-		t.Errorf("at rest: posed %v off, scrolled %v (was %v): the scroll did not take the place", sh.off, sh.scroll.Y, scrolled)
+	if sh.off != 0 || sh.scroll.Y() <= scrolled {
+		t.Errorf("at rest: posed %v off, scrolled %v (was %v): the scroll did not take the place", sh.off, sh.scroll.Y(), scrolled)
 	}
 	if got := r.lineY(t, 9); math.Abs(float64(got-reading)) > 1 {
 		t.Errorf("at rest the sung line is at %v, want the reading position %v", got, reading)
@@ -604,12 +631,12 @@ func TestUnderReducedMotionTheSheetJumpsToTheSungLine(t *testing.T) {
 	r.advance(time.Second)
 	sh := r.p.np.sheet
 	reading := r.lineY(t, 8)
-	scrolled := sh.scroll.Y
+	scrolled := sh.scroll.Y()
 	r.play(1000 + 9*4000 + 500)
 	r.tt.Drain()
 	r.advance(20 * time.Millisecond)
-	if sh.off != 0 || sh.scroll.Y <= scrolled || sh.scroll.Scrolling() {
-		t.Errorf("a frame after the line changed: posed %v off, scrolled %v (was %v): want a jump", sh.off, sh.scroll.Y, scrolled)
+	if sh.off != 0 || sh.scroll.Y() <= scrolled || sh.scroll.Scrolling() {
+		t.Errorf("a frame after the line changed: posed %v off, scrolled %v (was %v): want a jump", sh.off, sh.scroll.Y(), scrolled)
 	}
 	for _, i := range []int{9, 10, 12} {
 		if got, want := r.lineY(t, i), reading+float32(i-9)*(r.lineY(t, 10)-r.lineY(t, 9)); math.Abs(float64(got-want)) > 1 {
@@ -621,11 +648,14 @@ func TestUnderReducedMotionTheSheetJumpsToTheSungLine(t *testing.T) {
 	}
 }
 
-// untilActive plays on in frames until line k is the sung one.
+// untilActive plays on in frames until line k is the sung one, and draws the
+// frame its change shows in: the sung line changes as the state does, ahead
+// of the frame that lays the sheet out where it goes.
 func (r *npRig) untilActive(t *testing.T, sh *lyricsSheet, k int) {
 	t.Helper()
 	for range 600 {
 		if sh.active == k {
+			r.tt.Frame()
 			return
 		}
 		r.advance(16 * time.Millisecond)
@@ -654,8 +684,8 @@ func TestASeekOfManyLinesCutsTheSheetInsteadOfGliding(t *testing.T) {
 	r.advance(2 * time.Second)
 	r.play(1000 + 26*4000 + 500)
 	r.untilActive(t, sh, 26)
-	if sh.off != 0 || sh.scroll.Y <= 0 {
-		t.Errorf("a seek of twelve lines left the lines posed %v off at scroll %v: want a cut", sh.off, sh.scroll.Y)
+	if sh.off != 0 || sh.scroll.Y() <= 0 {
+		t.Errorf("a seek of twelve lines left the lines posed %v off at scroll %v: want a cut", sh.off, sh.scroll.Y())
 	}
 	if got := r.lineY(t, 26); math.Abs(float64(got-reading)) > 1 {
 		t.Errorf("the frame after a seek of twelve lines the sung line is at %v, want the reading position %v", got, reading)
@@ -729,7 +759,7 @@ func TestTheUsersScrollHoldsTheCascadeAndTheFollowGlidesOnceAfterIt(t *testing.T
 	sh := r.p.np.sheet
 	reading := r.lineY(t, 8)
 	// The user scrolls the sheet.
-	sh.scroll.Y += 150
+	sh.scroll.ScrollTo(0, sh.scroll.Y()+150)
 	r.advance(time.Millisecond)
 	if sh.userAt.IsZero() {
 		t.Fatal("the scroll was not noticed")
@@ -777,7 +807,11 @@ func TestAGlideDoesNotBuildTheSheetPerFrame(t *testing.T) {
 	builds := 0
 	r := newNPRig(t, func(r *npRig) {
 		r.animate = true
-		r.inspect = func(*ui.Context) { builds++ }
+		r.inspect = func() {
+			if r.tt != nil {
+				builds = r.tt.Stats().Made
+			}
+		}
 	})
 	r.lyr.set(services.Lyrics{Timing: "Line", Lines: timedLines(60, false)}, nil)
 	r.play(1000 + 8*4000 + 500)
@@ -819,17 +853,17 @@ func TestAUserScrollLeavesTheSheetAloneForFourSeconds(t *testing.T) {
 	r.settle()
 	sh := r.p.np.sheet
 	// The user scrolls the sheet down.
-	sh.scroll.Y = 400
+	sh.scroll.ScrollTo(0, 400)
 	r.advance(time.Millisecond)
 	if sh.userAt.IsZero() {
 		t.Fatal("the scroll was not noticed")
 	}
-	y := sh.scroll.Y
+	y := sh.scroll.Y()
 	// The song moves to a line far outside the band, but the sheet is left alone.
 	r.play(1000 + 30*4000 + 500)
 	r.advance(100 * time.Millisecond)
-	if sh.scroll.Y != y {
-		t.Errorf("the sheet moved from %v to %v inside the 4 s", y, sh.scroll.Y)
+	if sh.scroll.Y() != y {
+		t.Errorf("the sheet moved from %v to %v inside the 4 s", y, sh.scroll.Y())
 	}
 	// After the 4 s the next change of line brings it back.
 	r.advance(4 * time.Second)
@@ -837,7 +871,7 @@ func TestAUserScrollLeavesTheSheetAloneForFourSeconds(t *testing.T) {
 	for range 40 {
 		r.advance(50 * time.Millisecond)
 	}
-	if sh.scroll.Y == y {
+	if sh.scroll.Y() == y {
 		t.Errorf("the sheet stayed at %v after the 4 s", y)
 	}
 }
@@ -1033,8 +1067,8 @@ func TestOpeningRoomLyricsAndLeavingThem(t *testing.T) {
 	r.tt.Until("tools", r.tt.Shows("Full screen"))
 	r.tt.MustClick("Full screen")
 	r.tt.Until("the room", r.tt.Shows("Full-Screen Lyrics", "Line 0 sung words"))
-	if r.p.ui.overlay != overlayRoom || !r.p.roomOpen() {
-		t.Errorf("overlay %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayRoom || !r.p.roomOpen() {
+		t.Errorf("overlay %v", r.p.ui.overlay.Peek())
 	}
 	// The strip is not there at first; the pointer brings it.
 	if r.tt.HasText("Exit full screen") || r.tt.HasText("Lyrics on time") {
@@ -1045,8 +1079,8 @@ func TestOpeningRoomLyricsAndLeavingThem(t *testing.T) {
 	// Leaving returns to Now Playing, whose Full screen button has the focus.
 	r.tt.MustClick("Exit full screen")
 	r.tt.Until("Now Playing again", r.tt.Shows("Now playing", "Full screen"))
-	if r.p.ui.overlay != overlayNowPlaying || !r.p.ui.fromRoom {
-		t.Errorf("overlay %v fromRoom %v", r.p.ui.overlay, r.p.ui.fromRoom)
+	if r.p.ui.overlay.Peek() != overlayNowPlaying || !r.p.ui.fromRoom {
+		t.Errorf("overlay %v fromRoom %v", r.p.ui.overlay.Peek(), r.p.ui.fromRoom)
 	}
 	r.settle()
 	if !r.tt.Focused("Full screen") {
@@ -1054,8 +1088,8 @@ func TestOpeningRoomLyricsAndLeavingThem(t *testing.T) {
 	}
 	// Close steps out to the page.
 	r.tt.MustClick("Close now playing (Escape)")
-	if r.p.ui.overlay != overlayNone {
-		t.Errorf("overlay %v after Close", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNone {
+		t.Errorf("overlay %v after Close", r.p.ui.overlay.Peek())
 	}
 }
 
@@ -1068,7 +1102,7 @@ func TestRoomLyricsCloseWhenTheSongHasNone(t *testing.T) {
 	// A music video plays: no lyrics id.
 	r.play(0, func(s *services.PlaybackState) { s.Current.Video = true })
 	r.settle()
-	if r.p.ui.overlay == overlayRoom {
+	if r.p.ui.overlay.Peek() == overlayRoom {
 		t.Error("the room stays over a song with no lyrics")
 	}
 }
@@ -1080,8 +1114,8 @@ func TestNowPlayingClosesWhenTheQueueIsCleared(t *testing.T) {
 	r.open("")
 	r.h.Env.Play.Seed(store.EmptyState(), services.QueueState{Index: -1})
 	r.settle()
-	if r.p.ui.overlay != overlayNone {
-		t.Errorf("overlay %v with nothing playing", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNone {
+		t.Errorf("overlay %v with nothing playing", r.p.ui.overlay.Peek())
 	}
 }
 
@@ -1093,16 +1127,16 @@ func TestPaneTabsSwitchAndKeepTheirPane(t *testing.T) {
 	r.tt.Until("tabs", r.tt.Shows("Up next"))
 	r.tt.MustClick("Up next")
 	r.settle()
-	if r.p.ui.pane != paneQueue {
-		t.Errorf("pane %v after clicking Up next", r.p.ui.pane)
+	if r.p.ui.pane.Peek() != paneQueue {
+		t.Errorf("pane %v after clicking Up next", r.p.ui.pane.Peek())
 	}
 	// Closed and reopened, it reopens on the pane it showed last.
 	r.p.ui.closeOverlay()
 	r.settle()
 	r.p.ui.openNowPlaying("")
 	r.settle()
-	if r.p.ui.pane != paneQueue {
-		t.Errorf("reopened on %v", r.p.ui.pane)
+	if r.p.ui.pane.Peek() != paneQueue {
+		t.Errorf("reopened on %v", r.p.ui.pane.Peek())
 	}
 }
 
@@ -1132,14 +1166,14 @@ func TestShortcutsOpenAndNudge(t *testing.T) {
 	// Nothing playing: L and N do nothing.
 	byID["player.lyrics"].Run()
 	byID["player.now-playing"].Run()
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Error("opened with nothing playing")
 	}
 	r.play(0)
 	// L opens on Lyrics; again, it closes.
 	byID["player.lyrics"].Run()
-	if r.p.ui.overlay != overlayNowPlaying || r.p.ui.pane != paneLyrics {
-		t.Errorf("L: %v %v", r.p.ui.overlay, r.p.ui.pane)
+	if r.p.ui.overlay.Peek() != overlayNowPlaying || r.p.ui.pane.Peek() != paneLyrics {
+		t.Errorf("L: %v %v", r.p.ui.overlay.Peek(), r.p.ui.pane.Peek())
 	}
 	if !byID["player.lyrics-earlier"].When() {
 		t.Error("the nudge is unavailable while the lyrics are shown")
@@ -1155,7 +1189,7 @@ func TestShortcutsOpenAndNudge(t *testing.T) {
 		t.Error("reset did not put the lyrics back")
 	}
 	byID["player.lyrics"].Run()
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Error("L did not close the lyrics")
 	}
 	if byID["player.lyrics-earlier"].When() {
@@ -1164,16 +1198,16 @@ func TestShortcutsOpenAndNudge(t *testing.T) {
 	// N opens on the last pane, Shift+L is the room, Escape steps back a level.
 	byID["player.now-playing"].Run()
 	byID["player.lyrics-room"].Run()
-	if r.p.ui.overlay != overlayRoom {
-		t.Errorf("Shift+L: %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayRoom {
+		t.Errorf("Shift+L: %v", r.p.ui.overlay.Peek())
 	}
 	byID["player.close-overlay"].Run()
-	if r.p.ui.overlay != overlayNowPlaying || !r.p.ui.fromRoom {
-		t.Errorf("Escape from the room: %v fromRoom %v", r.p.ui.overlay, r.p.ui.fromRoom)
+	if r.p.ui.overlay.Peek() != overlayNowPlaying || !r.p.ui.fromRoom {
+		t.Errorf("Escape from the room: %v fromRoom %v", r.p.ui.overlay.Peek(), r.p.ui.fromRoom)
 	}
 	byID["player.close-overlay"].Run()
-	if r.p.ui.overlay != overlayNone {
-		t.Errorf("Escape from Now Playing: %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNone {
+		t.Errorf("Escape from Now Playing: %v", r.p.ui.overlay.Peek())
 	}
 	// A music video hides L and unhides V.
 	r.play(0, func(s *services.PlaybackState) { s.Current.Video = true })
@@ -1339,8 +1373,8 @@ func TestUnderReducedMotionThePageJumpsInsteadOfScrollingSmoothly(t *testing.T) 
 	// One frame later the sheet is already there: no glide to wait for.
 	r.advance(20 * time.Millisecond)
 	r.settle()
-	if sh.scroll.Y <= 0 || sh.scroll.Scrolling() {
-		t.Errorf("scrolled %v, gliding %v: want an instant jump", sh.scroll.Y, sh.scroll.Scrolling())
+	if sh.scroll.Y() <= 0 || sh.scroll.Scrolling() {
+		t.Errorf("scrolled %v, gliding %v: want an instant jump", sh.scroll.Y(), sh.scroll.Scrolling())
 	}
 	// Words light whole, with no sweep between them: the shaped texts have
 	// zero-length words.
@@ -1397,7 +1431,7 @@ func TestResizingKeepsOneShapedTextPerPart(t *testing.T) {
 		t.Fatal("no sweep was shaped")
 	}
 	for _, w := range []int{1000, 900, 1100, 960} {
-		r.tt.SetSize(w, 700)
+		r.tt.Resize(float32(w), float32(700))
 		r.settle()
 	}
 	if got := len(r.p.np.sheet.sweeps); got != n {
@@ -1432,11 +1466,11 @@ func TestNextSweepEdgeOfALineRunningOnUnderTheNext(t *testing.T) {
 func TestArrowingThroughSyncedLinesKeepsTheFocusedLineInView(t *testing.T) {
 	r := newNPRig(t)
 	var sheet, line ui.Rect
-	r.inspect = func(c *ui.Context) {
+	r.inspect = func() {
 		if sh := r.p.np.sheet; sh != nil {
-			sheet = sh.box.Bounds(c)
+			sheet = sh.box.Bounds()
 			if f := sh.focused; f >= 0 && f < len(sh.lines) {
-				line = sh.lines[f].Bounds(c)
+				line = sh.lines[f].Bounds()
 			}
 		}
 	}
@@ -1487,11 +1521,11 @@ func TestArrowingThroughSyncedLinesKeepsTheFocusedLineInView(t *testing.T) {
 func TestArrowingDuringThePageTurnKeepsTheFocusedLineInView(t *testing.T) {
 	r := newNPRig(t, func(r *npRig) { r.animate = true })
 	var sheet, line ui.Rect
-	r.inspect = func(c *ui.Context) {
+	r.inspect = func() {
 		if sh := r.p.np.sheet; sh != nil {
-			sheet = sh.box.Bounds(c)
+			sheet = sh.box.Bounds()
 			if f := sh.focused; f >= 0 && f < len(sh.lines) {
-				line = sh.lines[f].Bounds(c)
+				line = sh.lines[f].Bounds()
 			}
 		}
 	}
@@ -1521,7 +1555,7 @@ func TestArrowingDuringThePageTurnKeepsTheFocusedLineInView(t *testing.T) {
 		r.advance(50 * time.Millisecond)
 		r.advance(300 * time.Millisecond)
 		if line.Y < sheet.Y-1 || line.Y+line.H > sheet.Y+sheet.H+1 {
-			t.Errorf("Down %d: line %d at %v..%v is outside the sheet %v..%v (y=%v)", i+1, sh.focused, line.Y, line.Y+line.H, sheet.Y, sheet.Y+sheet.H, sh.scroll.Y)
+			t.Errorf("Down %d: line %d at %v..%v is outside the sheet %v..%v (y=%v)", i+1, sh.focused, line.Y, line.Y+line.H, sheet.Y, sheet.Y+sheet.H, sh.scroll.Y())
 		}
 	}
 	// The hold keeps the sheet where the keys left it.
@@ -1556,7 +1590,46 @@ func TestNowPlayingChoosesAmongSeveralArtists(t *testing.T) {
 	if want := []string{"/artist/1435848034"}; !slices.Equal(nav.Pushed, want) {
 		t.Errorf("pushed %q, want %q", nav.Pushed, want)
 	}
-	if r.p.ui.overlay != overlayNone {
-		t.Errorf("Now Playing stayed open: %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNone {
+		t.Errorf("Now Playing stayed open: %v", r.p.ui.overlay.Peek())
+	}
+}
+
+// Up next is one pane for every song: a song change leaves it, and the focus
+// on a row in it, where they are.
+func TestUpNextKeepsItsFocusThroughASongChange(t *testing.T) {
+	r := newNPRig(t)
+	r.lyr.set(services.Lyrics{Timing: "Line", Lines: timedLines(10, false)}, nil)
+	items := make([]services.QueueItem, 4)
+	for i := range items {
+		k := i + 1
+		items[i] = services.QueueItem{UID: uint64(k), ID: fmt.Sprint("i.", k), CatalogID: fmt.Sprint(1000 + k), Source: "catalog", Name: fmt.Sprint("Song ", k), Artist: fmt.Sprint("Artist ", k), DurationMs: 180_000}
+	}
+	seed := func(index int) {
+		s := r.h.Env.Play.State()
+		s.State, s.Current, s.Index = store.StatePlaying, &items[index], index
+		s.DurationMs, s.PositionMs, s.At = 240_000, 2000, r.h.Clock.Now().UnixMilli()
+		s.Controls = services.PlaybackControls{Previous: true, Next: true, Seek: true, Queue: true}
+		r.h.Env.Play.Seed(s, services.QueueState{Index: index, Items: items})
+	}
+	seed(0)
+	r.p.np.queueView = r.p.upNext // as New wires it
+	r.open(paneQueue)
+	r.tt.Until("the queue", r.tt.Shows("Song 4, Artist 4"))
+	r.settle()
+	const row = "Song 4, Artist 4"
+	b, ok := r.tt.Find(row)
+	if !ok {
+		t.Fatalf("no row %q", row)
+	}
+	r.tt.ClickAt(ui.Point{X: b.X + 60, Y: b.Y + b.H/2})
+	r.settle()
+	if !r.tt.Focused(row) {
+		t.Fatalf("no focus on the row after a click: %q", r.tt.Texts())
+	}
+	seed(1)
+	r.settle()
+	if !r.tt.Focused(row) {
+		t.Errorf("the focus left the row as the song changed: %q", r.tt.Texts())
 	}
 }

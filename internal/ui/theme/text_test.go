@@ -4,25 +4,26 @@ import (
 	"bytes"
 	"testing"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestTextIsTheTypeStylesChain(t *testing.T) {
-	shoot := func(build func(c *ui.Context)) *ui.Tester {
-		tt := ui.NewTester(func(c *ui.Context) {
-			Apply(c)
-			ui.Column(c).Fill().Background(C("ground")).Padding(8).Children(func() { build(c) })
+	shoot := func(build func()) *ui.Tester {
+		tt := ui.NewTester(func() {
+			Apply()
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(C("ground")), mygostyle.Padding(8)).Children(func() { build() })
 		}, 240, 80)
 		tt.Frame()
 		return tt
 	}
 	for _, style := range []string{"display", "title", "label", "meta"} {
 		ty := Current().Type[style]
-		want := shoot(func(c *ui.Context) {
-			ui.Text(c, "Sona").FontSize(ty.Size).FixedLineHeight(ty.LineHeight).FontWeight(int(ty.Weight)).LetterSpacing(ty.Tracking).TextColor(C("ink"))
+		want := shoot(func() {
+			ui.Text("Sona").Style(mygostyle.FontSize(ty.Size), mygostyle.FixedLineHeight(ty.LineHeight), mygostyle.FontWeight(mygostyle.Weight(int(ty.Weight))), mygostyle.LetterSpacing(ty.Tracking), mygostyle.TextColor(C("ink")))
 		})
-		got := shoot(func(c *ui.Context) { Text(c, "Sona", style).TextColor(C("ink")) })
-		styled := shoot(func(c *ui.Context) { StyleText(ui.Text(c, "Sona"), style).TextColor(C("ink")) })
+		got := shoot(func() { Text("Sona", style).Style(mygostyle.TextColor(C("ink"))) })
+		styled := shoot(func() { StyleText(ui.Text("Sona"), style).Style(mygostyle.TextColor(C("ink"))) })
 		if !bytes.Equal(want.Image().Pix, got.Image().Pix) {
 			t.Errorf("%s: Text differs from the chain it replaces", style)
 		}
@@ -33,9 +34,9 @@ func TestTextIsTheTypeStylesChain(t *testing.T) {
 }
 
 func TestHairlineIsOnePixelOfLine(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Apply(c)
-		ui.Column(c).Fill().Background(C("ground")).Children(func() { Hairline(c) })
+	tt := ui.NewTester(func() {
+		Apply()
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(C("ground"))).Children(func() { Hairline() })
 	}, 40, 10)
 	tt.Frame()
 	img := tt.Image()
@@ -56,10 +57,10 @@ func TestSolidOnlyFilledLeavesIconsWithoutASolidFormOutlined(t *testing.T) {
 		t.Fatal("HasSolid: skip-back has no solid form; play, star and moon do")
 	}
 	shoot := func(name string, o GlyphOpts) []byte {
-		tt := ui.NewTester(func(c *ui.Context) {
-			Apply(c)
+		tt := ui.NewTester(func() {
+			Apply()
 			o.Color = C("ink")
-			ui.Column(c).Fill().Background(C("ground")).Padding(8).Children(func() { Glyph(c, name, 32, o) })
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(C("ground")), mygostyle.Padding(8)).Children(func() { Glyph(name, 32, o) })
 		}, 60, 60)
 		tt.Frame()
 		return tt.Image().Pix
@@ -83,10 +84,10 @@ func TestFiguresAreTabularDigitsWithTheirOwnComma(t *testing.T) {
 	if err := RegisterFonts(); err != nil {
 		t.Fatal(err)
 	}
-	width := func(build func(c *ui.Context, s string), s string) float32 {
-		tt := ui.NewTester(func(c *ui.Context) {
-			Apply(c)
-			ui.Column(c).Fill().Background(C("ground")).Padding(8).AlignItems(ui.Start).Children(func() { build(c, s) })
+	width := func(build func(s string), s string) float32 {
+		tt := ui.NewTester(func() {
+			Apply()
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Background(C("ground")), mygostyle.Padding(8), mygostyle.Align(mygostyle.Start)).Children(func() { build(s) })
 		}, 240, 80)
 		tt.Frame()
 		r, ok := tt.Find(s)
@@ -95,8 +96,8 @@ func TestFiguresAreTabularDigitsWithTheirOwnComma(t *testing.T) {
 		}
 		return r.W
 	}
-	figures := func(c *ui.Context, s string) { Figures(c, s, "meta") }
-	tabular := func(c *ui.Context, s string) { Text(c, s, "meta").FontFeatures("tnum") }
+	figures := func(s string) { Figures(s, "meta") }
+	tabular := func(s string) { Text(s, "meta").Style(mygostyle.FontFeatures("tnum")) }
 	if f, tn := width(figures, "1,512"), width(tabular, "1,512"); f >= tn {
 		t.Errorf("Figures(1,512) is %v wide, tnum %v: the comma is still a figure wide", f, tn)
 	}

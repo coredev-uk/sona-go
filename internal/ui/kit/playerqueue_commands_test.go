@@ -69,10 +69,13 @@ func (f *fakeQueueSvc) names() []string {
 	return append([]string(nil), f.calls...)
 }
 
-// queueToasts takes the toasts queued so far.
+// queueToasts takes the toasts queued so far. A Toaster that an earlier test
+// mounted and never unmounted (a Tester has no end) would take them into its
+// dead window as they are raised, so the tests that read the queue detach it.
 func queueToasts() []string {
 	toasts.mu.Lock()
 	defer toasts.mu.Unlock()
+	toasts.drain = nil
 	var out []string
 	for _, t := range toasts.queue {
 		out = append(out, t.Title)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,16 +30,16 @@ type dialogsRig struct {
 	opened int
 }
 
-func (r *dialogsRig) view(c *ui.Context) {
-	c.DisableAnimations()
-	ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-		if kit.Button(c.Key("opener"), "Open picker", kit.ButtonOpts{}).Clicked() {
+func (r *dialogsRig) view() {
+	ui.Current().DisableAnimations()
+	ui.Column().Style(style.Padding(20), style.Align(style.Start)).Children(func() {
+		kit.Button("Open picker", kit.ButtonOpts{}).Key("opener").OnClick(func() {
 			r.opened++
 			r.p.addToPlaylist(rigItems(), rigLabel)
-		}
+		})
 	})
-	r.p.dialogHost(c)
-	kit.OverlayLayer(c)
+	r.p.dialogHost()
+	kit.OverlayLayer()
 }
 
 // rigItems is what the picker adds: one library song.
@@ -66,12 +67,12 @@ func (r *dialogsRig) show(s dialogState) {
 }
 
 // closed reports whether no dialog is open.
-func (r *dialogsRig) closed() bool { return !r.p.dialogs.open }
+func (r *dialogsRig) closed() bool { return !r.p.dialogs.isOpen() }
 
 // shows waits for every text.
 func (r *dialogsRig) shows(texts ...string) {
 	r.tt.T.Helper()
-	r.tt.Until("texts "+strings.Join(texts, ", "), r.tt.Shows(texts...))
+	r.tt.Until("texts "+strings.Join(texts, ", "), named(r.tt, texts...))
 }
 
 // did waits for the fake to have been asked call.

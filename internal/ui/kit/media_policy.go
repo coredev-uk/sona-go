@@ -77,6 +77,12 @@ const (
 // full-screen lyrics or a modal dialog, which keep drawing what lies under
 // them (React paused when the page went inert). Its methods run on the main
 // thread; nil is a policy that allows nothing.
+//
+// What it answers is followed: Allowed, Ambient, Visible and Covered, read in a
+// binding, memo or effect, run it again when the setting, the look (Reduce
+// effects, reduced motion), the power source, the decoder probe, the window's
+// visibility or a cover changes. A Draw reads the same answers without
+// following (it repaints from what its element follows).
 type MotionPolicy struct {
 	opts MotionOptions
 	post store.Poster
@@ -109,7 +115,24 @@ type MotionPolicy struct {
 	// beat is the music's envelope, shared by every drawing that follows it
 	// (BackdropOpts.Beat), on the main thread.
 	beat beatEnv
+
+	// ver changes with what Allowed, Ambient, Visible and Covered answer
+	// (and when a tile takes or leaves the motion): see follow.
+	ver store.Version
 }
+
+// follow has the binding, memo or effect running follow the policy and the
+// look it reads (Reduce effects, reduced motion).
+func (p *MotionPolicy) follow() {
+	if p != nil {
+		p.ver.Track()
+	}
+	theme.CurrentLook()
+}
+
+// changed wakes what follows the policy, from any goroutine and any place a
+// signal may not be written (a component's body, a cleanup).
+func (p *MotionPolicy) changed() { p.post(p.ver.Bump) }
 
 // NewMotionPolicy returns the policy, following "power:changed" on bus. Call
 // it on the main thread (store.On's rule); post is the UI's Poster.
@@ -122,14 +145,55 @@ func NewMotionPolicy(bus *store.Bus, post store.Poster, o MotionOptions) *Motion
 		p.onBattery = o.Power().OnBattery
 	}
 	if bus != nil {
-		p.offPower = store.On(bus, services.EventPower, func(s services.PowerState) { p.onBattery = s.OnBattery })
+		p.offPower = store.On(bus, services.EventPower, func(s services.PowerState) {
+			p.onBattery = s.OnBattery
+			p.ver.Bump()
+		})
 	}
 	if o.Files != nil {
 		p.open = func(ctx context.Context, urlPath string, px int) (media.Motion, error) {
-			return media.OpenMotion(ctx, o.Files, urlPath, px)
+			path, err := media.FetchMotion(ctx, o.Files, urlPath, px)
+			if err != nil {
+				return nil, err
+			}
+			if !media.MainThreadOpen {
+				return media.OpenMotionFile(path)
+			}
+			return p.onMain(ctx, func() (media.Motion, error) { return media.OpenMotionFile(path) })
 		}
 	}
 	return p
+}
+
+// onMain runs fn, which makes a player MyGo's signals belong to (a system's
+// video player), on the main thread through the Poster, and waits for it:
+// open runs on a goroutine of its own, off the main thread. A player made after
+// ctx ended is closed on the main thread.
+func (p *MotionPolicy) onMain(ctx context.Context, fn func() (media.Motion, error)) (media.Motion, error) {
+	type result struct {
+		m   media.Motion
+		err error
+	}
+	done := make(chan result, 1)
+	p.post(func() {
+		if err := ctx.Err(); err != nil {
+			done <- result{nil, err}
+			return
+		}
+		m, err := fn()
+		done <- result{m, err}
+	})
+	select {
+	case r := <-done:
+		return r.m, r.err
+	case <-ctx.Done():
+		go func() {
+			if r := <-done; r.m != nil {
+				p.post(r.m.Close)
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 // NewTestMotionPolicy is a policy for the tests of the features that build
@@ -169,8 +233,15 @@ func (p *MotionPolicy) Close() {
 // effects, reduced motion, power (unless the user keeps motion on battery)
 // and a decoder. Covers and tiles draw nothing
 // but their stills when it is false, which it is until the decoder probe has
-// answered (the first call starts it on a goroutine and the answer redraws).
+// answered (the first call starts it on a goroutine and the answer wakes what
+// follows it). Followed.
 func (p *MotionPolicy) Allowed() bool {
+	p.follow()
+	return p.allowed()
+}
+
+// allowed is Allowed without following, for a Draw.
+func (p *MotionPolicy) allowed() bool {
 	if p == nil || p.open == nil || !p.codecKnown() || p.codec == "" {
 		return false
 	}
@@ -203,7 +274,10 @@ func (p *MotionPolicy) codecKnown() bool {
 		p.probing = true
 		go func() {
 			name := p.probe()
-			p.post(func() { p.codec, p.codecDone = name, true })
+			p.post(func() {
+				p.codec, p.codecDone = name, true
+				p.ver.Bump()
+			})
 		}()
 	}
 	return p.codecDone
@@ -215,21 +289,45 @@ func (p *MotionPolicy) setCodec(name string) { p.codec, p.codecDone, p.probing =
 // SetVisible says whether the window shows (not minimised, not hidden to the
 // tray): playing videos pause while it does not, and keep their decoders.
 func (p *MotionPolicy) SetVisible(v bool) {
-	if p != nil {
-		p.hidden.Store(!v)
+	if p != nil && p.hidden.Swap(!v) != !v {
+		p.changed()
 	}
 }
 
-// Visible reports what SetVisible last said (true at first).
-func (p *MotionPolicy) Visible() bool { return p != nil && !p.hidden.Load() }
+// Visible reports what SetVisible last said (true at first). Followed.
+func (p *MotionPolicy) Visible() bool {
+	p.follow()
+	return p.visible()
+}
+
+func (p *MotionPolicy) visible() bool { return p != nil && !p.hidden.Load() }
 
 // Ambient reports whether quiet motion of a view's own may run (the wash's
 // drift behind full-screen lyrics): the window shows, Reduce effects and
 // reduced motion are off and the computer is not on battery (or the user
 // keeps motion on battery). It needs neither the motion artwork setting nor a
-// decoder, which Allowed does. A nil policy allows nothing.
+// decoder, which Allowed does. A nil policy allows nothing. Followed.
 func (p *MotionPolicy) Ambient() bool {
-	return p != nil && p.Visible() && !theme.ReduceEffects() && !theme.ReducedMotion() && !p.paused()
+	p.follow()
+	return p.ambient()
+}
+
+// ambient is Ambient without following, for a Draw.
+func (p *MotionPolicy) ambient() bool {
+	return p != nil && p.visible() && !theme.ReduceEffects() && !theme.ReducedMotion() && !p.paused()
+}
+
+// HeardChanged tells the drawings that follow the music (EqualiserBars, a
+// Backdrop with a Beat) that what is heard changed in a way they cannot see
+// from their own paint: the levels became measurable or stopped (a track
+// began, a pause, a lane the engine cannot follow). They paint themselves
+// alone and ask for their next frame by what they hear, so one at rest looks
+// again only when something wakes it. The app calls it where it knows, from a
+// ui.Watch of the playback state, for example. Any goroutine.
+func (p *MotionPolicy) HeardChanged() {
+	if p != nil {
+		p.changed()
+	}
 }
 
 // Cover marks the page as covered (Now Playing, full-screen lyrics, a modal
@@ -240,12 +338,23 @@ func (p *MotionPolicy) Cover() (release func()) {
 		return func() {}
 	}
 	p.covers++
+	p.changed()
 	var once sync.Once
-	return func() { once.Do(func() { p.covers-- }) }
+	return func() {
+		once.Do(func() {
+			p.covers--
+			p.changed()
+		})
+	}
 }
 
-// Covered reports whether something covers the page.
-func (p *MotionPolicy) Covered() bool { return p != nil && p.covers > 0 }
+// Covered reports whether something covers the page. Followed.
+func (p *MotionPolicy) Covered() bool {
+	p.follow()
+	return p.covered()
+}
+
+func (p *MotionPolicy) covered() bool { return p != nil && p.covers > 0 }
 
 // Levels is what is heard at time now (EqualiserBars asks with the time of
 // the frame it paints): with HeardLevels the bass, mids and highs, each 0 to
@@ -265,7 +374,7 @@ func (p *MotionPolicy) Report() services.MotionReport {
 	if p == nil {
 		return r
 	}
-	r.Allowed = p.Allowed()
+	r.Allowed = p.allowed()
 	r.Setting = p.opts.Setting == nil || p.opts.Setting()
 	r.OnBattery = p.onBattery
 	r.KeepOnBattery = p.keepsOnBattery()
@@ -334,13 +443,27 @@ func (p *MotionPolicy) claim(s *motionSlot, hover bool) bool {
 	if hover {
 		rank = 2
 	}
+	if !p.claimable(s, hover) {
+		return false
+	}
 	if o := p.owner; o != nil && o != s {
-		gone := o.state == slotFailed
-		if !gone && o.rank >= rank {
-			return false
-		}
 		o.release()
 	}
-	p.owner, s.rank = s, rank
+	if p.owner != s {
+		p.owner = s
+		p.ver.Bump() // the tiles that waited, or lost it, look again
+	}
+	s.rank = rank
 	return true
+}
+
+// claimable says whether claim would give s the motion: it has no owner, s is
+// it, the owner failed or the owner only has the focus and s is hovered.
+func (p *MotionPolicy) claimable(s *motionSlot, hover bool) bool {
+	rank := 1
+	if hover {
+		rank = 2
+	}
+	o := p.owner
+	return o == nil || o == s || o.state == slotFailed || o.rank < rank
 }

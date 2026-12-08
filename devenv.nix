@@ -19,24 +19,28 @@ let
     gst.gst-libav
   ]
   ++ lib.optional isLinux pkgs.pipewire;
-  # The libraries MyGo loads by soname with purego on Linux (GTK3, Pango,
-  # EGL, epoxy, AT-SPI, the tray, X11 placement, XTest for the GUI test
-  # hooks). They come from this nixpkgs pin, as GStreamer does, so the
-  # process has one GLib: a second one breaks it.
+  # The libraries MyGo loads by soname with purego on Linux (GTK 4, Pango,
+  # the Vulkan loader, EGL and epoxy for GL fallbacks, X11 placement, XTest
+  # for the GUI test hooks). They come from this nixpkgs pin, as GStreamer
+  # does, so the process has one GLib: a second one breaks it. MyGo 1.0's
+  # tray speaks StatusNotifierItem over D-Bus itself: no appindicator.
+  # at-spi2-core is no library MyGo opens: it is here for the AT-SPI bus
+  # launcher and registry that e2e/headless.sh starts (it finds them in
+  # libexec beside the library path), as GTK 4 talks to the bus over D-Bus.
   uiLibs = with pkgs; [
-    gtk3
+    gtk4
     glib
     pango
     cairo
     gdk-pixbuf
     harfbuzz
     fontconfig.lib
+    vulkan-loader
     libepoxy
-    at-spi2-core
     libglvnd
-    libayatana-appindicator
     libx11
     libxtst
+    at-spi2-core
   ];
 in
 {
@@ -72,7 +76,7 @@ in
       gst.gstreamer
       gst.gst-plugins-base
     ]
-    # MyGo's Linux toolkit (GTK3, loaded with purego: uiLibs), MPRIS checks,
+    # MyGo's Linux toolkit (GTK 4, loaded with purego: uiLibs), MPRIS checks,
     # a private D-Bus for `tests`, and the headless session for `headless`
     # and `e2e` (sway, wtype).
     ++ lib.optionals isLinux (

@@ -18,7 +18,7 @@ import (
 // texts the Toaster shows.
 func toasted(t *testing.T, fn func(), want ...string) *ui.Tester {
 	t.Helper()
-	tt := controlsTester(t, 600, 300, func(c *ui.Context) { Toaster(c) })
+	tt := controlsTester(t, 600, 300, func() { Toaster() })
 	CloseToast("")
 	fn()
 	// The toast is raised by a goroutine after its service call: poll until it
@@ -39,20 +39,16 @@ func toasted(t *testing.T, fn func(), want ...string) *ui.Tester {
 }
 
 func TestSetPrivateWritesTheAnswerAndToastsAFailure(t *testing.T) {
-	cl := store.NewClient(nil)
+	// The answer is written from the call's goroutine and woken through the
+	// Poster, which runs here, as the app's runs it on the main thread.
+	mt := newMainThread()
+	cl := store.NewClient(mt.post)
 	setPrivate(cl, func(on bool) (services.PrivateState, error) {
 		return services.PrivateState{On: on, Source: "setting", Saved: on}, nil
 	}, true)
-	for deadline := time.Now().Add(hangGuard); ; time.Sleep(time.Millisecond) {
-		if s, ok := store.Peek[services.PrivateState](cl, store.KeyPrivate); ok {
-			if !s.On {
-				t.Fatalf("mirror = %+v", s)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the answer was never written to the mirror")
-		}
+	mt.run(t, 1) // the wake-up: the answer is in the mirror by then
+	if s, ok := store.Peek[services.PrivateState](cl, store.KeyPrivate); !ok || !s.On {
+		t.Fatalf("the answer was not written to the mirror: %+v %v", s, ok)
 	}
 	for _, c := range []struct {
 		on    bool

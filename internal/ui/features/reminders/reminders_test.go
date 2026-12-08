@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -153,7 +151,7 @@ func TestRemindersChangedUpdatesTheMirror(t *testing.T) {
 // (an album with no catalogue ID) says so; removing a reminder confirms.
 func TestSetAndRemoveToastTheOutcome(t *testing.T) {
 	h := uitest.New(t) // a real RemindersService
-	tt := h.Tester(t, func(c *ui.Context) { kit.Toaster(c) }, 600, 300)
+	tt := h.Tester(t, func() { kit.Toaster() }, 600, 300)
 	album := upcomingAlbum()
 	noID := album
 	noID.CatalogID = ""

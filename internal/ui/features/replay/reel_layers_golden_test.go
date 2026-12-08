@@ -17,6 +17,7 @@ func layerGolden(t *testing.T, spec layerSpec, since time.Duration) *layerRig {
 	lr := newLayerRig(t, layerTestStage, spec)
 	lr.hero, lr.heroArt = true, true
 	lr.ahead = spec
+	lr.askAhead()
 	want := len(layerPlan(layerTestStage, spec))
 	if spec.End != nil {
 		want++

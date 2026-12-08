@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/video"
@@ -101,32 +102,32 @@ func mediaGoldenTol(t *testing.T, name string, img *image.RGBA, tol int) {
 }
 
 // mediaGalleryView is every media component in one frame.
-func mediaGalleryView(l *ArtLoader) func(*ui.Context) {
-	return func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Fill().Background(theme.C("ground")).Padding(16).Gap(14).Children(func() {
-			ui.Row(c.Key("avatars")).Gap(10).AlignItems(ui.Center).Children(func() {
-				for i, n := range []struct {
+func mediaGalleryView(l *ArtLoader) func() {
+	return func() {
+		theme.Apply()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground")), style.Padding(16), style.Gap(14)).Children(func() {
+			ui.Row().Key("avatars").Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				for _, n := range []struct {
 					name string
 					size float32
 				}{{"Thom Yorke", 24}, {"Nigel Godrich", 32}, {"The Bad Plus", 40}, {"Ólafur Arnalds", 56}, {"j-hope", 56}} {
-					PersonAvatar(c.Key(i), l, n.name, "", n.size)
+					PersonAvatar(l, n.name, "", n.size)
 				}
 			})
-			ui.Row(c.Key("shadcn")).Gap(24).AlignItems(ui.Center).Children(func() {
-				Avatar(c.Key("a"), l, AvatarOpts{Fallback: "AB", Badge: true, Size: AvatarLarge})
-				AvatarGroup(c.Key("g"), l, []AvatarOpts{{Fallback: "A"}, {Fallback: "B"}, {Fallback: "C"}}, 3)
-				SonaMark(c.Key("m"), 0)
-				EqualiserBars(c.Key("eq"), false, nil)
+			ui.Row().Key("shadcn").Style(style.Gap(24), style.Align(style.Center)).Children(func() {
+				Avatar(l, AvatarOpts{Fallback: "AB", Badge: true, Size: AvatarLarge})
+				AvatarGroup(l, []AvatarOpts{{Fallback: "A"}, {Fallback: "B"}, {Fallback: "C"}}, 3)
+				SonaMark(0)
+				EqualiserBars(false, nil)
 			})
-			ui.Row(c.Key("art")).Gap(10).Children(func() {
-				Artwork(c.Key("sq"), l, "", 56, ArtOpts{Edge: true})
-				Artwork(c.Key("rd"), l, "", 56, ArtOpts{Round: true})
-				Backdrop(c.Key("bd"), l, BackdropOpts{Color: "#c2553a", Tone: ToneGround}, func() {
-					ui.Text(c, "Backdrop").FontSize(16).FontWeight(600).TextColor(theme.C("ink"))
-				}).Size(150, 56).Padding(8)
+			ui.Row().Key("art").Style(style.Gap(10)).Children(func() {
+				Artwork(l, "", 56, ArtOpts{Edge: true})
+				Artwork(l, "", 56, ArtOpts{Round: true})
+				Backdrop(l, BackdropOpts{Color: "#c2553a", Tone: ToneGround}, func() {
+					ui.Text("Backdrop").Style(style.FontSize(16), style.FontWeight(600), style.TextColor(theme.C("ink")))
+				}).Style(style.Width(150), style.Height(56)).Style(style.Padding(8))
 			})
-			GradientText(c.Key("grad"), "A word being sung", GradientOpts{
+			GradientText("A word being sung", GradientOpts{
 				Size: 28, Weight: 700, Base: theme.C("ink-muted"), Fill: theme.C("amber-ink"), Progress: 0.55,
 			})
 		})
@@ -178,24 +179,24 @@ func mediaPicture(w, h int) []byte {
 
 // mediaMotionView is the components that play: a motion cover (square and
 // round), a hovered tile's motion, the music video surface and fluid artwork.
-func mediaMotionView(p *MotionPolicy, l *ArtLoader, feed *VideoFeed) func(*ui.Context) {
-	return func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Fill().Background(theme.C("ground")).Padding(16).Gap(14).Children(func() {
-			ui.Row(c.Key("covers")).Gap(14).Children(func() {
-				MotionCover(c.Key("cover"), p, l, "/art/k1/300x300.jpg", "/motion/k1/720.mp4", 96, MotionOpts{})
-				MotionCover(c.Key("round"), p, l, "/art/k1/300x300.jpg", "/motion/k1/720.mp4", 96, MotionOpts{Round: true})
-				ui.Box(c.Key("tile")).Size(96, 96).Children(func() {
-					Artwork(c.Key("art"), l, "/art/k1/300x300.jpg", 96, ArtOpts{Edge: true})
-					TileMotion(c.Key("motion"), p, "/motion/k1/720.mp4", 96, TileMotionOpts{Hot: true})
+func mediaMotionView(p *MotionPolicy, l *ArtLoader, feed *VideoFeed) func() {
+	return func() {
+		theme.Apply()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground")), style.Padding(16), style.Gap(14)).Children(func() {
+			ui.Row().Key("covers").Style(style.Gap(14)).Children(func() {
+				MotionCover(p, l, "/art/k1/300x300.jpg", "/motion/k1/720.mp4", 96, MotionOpts{})
+				MotionCover(p, l, "/art/k1/300x300.jpg", "/motion/k1/720.mp4", 96, MotionOpts{Round: true})
+				ui.Box().Key("tile").Style(style.Width(96), style.Height(96)).Children(func() {
+					Artwork(l, "/art/k1/300x300.jpg", 96, ArtOpts{Edge: true})
+					TileMotion(p, "/motion/k1/720.mp4", 96, TileMotionOpts{Hot: true})
 				})
 			})
-			ui.Row(c.Key("video")).Gap(14).Children(func() {
-				ui.Box(c.Key("surface")).Size(160, 90).Background(theme.C("surface")).Children(func() {
-					VideoSurface(c.Key("v"), feed, VideoOpts{A11yLabel: "Music video"})
+			ui.Row().Key("video").Style(style.Gap(14)).Children(func() {
+				ui.Box().Key("surface").Style(style.Width(160), style.Height(90)).Style(style.Background(theme.C("surface"))).Children(func() {
+					VideoSurface(feed, VideoOpts{A11yLabel: "Music video"})
 				})
-				ui.Box(c.Key("fluid")).Width(96).Children(func() {
-					FluidArtwork(c.Key("f"), l, "/art/k1/300x300.jpg", 96, ArtOpts{Aspect: 16.0 / 9, Edge: true})
+				ui.Box().Key("fluid").Style(style.Width(96)).Children(func() {
+					FluidArtwork(l, "/art/k1/300x300.jpg", 96, ArtOpts{Aspect: 16.0 / 9, Edge: true})
 				})
 			})
 		})

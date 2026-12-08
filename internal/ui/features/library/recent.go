@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -34,22 +35,15 @@ type recentGrid struct {
 	menus *kit.ActionMenus
 }
 
-// recentPage is the Recently added page's view state.
+// recentPage is the Recently added page's state that lasts between visits.
 type recentPage struct {
 	kit.PageFrame
-	// cover holds the pager, and the grid of the loading placeholders.
+	// cover holds the pager.
 	cover coverList
 	grids [recentBuckets]recentGrid
 	// built is the tiles each group's grid built last (as start+1, end+1; 0
 	// is none), which the pages fetched follow.
 	built [recentBuckets][2]int
-	// groups are the list's runs; they are read again when the first page,
-	// the size of the list or the day changes.
-	groups   []recentGroup
-	src      *services.LibraryEntry
-	srcLen   int
-	srcTotal int
-	srcDay   int
 }
 
 // recentBucket is the age an item added at ms (Unix milliseconds) is filed
@@ -117,27 +111,9 @@ func groupsOf(items []services.LibraryEntry, total int, now time.Time) []recentG
 	return out
 }
 
-// groupsNow is the list's groups, worked out again only when what they
-// follow changed.
-func (pg *recentPage) groupsNow(list *listView[services.LibraryEntry], now time.Time) []recentGroup {
-	items := list.first.Data.Items
-	var first *services.LibraryEntry
-	if len(items) > 0 {
-		first = &items[0]
-	}
-	day := now.Year()*1000 + now.YearDay()
-	if pg.groups != nil && pg.src == first && pg.srcLen == len(items) && pg.srcTotal == list.Total && pg.srcDay == day {
-		return pg.groups
-	}
-	pg.src, pg.srcLen, pg.srcTotal, pg.srcDay = first, len(items), list.Total, day
-	pg.groups = groupsOf(items, list.Total, now)
-	pg.built = [recentBuckets][2]int{}
-	return pg.groups
-}
-
 // report records the tiles a group's grid built, and moves the pages
 // fetched to cover every group's.
-func (pg *recentPage) report(c *ui.Context, bucket, start, end int) {
+func (pg *recentPage) report(bucket, start, end int) {
 	pg.built[bucket] = [2]int{start + 1, end + 1}
 	lo, hi := math.MaxInt, 0
 	for _, r := range pg.built {
@@ -148,55 +124,66 @@ func (pg *recentPage) report(c *ui.Context, bucket, start, end int) {
 	if lo == math.MaxInt {
 		return
 	}
-	next := [2]int{lo / pageSize, hi / pageSize}
-	if next != [2]int{pg.cover.first, pg.cover.last} {
-		pg.cover.first, pg.cover.last = next[0], next[1]
-		c.Invalidate()
+	if next := [2]int{lo / pageSize, hi / pageSize}; next != pg.cover.rng.Peek() {
+		pg.cover.rng.Set(next)
 	}
 }
 
 // recentPage is RecentlyAddedPage: albums and playlists in the order they
 // joined the library, newest first (no sort control), filed under the age
 // they were added: Today, Past week, Past month, Earlier.
-func (l *library) recentPage(c *ui.Context, r *ui.Route) {
+func (l *library) recentPage(r *ui.Route) {
 	pg := &l.recent
 	list := l.recentList()
+	// The list's groups: worked out again only when the first page or the
+	// size of the list changes.
+	groups := ui.NewMemoFunc(func() []recentGroup {
+		return groupsOf(list.First(), list.Total(), time.Now())
+	}, slices.Equal)
 
-	subline := ""
-	if list.Total > 0 && !list.Pending() {
-		// translators: {0} is the number of albums and playlists listed.
-		subline = i18n.T("{0, plural, one {# album or playlist} other {# albums and playlists}}", "0", list.Total)
+	subline := func() string {
+		if list.Total() > 0 && !list.Pending() {
+			// translators: {0} is the number of albums and playlists listed.
+			return i18n.T("{0, plural, one {# album or playlist} other {# albums and playlists}}", "0", list.Total())
+		}
+		return ""
 	}
-	pg.Scroll(c, "recent", func(pane *kit.Pane, _ float32) {
-		l.pageHead(c, headOpts{title: i18n.T("Recently Added"), count: subline})
-		if l.gate(c, gateOpts{
-			total: list.Total, pending: list.Pending(), err: list.Err(), retry: list.Retry, retrying: list.Retrying(),
+	pg.Scroll(func() string { return "recent" }, func(pane *kit.Pane, _ func() float32) {
+		l.pageHead(headOpts{title: i18n.T("Recently Added"), count: subline})
+		l.gate(gateOpts{
+			total: list.Total, pending: list.Pending, err: list.Err, retry: list.Retry, retrying: list.Retrying,
 			kind: kindRecent, frame: kit.FrameCovers,
 			empty: i18n.T("Albums and playlists you add in Apple Music appear here, newest first."),
-		}) {
-			return
-		}
-		if list.Pending() {
-			ui.Row(c.Key("loading-head")).Height(22).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
-				kit.Skeleton(c, 96, 16)
-			})
-			coverGrid(l, c, &pg.cover, pane, list, i18n.T("Recently Added"), l.entryTile())
-			return
-		}
-		tile := l.entryTile()
-		now := time.Now()
-		for gi, g := range pg.groupsNow(list, now) {
-			grid := &pg.grids[g.bucket]
-			label := recentBucketLabel(g.bucket)
-			last := gi == len(pg.groups)-1
-			ui.Column(c.Key(g.bucket)).FillWidth().Role(ui.RoleGroup).Label(label).Children(func() {
-				ui.Row(c.Key("heading")).FillWidth().AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
-					theme.Text(c, label, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-					theme.Figures(c, i18n.FormatNumber(float64(g.count)), "sub").TextColor(theme.C("ink-muted")).Role(ui.RoleNone)
-					ui.Box(c.Key("rule")).Grow(1).Height(1).Background(theme.C("line"))
+		}, func() {
+			ui.Show(list.Pending, func() {
+				ui.Row().Key("loading-head").Style(style.Height(22), style.Align(style.Center), style.Margin(0, 0, 16, 0)).Children(func() {
+					kit.Skeleton(96, 16)
 				})
-				start := g.start
-				kit.CoverGrid(c, &grid.st, g.count, func(i int) *kit.CoverItem {
+				coverGrid(l, &pg.cover, pane, list, i18n.T("Recently Added"), l.entryTile())
+			}, func() {
+				l.recentGroups(pane, list, groups)
+			})
+		})
+	})
+}
+
+// recentGroups are the page's groups, each a heading over its own cover grid.
+func (l *library) recentGroups(pane *kit.Pane, list *listView[services.LibraryEntry], groups *ui.Memo[[]recentGroup]) {
+	pg := &l.recent
+	tile := l.entryTile()
+	ui.For(groups.Get, func(g recentGroup) int { return g.bucket }, func(g recentGroup) {
+		grid := &pg.grids[g.bucket]
+		label := recentBucketLabel(g.bucket)
+		start := g.start
+		ui.OnCleanup(func() { pg.built[g.bucket] = [2]int{} })
+		ui.Column().Key(g.bucket).Style(style.Width(style.Fill)).Role(ui.RoleGroup).Label(label).Children(func() {
+			ui.Row().Key("heading").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12), style.Margin(0, 0, 16, 0)).Children(func() {
+				theme.Text(label, "heading").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(2)
+				theme.Figures(i18n.FormatNumber(float64(g.count)), "sub").Style(style.TextColor(theme.C("ink-muted"))).Role(ui.RoleNone)
+				ui.Box().Key("rule").Style(style.Grow(1), style.Height(1), style.Background(theme.C("line")))
+			})
+			l.restrictedList(func(restricted bool) {
+				kit.CoverGrid(&grid.st, func() int { return g.count }, func(i int) *kit.CoverItem {
 					e := list.At(start + i)
 					if e == nil {
 						return nil
@@ -205,17 +192,20 @@ func (l *library) recentPage(c *ui.Context, r *ui.Route) {
 					return &t
 				}, kit.CoverGridOpts{
 					CoverOpts: kit.CoverOpts{
-						Label: i18n.T("Recently added, {when}", "when", label), Art: l.env.Art, Motion: l.env.Motion, Restricted: l.restricted(),
+						Label: i18n.T("Recently added, {when}", "when", label), Art: l.env.Art, Motion: l.env.Motion, Restricted: restricted,
 						Menus: l.itemMenus(&grid.menus, &grid.st.Sel),
 					},
 					Pane:    pane,
-					OnRange: func(s, e int) { pg.report(c, g.bucket, start+s, start+e) },
+					OnRange: func(s, e int) { pg.report(g.bucket, start+s, start+e) },
 				})
-				if !last {
-					ui.Box(c.Key("space")).Height(40)
-				}
 			})
-		}
+			ui.Show(func() bool {
+				gs := groups.Get()
+				return len(gs) > 0 && gs[len(gs)-1].bucket != g.bucket
+			}, func() {
+				ui.Box().Key("space").Style(style.Height(40))
+			})
+		})
 	})
 }
 
@@ -226,9 +216,9 @@ var keyRecentlyAdded = store.Key{"library", "recently-added"}
 // recentList is the recently added entries in pages of 200 (key `["library",
 // "recently-added", page]`).
 func (l *library) recentList() *listView[services.LibraryEntry] {
-	return usePaged(l, &l.recent.cover.pager, func(n int) store.Key {
+	return usePaged(l, noQuery, l.recent.cover.pages, func(_ none, n int) store.Key {
 		return append(slices.Clip(keyRecentlyAdded), n)
-	}, func(ctx context.Context, off, lim int) (listPage[services.LibraryEntry], error) {
+	}, func(ctx context.Context, _ none, off, lim int) (listPage[services.LibraryEntry], error) {
 		p, err := l.lib.RecentlyAdded(ctx, off, lim)
 		return listPage[services.LibraryEntry]{p.Items, p.Total}, err
 	})

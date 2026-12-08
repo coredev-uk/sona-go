@@ -38,7 +38,7 @@ func TestHeadOpensTheArtistsMenuWhereItsMoreButtonDoes(t *testing.T) {
 			r2 := tc.rig(t)
 			r2.shows("More for " + tc.artist)
 			r2.tt.Drain()
-			r2.tt.RightClickAt(1000, title.Y+60)
+			r2.tt.RightClickAt(ui.Point{X: 1000, Y: title.Y + 60})
 			r2.tt.Drain()
 			if m, ok := access.Read(t, r2.tt.Tester).OpenMenu(); !ok || m.Label != "More for "+tc.artist {
 				t.Errorf("a right-click on the portrait opened %q (%v)", m.Label, ok)

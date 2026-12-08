@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
@@ -113,7 +114,7 @@ func (e *beatEnv) pose(r ui.Rect) (s, dx, dy float32) {
 
 // glowing reports whether the beat's second drawing is lighter than the
 // picture, as it is where the scrim is dark (and deeper where it is light).
-func glowing(scrim ui.Color) bool { return theme.Luminance(scrim) < 0.4 }
+func glowing(scrim style.Color) bool { return theme.Luminance(scrim) < 0.4 }
 
 // glow is the opacity of the picture's second, lighter (or deeper) drawing:
 // 0 at rest.
@@ -172,7 +173,7 @@ func (cv *cover) pulse(lighter bool) *ui.Bitmap {
 // presented per frame (30 a second took 29% of a core: AnimationFrames), a
 // price for decoration; there the wash keeps to its slow drift.
 func beatOn(pt *ui.Painter, p *MotionPolicy) bool {
-	return p.Ambient() && accelerated(pt)
+	return p.ambient() && accelerated(pt)
 }
 
 // paint is what a wash does for the music in each paint: it reads the
@@ -197,7 +198,7 @@ func (e *beatEnv) paint(pt *ui.Painter, p *MotionPolicy, now time.Time) {
 		AmbientFrames(pt)
 		return
 	case HeardNothing:
-		pt.After(beatWait)
+		pt.RepaintAfter(beatWait)
 	}
 	if e.atRest() {
 		return

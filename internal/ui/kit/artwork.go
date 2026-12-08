@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -26,8 +27,9 @@ type ArtOpts struct {
 	Placeholder string
 	// Fallback replaces the glyph and its --hover square while there is no
 	// picture: it builds elements that fill the cover's box (PersonAvatar's
-	// initials). The picture still shows when it arrives.
-	Fallback func(c *ui.Context)
+	// initials), once each time the picture goes. The picture still shows
+	// when it arrives.
+	Fallback func()
 	// A11yLabel names a cover that matters for assistive technology; covers
 	// are decorations without it.
 	A11yLabel string
@@ -80,10 +82,12 @@ func containBox(w, h, aspect float32) (float32, float32) {
 // the main thread (ArtLoader), so it is never resampled while painting; a
 // --hover square with a 40%-ink glyph shows until it is ready, and stays if
 // it fails (it is asked for again after 5 s and 30 s). The CPU copy of the
-// pixels is dropped once the cover has been drawn twice.
-func Artwork(c *ui.Context, l *ArtLoader, src string, size float32, o ArtOpts) ui.Element {
+// pixels is dropped once the cover has been drawn twice. It runs once: a
+// cover that changes is made anew (ui.DynamicOn on its src), and it holds the
+// cover until it goes.
+func Artwork(l *ArtLoader, src string, size float32, o ArtOpts) ui.Element {
 	w, h := ArtBox(size, o.Aspect)
-	return artFrame(c, l, src, w, h, o, false)
+	return artFrame(l, src, w, h, o, false)
 }
 
 // FluidArtwork is a cover that fills its container's width (grid tiles) at
@@ -91,25 +95,34 @@ func Artwork(c *ui.Context, l *ArtLoader, src string, size float32, o ArtOpts) u
 // largest width it renders at: the picture is decoded for it, so the request
 // stays exact, and the box scales it down to the width it gets. The
 // placeholder glyph is 40% of size.
-func FluidArtwork(c *ui.Context, l *ArtLoader, src string, size float32, o ArtOpts) ui.Element {
+func FluidArtwork(l *ArtLoader, src string, size float32, o ArtOpts) ui.Element {
 	w, h := ArtBox(size, o.Aspect)
-	return artFrame(c, l, src, w, h, o, true)
+	return artFrame(l, src, w, h, o, true)
 }
 
 // PrefetchArtwork has the loader fetch and decode the cover that Artwork would
 // show for the same arguments before anything shows it: a lead that is about to
 // rotate in, the tiles a list will scroll to. It builds nothing and draws
 // nothing. The cover comes after every cover on screen or built into the
-// page, and like them it is called off when a pass of the view does not ask
-// for it again: call it in the build, every pass, for as long as the cover is
-// worth having.
-func PrefetchArtwork(c *ui.Context, l *ArtLoader, src string, size float32, o ArtOpts) {
+// page, and like them it is called off when what asked for it goes: call it in
+// a component's body, or in a ui.Watch's apply for a cover that changes, for
+// as long as the cover is worth having.
+func PrefetchArtwork(l *ArtLoader, src string, size float32, o ArtOpts) {
 	if l == nil {
 		return
 	}
 	w, h := ArtBox(size, o.Aspect)
 	pw, ph := artPicture(src, w, h, o)
-	l.cover(l.view(c), rankAhead, src, pw, ph)
+	c := ui.Current()
+	v := l.view()
+	ui.Watch(func() float32 {
+		l.scaleVer.Track()
+		return l.scaleOf(v)
+	}, func(float32, float32) {
+		cv := l.cover(v, rankAhead, src, pw, ph)
+		l.hold(cv, c)
+		ui.OnCleanup(func() { l.release(cv, c) })
+	})
 }
 
 // ArtBox is the box Artwork and FluidArtwork build for a cover size wide at
@@ -133,7 +146,7 @@ func artPicture(src string, w, h float32, o ArtOpts) (float32, float32) {
 	return w, h
 }
 
-func artFrame(c *ui.Context, l *ArtLoader, src string, w, h float32, o ArtOpts, fluid bool) ui.Element {
+func artFrame(l *ArtLoader, src string, w, h float32, o ArtOpts, fluid bool) ui.Element {
 	tk := theme.Current()
 	radius := o.Radius
 	if radius == 0 {
@@ -143,62 +156,116 @@ func artFrame(c *ui.Context, l *ArtLoader, src string, w, h float32, o ArtOpts, 
 		radius = tk.Radius["full"]
 	}
 
-	box := ui.Box(c).Radius(radius).ClipX().ClipY()
 	// The picture is asked for at the box, or for Contain at the artwork's
-	// own shape inside it. It is wanted first when the box showed in the
-	// last frame.
+	// own shape inside it, at the scale the window paints at: the scale is
+	// only learned from a paint, so the first ask may be at the wrong one and
+	// is made again (the Watch follows scaleVer). The cover is held while the
+	// element lives and followed through its Version.
 	pw, ph := artPicture(src, w, h, o)
-	r := rankBuilt
-	if box.InView() {
-		r = rankView
-	}
-	v := l.view(c)
-	cv := l.cover(v, r, src, pw, ph)
+	c := ui.Current()
+	v := l.view()
+	cur := ui.NewSignal[*cover](nil)
+	bmp := ui.NewMemo(func() *ui.Bitmap {
+		cv := cur.Get()
+		if cv == nil {
+			return nil
+		}
+		cv.ver.Track()
+		return cv.bitmap()
+	})
+	attrs := []s.Attr{s.Radius(radius), s.Overflow(s.Clip)}
 	if fluid {
-		box.FillWidth().AspectRatio(w / h)
+		attrs = append(attrs, s.Width(s.Fill), s.AspectRatio(w/h))
 	} else {
-		box.Size(w, h)
+		attrs = append(attrs, s.Width(w), s.Height(h))
 	}
-	box.Draw(func(p *ui.Painter, _ ui.Rect) { l.painted(v, p.Scale()) })
+	if o.Fallback == nil {
+		hover := theme.C("hover")
+		attrs = append(attrs, s.Background(func() s.Color {
+			if bmp.Get() == nil {
+				return hover
+			}
+			return s.Transparent
+		}))
+	}
+	box := ui.Box().Style(attrs...)
 	if o.A11yLabel != "" {
 		box.Label(o.A11yLabel)
 	}
-	bmp := cv.bitmap()
+	// It is wanted first when the box showed in the last frame.
+	inView := box.InView(ui.InViewOptions{})
+	ui.Watch(func() float32 {
+		l.scaleVer.Track()
+		return l.scaleOf(v)
+	}, func(float32, float32) {
+		r := rankBuilt
+		if inView.Peek() {
+			r = rankView
+		}
+		cv := l.cover(v, r, src, pw, ph)
+		l.hold(cv, c)
+		ui.OnCleanup(func() { l.release(cv, c) })
+		cur.Set(cv)
+	})
+	ui.Watch(inView.Get, func(in, _ bool) {
+		if cv := cur.Peek(); in && cv != nil {
+			l.want(cv, rankView)
+		}
+	})
+	box.Draw(func(p *ui.Painter, _ ui.Rect) {
+		l.noteScale(v, p.Scale())
+		if cv := cur.Peek(); cv != nil && bmp.Peek() != nil {
+			cv.drawn() // the CPU pixels go once the GPU has them
+		}
+	})
 	box.Children(func() {
-		switch {
-		case bmp != nil:
-			img := ui.Image(c, bmp).Radius(radius).Draw(func(*ui.Painter, ui.Rect) { cv.drawn() })
+		keptShow(func() bool { return bmp.Get() != nil }, func() {
 			fit := ui.Cover
 			if o.Contain {
 				fit = ui.Contain
 			}
+			// (A Draw callback on the image would replace its own painting: the
+			// box's counts the frames the cover shows in.)
+			img := ui.Image(func() ui.ImageSource {
+				if b := bmp.Get(); b != nil {
+					return b
+				}
+				return nil
+			}).Fit(fit)
 			if fluid {
-				img.Fill().Fit(fit)
+				img.Style(s.Radius(radius), s.Width(s.Fill), s.Height(s.Fill))
 			} else {
-				img.Size(w, h).Fit(fit)
+				img.Style(s.Radius(radius), s.Width(w), s.Height(h))
 			}
-		case o.Fallback != nil:
-			o.Fallback(c)
-		default:
-			placeholder(c, w, h, o, fluid)
-		}
+		}, func() {
+			if o.Fallback != nil {
+				o.Fallback()
+				return
+			}
+			placeholder(w, h, o, fluid)
+		})
 	})
-	if o.Edge && (bmp != nil || o.Fallback != nil) {
+	if o.Edge {
 		// Over the picture (or the fallback), inside its edge, as an
 		// outline with a -1px offset (a border would take room from it,
 		// and the picture is decoded for the whole box).
 		edge := theme.C("edge")
-		box.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, edge, radius, 1) })
-	}
-	if bmp == nil && o.Fallback == nil {
-		box.Background(theme.C("hover"))
+		box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if bmp.Peek() != nil || o.Fallback != nil {
+				p.Border(r, edge, 1, radius)
+			}
+		})
+		ui.Effect(func() {
+			bmp.Get()
+			box.Repaint()
+		})
 	}
 	return box
 }
 
 // placeholder is the missing-art glyph, centred: 40% ink, 1.5 stroke, 40%
 // of the box (at least 12) on a --hover square.
-func placeholder(c *ui.Context, w, h float32, o ArtOpts, fluid bool) {
+func placeholder(w, h float32, o ArtOpts, fluid bool) {
 	name := o.Placeholder
 	if name == "" {
 		name = "music"
@@ -207,13 +274,13 @@ func placeholder(c *ui.Context, w, h float32, o ArtOpts, fluid bool) {
 		}
 	}
 	glyph := max(12, min(w, h)*0.4)
-	row := ui.Row(c).Center()
+	attrs := []s.Attr{s.Align(s.Center), s.Justify(s.Center)}
 	if fluid {
-		row.Fill()
+		attrs = append(attrs, s.Width(s.Fill), s.Height(s.Fill))
 	} else {
-		row.Size(w, h)
+		attrs = append(attrs, s.Width(w), s.Height(h))
 	}
-	row.Children(func() {
-		ui.Icon(c, theme.Icon(name)).FontSize(glyph).TextColor(theme.C("ink").Alpha(0.4))
+	ui.Row().Style(attrs...).Children(func() {
+		ui.Icon(theme.Icon(name)).Style(s.FontSize(glyph), s.TextColor(theme.C("ink").Alpha(0.4)))
 	})
 }

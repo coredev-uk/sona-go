@@ -2,10 +2,12 @@ package video
 
 import (
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -65,69 +67,93 @@ func longDate(date string) string {
 	return i18n.FormatDate(t, i18n.DateLong)
 }
 
-// videoPage is the id of the page being built, from the route.
-func (v *video) page(c *ui.Context, r *ui.Route) {
+// page is the music video's page: a scroll over the screening below.
+func (v *video) page(r *ui.Route) {
 	id := r.Param("id")
 	if v.shown != id {
-		v.scroll = ui.ScrollState{} // another video: from its top
+		v.scroll = ui.NewScrollState() // another video: from its top
 		v.shown = id
 	}
+	c := ui.Current()
 	q := v.videoQuery(id)
+	plat := v.platform()
 	tk := theme.Current()
-	gutter := tk.Metric["gutter"]
-	if v.pageW > 0 && v.pageW < narrow {
-		gutter = tk.Metric["gutter-narrow"]
-	}
-	devstate.Scroll(c, &v.scroll) // dev builds: the offset survives a restart
-	sc := ui.Scroll(c).TrackScroll(&v.scroll).Grow(1).Basis(0).MinHeight(0).MinWidth(0)
-	defer func() {
-		// The next frame's gutters and the picture's exact width.
-		if w := sc.Bounds().W; w != v.pageW {
-			v.pageW = w
-			c.Invalidate()
+	win := c.Size()
+	pageW := ui.NewSignal(float32(0)) // the scroll's width as laid out: the gutters follow it
+	gutter := func() float32 { return kit.PageGutter(pageW.Get()) }
+	// w is the page's usable width inside its gutters, and the lead's stage.
+	// Before the first layout the content is taken to be the window less the
+	// sidebar.
+	w := ui.NewMemo(func() widths {
+		sz := win.Get()
+		width := pageW.Get()
+		if width <= 0 {
+			width = sz.Width - tk.Metric["sidebar"]
 		}
-	}()
+		content := float32(math.Floor(float64(max(width-2*gutter()-tk.Metric["scrollbar"], 0))))
+		return stageBox(content, sz.Height-tk.Metric["top-bar"]-tk.Metric["player-bar"])
+	})
+	// The body is made anew as the video's data changes (a refetch), not as
+	// the query's flags do.
+	gen := ui.NewSignal(0)
+	ui.WatchFunc(func() services.CatalogVideo { return q.Get().Data }, func(_, _ services.CatalogVideo) { gen.Set(gen.Peek() + 1) },
+		func(a, b services.CatalogVideo) bool { return reflect.DeepEqual(a, b) })
+	type state struct{ kind, gen int }
+	kind := ui.NewMemo(func() state {
+		r := q.Get()
+		switch {
+		case r.HasData:
+			return state{pageReady, gen.Get()}
+		case r.Err != nil:
+			return state{pageError, 0}
+		}
+		return state{pageLoading, 0}
+	})
+
+	devstate.Scroll(v.scroll) // dev builds: the offset survives a restart
+	sc := ui.ScrollView().TrackScroll(v.scroll).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0))
 	sc.Children(func() {
 		scrollbar := tk.Metric["scrollbar"]
-		ui.Column(c).Padding(padTop, gutter+scrollbar, padBottom, gutter).Children(func() {
-			switch {
-			case q.HasData:
-				v.body(c, q.Data, v.widths(c, gutter))
-			case q.Err != nil:
-				back := kit.EmptyAction{}
-				if v.env.Routed("/search") {
-					back = kit.EmptyAction{Label: i18n.T("Go to Search"), Run: func() { v.env.Nav.Push("/search") }}
+		ui.Column().Style(style.Dynamic(func() style.Attr {
+			g := gutter()
+			return style.Padding(padTop, g+scrollbar, padBottom, g)
+		})).Children(func() {
+			ui.DynamicOn(kind.Get, func(st state) {
+				switch st.kind {
+				case pageReady:
+					v.body(q.Peek().Data, w, plat)
+				case pageError:
+					back := kit.EmptyAction{}
+					if v.env.Routed("/search") {
+						back = kit.EmptyAction{Label: i18n.T("Go to Search"), Run: func() { v.env.Nav.Push("/search") }}
+					}
+					kit.DetailError(kit.NounMusicVideo, q.Peek().Err, kit.DetailErrorOpts{
+						Retry:    func() { v.env.Queries.Invalidate(keyVideo(id)) },
+						Retrying: func() bool { return q.Get().Fetching },
+						Back:     back,
+					})
+				default:
+					ui.DynamicOn(w.Get, v.skeleton)
 				}
-				kit.DetailError(c, kit.NounMusicVideo, q.Err, kit.DetailErrorOpts{
-					Retry:    func() { v.env.Queries.Invalidate(keyVideo(id)) },
-					Retrying: q.Fetching,
-					Back:     back,
-				})
-			default:
-				v.skeleton(c, v.widths(c, gutter))
-			}
+			})
 		})
 	})
+	size := sc.Size()
+	ui.Watch(func() float32 { return size.Get().Width }, func(width, _ float32) { pageW.Set(width) })
 }
 
-// widths is the page's usable width inside its gutters, and the lead's
-// stage. The stage spans the content at every width; the picture is the whole
-// 16:9 still in it, never cropped (see stageBox). Before the first layout the
-// content is taken to be the window less the sidebar.
+// The page's states.
+const (
+	pageLoading = iota
+	pageError
+	pageReady
+)
+
+// widths is the lead's stage for a content width: the stage spans the content
+// at every width; the picture is the whole 16:9 still in it, never cropped
+// (see stageBox).
 type widths struct {
 	content, stageH, picW, picH float32
-}
-
-func (v *video) widths(c *ui.Context, gutter float32) widths {
-	tk := theme.Current()
-	ww, wh := c.Size()
-	w := v.pageW
-	if w <= 0 {
-		w = ww - tk.Metric["sidebar"]
-	}
-	content := float32(math.Floor(float64(max(w-2*gutter-tk.Metric["scrollbar"], 0))))
-	visible := wh - tk.Metric["top-bar"] - tk.Metric["player-bar"]
-	return stageBox(content, visible)
 }
 
 // stageBox is the stage and picture for a content width and the height the
@@ -151,27 +177,31 @@ func stageBox(content, visible float32) widths {
 // skeleton is the loaded page at its real sizes: the stage, the caption's
 // bars and a row of tiles, as flat --hover shapes. It is a labelled "Loading"
 // status.
-func (v *video) skeleton(c *ui.Context, w widths) {
+func (v *video) skeleton(w widths) {
 	hover := theme.C("hover")
 	sm := theme.Current().Radius["sm"]
-	bar := func(width, height float32) ui.Element {
-		return ui.Box(c).Width(width).Height(height).Radius(sm).Background(hover).Shrink(0)
+	bar := func(width, height float32, margin ...float32) ui.Element {
+		e := ui.Box().Style(style.Width(width), style.Height(height), style.Radius(sm), style.Background(hover), style.NoShrink(true))
+		if len(margin) == 3 {
+			e.Style(style.Margin(margin[0], margin[1], margin[2], 0))
+		}
+		return e
 	}
-	ui.Column(c).FillWidth().Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-		ui.Box(c.Key("picture")).Size(w.content, w.stageH).Radius(sm).Background(hover).Shrink(0)
-		ui.Column(c.Key("caption")).Width(w.content).Margin(20, 0, 0, 0).Children(func() {
+	ui.Column().Style(style.Width(style.Fill)).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+		ui.Box().Key("picture").Style(style.Width(w.content), style.Height(w.stageH), style.Radius(sm), style.Background(hover), style.NoShrink(true))
+		ui.Column().Key("caption").Style(style.Width(w.content), style.Margin(20, 0, 0, 0)).Children(func() {
 			bar(w.content*0.4, 36)
-			bar(w.content*0.2, 22).Margin(6, 0, 0, 0)
-			bar(w.content*0.3, 16).Margin(8, 0, 0, 0)
+			bar(w.content*0.2, 22, 6, 0, 0)
+			bar(w.content*0.3, 16, 8, 0, 0)
 		})
-		bar(120, 22).Margin(48, 0, 12, 0)
+		bar(120, 22, 48, 0, 12)
 		cols, tile := kit.CoverColumns(w.content, tileMin)
-		ui.Row(c.Key("tiles")).Gap(kit.TileGapX).Children(func() {
+		ui.Row().Key("tiles").Style(style.Gap(kit.TileGapX)).Children(func() {
 			for i := range cols {
-				ui.Column(c.Key(i)).Width(tile).Shrink(0).Children(func() {
-					ui.Box(c).Size(tile, tile*9/16).Radius(sm).Background(hover)
-					bar(tile*0.6, 14).Margin(8, 0, 0, 0)
-					bar(tile*0.3, 12).Margin(6, 0, 0, 0)
+				ui.Column().Key(i).Style(style.Width(tile), style.NoShrink(true)).Children(func() {
+					ui.Box().Style(style.Width(tile), style.Height(tile*9/16), style.Radius(sm), style.Background(hover))
+					bar(tile*0.6, 14, 8, 0, 0)
+					bar(tile*0.3, 12, 6, 0, 0)
 				})
 			}
 		})
@@ -181,57 +211,71 @@ func (v *video) skeleton(c *ui.Context, w widths) {
 // body is the loaded page, as a screening: the stage at the full content
 // width, its caption row under it, the note on definition, the notes, and
 // the shelves of videos.
-func (v *video) body(c *ui.Context, d services.CatalogVideo, w widths) {
+func (v *video) body(d services.CatalogVideo, w *ui.Memo[widths], plat *ui.Memo[platform]) {
 	vid := d.Video
-	caps, known := v.caps()
-	videoPlays := known && caps.Video
-	v.hero(c, d, videoPlays, w)
+	v.hero(d, plat, w)
 
-	if known || d.Song != nil {
-		note := ui.RichText(c).MaxWidth(68*8).Margin(24, 0, 0, 0).TextColor(theme.C("ink-muted"))
-		sub := theme.Current().Type["sub"]
-		note.FontSize(sub.Size).FixedLineHeight(sub.LineHeight)
-		note.Children(func() {
-			switch {
-			case !known: // neither the note nor the play control before Go has answered
-			case videoPlays:
-				ui.Text(c.Key("plays"), i18n.T("Sona plays music videos in standard definition: Apple allows HD only on players with hardware protection."))
-			default:
-				ui.Text(c.Key("cannot"), i18n.T("Sona can't play music videos here: the video opens in Apple Music in your browser."))
+	// What the platform plays, before and after Go has said.
+	const (
+		unknown = iota
+		plays
+		cannot
+	)
+	note := ui.NewMemo(func() int {
+		switch p := plat.Get(); {
+		case !p.known:
+			return unknown
+		case p.caps.Video:
+			return plays
+		}
+		return cannot
+	})
+	{
+		ui.DynamicOn(note.Get, func(k int) {
+			if k == unknown && d.Song == nil { // neither the note nor the play control before Go has answered
+				return
 			}
-			if d.Song != nil {
-				if known {
-					ui.Text(c.Key("gap"), " ")
+			sub := theme.Current().Type["sub"]
+			ui.RichText(func() {
+				switch k {
+				case plays:
+					ui.Text(i18n.T("Sona plays music videos in standard definition: Apple allows HD only on players with hardware protection.")).Key("plays")
+				case cannot:
+					ui.Text(i18n.T("Sona can't play music videos here: the video opens in Apple Music in your browser.")).Key("cannot")
 				}
-				v.songLine(c, *d.Song)
-			}
+				if d.Song != nil {
+					if k != unknown {
+						ui.Text(" ").Key("gap")
+					}
+					v.songLine(*d.Song)
+				}
+			}).Style(style.MaxWidth(68*8), style.Margin(24, 0, 0, 0), style.TextColor(theme.C("ink-muted")), style.FontSize(sub.Size), style.FixedLineHeight(sub.LineHeight))
 		})
 	}
 
 	if d.Notes != "" {
-		kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("Notes")}, func() { kit.Notes(c, d.Notes, 0) })
+		kit.Shelf(kit.ShelfOpts{Title: i18n.T("Notes")}, func() { kit.Notes(d.Notes, 0) })
 	}
 	var seeAll func()
 	if p := "/artist/" + vid.ArtistID + "/view/music-videos"; vid.ArtistID != "" && v.env.Routed(p) {
 		seeAll = func() { v.env.Nav.Push(p) }
 	}
 	by := kit.CoverShelfOpts{CoverOpts: v.coverOpts(), More: seeAll}
-	v.shelf(c, &v.byline, i18n.T("More by {artistName}", "artistName", vid.Artist), d.MoreByArtist, true, by)
-	v.shelf(c, &v.more, i18n.T("More Like This"), d.MoreInGenre, false, kit.CoverShelfOpts{CoverOpts: v.coverOpts()})
+	v.shelf(&v.byline, i18n.T("More by {artistName}", "artistName", vid.Artist), d.MoreByArtist, true, plat, by)
+	v.shelf(&v.more, i18n.T("More Like This"), d.MoreInGenre, false, plat, kit.CoverShelfOpts{CoverOpts: v.coverOpts()})
 	if vid.ReleaseDate != "" {
 		date := longDate(vid.ReleaseDate)
 		meta := theme.Current().Type["meta"]
-		ui.Text(c, i18n.T("Released {releaseDate}", "releaseDate", date)).Margin(32, 0, 0, 0).
-			FontSize(meta.Size).FixedLineHeight(meta.LineHeight).TextColor(theme.C("ink-muted"))
+		ui.Text(i18n.T("Released {releaseDate}", "releaseDate", date)).Style(style.Margin(32, 0, 0, 0), style.FontSize(meta.Size), style.FixedLineHeight(meta.LineHeight), style.TextColor(theme.C("ink-muted")))
 	}
 	if v.menus != nil {
-		v.menus.Popup(c)
+		v.menus.Popup()
 	}
 }
 
 // songLine is "The song is {link} from {album}." (or without the album): the
 // song's name links to its page where there is one.
-func (v *video) songLine(c *ui.Context, s services.Song) {
+func (v *video) songLine(s services.Song) {
 	const mark = "\x00"
 	text := i18n.T("The song is {link}.", "link", mark)
 	if s.Album != "" {
@@ -242,13 +286,13 @@ func (v *video) songLine(c *ui.Context, s services.Song) {
 	if id == "" {
 		id = s.ID
 	}
-	ui.Text(c.Key("song-before"), before)
+	ui.Text(before).Key("song-before")
 	if path := "/song/" + id; v.env.Routed(path) {
-		ui.Link(c.Key("song"), s.Name, path).TextColor(theme.C("ink"))
+		ui.Link(s.Name, path).Key("song").Style(style.TextColor(theme.C("ink")))
 	} else {
-		ui.Text(c.Key("song"), s.Name).TextColor(theme.C("ink"))
+		ui.Text(s.Name).Key("song").Style(style.TextColor(theme.C("ink")))
 	}
-	ui.Text(c.Key("song-after"), after)
+	ui.Text(after).Key("song-after")
 }
 
 // hero is the page's lead: the stage across the content column with the 16:9
@@ -256,77 +300,86 @@ func (v *video) songLine(c *ui.Context, s services.Song) {
 // directly under it at the column's width, the caption row: the title block
 // at the left, the actions at the right. Under stackBelow the actions go
 // under the title block.
-func (v *video) hero(c *ui.Context, d services.CatalogVideo, videoPlays bool, w widths) {
-	head := ui.Column(c.Key("hero")).FillWidth()
-	head.Children(func() { v.heroBody(c, head, d, videoPlays, w) })
+func (v *video) hero(d services.CatalogVideo, plat *ui.Memo[platform], w *ui.Memo[widths]) {
+	head := ui.Column().Key("hero").Style(style.Width(style.Fill))
+	head.Children(func() { v.heroBody(head, d, plat, w) })
 }
 
 // heroBody is the hero's picture and caption. head is the box around them: a
 // right-click on the picture or the title opens the video's menu, as its button
 // does.
-func (v *video) heroBody(c *ui.Context, head ui.Element, d services.CatalogVideo, videoPlays bool, w widths) {
+func (v *video) heroBody(head ui.Element, d services.CatalogVideo, plat *ui.Memo[platform], w *ui.Memo[widths]) {
 	vid := d.Video
-	picture := func() {
-		kit.Artwork(c, v.env.Art, vid.Art.Large, w.picW, kit.ArtOpts{Aspect: w.picW / w.picH, Edge: true}).Shrink(0)
-	}
-	if w.picW >= w.content {
-		picture()
-	} else {
+	// The picture is asked for at the box it is drawn in: made anew with it.
+	ui.DynamicOn(w.Get, func(x widths) {
+		picture := func() {
+			kit.Artwork(v.env.Art, vid.Art.Large, x.picW, kit.ArtOpts{Aspect: x.picW / x.picH, Edge: true}).Style(style.NoShrink(true))
+		}
+		if x.picW >= x.content {
+			picture()
+			return
+		}
 		// A cinema screen: the picture whole and centred on the stage, which
 		// the video's DTO gives no colour for, so it is the surface.
-		ui.Box(c.Key("stage")).Size(w.content, w.stageH).Shrink(0).Center().Radius(theme.Current().Radius["sm"]).
-			ClipX().ClipY().Background(theme.C("surface")).Children(picture)
-	}
+		ui.Box().Key("stage").Style(style.Width(x.content), style.Height(x.stageH), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Radius(theme.Current().Radius["sm"]), style.Overflow(style.ClipY), style.Background(theme.C("surface"))).Children(picture)
+	})
 
 	title := func() {
 		tk := theme.Current()
 		d0 := tk.Type["display"]
-		ui.Text(c, vid.Name).FontSize(d0.Size).FixedLineHeight(d0.LineHeight).FontWeight(int(d0.Weight)).LetterSpacing(d0.Tracking).
-			TextColor(theme.C("ink")).MaxLines(2).Role(ui.RoleHeading).Level(1)
-		ui.Row(c.Key("byline")).Margin(6, 0, 0, 0).MinWidth(0).TextColor(theme.C("ink")).FontSize(tk.Type["heading"].Size).
-			FontWeight(500).Children(func() {
-			kit.ArtistLinks(c, d.Artists, vid.Artist, ui.Color{}, kit.ArtistLinksOpts{Open: v.env.ArtistOpener()})
+		ui.Text(vid.Name).Style(style.FontSize(d0.Size), style.FixedLineHeight(d0.LineHeight), style.FontWeight(style.Weight(int(d0.Weight))), style.LetterSpacing(d0.Tracking), style.TextColor(theme.C("ink")), style.MaxLines(2)).Role(ui.RoleHeading).Level(1)
+		ui.Row().Key("byline").Style(style.Margin(6, 0, 0, 0), style.MinWidth(0), style.TextColor(theme.C("ink")), style.FontSize(tk.Type["heading"].Size), style.FontWeight(500)).Children(func() {
+			kit.ArtistLinks(d.Artists, vid.Artist, style.Color{}, kit.ArtistLinksOpts{Open: v.env.ArtistOpener()})
 		})
-		ui.Row(c.Key("meta")).Wrap().GapX(10).GapY(4).AlignItems(ui.Center).Margin(6, 0, 0, 0).Children(func() {
-			ui.Text(c, v.catalogueLine(vid)).FontSize(tk.Type["meta"].Size).FixedLineHeight(tk.Type["meta"].LineHeight).
-				FontWeight(int(tk.Type["meta"].Weight)).TextColor(theme.C("ink-muted"))
-			kit.Badges(c, kit.BadgesOpts{Explicit: vid.Explicit, Extra: formats(vid)})
+		ui.Row().Key("meta").Style(style.Wrap(true), style.GapX(10), style.GapY(4), style.Align(style.Center), style.Margin(6, 0, 0, 0)).Children(func() {
+			ui.Text(v.catalogueLine(vid)).Style(style.FontSize(tk.Type["meta"].Size), style.FixedLineHeight(tk.Type["meta"].LineHeight), style.FontWeight(style.Weight(
+				int(tk.Type["meta"].Weight))), style.TextColor(theme.C("ink-muted")))
+			kit.Badges(kit.BadgesOpts{Explicit: vid.Explicit, Extra: formats(vid)})
 		})
 	}
+	plays := ui.NewMemo(func() bool { return plat.Get().plays() })
 	actions := func() {
-		if videoPlays {
-			if play, _ := kit.PlayButtons(c, kit.PlayButtonsOpts{Label: vid.Name, Bind: &v.playBtn}); play {
-				v.playVideos([]services.MusicVideo{vid}, 0, &v.playBtn)
-			}
-		}
+		ui.Show(plays.Get, func() {
+			kit.PlayButtons(kit.PlayButtonsOpts{Label: vid.Name, Ref: &v.playBtn, OnPlay: func() {
+				v.playVideos([]services.MusicVideo{vid}, 0, v.playBtn)
+			}})
+		})
 		if vid.URL != "" {
-			variant := kit.Default
-			if videoPlays {
-				variant = kit.Outline
+			variant := func() kit.ButtonVariant {
+				if plays.Get() {
+					return kit.Outline
+				}
+				return kit.Default
 			}
-			if kit.Button(c.Key("watch"), i18n.T("Watch in Apple Music"), kit.ButtonOpts{Variant: variant, Size: kit.SizeSM, Icon: "external-link"}).Clicked() {
+			kit.Button(i18n.T("Watch in Apple Music"), kit.ButtonOpts{Variant: variant, Size: kit.SizeSM, Icon: "external-link"}).Key("watch").OnClick(func() {
 				v.openInAppleMusic(vid.URL)
-			}
+			})
 		}
 		if s := d.Song; s != nil && s.Playable {
-			if kit.Button(c.Key("song"), i18n.T("Play the song"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "play"}).Clicked() {
+			kit.Button(i18n.T("Play the song"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "play"}).Key("song").OnClick(func() {
 				v.q.PlaySongs([]services.Song{*s}, 0, services.PlayFrom{ID: s.ID})
-			}
+			})
 		}
-		if videoPlays && v.menus != nil {
-			v.menus.Trigger(c, head, kit.ActionTarget{Item: kit.MusicVideoItem(vid), Name: vid.Name}, kit.TriggerOpts{Header: true})
+		if v.menus != nil {
+			ui.Show(plays.Get, func() {
+				v.menus.Trigger(head, kit.ActionTarget{Item: kit.MusicVideoItem(vid), Name: vid.Name}, kit.TriggerOpts{Header: true})
+			})
 		}
 	}
-	if w.content < stackBelow {
-		ui.Column(c.Key("caption")).Width(w.content).Margin(20, 0, 0, 0).Children(func() {
-			ui.Column(c.Key("title")).MinWidth(0).Children(title)
-			ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Margin(16, 0, 0, 0).Children(actions)
+	content := func() float32 { return w.Get().content }
+	stacked := ui.NewMemo(func() bool { return w.Get().content < stackBelow })
+	ui.DynamicOn(stacked.Get, func(stack bool) {
+		if stack {
+			ui.Column().Key("caption").Style(style.Width(content), style.Margin(20, 0, 0, 0)).Children(func() {
+				ui.Column().Key("title").Style(style.MinWidth(0)).Children(title)
+				ui.Row().Key("actions").Style(style.Wrap(true), style.Gap(8), style.Align(style.Center), style.Margin(16, 0, 0, 0)).Children(actions)
+			})
+			return
+		}
+		ui.Row().Key("caption").Style(style.Width(content), style.Margin(20, 0, 0, 0), style.Gap(32), style.Align(style.Start)).Children(func() {
+			ui.Column().Key("title").Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(title)
+			ui.Row().Key("actions").Style(style.NoShrink(true), style.Gap(8), style.Align(style.Center)).Children(actions)
 		})
-		return
-	}
-	ui.Row(c.Key("caption")).Width(w.content).Margin(20, 0, 0, 0).Gap(32).AlignItems(ui.Start).Children(func() {
-		ui.Column(c.Key("title")).Grow(1).Basis(0).MinWidth(0).Children(title)
-		ui.Row(c.Key("actions")).Shrink(0).Gap(8).AlignItems(ui.Center).Children(actions)
 	})
 }
 
@@ -360,17 +413,18 @@ func (v *video) coverOpts() kit.CoverOpts {
 
 // shelf is one shelf of music video tiles (nothing for an empty list). byYear
 // puts the year under a title, as "More by" does, else the artist.
-func (v *video) shelf(c *ui.Context, st *kit.CoverShelfState, title string, videos []services.MusicVideo, byYear bool, o kit.CoverShelfOpts) {
+func (v *video) shelf(st *kit.CoverShelfState, title string, videos []services.MusicVideo, byYear bool, plat *ui.Memo[platform], o kit.CoverShelfOpts) {
 	if len(videos) == 0 {
 		return
 	}
-	caps, known := v.caps()
-	plays := known && caps.Video
-	items := make([]kit.CoverItem, len(videos))
-	for i, m := range videos {
-		items[i] = v.tile(m, byYear, plays)
-	}
-	kit.CoverShelf(c, st, title, items, o)
+	kit.CoverShelf(st, title, func() []kit.CoverItem {
+		plays := plat.Get().plays()
+		items := make([]kit.CoverItem, len(videos))
+		for i, m := range videos {
+			items[i] = v.tile(m, byYear, plays)
+		}
+		return items
+	}, o)
 }
 
 // tile is a music video's tile (v0.2.0's videoTile): 16:9, linking to its
@@ -389,7 +443,7 @@ func (v *video) tile(m services.MusicVideo, byYear, plays bool) kit.CoverItem {
 		Open: func() { v.env.Nav.Push("/music-video/" + id) },
 	}
 	if plays {
-		t.Play = &kit.CoverPlay{Label: m.Name, RunFrom: func(opener *ui.Handle) { v.playVideos([]services.MusicVideo{m}, 0, opener) }}
+		t.Play = &kit.CoverPlay{Label: m.Name, RunFrom: func(opener ui.Element) { v.playVideos([]services.MusicVideo{m}, 0, opener) }}
 		item := kit.MusicVideoItem(m)
 		t.Item = &item
 	}

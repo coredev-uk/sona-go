@@ -2,9 +2,11 @@ package settings
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -40,12 +42,11 @@ type (
 // diagSeamState is the section's replaceable collaborators; a nil field is the
 // real one.
 type diagSeamState struct {
-	sys     diagAPI
-	mot     motionAPI
-	desk    inspectorAPI
-	prev    previousAPI
-	native  func() (services.MotionReport, bool)
-	nextRun time.Time // when the motion status is refetched next
+	sys    diagAPI
+	mot    motionAPI
+	desk   inspectorAPI
+	prev   previousAPI
+	native func() (services.MotionReport, bool)
 }
 
 func (s *settings) diagSeams() *diagSeamsView {
@@ -102,64 +103,88 @@ func (v *diagSeamsView) nativeMotion(s *settings) (services.MotionReport, bool) 
 	return s.env.Motion.Report(), true
 }
 
+// motionData is the motion artwork group's input: the native policy's report
+// (probed false without one) and Go's status once it answered.
+type motionData struct {
+	report services.MotionReport
+	probed bool
+	status *services.MotionStatus
+}
+
 // diagnostics is Settings → Diagnostics (Diagnostics.tsx DiagnosticsSection).
-func (s *settings) diagnostics(c *ui.Context) {
+func (s *settings) diagnostics() {
+	c := ui.Current()
 	v := s.diagSeams()
 	api := v.system(s)
-	q := store.Use(s.env.Queries, keyDiagnostics, func(ctx context.Context) (services.Diagnostics, error) {
-		return api.Diagnostics(ctx)
-	})
-	report, probed := v.nativeMotion(s)
-	var status *services.MotionStatus
-	if probed {
+	q := ui.NewMemoFunc(func() store.Result[services.Diagnostics] {
+		return store.Use(s.env.Queries, keyDiagnostics, func(ctx context.Context) (services.Diagnostics, error) {
+			return api.Diagnostics(ctx)
+		})
+	}, nil)
+	// tick moves every motionRefetch while the page is open: downloads
+	// happen meanwhile (another window's covers), and the codec probe may
+	// have answered.
+	tick := ui.NewSignal(0)
+	motion := ui.NewMemoFunc(func() motionData {
+		tick.Get()
+		report, probed := v.nativeMotion(s)
+		if !probed {
+			return motionData{}
+		}
 		mot := v.motion(s)
 		m := store.Use(s.env.Queries, keyMotion, func(context.Context) (services.MotionStatus, error) {
 			return mot.Status(), nil
 		})
+		d := motionData{report: report, probed: true}
 		if m.HasData {
-			status = &m.Data
+			status := m.Data
+			d.status = &status
 		}
-		// Downloads happen while the page is open (another window's covers).
-		now := s.now()
-		if v.nextRun.IsZero() || now.Before(v.nextRun.Add(-motionRefetch)) {
-			v.nextRun = now.Add(motionRefetch)
-		}
-		if !now.Before(v.nextRun) {
+		return d
+	}, nil)
+	var cancel func()
+	var again func()
+	again = func() {
+		if motion.Peek().probed {
 			s.env.Queries.Invalidate(keyMotion)
-			v.nextRun = now.Add(motionRefetch)
 		}
-		c.After(v.nextRun.Sub(now))
+		tick.Set(tick.Peek() + 1)
+		cancel = c.After(motionRefetch, again)
 	}
-	var live *services.CDMStatus
-	if r := s.cdmStatus(); r.HasData {
-		live = &r.Data
-	}
-	var groups []diagGroup
-	if q.HasData {
-		groups = diagnosticsGroups(q.Data, live, s.now())
-		if probed {
-			groups = append(groups[:1], append([]diagGroup{motionGroup(report, status, s.now())}, groups[1:]...)...)
-		}
-	}
-	problems, warnings := tally(groups)
-	caps := s.caps()
+	cancel = c.After(motionRefetch, again)
+	ui.OnCleanup(func() { cancel() })
 
-	ui.Column(c.Key("diag")).FillWidth().Children(func() {
-		s.diagHeader(c, q, problems, warnings)
-		if q.Err != nil {
-			kit.QueryError(c.Key("err"), s.env.Queries, i18n.T("Couldn't run the checks"), q, keyDiagnostics)
+	groups := ui.NewMemoFunc(func() []diagGroup {
+		r := q.Get()
+		if !r.HasData {
+			return nil
 		}
-		if !q.HasData && q.Err == nil {
-			s.diagLoading(c)
+		var live *services.CDMStatus
+		if cr := s.cdmStatus(); cr.HasData {
+			d := cr.Data
+			live = &d
 		}
-		ui.Column(c.Key("groups")).FillWidth().Gap(40).Children(func() {
-			for _, g := range groups {
-				s.diagGroup(c, g)
-			}
-			s.previousVersion(c)
-			if caps.HasData {
-				s.developerTools(c, caps.Data.DeveloperTools)
-			}
+		gs := diagnosticsGroups(r.Data, live, s.now())
+		if m := motion.Get(); m.probed {
+			gs = append(gs[:1], append([]diagGroup{motionGroup(m.report, m.status, s.now())}, gs[1:]...)...)
+		}
+		return gs
+	}, func(a, b []diagGroup) bool { return reflect.DeepEqual(a, b) })
+	problems := ui.NewMemo(func() int { p, _ := tally(groups.Get()); return p })
+	warnings := ui.NewMemo(func() int { _, w := tally(groups.Get()); return w })
+
+	ui.Column().Key("diag").Style(style.Width(style.Fill)).Children(func() {
+		s.diagHeader(q, problems, warnings)
+		ui.Show(func() bool { return q.Get().Err != nil }, func() {
+			kit.QueryError(s.env.Queries, i18n.T("Couldn't run the checks"), q.Get, keyDiagnostics)
+		})
+		ui.Show(func() bool { r := q.Get(); return !r.HasData && r.Err == nil }, s.diagLoading)
+		ui.Column().Key("groups").Style(style.Width(style.Fill), style.Gap(40)).Children(func() {
+			ui.For(groups, func(g diagGroup) string { return g.id }, s.diagGroup)
+			s.previousVersion()
+			ui.Show(func() bool { return s.caps().HasData }, func() {
+				s.developerTools(ui.Untrack(func() bool { return s.caps().Data.DeveloperTools }))
+			})
 		})
 	})
 }
@@ -167,69 +192,69 @@ func (s *settings) diagnostics(c *ui.Context) {
 // diagHeader is the verdict, a status read as it changes, and the three
 // buttons. Wide, the verdict is the section's first margin note and the
 // buttons its first row; narrow, one wrapping row.
-func (s *settings) diagHeader(c *ui.Context, q store.Result[services.Diagnostics], problems, warnings int) {
-	c = c.Key("head")
+func (s *settings) diagHeader(q *ui.Memo[store.Result[services.Diagnostics]], problems, warnings *ui.Memo[int]) {
+	settled := func() bool { r := q.Get(); return r.HasData && !r.Fetching }
 	verdict := func() {
-		ui.Row(c.Key("verdict")).Grow(1).MinHeight(32).AlignItems(ui.Start).Gap(10).Children(func() {
-			if q.HasData && !q.Fetching {
-				st := statusOK
-				if problems > 0 {
-					st = statusError
-				}
-				statusIcon(c.Key("icon"), st).Margin(2, 0, 0, 0)
-			}
+		ui.Row().Key("verdict").Style(style.Grow(1), style.MinHeight(32), style.Align(style.Start), style.Gap(10)).Children(func() {
+			ui.Show(func() bool { return settled() && problems.Get() > 0 }, func() { statusIcon(statusError).Style(style.Margin(2, 0, 0, 0)) })
+			ui.Show(func() bool { return settled() && problems.Get() == 0 }, func() { statusIcon(statusOK).Style(style.Margin(2, 0, 0, 0)) })
 			// The status is the words, read as they change: not the icon's
 			// "OK" beside them.
-			ui.Column(c.Key("text")).Shrink(1).MinWidth(0).Role(ui.RoleStatus).Children(func() {
-				switch {
-				case q.Fetching:
-					theme.Text(c, i18n.T("Checking the playback host, database and keyring…"), "heading").TextColor(theme.C("ink"))
-				case q.HasData && problems > 0:
-					theme.Text(c, i18n.T("{problems, plural, one {# problem found} other {# problems found}}", "problems", problems), "heading").TextColor(theme.C("ink"))
-				case q.HasData:
-					theme.Text(c, i18n.T("Everything Sona needs is working"), "heading").TextColor(theme.C("ink"))
+			ui.Column().Key("text").Style(style.Shrink(1), style.MinWidth(0)).Role(ui.RoleStatus).Children(func() {
+				headline := func() string {
+					r := q.Get()
+					switch {
+					case r.Fetching:
+						return i18n.T("Checking the playback host, database and keyring…")
+					case r.HasData && problems.Get() > 0:
+						return i18n.T("{problems, plural, one {# problem found} other {# problems found}}", "problems", problems.Get())
+					case r.HasData:
+						return i18n.T("Everything Sona needs is working")
+					}
+					return ""
 				}
-				if q.HasData && !q.Fetching && warnings > 0 {
-					theme.Text(c, i18n.T("{warnings, plural, one {# warning to look at below} other {# warnings to look at below}}", "warnings", warnings), "secondary").TextColor(theme.C("ink-muted"))
-				}
+				ui.Show(func() bool { return headline() != "" }, func() {
+					theme.Text(headline, "heading").Style(style.TextColor(theme.C("ink")))
+				})
+				ui.Show(func() bool { return settled() && warnings.Get() > 0 }, func() {
+					theme.Text(func() string {
+						return i18n.T("{warnings, plural, one {# warning to look at below} other {# warnings to look at below}}", "warnings", warnings.Get())
+					}, "secondary").Style(style.TextColor(theme.C("ink-muted")))
+				})
 			})
 		})
 	}
 	buttons := func() {
-		ui.Row(c.Key("buttons")).Wrap().Gap(8).Children(func() {
-			if kit.Button(c.Key("again"), i18n.T("Check again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw", Disabled: q.Fetching}).Clicked() {
+		ui.Row().Key("buttons").Style(style.Wrap(true), style.Gap(8)).Children(func() {
+			kit.Button(i18n.T("Check again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw", Disabled: func() bool { return q.Get().Fetching }}).OnClick(func() {
 				s.env.Queries.Invalidate(keyDiagnostics)
+			})
+			pending := s.bundleStateOf().pending
+			label := func() string {
+				if pending.Get() {
+					return i18n.T("Collecting…")
+				}
+				return i18n.T("Copy diagnostics")
 			}
-			pending := stateOf[bundleState](s, "diag:bundle").pending
-			label := i18n.T("Copy diagnostics")
-			if pending {
-				label = i18n.T("Collecting…")
-			}
-			copyBtn := kit.Button(c.Key("copy"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "copy", Disabled: pending})
+			copyBtn := kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "copy", Disabled: pending}).OnClick(s.copyBundle)
 			s.seen["diagnostics-copy"] = true
-			if copyBtn.Clicked() {
-				s.copyBundle()
-			}
-			logs := kit.Button(c.Key("logs"), i18n.T("Open log folder"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "folder-open"})
+			logs := kit.Button(i18n.T("Open log folder"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "folder-open"}).OnClick(s.openLogFolder)
 			s.seen["diagnostics-logs"] = true
-			if logs.Clicked() {
-				s.openLogFolder()
-			}
-			s.land(c, "diagnostics-copy", copyBtn, copyBtn)
-			s.land(c, "diagnostics-logs", logs, logs)
+			s.land("diagnostics-copy", copyBtn, copyBtn, nil)
+			s.land("diagnostics-logs", logs, logs, nil)
 		})
 	}
 	if s.wide {
-		ui.Column(c.Key("wide")).FillWidth().Margin(0, 0, 40, 0).Children(func() {
-			s.marginal(c, rowPadY, verdict, func() {
-				s.line(c)
-				ui.Row(c.Key("actions")).FillWidth().Padding(rowPadY, 0).Children(buttons)
+		ui.Column().Key("wide").Style(style.Width(style.Fill), style.Margin(0, 0, 40, 0)).Children(func() {
+			s.marginal(rowPadY, verdict, func() {
+				s.line()
+				ui.Row().Key("actions").Style(style.Width(style.Fill), style.Padding(rowPadY, 0)).Children(buttons)
 			})
 		})
 		return
 	}
-	ui.Box(c.Key("line")).FillWidth().Height(1).Shrink(0).Background(theme.C("line"))
-	ui.Row(c).FillWidth().Wrap().GapX(24).GapY(12).Padding(16, 0, 0, 0).Margin(0, 0, 32, 0).Children(func() {
+	ui.Box().Key("line").Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(theme.C("line")))
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.GapX(24), style.GapY(12), style.Padding(16, 0, 0, 0), style.Margin(0, 0, 32, 0)).Children(func() {
 		verdict()
 		buttons()
 	})
@@ -237,9 +262,9 @@ func (s *settings) diagHeader(c *ui.Context, q store.Result[services.Diagnostics
 
 // statusIcon is a row's verdict icon: OK, Warning or Problem for assistive
 // technology; nothing visible for none (a 16 DIP gap keeps the values aligned).
-func statusIcon(c *ui.Context, st diagStatus) ui.Element {
+func statusIcon(st diagStatus) ui.Element {
 	var name, label string
-	var color ui.Color
+	var color style.Color
 	switch st {
 	case statusOK:
 		name, label, color = "circle-check", i18n.T("OK"), theme.C("positive")
@@ -248,49 +273,47 @@ func statusIcon(c *ui.Context, st diagStatus) ui.Element {
 	case statusError:
 		name, label, color = "circle-alert", i18n.T("Problem"), theme.C("danger")
 	default:
-		return ui.Box(c).Size(16, 16).Shrink(0)
+		return ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true))
 	}
-	return ui.Icon(c, theme.Icon(name)).FontSize(16).TextColor(color).Shrink(0).Role(ui.RoleImage).Label(label)
+	return ui.Icon(theme.Icon(name)).Style(style.FontSize(16), style.TextColor(color), style.NoShrink(true)).Role(ui.RoleImage).Label(label)
 }
 
 // diagGroup is an h3 and its label/value rows.
-func (s *settings) diagGroup(c *ui.Context, g diagGroup) {
-	c = c.Key("g:" + g.id)
+func (s *settings) diagGroup(g diagGroup) {
 	// grid-cols-[200px_…] max-[960px]:grid-cols-[160px_…]
 	labelWidth := float32(200)
-	if s.width(c) <= narrowWidth {
+	if s.narrow {
 		labelWidth = 160
 	}
-	ui.Column(c).FillWidth().Role(ui.RoleGroup).Label(g.title).Children(func() {
-		s.marginal(c, 10, func() {
-			theme.Text(c, g.title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(3)
+	ui.Column().Key("g:" + g.id).Style(style.Width(style.Fill)).Role(ui.RoleGroup).Label(g.title).Children(func() {
+		s.marginal(10, func() {
+			theme.Text(g.title, "heading").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(3)
 		}, func() {
 			// The values (versions, paths, ids) and the notes under a warning
 			// are one selection per group; the labels stay out of it
 			// (docs/design.md, "Selectable text"). Copy diagnostics still
 			// copies the lot.
-			ui.Column(c.Key("values")).FillWidth().Selectable().Children(func() { s.diagRows(c, g, labelWidth) })
+			ui.Column().Key("values").Style(style.Width(style.Fill)).Selectable().Children(func() { s.diagRows(g, labelWidth) })
 		})
 	})
 }
 
 // diagRows are a group's label/value rows, each under a rule.
-func (s *settings) diagRows(c *ui.Context, g diagGroup, labelWidth float32) {
+func (s *settings) diagRows(g diagGroup, labelWidth float32) {
 	for i, r := range g.rows {
-		k := c.Key("row" + strconv.Itoa(i))
-		ui.Box(c.Key("line" + strconv.Itoa(i))).FillWidth().Height(1).Shrink(0).Background(theme.C("line"))
-		ui.Row(k).FillWidth().Gap(24).Padding(10, 0).AlignItems(ui.Start).Children(func() {
-			theme.Text(k, r.label, "secondary").TextColor(theme.C("ink-muted")).Width(labelWidth).Shrink(0).Unselectable()
-			ui.Column(k.Key("v")).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Row(k.Key("val")).Gap(8).AlignItems(ui.Start).Children(func() {
-					statusIcon(k.Key("s"), r.status)
-					t := theme.Text(k, r.value, "secondary").TextColor(theme.C("ink")).Shrink(1).MinWidth(0)
+		ui.Box().Key("line"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(theme.C("line")))
+		ui.Row().Key("row"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Gap(24), style.Padding(10, 0), style.Align(style.Start)).Children(func() {
+			theme.Text(r.label, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Width(labelWidth), style.NoShrink(true)).Unselectable()
+			ui.Column().Key("v").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Key("val").Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+					statusIcon(r.status)
+					t := theme.Text(r.value, "secondary").Style(style.TextColor(theme.C("ink")), style.Shrink(1), style.MinWidth(0))
 					if r.status == statusError {
-						t.FontWeight(500)
+						t.Style(style.FontWeight(500))
 					}
 				})
 				if r.detail != "" {
-					theme.Text(k, r.detail, "secondary").TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 24).MaxWidth(576)
+					theme.Text(r.detail, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Margin(4, 0, 0, 24), style.MaxWidth(576))
 				}
 			})
 		})
@@ -298,17 +321,16 @@ func (s *settings) diagRows(c *ui.Context, g diagGroup, labelWidth float32) {
 }
 
 // diagLoading is the 7-row label/value skeleton, announced busy.
-func (s *settings) diagLoading(c *ui.Context) {
-	ui.Column(c.Key("loading")).FillWidth().Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-		s.marginal(c, 10, func() {
-			kit.Bar(c.Key("h"), 112, 16)
+func (s *settings) diagLoading() {
+	ui.Column().Key("loading").Style(style.Width(style.Fill)).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+		s.marginal(10, func() {
+			kit.Bar(112, 16)
 		}, func() {
 			for i := range 7 {
-				k := c.Key("row" + strconv.Itoa(i))
-				ui.Box(c.Key("line" + strconv.Itoa(i))).FillWidth().Height(1).Shrink(0).Background(theme.C("line"))
-				ui.Row(k).FillWidth().Height(40).AlignItems(ui.Center).Gap(24).Children(func() {
-					kit.Bar(k.Key("l"), 128, 12)
-					kit.Bar(k.Key("v"), float32(160+(i*13)%35*6), 12)
+				ui.Box().Key("line"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(theme.C("line")))
+				ui.Row().Style(style.Width(style.Fill), style.Height(40), style.Align(style.Center), style.Gap(24)).Children(func() {
+					kit.Bar(128, 12)
+					kit.Bar(float32(160+(i*13)%35*6), 12)
 				})
 			}
 		})

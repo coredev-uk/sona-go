@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -102,7 +103,7 @@ func TestAvatarTone(t *testing.T) {
 }
 
 // lum is the WCAG relative luminance of a colour.
-func mediaLum(c ui.Color) float64 {
+func mediaLum(c style.Color) float64 {
 	f := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.04045 {
@@ -113,7 +114,7 @@ func mediaLum(c ui.Color) float64 {
 	return 0.2126*f(c.R) + 0.7152*f(c.G) + 0.0722*f(c.B)
 }
 
-func mediaContrast(a, b ui.Color) float64 {
+func mediaContrast(a, b style.Color) float64 {
 	hi, lo := mediaLum(a), mediaLum(b)
 	if lo > hi {
 		hi, lo = lo, hi
@@ -125,7 +126,7 @@ func TestAvatarTintsAreLegibleAndDistinct(t *testing.T) {
 	defer theme.SetMode(theme.ModeSystem)
 	for _, mode := range []theme.Mode{theme.ModeLight, theme.ModeDark} {
 		theme.SetMode(mode)
-		bgs := map[ui.Color]bool{}
+		bgs := map[style.Color]bool{}
 		for n := range AvatarTones {
 			bg, fg := theme.C(fmt.Sprintf("avatar-%d-bg", n)), theme.C(fmt.Sprintf("avatar-%d-fg", n))
 			if r := mediaContrast(bg, fg); r < 4.5 {
@@ -146,10 +147,10 @@ type mediaAvatarApp struct {
 	size float32
 }
 
-func (a *mediaAvatarApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(10).Children(func() {
-		PersonAvatar(c.Key("p"), a.l, a.name, a.src, a.size)
+func (a *mediaAvatarApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(10)).Children(func() {
+		PersonAvatar(a.l, a.name, a.src, a.size)
 	})
 }
 
@@ -229,12 +230,12 @@ func TestAvatarSizesAndGroup(t *testing.T) {
 			t.Errorf("size %d is %v, want %v", size, got, want)
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Padding(10).Gap(8).Children(func() {
-			Avatar(c.Key("a"), l, AvatarOpts{Fallback: "AB", Badge: true, A11yLabel: "Ada"})
-			AvatarGroup(c.Key("g"), l, []AvatarOpts{{Fallback: "A"}, {Fallback: "B"}, {Fallback: "C"}}, 4)
-			SonaMark(c.Key("m"), 0)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Padding(10), style.Gap(8)).Children(func() {
+			Avatar(l, AvatarOpts{Fallback: "AB", Badge: true, A11yLabel: "Ada"})
+			AvatarGroup(l, []AvatarOpts{{Fallback: "A"}, {Fallback: "B"}, {Fallback: "C"}}, 4)
+			SonaMark(0)
 		})
 	}, 200, 200)
 	tt.Frame()
@@ -259,11 +260,11 @@ func TestAvatarRingSitsOutsideTheEdge(t *testing.T) {
 	defer theme.SetMode(theme.ModeSystem)
 	l := newArtLoader(&fakeArt{}, newMainThread().post, 1)
 	defer l.Close()
-	red := ui.RGB(220, 30, 30)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).FillWidth().FillHeight().Padding(20).Background(red).AlignItems(ui.Start).Children(func() {
-			Avatar(c.Key("a"), l, AvatarOpts{Fallback: "AB", Ring: true, A11yLabel: "Ada"})
+	red := style.RGB(220, 30, 30)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Background(red), style.Align(style.Start)).Children(func() {
+			Avatar(l, AvatarOpts{Fallback: "AB", Ring: true, A11yLabel: "Ada"})
 		})
 	}, 100, 100)
 	tt.Frame()

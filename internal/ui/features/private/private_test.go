@@ -5,6 +5,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -28,8 +29,8 @@ func newRig(t *testing.T, width int, opts ...uitest.Option) *rig {
 	r := &rig{h: h, svc: services.Service[services.PrivateService](h.Env.Core)}
 	r.m = New(h.Env)
 	r.m.Init()
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(8).AlignItems(ui.Center).Justify(ui.End).Children(func() { h.Env.PlayerControls.Build(c) })
+	r.tt = h.Tester(t, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8), style.Align(style.Center), style.Justify(style.End)).Children(func() { h.Env.PlayerControls.Build() })
 	}, width, 200)
 	return r
 }
@@ -158,7 +159,9 @@ func doesNothingWhileForcedOrUnknown(t *testing.T) {
 	h := uitest.New(t, uitest.Bare())
 	m := New(h.Env)
 	m.Init()
-	tt := h.Tester(t, func(c *ui.Context) { ui.Row(c).Fill().Children(func() { h.Env.PlayerControls.Build(c) }) }, 1200, 200)
+	tt := h.Tester(t, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { h.Env.PlayerControls.Build() })
+	}, 1200, 200)
 	tt.Drain()
 	if err := tt.Click("Private listening"); err != nil {
 		t.Fatal(err)

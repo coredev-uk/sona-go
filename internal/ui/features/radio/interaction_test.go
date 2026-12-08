@@ -80,6 +80,7 @@ func (rg *rig) focusOn(label string) bool {
 // do performs a gesture on tg and says what it did.
 func (rg *rig) do(g gesture, tg target) string {
 	rg.t.Helper()
+	rg.frames()
 	n, ok := rg.tt.Find(tg.text)
 	if !ok {
 		rg.t.Fatalf("no %q; texts %q", tg.text, rg.tt.Texts())
@@ -87,10 +88,10 @@ func (rg *rig) do(g gesture, tg target) string {
 	x, y := n.X+n.W/2, n.Y+n.H/2
 	switch g {
 	case gClick, gDouble:
-		rg.tt.ClickAt(x, y)
+		rg.tt.ClickAt(ui.Point{X: x, Y: y})
 		rg.tt.Drain()
 		if g == gDouble {
-			rg.tt.ClickAt(x, y)
+			rg.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 			rg.tt.Drain()
 		}
 	case gEnter, gShiftEnter, gSpace:
@@ -125,7 +126,7 @@ func (rg *rig) cue(label string) string {
 		return name == label || name == label+" Play" || name == label+" Pause" || strings.HasPrefix(name, label+", ")
 	}
 	for _, role := range []struct {
-		r    ui.Role
+		r    ui.AccessRole
 		name string
 	}{{ui.RoleLink, "link"}, {ui.RoleButton, "button"}, {ui.RoleGroup, "group"}, {ui.RoleListItem, "listitem"}, {ui.RoleRow, "row"}} {
 		for _, a := range rg.tt.AccessAll() {

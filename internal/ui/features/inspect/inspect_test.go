@@ -5,8 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -68,9 +66,9 @@ func newRig(t *testing.T, dev bool, opts ...uitest.Option) *rig {
 			ID: "ra.978194965", Name: "Apple Music 1", Art: services.Art{Large: radioArt},
 		}),
 	}
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		in.panel(c)
-		kit.Toaster(c)
+	r.tt = h.Tester(t, func() {
+		in.panel()
+		kit.Toaster()
 	}, 1000, 900)
 	return r
 }

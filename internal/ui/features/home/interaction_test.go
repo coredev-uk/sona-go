@@ -65,7 +65,7 @@ func iaRig(t *testing.T, page services.HomePage, opts ...rigOpt) *rig {
 	t.Helper()
 	opts = append([]rigOpt{withHome(page), withRoutes(func(string) bool { return true })}, opts...)
 	r := newRig(t, "/", 1132, 1400, opts...)
-	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { r.rec.add("video:" + v.ID) })
+	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { r.rec.add("video:" + v.ID) })
 	r.h.Env.Players.Capabilities = func() *services.Capabilities {
 		c := new(services.Capabilities)
 		c.Playback.Video = true
@@ -123,11 +123,11 @@ func (r *rig) do(g gesture, label string, track bool) string {
 	}
 	switch g {
 	case gClick, gDouble:
-		r.tt.ClickAt(x, y)
+		r.tt.ClickAt(ui.Point{X: x, Y: y})
 		r.tt.Drain()
 		if g == gDouble {
 			// The second click lands where the first left the page.
-			r.tt.ClickAt(x, y)
+			r.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 			r.tt.Drain()
 		}
 	case gEnter, gShiftEnter, gSpace:
@@ -161,7 +161,7 @@ func (r *rig) cue(label string) string {
 		return name == label || name == label+" Play" || name == label+" Pause" || name == label+" Opens in your browser" || strings.HasPrefix(name, label+", ")
 	}
 	for _, role := range []struct {
-		r    ui.Role
+		r    ui.AccessRole
 		name string
 	}{{ui.RoleLink, "link"}, {ui.RoleButton, "button"}, {ui.RoleGroup, "group"}, {ui.RoleListItem, "listitem"}, {ui.RoleRow, "row"}} {
 		for _, a := range r.tt.AccessAll() {

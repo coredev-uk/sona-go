@@ -1,6 +1,7 @@
 package module
 
 import (
+	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -9,13 +10,17 @@ import (
 // item menu, what plays (the queue's current item, and whether it plays), the
 // account's restriction, and the links to a row's artist, album and "added
 // by" profile for the pages a module serves. The page adds its label,
-// columns and OnPlay. Build it each frame, on the main thread.
+// columns and OnPlay. Build it where the page is made, on the main thread: what
+// plays is followed.
 func (e *Env) TrackOpts(menus *kit.ActionMenus, restricted bool) kit.TrackListOpts {
 	o := kit.TrackListOpts{Art: e.Art, Motion: e.Motion, Menus: menus, Restricted: restricted, Artists: e.SongArtists}
 	if e.Play != nil {
-		st := e.Play.State()
-		o.Current = st.Current
-		o.Playing = st.State == store.StatePlaying || st.State == store.StateLoading
+		play := e.Play
+		o.Current = func() *services.QueueItem { return play.State().Current }
+		o.Playing = func() bool {
+			st := play.State().State
+			return st == store.StatePlaying || st == store.StateLoading
+		}
 	}
 	o.OpenArtist = e.ArtistOpener()
 	if e.Routed("/album/x") {

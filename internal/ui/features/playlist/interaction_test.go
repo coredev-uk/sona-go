@@ -97,11 +97,11 @@ func (e *sbEnv) iaGestures(label string) iaGest {
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	var g iaGest
 	e.iaReset()
-	e.tt.ClickAt(x, y)
+	e.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = e.iaFx()
 	e.iaReset()
-	e.tt.ClickAt(x, y)
-	e.tt.ClickAt(x, y)
+	e.tt.ClickAt(ui.Point{X: x, Y: y})
+	e.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.dbl = e.iaFx()
 	// The keys, on one focus: Enter goes last, for it may open a page.
 	e.iaReset()
@@ -116,7 +116,7 @@ func (e *sbEnv) iaGestures(label string) iaGest {
 		*k.into = e.iaFx()
 	}
 	e.iaReset()
-	e.tt.RightClickAt(x, y)
+	e.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = e.iaFx()
 	if e.iaMenu() {
 		g.right = "menu"
@@ -175,7 +175,7 @@ func TestInteractionSidebarPlaylistRows(t *testing.T) {
 			right:      "menu",
 		}},
 	} {
-		if info, ok := e.tt.Access(c.label); !ok || info.Role != ui.RoleLink {
+		if info, ok := e.tt.AccessNamed(c.label); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.label, info.Role, ok)
 		}
 		iaWant(t, c.label, e.iaGestures(c.label), c.want)
@@ -211,8 +211,8 @@ func TestInteractionSidebarShuffleGlyph(t *testing.T) {
 		e.hover(c.row)
 		r, _ := e.tt.Find(c.glyph)
 		x, y := r.X+r.W/2, r.Y+r.H/2
-		e.tt.ClickAt(x, y)
-		e.tt.ClickAt(x, y)
+		e.tt.ClickAt(ui.Point{X: x, Y: y})
+		e.tt.ClickAt(ui.Point{X: x, Y: y})
 		// A double-click on the glyph is two shuffles (each click starts a queue), not one.
 		if got, want := e.iaFx(), iaJoin(iaPlay(c.from), iaPlay(c.from), "shuffle on"); got != want {
 			t.Errorf("%s: double-click on the glyph: %s, want %s", c.row, got, want)
@@ -250,7 +250,7 @@ func TestInteractionSidebarPins(t *testing.T) {
 
 	type pinCase struct {
 		label string
-		role  ui.Role
+		role  ui.AccessRole
 		want  iaGest
 	}
 	// A link: opens on a click, a double-click and Enter; Space does nothing.
@@ -294,7 +294,7 @@ func TestInteractionSidebarPins(t *testing.T) {
 		link("AR play", "/artist/r.play", "nothing"),
 		link("AR shuffle", "/artist/r.shuf", "nothing"),
 	} {
-		info, ok := e.tt.Access(c.label)
+		info, ok := e.tt.AccessNamed(c.label)
 		if !ok || info.Role != c.role {
 			t.Errorf("%s: role %v (found %v), want %v", c.label, info.Role, ok, c.role)
 			continue
@@ -321,12 +321,12 @@ func TestInteractionSidebarPinWithoutItsPageDoesNothing(t *testing.T) {
 	for _, label := range []string{"Beta", "Lone", "Nova"} {
 		e.iaReset()
 		x, y := e.center(label)
-		e.tt.ClickAt(x, y)
-		e.tt.ClickAt(x, y)
+		e.tt.ClickAt(ui.Point{X: x, Y: y})
+		e.tt.ClickAt(ui.Point{X: x, Y: y})
 		if got := e.iaFx(); got != "nothing" {
 			t.Errorf("%s: a pin set to Open with no page did %s", label, got)
 		}
-		if info, ok := e.tt.Access(label); !ok || info.Role == ui.RoleLink {
+		if info, ok := e.tt.AccessNamed(label); !ok || info.Role == ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a row that is not a link", label, info.Role, ok)
 		}
 	}
@@ -337,7 +337,7 @@ func TestInteractionSidebarPinWithoutItsPageDoesNothing(t *testing.T) {
 func TestInteractionSidebarFolder(t *testing.T) {
 	e := sbSetup(t, sbLibrary(), nil)
 	e.shows("Running")
-	if info, ok := e.tt.Access("Running"); !ok || info.Role != ui.RoleDisclosure {
+	if info, ok := e.tt.AccessNamed("Running"); !ok || info.Role != ui.RoleDisclosure {
 		t.Fatalf("role %v (found %v), want a disclosure", info.Role, ok)
 	}
 	open := func() bool { return e.p.prefs.FolderOpen("f.run") }
@@ -356,12 +356,12 @@ func TestInteractionSidebarFolder(t *testing.T) {
 			t.Errorf("%s on a folder: open %v -> %v, changed want %v", gesture, before, open(), change)
 		}
 	}
-	check("click", true, func() { e.tt.ClickAt(x, y) })
-	check("double-click", false, func() { e.tt.ClickAt(x, y); e.tt.ClickAt(x, y) }) // open, then shut again
+	check("click", true, func() { e.tt.ClickAt(ui.Point{X: x, Y: y}) })
+	check("double-click", false, func() { e.tt.ClickAt(ui.Point{X: x, Y: y}); e.tt.ClickAt(ui.Point{X: x, Y: y}) }) // open, then shut again
 	check("Enter", true, func() { e.iaTab("Running"); e.tt.Key(0, ui.KeyEnter) })
 	check("Shift+Enter", false, func() { e.iaTab("Running"); e.tt.Key(ui.Shift, ui.KeyEnter) })
 	check("Space", true, func() { e.iaTab("Running"); e.tt.Key(0, ui.KeySpace) })
-	check("right-click", false, func() { e.tt.RightClickAt(x, y) })
+	check("right-click", false, func() { e.tt.RightClickAt(ui.Point{X: x, Y: y}) })
 	if !e.iaMenu() {
 		t.Error("right-click on a folder opened no menu")
 	}
@@ -421,7 +421,7 @@ func (p iaPage) clear() {
 
 // top scrolls the page to its top (Tab scrolls to the control it reaches).
 func (p iaPage) top() {
-	p.r.tt.Scroll(600, 400, 0, -10000)
+	p.r.tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -10000)
 	p.r.tt.Settle()
 }
 
@@ -482,19 +482,19 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	g := iaGest{enter: "n/a", shiftEnter: "n/a", space: "n/a"}
 	p.reset()
 	x, y := at()
-	p.r.tt.ClickAt(x, y)
+	p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = p.fx()
 	p.reset()
 	x, y = at()
-	p.r.tt.ClickAt(x, y)
-	p.r.tt.ClickAt(x, y)
+	p.r.tt.ClickAt(ui.Point{X: x, Y: y})
+	p.r.tt.ClickCount(ui.Point{X: x, Y: y}, 2) // the platform counts the second press of a double-click
 	g.dbl = p.fx()
 	if how != iaPointer {
 		// The keys, on one focus: Enter goes last, for it may open a page.
 		p.reset()
 		if how == iaRow {
 			x, y = at()
-			p.r.tt.ClickAt(x, y)
+			p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 			p.r.tt.Frame()
 			p.r.tt.Frame()
 		} else {
@@ -514,7 +514,7 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	}
 	p.reset()
 	x, y = at()
-	p.r.tt.RightClickAt(x, y)
+	p.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = p.fx()
 	if p.menu() {
 		g.right = "menu"
@@ -554,7 +554,7 @@ func TestInteractionPlaylistPageRows(t *testing.T) {
 		click: "nothing", dbl: from, enter: from, shiftEnter: "nothing", space: "nothing", right: "menu",
 	})
 	for _, c := range []struct{ name, path string }{{"Artist B", "/artist/ar.b"}, {"Album B", "/album/al.b"}} {
-		if info, ok := r.tt.Access(c.name); !ok || info.Role != ui.RoleLink {
+		if info, ok := r.tt.AccessNamed(c.name); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.name, info.Role, ok)
 		}
 		iaWant(t, c.name, pg.gestures(c.name, iaPointer), iaGest{
@@ -571,7 +571,7 @@ func TestInteractionPlaylistPageByline(t *testing.T) {
 	d.Curator = services.PlaylistCurator{ID: "ac.1", Kind: "apple-curator", Name: "Apple Music Indie"}
 	r := newPageRig(t, "pl.1", d)
 	r.shows("Apple Music Indie")
-	if info, ok := r.tt.Access("Apple Music Indie"); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed("Apple Music Indie"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("role %v (found %v), want a link", info.Role, ok)
 	}
 	const to = "nav /curator/ac.1"

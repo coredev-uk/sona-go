@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -35,13 +36,13 @@ func newFlow(t *testing.T, opts ...uitest.Option) *flow {
 	}
 	f.mod.Init()
 	f.env.Play.Seed(f.pb.State(), f.pb.Queue())
-	f.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-				ui.Box(c).Grow(1)
-				f.mod.Slots.Aside(c)
+	f.tt = h.Tester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+				ui.Box().Style(style.Grow(1))
+				f.mod.Slots.Aside()
 			})
-			f.mod.Slots.Bottom(c)
+			f.mod.Slots.Bottom()
 		})
 	}, 1132, 700)
 	refs := make([]services.TrackRef, f.album.SongCount())
@@ -140,12 +141,12 @@ func TestTheQueuePanelListsEditsAndReorders(t *testing.T) {
 	to, _ := f.tt.Find(f.queueRow(2))
 	fx, fy := from.X+from.W/2, from.Y+from.H/2
 	ty := to.Y + to.H - 8
-	f.tt.Press(fx, fy)
+	f.tt.Press(ui.Point{X: fx, Y: fy}, 0)
 	f.tt.Move(fx, fy+10)
 	f.tt.Move(fx, fy+20)
 	f.tt.Move(fx, ty)
 	f.tt.Move(fx+1, ty)
-	f.tt.Release(fx+1, ty)
+	f.tt.Release(ui.Point{X: fx + 1, Y: ty})
 	f.tt.Until("the queue reordered", func() bool {
 		q := f.env.Play.Queue()
 		return len(q.Items) == 3 && q.Items[1].Name == f.album.Song(2) && q.Items[2].Name == f.album.Song(1)

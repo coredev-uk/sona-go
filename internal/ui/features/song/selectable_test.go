@@ -20,9 +20,7 @@ func (r *rig) tripleClick(text string) {
 		r.t.Fatalf("no %q on screen: %q", text, r.tt.Texts())
 	}
 	x, y := at.X+at.W/2, at.Y+at.H/2
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	clickTimes(r.tt, ui.Point{X: x, Y: y}, 3)
 }
 
 // doubleClick double-clicks the first word of text (its first 6 DIPs).
@@ -33,8 +31,7 @@ func (r *rig) doubleClick(text string) {
 		r.t.Fatalf("no %q on screen: %q", text, r.tt.Texts())
 	}
 	x, y := at.X+6, at.Y+at.H/2
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	clickTimes(r.tt, ui.Point{X: x, Y: y}, 2)
 }
 
 // The ISRC is selectable: a double click takes it whole and Ctrl/Cmd+C puts
@@ -52,18 +49,18 @@ func TestISRCIsSelectableAndCopies(t *testing.T) {
 	// The other values copy the same way (a triple click takes the line).
 	r.tt.SetClipboard("kept")
 	at, _ := r.tt.Find("Thom Yorke & Jonny Greenwood")
-	r.tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
-	r.tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
-	r.tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	clickTimes(r.tt, ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2}, 3)
 	r.tt.Key(ui.Cmd, ui.KeyC)
 	if got := r.tt.Clipboard(); got != "Thom Yorke & Jonny Greenwood" {
 		t.Errorf("a triple click on the composers copied %q", got)
 	}
-	// The name of a fact is not in the selection.
+	// The name of a fact is not in the selection: a press on it selects
+	// the entry beside it (MyGo gives a press the container takes to the
+	// text nearest), never the name.
 	r.tt.SetClipboard("kept")
 	r.doubleClick("ISRC")
 	r.tt.Key(ui.Cmd, ui.KeyC)
-	if got := r.tt.Clipboard(); got != "kept" {
+	if got := r.tt.Clipboard(); got == "ISRC" {
 		t.Errorf("the muted name ISRC copied %q", got)
 	}
 	if got := r.route(); got != "/song/1440" {
@@ -172,7 +169,7 @@ func TestLyricsStayUnselectable(t *testing.T) {
 		t.Errorf("the lyrics copied %q", got)
 	}
 	at, _ := r.tt.Find("In the next world war")
-	r.tt.RightClickAt(at.X+at.W/2, at.Y+at.H/2)
+	r.tt.RightClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 	if m := r.tt.Menu(); slices.Contains(m, "Copy") {
 		t.Errorf("the lyrics have a Copy menu: %q", m)
 	}

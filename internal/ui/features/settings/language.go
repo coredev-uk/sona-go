@@ -61,52 +61,58 @@ func (s *settings) languageOptions(current string) ([]i18n.LanguageOption, bool)
 
 // languageRow reports whether Settings → General offers its Language row:
 // once a language besides English is selectable, or while one is chosen.
+// Followed (it reads the settings and the languages).
 func (s *settings) languageRow() bool {
 	current := s.cfg().Data.Language
 	opts, ok := s.languageOptions(current)
 	return ok && i18n.OffersLanguages(opts, current)
 }
 
-// languagePanel is Sona's language: General's first row.
-func (s *settings) languagePanel(c *ui.Context, cfg config.Settings) {
-	opts, ok := s.languageOptions(cfg.Language)
-	if !ok || !i18n.OffersLanguages(opts, cfg.Language) {
-		return
-	}
-	st := stateOf[languageState](s, "language")
-	if !st.following {
-		st.following = true
-		// Apple's content follows the language (l=): once Go has saved it,
-		// every query refetches in the new one.
-		store.On(s.env.Bus, services.EventSettingsChanged, func(v config.Settings) {
-			if st.waiting && v.Language == st.awaiting {
-				st.waiting = false
-				s.env.Queries.Invalidate()
+// languagePanel is Sona's language: General's first row, there once a
+// language besides English is selectable.
+func (s *settings) languagePanel(cfg func() config.Settings) {
+	ui.Show(s.languageRow, func() {
+		st := stateOf[languageState](s, "language")
+		if !st.following {
+			st.following = true
+			// Apple's content follows the language (l=): once Go has saved it,
+			// every query refetches in the new one.
+			store.On(s.env.Bus, services.EventSettingsChanged, func(v config.Settings) {
+				if st.waiting && v.Language == st.awaiting {
+					st.waiting = false
+					s.env.Queries.Invalidate()
+				}
+			})
+		}
+		items := func() []kit.SelectItem {
+			opts, _ := s.languageOptions(cfg().Language)
+			items := []kit.SelectItem{kit.SelectOption(automaticLanguage, i18n.T("Automatic"))}
+			for _, o := range opts {
+				items = append(items, kit.SelectOptionLang(o.Tag, o.Name, o.Tag))
 			}
-		})
-	}
-	items := []kit.SelectItem{kit.SelectOption(automaticLanguage, i18n.T("Automatic"))}
-	for _, o := range opts {
-		items = append(items, kit.SelectOptionLang(o.Tag, o.Name, o.Tag))
-	}
-	value := cfg.Language
-	if value == "" {
-		value = automaticLanguage
-	}
-	s.bare(c.Key("language"), func() {
-		s.selectRow(c, rowOpts{
-			ID: "language", Title: i18n.T("Language"),
-			Desc: i18n.T("Automatic follows your Apple Music account and your system. Apple Music's own text, such as album notes, follows too where your country or region offers the language."),
-		}, value, items, false, func(v string) {
-			lang := v
-			if v == automaticLanguage {
-				lang = ""
+			return items
+		}
+		value := func() string {
+			if l := cfg().Language; l != "" {
+				return l
 			}
-			if lang == cfg.Language {
-				return
-			}
-			st.awaiting, st.waiting = lang, true
-			s.save(func(x *config.Settings) { x.Language = lang })
+			return automaticLanguage
+		}
+		s.bare(func() {
+			s.selectRow(rowOpts{
+				ID: "language", Title: i18n.T("Language"),
+				Desc: i18n.T("Automatic follows your Apple Music account and your system. Apple Music's own text, such as album notes, follows too where your country or region offers the language."),
+			}, value, items, false, func(v string) {
+				lang := v
+				if v == automaticLanguage {
+					lang = ""
+				}
+				if lang == s.cfgNow().Language {
+					return
+				}
+				st.awaiting, st.waiting = lang, true
+				s.save(func(x *config.Settings) { x.Language = lang })
+			})
 		})
 	})
 }

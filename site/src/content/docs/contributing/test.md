@@ -17,7 +17,7 @@ CI runs the same commands on every pull request, so what fails `check` fails the
 | --- | --- |
 | Lint, `go vet`'s analyzers included | `golangci-lint run ./...` for the host, then again with `--build-tags dev,sqlite_fts5`, `probe,sqlite_fts5` and `e2e,sqlite_fts5`, and with `GOOS=windows` and `GOOS=darwin` (cgo off), because a package lints only in the build that compiles it |
 | macOS type-check from source | `go run ./cmd/typecheck -os darwin -arch arm64 ./...` ([Platforms](/contributing/platforms/#type-check-and-cross-build)) |
-| Build values kept past their frame | `go tool mygo vet internal/ui` |
+| Reads that are never followed and other mistakes the retained model allows | `go tool mygo vet internal/ui` |
 | Translation catalogues | `go run ./cmd/i18ntool extract -check` ([Translations](/contributing/translations/)) |
 | Paths that differ only by case | `go run ./cmd/pathcase` |
 | Formatting | `sh build/gofumpt.sh` lists the tracked Go files gofumpt would change; `fmt` fixes them |
@@ -42,7 +42,7 @@ devenv shell -- go test -race ./internal/<pkg> -run '^TestName$'
 
 ## Test UI behaviour
 
-`go test ./internal/ui/...` needs no display. `ui.Tester` renders views without a window: it drives keys and clicks and takes image snapshots. `uitest.Env(t)` gives a test a `module.Env` over real services on a temporary SQLite library.
+`go test ./internal/ui/...` needs no display. `ui.NewTester(view, width, height)` makes a view once without a window (sizes are floats): it drives keys and clicks, `Advance` moves its clock, and it takes image snapshots. A test that calls `t.Parallel()` and uses a Tester or signals calls `ui.TakeTurn(t)` first. `uitest.Env(t)` gives a test a `module.Env` over real services on a temporary SQLite library.
 
 - The fixture (`internal/ui/uitest/fixture`) is invented artists, albums, songs and playlists with generated covers. **Never use Apple's data in a fixture.**
 - Playback is a fake engine, artwork comes from a fake CDN, and the clock is a fake the test moves.

@@ -213,8 +213,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # MyGo loads GTK, libepoxy and the tray by soname at run time (purego):
-      # building and linting need only GStreamer's headers.
+      # MyGo loads GTK 4, the Vulkan loader and libepoxy by soname at run time
+      # (purego): building and linting need only GStreamer's headers.
       - uses: ./.github/actions/setup-linux
         id: setup
         with:
@@ -608,8 +608,9 @@ jobs:
 
       # The app's own libraries, plus the session e2e/headless.sh builds: sway
       # and wtype, the D-Bus daemon, AT-SPI (the bus launcher and the
-      # registry, libatk-bridge for GTK), and software GL (llvmpipe) and a
-      # font for MyGo to draw with.
+      # registry: GTK 4 bridges over D-Bus), GTK 4 and the Vulkan loader (no
+      # Vulkan driver: MyGo draws on the CPU), Mesa's GL drivers for its GL
+      # fallbacks, and a font.
       - uses: ./.github/actions/setup-linux
         id: setup
         with:
@@ -989,7 +990,7 @@ jobs:
 
       - name: Build sona.exe
         run: |
-          go build -tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false \
+          go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false \
             -ldflags "$(build/ldflags.sh --goos windows --no-credentials)" -o bin/sona.exe ./cmd/sona
           ls -l bin/sona.exe
 

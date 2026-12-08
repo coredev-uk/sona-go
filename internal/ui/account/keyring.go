@@ -15,33 +15,41 @@ import (
 // read nobody asked for, it shows nothing.
 type KeyringRetry struct {
 	d     Deps
-	asked bool
+	asked *ui.Signal[bool]
 }
 
 // NewKeyringRetry is a KeyringRetry over d.
-func NewKeyringRetry(d Deps) *KeyringRetry { return &KeyringRetry{d: d} }
+func NewKeyringRetry(d Deps) *KeyringRetry { return &KeyringRetry{d: d, asked: ui.NewSignal(false)} }
 
-// Build builds the button for status; main thread only.
-func (r *KeyringRetry) Build(c *ui.Context, status services.AuthStatus) {
-	trying := status.State == "restoring"
-	if trying && !r.asked {
-		return
-	}
-	label := i18n.T("Try again")
-	if trying {
-		label = i18n.T("Trying…")
-	}
-	opts := kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}
-	if trying {
+// Build builds the button for the status status gives (followed); it is made
+// once, where the notice is, and goes on as the status changes.
+func (r *KeyringRetry) Build(status func() services.AuthStatus) {
+	trying := func() bool { return status().State == "restoring" }
+	ui.Show(func() bool { return !trying() || r.asked.Get() }, func() {
+		label := func() string {
+			if trying() {
+				return i18n.T("Trying…")
+			}
+			return i18n.T("Try again")
+		}
 		// The button is unavailable but keeps the focus, ignores the press
 		// and says why (a Reason).
-		opts.Reason = kit.KeyringWords(r.d.OS).Waiting
-	}
-	if kit.Button(c.Key("keyring-retry"), label, opts).Clicked() && !trying {
-		r.asked = true
-		api := r.d.API
-		go api.RetryKeyring()
-	}
+		waiting := kit.KeyringWords(r.d.OS).Waiting
+		reason := func() string {
+			if trying() {
+				return waiting
+			}
+			return ""
+		}
+		kit.Button(label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Reason: reason}).Key("keyring-retry").OnClick(func() {
+			if trying() {
+				return
+			}
+			r.asked.Set(true)
+			api := r.d.API
+			go api.RetryKeyring()
+		})
+	})
 }
 
 // keyringShown reports whether the section shows the keyring notice for st:
@@ -60,27 +68,32 @@ func keyringShown(st services.AuthStatus) bool {
 // keyringNotice is where the keyring holds sign-in up: the stored sign-in
 // still being read, a keyring that didn't answer or failed, or no keyring at
 // all (a sign-in would go to the unencrypted file). The retry keeps its
-// place across these, so focus stays on it while it reads again.
-func (s *Section) keyringNotice(c *ui.Context, st services.AuthStatus) {
-	if !keyringShown(st) {
-		return
-	}
-	retry := func() { s.retry.Build(c, st) }
-	if st.State == "restoring" {
-		notice(c, noticeOpts{Spin: true}, func() {
-			noticeTitle(c, i18n.T("Signing in…"))
-			noticeDetail(c, kit.KeyringWords(s.d.OS).Waiting)
-		}, retry)
-		return
-	}
-	// A problem found on arrival, not caused by the user's last action: a status, not an alert.
-	notice(c, noticeOpts{Icon: "shield-alert", IconColor: "danger", Problem: true}, func() {
-		if st.Keyring == "unavailable" {
-			noticeTitle(c, i18n.T("Sona couldn't read your sign-in from your keyring"))
-			noticeDetail(c, kit.KeyringWords(s.d.OS).Refused)
-			return
-		}
-		noticeTitle(c, i18n.T("Signing in now stores your token unencrypted"))
-		noticeDetail(c, kit.KeyringWords(s.d.OS).NotOpened)
-	}, retry)
+// place across these, so focus stays on it while it reads again: it is one
+// notice whose look and words follow the status.
+func (s *Section) keyringNotice(st func() services.AuthStatus) {
+	restoring := func() bool { return st().State == "restoring" }
+	words := kit.KeyringWords(s.d.OS)
+	ui.Show(func() bool { return keyringShown(st()) }, func() {
+		// A problem found on arrival, not caused by the user's last action: a status, not an alert.
+		notice(noticeOpts{Icon: "shield-alert", IconColor: "danger", Problem: func() bool { return !restoring() }, Spin: restoring}, func() {
+			noticeTitle(func() string {
+				switch {
+				case restoring():
+					return i18n.T("Signing in…")
+				case st().Keyring == "unavailable":
+					return i18n.T("Sona couldn't read your sign-in from your keyring")
+				}
+				return i18n.T("Signing in now stores your token unencrypted")
+			})
+			noticeDetail(func() string {
+				switch {
+				case restoring():
+					return words.Waiting
+				case st().Keyring == "unavailable":
+					return words.Refused
+				}
+				return words.NotOpened
+			})
+		}, func() { s.retry.Build(st) })
+	})
 }

@@ -2,7 +2,7 @@ version: '3'
 
 tasks:
   build:
-    summary: Builds the application for Linux (MyGo on GTK3)
+    summary: Builds the application for Linux (MyGo on GTK 4, loaded at run time)
     cmds:
       # Silent: the flags carry the Last.fm API secret. build/ldflags.sh reads
       # it (and the key and the Discord application ID) from SONA_LASTFM_KEY /

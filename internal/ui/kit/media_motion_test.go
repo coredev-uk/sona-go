@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -165,6 +166,17 @@ func newMediaMotionEnv(t *testing.T) *mediaMotionEnv {
 	return e
 }
 
+// pump runs what the policy posted (its wake-ups) on the test's main thread.
+func (e *mediaMotionEnv) pump() { e.mt.run(e.f.t, 0) }
+
+// setSetting is the motion artwork setting changing: what reads it is woken, as
+// a settings store's own signal does in the app.
+func (e *mediaMotionEnv) setSetting(on bool) {
+	e.setting.Store(on)
+	e.p.changed()
+	e.pump()
+}
+
 func TestMotionPolicyAllowsMotionOnlyWhenNothingArguesAgainstIt(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	if !e.p.Allowed() {
@@ -211,7 +223,7 @@ func TestMotionPolicyAmbientMotionStopsWhereMotionStops(t *testing.T) {
 	if !e.p.Ambient() {
 		t.Fatal("no ambient motion with nothing against it")
 	}
-	e.setting.Store(false) // the motion artwork setting is not its switch
+	e.setSetting(false) // the motion artwork setting is not its switch
 	e.p.setCodec("")
 	if !e.p.Ambient() {
 		t.Error("ambient motion followed the motion artwork's setting or decoder")
@@ -232,6 +244,7 @@ func TestMotionPolicyAmbientMotionStopsWhereMotionStops(t *testing.T) {
 	}
 	e.bus.Emit(services.EventPower, services.PowerState{Followed: true, Source: "ac"})
 	e.p.SetVisible(false)
+	e.pump()
 	if e.p.Ambient() {
 		t.Error("ambient motion with the window hidden")
 	}
@@ -267,14 +280,14 @@ func TestMotionPolicyKeepsMotionOnBatteryWhenAsked(t *testing.T) {
 	}
 
 	// The rest still argues against it.
-	e.setting.Store(false)
+	e.setSetting(false)
 	if e.p.Allowed() {
 		t.Error("allowed with the motion artwork setting off")
 	}
 	if !e.p.Ambient() {
 		t.Error("the motion artwork setting stopped ambient motion")
 	}
-	e.setting.Store(true)
+	e.setSetting(true)
 	theme.SetReduceEffects(true)
 	if e.p.Allowed() || e.p.Ambient() {
 		t.Error("motion runs under reduce effects on battery")
@@ -286,10 +299,12 @@ func TestMotionPolicyKeepsMotionOnBatteryWhenAsked(t *testing.T) {
 	}
 	theme.SetReducedMotion(false)
 	e.p.SetVisible(false)
+	e.pump()
 	if e.p.Ambient() {
 		t.Error("ambient motion with the window hidden")
 	}
 	e.p.SetVisible(true)
+	e.pump()
 
 	// Off again: the pause is back, with nothing rebuilt.
 	e.keep.Store(false)
@@ -345,7 +360,9 @@ func TestMotionPolicyStartsFromThePowerSnapshotAndNeedsFiles(t *testing.T) {
 func TestMotionPolicyCoverNestsAndReleasesOnce(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	a := e.p.Cover()
+	e.pump()
 	b := e.p.Cover()
+	e.pump()
 	if !e.p.Covered() {
 		t.Fatal("not covered")
 	}
@@ -359,6 +376,7 @@ func TestMotionPolicyCoverNestsAndReleasesOnce(t *testing.T) {
 		t.Error("still covered")
 	}
 	e.p.SetVisible(false)
+	e.pump()
 	if e.p.Visible() {
 		t.Error("visible after SetVisible(false)")
 	}
@@ -382,21 +400,23 @@ func TestMotionPx(t *testing.T) {
 type mediaCoverApp struct {
 	e      *mediaMotionEnv
 	l      *ArtLoader
-	motion string
+	motion *ui.Signal[string] // the cover is made anew with another file
 	size   float32
-	top    float32 // padding above the cover: far enough, it is out of the window
+	top    *ui.Signal[float32] // padding above the cover: far enough, it is out of the window
 	opts   MotionOpts
-	builds int  // how many times the view was built
-	gone   bool // drops the cover's view altogether
+	builds int              // how many times the cover was made
+	gone   *ui.Signal[bool] // drops the cover altogether
 }
 
-func (a *mediaCoverApp) view(c *ui.Context) {
-	a.builds++
-	theme.Apply(c)
-	ui.Column(c).Padding(10).PaddingY(10 + a.top).Children(func() {
-		if !a.gone {
-			MotionCover(c.Key("m"), a.e.p, a.l, "/art/k1/300x300.jpg", a.motion, a.size, a.opts)
-		}
+func (a *mediaCoverApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.PaddingY(func() float32 { return 10 + a.top.Get() }), style.PaddingX(10)).Children(func() {
+		ui.Show(func() bool { return !a.gone.Get() }, func() {
+			ui.Dynamic(func() {
+				a.builds++
+				MotionCover(a.e.p, a.l, "/art/k1/300x300.jpg", a.motion.Get(), a.size, a.opts)
+			})
+		})
 	})
 }
 
@@ -405,7 +425,7 @@ func (a *mediaCoverApp) view(c *ui.Context) {
 // asks for the decoder at the size it has by then).
 func newMediaCoverApp(t *testing.T, e *mediaMotionEnv, motion string, set ...func(*mediaCoverApp)) (*mediaCoverApp, *ui.Tester) {
 	t.Helper()
-	a := &mediaCoverApp{e: e, motion: motion, size: 100}
+	a := &mediaCoverApp{e: e, motion: ui.NewSignal(motion), size: 100, top: ui.NewSignal[float32](0), gone: ui.NewSignal(false)}
 	for _, f := range set {
 		f(a)
 	}
@@ -467,7 +487,7 @@ func TestMotionCoverPlaysOverTheStillAtTheRequestedRendition(t *testing.T) {
 	a.opts.VideoSize = 0
 	tt.SetScale(1.5)
 	mediaFrames(t, tt, e.mt)
-	a.motion = "/motion/k1/720.mp4"
+	a.motion.Set("/motion/k1/720.mp4")
 	mediaSettle(t, tt, e, 1)
 	tt.Frame()
 	tt.Advance(motionFade + 50*time.Millisecond)
@@ -496,7 +516,7 @@ func TestMotionCoverAsksForTheVideoSizeNotTheCoversWhenGiven(t *testing.T) {
 
 func TestMotionCoverShowsOnlyTheStillWhereMotionIsNotAllowed(t *testing.T) {
 	for name, off := range map[string]func(*mediaMotionEnv){
-		"setting off":    func(e *mediaMotionEnv) { e.setting.Store(false) },
+		"setting off":    func(e *mediaMotionEnv) { e.setSetting(false) },
 		"reduce effects": func(*mediaMotionEnv) { theme.SetReduceEffects(true) },
 		"reduced motion": func(*mediaMotionEnv) { theme.SetReducedMotion(true) },
 		"battery": func(e *mediaMotionEnv) {
@@ -582,7 +602,7 @@ func mediaSlotOf(t *testing.T, p *MotionPolicy) *motionSlot {
 
 func TestMotionCoverPausesWhileCoveredOrHidden(t *testing.T) {
 	e := newMediaMotionEnv(t)
-	a, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
+	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 	mediaSettle(t, tt, e, 1)
 	tt.Frame()
 	s := mediaSlotOf(t, e.p)
@@ -591,32 +611,41 @@ func TestMotionCoverPausesWhileCoveredOrHidden(t *testing.T) {
 	}
 
 	release := e.p.Cover()
+	e.pump()
 	tt.Frame()
 	if s.player.Playing() {
 		t.Error("the video plays under a covering overlay")
 	}
 	release()
+	e.pump()
 	tt.Frame()
 	if !s.player.Playing() {
 		t.Error("the video did not resume when the page was uncovered")
 	}
 
 	e.p.SetVisible(false)
+	e.pump()
 	tt.Frame()
 	if s.player.Playing() {
 		t.Error("the video plays in a hidden window")
 	}
 	e.p.SetVisible(true)
+	e.pump()
 	tt.Frame()
 	if !s.player.Playing() {
 		t.Error("the video did not resume when the window showed")
 	}
 
 	// A cover that is part of the overlay keeps playing while the page is covered.
-	a.opts.Overlay = true
-	e.p.Cover()
-	tt.Frame()
-	if !s.player.Playing() {
+	o := newMediaMotionEnv(t)
+	_, ot := newMediaCoverApp(t, o, "/motion/k1/720.mp4", func(a *mediaCoverApp) { a.opts.Overlay = true })
+	mediaSettle(t, ot, o, 1)
+	ot.Frame()
+	os := mediaSlotOf(t, o.p)
+	o.p.Cover()
+	o.pump()
+	ot.Frame()
+	if !os.player.Playing() {
 		t.Error("an overlay's own cover paused under itself")
 	}
 }
@@ -630,7 +659,7 @@ func TestMotionCoverDropsItsDecoderWhenMotionStopsOrTheViewIsGone(t *testing.T) 
 		t.Fatal("closed early")
 	}
 	// Motion no longer allowed: the decoder goes at once.
-	e.setting.Store(false)
+	e.setSetting(false)
 	tt.Frame()
 	e.f.waitClosed(t, 1)
 	if r := e.p.Report(); r.Playing != 0 {
@@ -638,7 +667,7 @@ func TestMotionCoverDropsItsDecoderWhenMotionStopsOrTheViewIsGone(t *testing.T) 
 	}
 
 	// Allowed again: it opens anew.
-	e.setting.Store(true)
+	e.setSetting(true)
 	mediaSettle(t, tt, e, 2)
 	s := mediaSlotOf(t, e.p)
 	if s.state != slotReady {
@@ -650,8 +679,10 @@ func TestMotionCoverClosesALateDecoderNobodyWantsAnyMore(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	e.f.gate, e.f.ignoreCancel = make(chan struct{}), true
 	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
+	tt.Frame()
+	e.pump()   // the paint told the loader the scale
 	tt.Frame() // the open starts and waits at the gate
-	e.setting.Store(false)
+	e.setSetting(false)
 	tt.Frame() // nothing wants it now: the slot is released, the load cancelled
 	close(e.f.gate)
 	// The decoder opens anyway, and is closed when it arrives: nobody plays it.
@@ -683,6 +714,7 @@ func TestMotionCoverThatLoadsWhileCoveredOrOffScreenDoesNotPlay(t *testing.T) {
 	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 	tt.Frame()
 	release := e.p.Cover()
+	e.pump()
 	close(e.f.gate)
 	mediaSettle(t, tt, e, 1)
 	tt.Frame()
@@ -694,6 +726,7 @@ func TestMotionCoverThatLoadsWhileCoveredOrOffScreenDoesNotPlay(t *testing.T) {
 		t.Errorf("report counts %d playing", r.Playing)
 	}
 	release()
+	e.pump()
 	tt.Frame()
 	if !s.player.Playing() {
 		t.Error("it did not play once uncovered")
@@ -702,7 +735,7 @@ func TestMotionCoverThatLoadsWhileCoveredOrOffScreenDoesNotPlay(t *testing.T) {
 	// Out of the window: the same.
 	e = newMediaMotionEnv(t)
 	a, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
-	a.top = 600
+	a.top.Set(600)
 	mediaSettle(t, tt, e, 1)
 	tt.Frame()
 	s = mediaSlotOf(t, e.p)
@@ -710,7 +743,7 @@ func TestMotionCoverThatLoadsWhileCoveredOrOffScreenDoesNotPlay(t *testing.T) {
 		t.Errorf("a cover out of view plays: state %v", s.state)
 	}
 	// Scrolled into view, it plays.
-	a.top = 0
+	a.top.Set(0)
 	tt.Frame()
 	tt.Frame()
 	if !s.player.Playing() {
@@ -787,23 +820,33 @@ func TestMotionPolicyProbedIsFalseUntilTheProbeAnswers(t *testing.T) {
 type mediaTilesApp struct {
 	e   *mediaMotionEnv
 	l   *ArtLoader
-	hot [2]bool
+	hot [2]*ui.Signal[bool]
 	// focus marks a hot tile as having only the keyboard focus.
-	focus [2]bool
-	// gone drops a tile's view altogether (it is not built).
-	gone [2]bool
-	url  [2]string
+	focus [2]*ui.Signal[bool]
+	// gone drops a tile altogether (it is not made).
+	gone [2]*ui.Signal[bool]
+	url  [2]*ui.Signal[string]
 }
 
-func (a *mediaTilesApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Row(c).Padding(10).Gap(10).Children(func() {
+// newMediaTilesState is the state of a tiles app: nothing hot, both tiles shown.
+func newMediaTilesState(e *mediaMotionEnv, urls [2]string) *mediaTilesApp {
+	a := &mediaTilesApp{e: e}
+	for i := range a.hot {
+		a.hot[i], a.focus[i], a.gone[i], a.url[i] = ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(urls[i])
+	}
+	return a
+}
+
+func (a *mediaTilesApp) view() {
+	theme.Apply()
+	ui.Row().Style(style.Padding(10), style.Gap(10)).Children(func() {
 		for i := range a.hot {
-			if a.gone[i] {
-				continue
-			}
-			ui.Box(c.Key(i)).Size(80, 80).Background(theme.C("hover")).Children(func() {
-				TileMotion(c.Key("tile"), a.e.p, a.url[i], 80, TileMotionOpts{Hot: a.hot[i], Focus: a.focus[i]})
+			ui.Show(func() bool { return !a.gone[i].Get() }, func() {
+				ui.Box().Key(i).Style(style.Width(80), style.Height(80), style.Background(theme.C("hover"))).Children(func() {
+					ui.DynamicOn(a.url[i].Get, func(url string) {
+						TileMotion(a.e.p, url, 80, TileMotionOpts{Hot: a.hot[i], Focus: a.focus[i]})
+					})
+				})
 			})
 		}
 	})
@@ -811,7 +854,7 @@ func (a *mediaTilesApp) view(c *ui.Context) {
 
 func newMediaTilesApp(t *testing.T, e *mediaMotionEnv) (*mediaTilesApp, *ui.Tester) {
 	t.Helper()
-	a := &mediaTilesApp{e: e, url: [2]string{"/motion/k1/720.mp4", "/motion/k2/720.mp4"}}
+	a := newMediaTilesState(e, [2]string{"/motion/k1/720.mp4", "/motion/k2/720.mp4"})
 	a.l = newArtLoader(&fakeArt{}, e.mt.post, 1)
 	t.Cleanup(a.l.Close)
 	e.p.opts.Art = a.l // the window's scale, for the tiles' video size
@@ -827,7 +870,7 @@ func TestTileMotionPlaysAfterTheDwellOnly(t *testing.T) {
 		t.Fatalf("a tile at rest opened %d decoders", n)
 	}
 
-	a.hot[0] = true
+	a.hot[0].Set(true)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond) // short of the dwell
 	time.Sleep(20 * time.Millisecond)
@@ -850,7 +893,7 @@ func TestTileMotionPlaysAfterTheDwellOnly(t *testing.T) {
 	}
 
 	// Cold again: the decoder goes.
-	a.hot[0] = false
+	a.hot[0].Set(false)
 	tt.Frame()
 	e.f.waitClosed(t, 1)
 }
@@ -859,13 +902,13 @@ func TestTileMotionPlaysOneTileAtATime(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	a, tt := newMediaTilesApp(t, e)
 	mediaFrames(t, tt, e.mt)
-	a.hot[0] = true
+	a.hot[0].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 1)
 
 	// The second tile is hot too (focus on one, hover on the other): it waits.
-	a.hot[1] = true
+	a.hot[1].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
@@ -875,7 +918,7 @@ func TestTileMotionPlaysOneTileAtATime(t *testing.T) {
 		t.Fatalf("%d decoders open for two hot tiles", n)
 	}
 	// The first goes cold: the second plays.
-	a.hot[0] = false
+	a.hot[0].Set(false)
 	tt.Frame()
 	e.f.waitClosed(t, 1)
 	tt.Advance(100 * time.Millisecond)
@@ -891,14 +934,15 @@ func TestTileMotionPlaysTheHoveredTileBeforeTheFocusedOne(t *testing.T) {
 	mediaFrames(t, tt, e.mt)
 	// The first tile keeps the keyboard focus (after a click on its play
 	// button) and plays.
-	a.hot[0], a.focus[0] = true, true
+	a.hot[0].Set(true)
+	a.focus[0].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 1)
 
 	// Hovering the second takes over once its dwell is done: the first's
 	// decoder goes at once, though it is still focused.
-	a.hot[1] = true
+	a.hot[1].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 2)
@@ -920,14 +964,14 @@ func TestTileMotionOwnerThatFailedOrVanishedDoesNotBlockOthers(t *testing.T) {
 	e.f.fail = errors.New("offline")
 	a, tt := newMediaTilesApp(t, e)
 	mediaFrames(t, tt, e.mt)
-	a.hot[0] = true
+	a.hot[0].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 1) // the first tile's load failed: it owns nothing worth keeping
 	e.f.mu.Lock()
 	e.f.fail = nil
 	e.f.mu.Unlock()
-	a.hot[1] = true
+	a.hot[1].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 2)
@@ -940,15 +984,15 @@ func TestTileMotionOwnerThatVanishedIsReplacedWhenItsViewIsDropped(t *testing.T)
 	e := newMediaMotionEnv(t)
 	a, tt := newMediaTilesApp(t, e)
 	mediaFrames(t, tt, e.mt)
-	a.hot[0] = true
+	a.hot[0].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	mediaSettle(t, tt, e, 1)
 
 	// The first tile's view is dropped (a page change, a scrolled-away row):
 	// its unmount closes its decoder, which wakes the second, now hovered.
-	a.gone[0] = true
-	a.hot[1] = true
+	a.gone[0].Set(true)
+	a.hot[1].Set(true)
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond) // its dwell
 	tt.Frame()
@@ -967,8 +1011,8 @@ func TestTileMotionOwnerThatVanishedIsReplacedWhenItsViewIsDropped(t *testing.T)
 func TestTileMotionNothingWithoutMotionOrWhereNotAllowed(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	a, tt := newMediaTilesApp(t, e)
-	a.url[0] = "" // Apple has no motion for this tile
-	a.hot[0] = true
+	a.url[0].Set("") // Apple has no motion for this tile
+	a.hot[0].Set(true)
 	mediaFrames(t, tt, e.mt)
 	tt.Advance(time.Second)
 	mediaFrames(t, tt, e.mt)
@@ -977,9 +1021,9 @@ func TestTileMotionNothingWithoutMotionOrWhereNotAllowed(t *testing.T) {
 	}
 
 	e = newMediaMotionEnv(t)
-	e.setting.Store(false)
+	e.setSetting(false)
 	a, tt = newMediaTilesApp(t, e)
-	a.hot[1] = true
+	a.hot[1].Set(true)
 	mediaFrames(t, tt, e.mt)
 	tt.Advance(time.Second)
 	mediaFrames(t, tt, e.mt)
@@ -988,11 +1032,9 @@ func TestTileMotionNothingWithoutMotionOrWhereNotAllowed(t *testing.T) {
 	}
 
 	// A nil policy is nothing at all.
-	var nilApp mediaTilesApp
-	nilApp.url = a.url
+	nilApp := newMediaTilesState(&mediaMotionEnv{}, [2]string{a.url[0].Peek(), a.url[1].Peek()})
 	nilApp.l = a.l
-	nilApp.e = &mediaMotionEnv{}
-	nilApp.hot[1] = true
+	nilApp.hot[1].Set(true)
 	tt = ui.NewTester(nilApp.view, 220, 100)
 	mediaFrames(t, tt, e.mt)
 	tt.Advance(time.Second)
@@ -1095,7 +1137,7 @@ func TestMotionCoverThatShowsIsKeptOpenWhetherItPlaysOrIsPaused(t *testing.T) {
 	a.opts.VideoSize = 0
 	tt.SetScale(2)
 	mediaFrames(t, tt, e.mt)
-	a.motion = "/motion/k1/720.mp4"
+	a.motion.Set("/motion/k1/720.mp4")
 	mediaSettle(t, tt, e, 1)
 	tt.Frame()
 	tt.Advance(motionFade + 50*time.Millisecond)
@@ -1103,7 +1145,7 @@ func TestMotionCoverThatShowsIsKeptOpenWhetherItPlaysOrIsPaused(t *testing.T) {
 		t.Helper()
 		built := a.builds
 		for range 180 { // 3 s
-			tt.Advance(16700 * time.Microsecond)
+			frame60(tt)
 		}
 		time.Sleep(2200 * time.Millisecond) // longer than the old sweep's idle time and tick, in real time
 		e.mt.run(t, 0)
@@ -1119,6 +1161,7 @@ func TestMotionCoverThatShowsIsKeptOpenWhetherItPlaysOrIsPaused(t *testing.T) {
 		t.Errorf("the video does not move")
 	}
 	uncover := e.p.Cover() // under Now Playing the cover is paused, and still shows
+	e.pump()
 	defer uncover()
 	tt.Frame()
 	idle("paused")
@@ -1130,7 +1173,7 @@ func TestMotionCoverClosesItsDecoderWhenItsElementIsGone(t *testing.T) {
 	e := newMediaMotionEnv(t)
 	a, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 	mediaSettle(t, tt, e, 1)
-	a.gone = true
+	a.gone.Set(true)
 	tt.Frame()
 	e.f.waitClosed(t, 1)
 	if n := len(e.p.slots); n != 0 {

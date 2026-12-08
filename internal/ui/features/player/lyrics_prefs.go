@@ -16,13 +16,15 @@ type lyricsPrefs struct {
 	read  func() lyricsync.Prefs
 	write func(lyricsync.Prefs)
 	mem   lyricsync.Prefs
+	ver   store.Version
 }
 
-// get returns the choices.
+// get returns the choices; read in a binding, it follows them.
 func (l *lyricsPrefs) get() lyricsync.Prefs {
 	if l.read != nil {
 		return l.read()
 	}
+	l.ver.Track()
 	return l.mem
 }
 
@@ -33,6 +35,7 @@ func (l *lyricsPrefs) set(p lyricsync.Prefs) {
 		return
 	}
 	l.mem = p
+	l.ver.Bump()
 }
 
 // settingsPrefs is the choices of the app: read from the settings cache
@@ -53,8 +56,7 @@ func (p *player) settingsPrefs() (read func() lyricsync.Prefs, write func(lyrics
 	}}
 	write = func(v lyricsync.Prefs) {
 		view := config.LyricsView{Translation: v.Translation, Pronunciation: v.Pronunciation}
-		if r := store.UseSettings(p.env.Queries, p.env.Core); r.HasData {
-			s := r.Data
+		if s, ok := store.Peek[config.Settings](p.env.Queries, store.KeySettings); ok {
 			s.LyricsView = view
 			store.Set(p.env.Queries, store.KeySettings, s)
 		}

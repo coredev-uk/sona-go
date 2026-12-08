@@ -288,6 +288,9 @@ type ActionRegistry struct {
 	ids      map[string]bool
 	navigate func(string)
 	post     store.Poster
+	// ver is what Track follows: Register and ReplacePrefix bump it, on the
+	// main thread through the Poster.
+	ver store.Version
 }
 
 // NewActionRegistry returns a registry holding defs; it panics (a
@@ -336,9 +339,23 @@ func (r *ActionRegistry) Navigate(path string) {
 // with "action <id> registered twice" for a duplicate ID across single and
 // bulk actions, and for a definition that cannot work.
 func (r *ActionRegistry) Register(defs ...ActionDef) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.registerLocked(defs)
+	r.change(func() { r.registerLocked(defs) })
+}
+
+// Track has the binding, memo or effect running follow the registry: it runs
+// again when actions are registered or replaced (an add-on starting, the
+// developer tools turning on). Main thread, like every view.
+func (r *ActionRegistry) Track() { r.ver.Track() }
+
+// change runs edit under the lock (it may panic, as a definition that cannot
+// work does), then tells what follows the registry, on the main thread.
+func (r *ActionRegistry) change(edit func()) {
+	func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		edit()
+	}()
+	r.poster()(r.ver.Bump)
 }
 
 func (r *ActionRegistry) registerLocked(defs []ActionDef) {
@@ -378,8 +395,10 @@ func (r *ActionRegistry) registerLocked(defs []ActionDef) {
 // set or the new one, never half of either. It panics, as Register does, on a
 // definition that cannot work or an ID that another action has.
 func (r *ActionRegistry) ReplacePrefix(prefix string, defs ...ActionDef) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.change(func() { r.replacePrefixLocked(prefix, defs) })
+}
+
+func (r *ActionRegistry) replacePrefixLocked(prefix string, defs []ActionDef) {
 	for id := range r.ids {
 		if strings.HasPrefix(id, prefix) {
 			delete(r.ids, id)

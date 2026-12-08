@@ -287,10 +287,10 @@ func TestPageEditModeSwapsPlayForDoneAndReturnsFocus(t *testing.T) {
 	}
 
 	r.click("Name and description")
-	if !r.p.dialogs.open || r.p.dialogs.s.kind != dialogDetails || r.p.dialogs.s.id != "p.1" || r.p.dialogs.s.name != "Road Trip" {
-		t.Errorf("details dialog: open=%v %+v", r.p.dialogs.open, r.p.dialogs.s)
+	if !r.p.dialogs.isOpen() || r.p.dialogs.s.kind != dialogDetails || r.p.dialogs.s.id != "p.1" || r.p.dialogs.s.name != "Road Trip" {
+		t.Errorf("details dialog: open=%v %+v", r.p.dialogs.isOpen(), r.p.dialogs.s)
 	}
-	r.p.dialogs.open = false
+	r.p.dialogs.closeAll()
 	r.tt.Frame()
 
 	r.click("Done")
@@ -506,7 +506,7 @@ func TestPageCollaborativePlaylistShowsTheStackDialogAndAddedBy(t *testing.T) {
 	if got := r.router.Path(); got != "/profile/sp.3" {
 		t.Errorf("a person went to %q", got)
 	}
-	if r.p.page.collab.open {
+	if r.tt.HasText("Former Collaborators") {
 		t.Error("the dialog stayed open after navigating")
 	}
 }

@@ -148,6 +148,12 @@ export XDG_SESSION_TYPE=wayland
 export NO_AT_BRIDGE=0
 export GTK_USE_PORTAL=0
 export SONA_PRIVATE=1
+# The session has no GPU: the CI image installs the Vulkan loader but no Vulkan
+# driver (build/ci/Containerfile), and sway's pixman renderer takes no GPU
+# buffers on any host. MyGo draws on GSK's Cairo renderer, as it would find on
+# its own in the image; naming it keeps a machine with a GPU (devenv) from
+# choosing Vulkan. MYGO_GPU=1 in the caller's environment still wins.
+export MYGO_GPU=${MYGO_GPU:-0}
 
 cat >"$HEADLESS_ROOT/sway.conf" <<'EOF'
 default_border none

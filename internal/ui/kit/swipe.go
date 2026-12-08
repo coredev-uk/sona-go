@@ -4,12 +4,13 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // The two-finger swipe between pages, as Safari and Finder have it on a Mac
 // whose trackpad is on its default, "Scroll left or right with two fingers":
-// MyGo reports such a swipe as scrolling (an InputScroll of a touchpad, with
+// MyGo reports such a swipe as scrolling (a ScrollEvent of a touchpad, with
 // DX), and only the three-finger "Swipe between pages" setting as KeyBack and
 // KeyForward. Swipe turns the scrolling into the same two moves.
 const (
@@ -31,12 +32,12 @@ const (
 )
 
 // Swipe recognises the two-finger swipe between pages (see above) from the
-// scroll events a window's root element is handed (Input). It is MyGo's
-// InputScroll, which carries no gesture phase (began, ended, momentum
+// scroll events a window's root element is handed (Attach, Input). It is MyGo's
+// ScrollEvent, which carries no gesture phase (began, ended, momentum
 // beginning), so a gesture is what the events make: one runs from the first
 // event after a gap (swipeGap) or after momentum to its last, and goes at
 // most one page, however far it travels or coasts. Momentum events
-// (InputEvent.Momentum), which carry on after the fingers lift, never count.
+// (ScrollEvent.Momentum), which carry on after the fingers lift, never count.
 //
 // A gesture is horizontal when it travels sideways at least swipeSlope times
 // as far as up or down once it has travelled swipeLock; from then on it is
@@ -94,21 +95,22 @@ func NewSwipe(back, forward func()) *Swipe {
 // handlers from the innermost element out. Main thread only.
 var sidewaysClaim bool
 
-// ScrollSideways is ui.ScrollHorizontal tracked in pos: a row that scrolls
-// its children sideways, as a shelf that does not fit its width. A swipe
-// that begins over it while it can scroll that way scrolls it, and does not
-// turn a page (Swipe): use it, rather than ui.ScrollHorizontal or
-// ui.ScrollBoth, for any container whose horizontal scrolling must win over
-// swiping between pages.
-func ScrollSideways(c *ui.Context, pos *ui.ScrollState) ui.Element {
-	e := ui.ScrollHorizontal(c).TrackScroll(pos)
-	return e.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputScroll && ev.DX != 0 && math.Abs(float64(ev.DX)) >= math.Abs(float64(ev.DY)) {
+// ScrollSideways is a row that scrolls its children sideways, tracked in pos
+// (ui.NewScrollState), as a shelf that does not fit its width. A swipe that
+// begins over it while it can scroll that way scrolls it, and does not turn a
+// page (Swipe): use it, rather than a plain horizontally scrolling container,
+// for any container whose horizontal scrolling must win over swiping between
+// pages.
+func ScrollSideways(pos *ui.ScrollState) ui.Element {
+	c := ui.Current()
+	e := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).TrackScroll(pos)
+	return e.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DX != 0 && math.Abs(float64(ev.DX)) >= math.Abs(float64(ev.DY)) {
 			dx := ev.DX
 			if c.Direction() == ui.RightToLeft {
 				dx = -dx // the offset counts from the right
 			}
-			if dx > 0 && pos.X < pos.MaxX || dx < 0 && pos.X > 0 {
+			if dx > 0 && pos.X() < pos.MaxX() || dx < 0 && pos.X() > 0 {
 				sidewaysClaim = true
 			}
 		}
@@ -116,13 +118,19 @@ func ScrollSideways(c *ui.Context, pos *ui.ScrollState) ui.Element {
 	})
 }
 
-// Input is the root element's HandleInput. It takes the scrolling of a
-// horizontal gesture that has been told from the vertical ones, and leaves
-// every other event to what scrolls.
-func (s *Swipe) Input(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll {
-		return false
-	}
+// Attach has the swipe hear the scrolling that reaches root, the window's
+// content: it takes the scrolling of a horizontal gesture that has been told
+// from the vertical ones, and leaves every other event to what scrolls. It
+// returns root.
+func (s *Swipe) Attach(root ui.Element) ui.Element {
+	c := ui.Current()
+	return root.OnScroll(func(ev ui.ScrollEvent) bool { return s.Input(ev, c.Now()) })
+}
+
+// Input is a scroll event, at now, that reaches the root element (Attach). It
+// takes the scrolling of a horizontal gesture that has been told from the
+// vertical ones, and leaves every other event to what scrolls.
+func (s *Swipe) Input(ev ui.ScrollEvent, now time.Time) bool {
 	claimed := sidewaysClaim
 	sidewaysClaim = false
 	if !s.Enabled || !ev.Precise || ev.Mods != 0 {
@@ -131,13 +139,13 @@ func (s *Swipe) Input(ev ui.InputEvent) bool {
 	if ev.Momentum {
 		// The gesture coasts on: nothing goes by it, and what the swipe
 		// had taken it still takes, or the page would drift.
-		s.coasting, s.last = true, ev.Time
+		s.coasting, s.last = true, now
 		return s.phase == swipeSideways || s.phase == swipeDone
 	}
-	if s.phase == swipeIdle || s.coasting || ev.Time.Sub(s.last) > swipeGap {
+	if s.phase == swipeIdle || s.coasting || now.Sub(s.last) > swipeGap {
 		s.phase, s.coasting, s.sx, s.sy = swipeUndecided, false, 0, 0
 	}
-	s.last = ev.Time
+	s.last = now
 	if claimed && s.phase != swipeDone {
 		s.phase = swipeOther
 	}

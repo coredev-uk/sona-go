@@ -1,47 +1,78 @@
 package playlist
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/keepfocus"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// page is the playlist page's view state. Everything but states belongs to
-// the playlist shown: opening another starts it afresh.
+// page is the view state of one visit to the playlist page: the router makes
+// the page once for each entry of its history, so everything here belongs to
+// the playlist shown.
 type page struct {
 	id  string
-	pos ui.ScrollState
+	pos *ui.ScrollState
 	// list is the track list's selection and navigation; menus the item
 	// menus of the page's lists and header.
 	list  kit.TrackListState
 	menus *kit.ActionMenus
+
+	// q is the playlist as the query holds it, d what it holds, collab the
+	// collaboration of a shared playlist, by who added each song (nil unless
+	// the playlist is collaborative and Apple names an adder), shown the
+	// songs as the sort and the filter list them.
+	// tree is the library's tree, which a library playlist waits for.
+	tree    *ui.Memo[store.Result[services.PlaylistTree]]
+	waiting *ui.Memo[bool]
+	q       *ui.Memo[store.Result[services.PlaylistDetail]]
+	d       *ui.Memo[services.PlaylistDetail]
+	pl      *ui.Memo[services.Playlist]
+	collab  *ui.Memo[collabInfo]
+	by      *ui.Memo[[]*services.SocialProfile]
+	shown   *ui.Memo[shown]
+	// editable: the user may edit it; inEdit: the edit mode shows; finding:
+	// the song finder shows.
+	editable, inEdit, finding *ui.Memo[bool]
+	// ledgerCells are the facts of the strip under the cover.
+	ledgerCells *ui.Memo[[]ledgerCell]
+
 	// editing is the edit mode; focusToggle moves the focus to the button
 	// that replaced the pressed Edit or Done.
-	editing     bool
+	editing     *ui.Signal[bool]
 	focusToggle bool
-	editor      editor
-	collab      collaborators
-	suggest     suggestState
+	editor      *editor
+	collabOpen  *ui.Signal[bool]
+	suggest     *suggestState
 	featured    kit.CoverState
 	more        kit.CoverState
+	// tick is moved by the timer that asks the ledger's dates to be worded
+	// again.
+	tick *ui.Signal[int]
 	// added caches addedByRows for the tracks and attributions it was made
 	// from (the rows are rebuilt only when either is another list).
 	added addedCache
 	// sort and query are how the songs are sorted and narrowed (no key: the
-	// playlist's own order); shownCache is what they make of the tracks, and
-	// announced the filter's result last read out.
+	// playlist's own order); shownCache is what they make of the tracks.
 	sort       kit.TrackSortState
-	query      string
+	query      *ui.Signal[string]
 	shownCache viewCache
-	announced  string
+}
+
+// collabInfo is the playlist's collaboration when it has one.
+type collabInfo struct {
+	c  services.PlaylistCollaboration
+	ok bool
 }
 
 // addedCache is addedByRows' last answer and what it came from.
@@ -55,7 +86,7 @@ type addedCache struct {
 }
 
 // addedBy is addedByRows, kept while neither the tracks nor Apple's
-// attributions change (the page asks every frame).
+// attributions change.
 func (pg *page) addedBy(tracks []services.Song, c services.PlaylistCollaboration) ([]*services.SocialProfile, bool) {
 	a := &pg.added
 	var t *services.Song
@@ -82,61 +113,198 @@ func (pg *page) addedBy(tracks []services.Song, c services.PlaylistCollaboration
 	return a.rows, a.some
 }
 
-// enter makes id the playlist the page shows: another playlist starts from
-// its top, out of edit mode.
-func (pg *page) enter(id string) {
-	if pg.id == id {
-		return
-	}
-	*pg = page{id: id}
-}
-
 // itemMenus are the page's action menus, once the shell has its actions.
-func (p *playlists) itemMenus() *kit.ActionMenus {
-	pg := &p.page
+func (p *playlists) itemMenus(pg *page) *kit.ActionMenus {
 	if p.env.Actions == nil {
 		return pg.menus
 	}
 	return kit.MenusIn(&pg.menus, p.env.Actions, &pg.list.Sel)
 }
 
+// keptPage is what a page of a playlist keeps while it is out of sight.
+type keptPage struct {
+	location string
+	pos      *ui.ScrollState
+	sortKey  string
+	sortDesc bool
+	query    string
+}
+
+// pagePhase is what the page shows of the playlist it asked for.
+type pagePhase int
+
+const (
+	// phaseSkeleton: the playlist is on its way (or the tree, which a library
+	// playlist waits for).
+	phaseSkeleton pagePhase = iota
+	phaseError
+	phaseBody
+)
+
 // playlistPage is PlaylistPage: a catalogue or library playlist by the
 // route's id. The whole page scrolls in one container, header included.
-func (p *playlists) playlistPage(c *ui.Context, r *ui.Route) {
+func (p *playlists) playlistPage(r *ui.Route) {
+	c := ui.Current()
 	id := r.Param("id")
+	pg := p.newPage(r.Path(), id)
+	lib := isLibraryID(id)
+	waiting := pg.waiting
+	if lib {
+		ui.Watch(func() bool { t := pg.tree.Get(); return t.HasData && favourited(t.Data, id) }, func(fav, _ bool) {
+			if fav {
+				p.env.Nav.Replace(favouritesPath)
+			}
+		})
+	}
+	phase := ui.NewMemo(func() pagePhase {
+		if waiting.Get() {
+			return phaseSkeleton
+		}
+		switch q := pg.q.Get(); {
+		case !q.HasData && q.Err != nil:
+			return phaseError
+		case !q.HasData:
+			return phaseSkeleton
+		}
+		return phaseBody
+	})
+	if lib {
+		// Shown from SQLite first; a change elsewhere swaps in.
+		has := ui.NewMemo(func() bool { return pg.q.Get().HasData })
+		ui.Effect(func() {
+			if has.Get() {
+				p.remote(id)
+			}
+		})
+	}
+
+	win := c.Size()
+	gutter := func() float32 { return kit.PageGutter(win.Get().Width) }
+	kit.PageScroll(pg.pos, gutter, func(pane *kit.Pane) {
+		ui.DynamicOn(phase.Get, func(ph pagePhase) {
+			switch ph {
+			case phaseSkeleton:
+				p.pageSkeleton()
+			case phaseError:
+				p.loadError(pg)
+			default:
+				p.playlistBody(pg, pane)
+			}
+		})
+	})
+}
+
+// newPage makes the state of the page at location (a history location of
+// playlist id) and what is made of the playlist: the memos the page reads.
+// Call it as the page is made. The scroll, the sort and the find text are
+// those the page had when it was last made at location (the shell makes a
+// page again as Back shows it).
+func (p *playlists) newPage(location, id string) *page {
+	c := ui.Current()
+	kept := p.kept.At(location, func() *keptPage { return &keptPage{location: location, pos: ui.NewScrollState()} })
+	pg := &page{
+		id: id, pos: kept.pos, editor: newEditor(),
+		editing: ui.NewSignal(false), collabOpen: ui.NewSignal(false), tick: ui.NewSignal(0),
+		query: ui.NewSignal(kept.query), suggest: newSuggestState(),
+	}
+	pg.sort.Duration = true
+	pg.sort.Key, pg.sort.Desc = kept.sortKey, kept.sortDesc
+	ui.Watch(pg.query.Get, func(q, _ string) { kept.query = q })
+	ui.Watch(func() [2]any { return [2]any{pg.sort.Active(), pg.sort.Descending()} }, func(v, _ [2]any) {
+		kept.sortKey, kept.sortDesc = v[0].(string), v[1].(bool)
+	})
 	// A library playlist waits for the tree: it may be the Favourite Songs
 	// playlist, whose page is never drawn, and the sidebar loads the tree at
 	// start, so the wait is short. Its detail is not asked for meanwhile.
+	pg.waiting = ui.NewMemo(func() bool { return false })
 	if isLibraryID(id) {
-		t := p.tree()
-		if !t.HasData && t.Err == nil {
-			ww, _ := c.Size()
-			kit.PageScroll(c, &p.page.pos, kit.PageGutter(float32(ww)), func(*kit.Pane) { p.pageSkeleton(c) })
-			return
-		}
-		if t.HasData && favourited(t.Data, id) {
-			p.env.Nav.Replace(favouritesPath)
-			return
-		}
+		pg.tree = ui.NewMemoFunc(func() store.Result[services.PlaylistTree] { return p.tree() }, nil)
+		pg.waiting = ui.NewMemo(func() bool {
+			t := pg.tree.Get()
+			return !t.HasData && t.Err == nil || t.HasData && favourited(t.Data, id)
+		})
 	}
-	pg := &p.page
-	pg.enter(id)
-	q := p.detail(id)
-	if isLibraryID(id) && q.HasData {
-		p.remote(id) // shown from SQLite first; a change elsewhere swaps in
-	}
-
-	ww, _ := c.Size()
-	kit.PageScroll(c, &pg.pos, kit.PageGutter(float32(ww)), func(pane *kit.Pane) {
-		switch {
-		case !q.HasData && q.Err != nil:
-			p.loadError(c, id, q)
-		case !q.HasData:
-			p.pageSkeleton(c)
-		default:
-			p.playlistBody(c, id, q.Data, pane)
+	pg.q = ui.NewMemoFunc(func() store.Result[services.PlaylistDetail] {
+		if pg.waiting.Get() {
+			return store.Result[services.PlaylistDetail]{}
+		}
+		return p.detail(id)
+	}, nil)
+	pg.d = ui.NewMemoFunc(func() services.PlaylistDetail { return pg.q.Get().Data }, func(a, b services.PlaylistDetail) bool { return reflect.DeepEqual(a, b) })
+	pg.pl = ui.NewMemo(func() services.Playlist { return pg.d.Get().Playlist })
+	pg.collab = ui.NewMemoFunc(func() collabInfo {
+		// Nothing is asked until the playlist is known.
+		if !pg.q.Get().HasData {
+			return collabInfo{}
+		}
+		if collab := p.collabOf(id, pg.pl.Get()); collab != nil {
+			return collabInfo{*collab, true}
+		}
+		return collabInfo{}
+	}, func(a, b collabInfo) bool { return a.ok == b.ok && (!a.ok || reflect.DeepEqual(a.c, b.c)) })
+	pg.by = ui.NewMemoFunc(func() []*services.SocialProfile {
+		ci := pg.collab.Get()
+		if !ci.ok {
+			return nil
+		}
+		if rows, some := pg.addedBy(pg.d.Get().Tracks, ci.c); some {
+			return rows
+		}
+		return nil
+	}, sameSlice[*services.SocialProfile])
+	pg.shown = ui.NewMemoFunc(func() shown { return pg.view(pg.d.Get().Tracks, pg.by.Get()) },
+		func(a, b shown) bool { return sameSlice(a.songs, b.songs) && sameSlice(a.order, b.order) })
+	pg.editable = ui.NewMemo(func() bool { d := pg.d.Get(); return d.Kind == "library" && d.Playlist.CanEdit })
+	pg.inEdit = ui.NewMemo(func() bool { return pg.editable.Get() && pg.editing.Get() })
+	pg.finding = ui.NewMemo(func() bool { return !pg.inEdit.Get() && len(pg.d.Get().Tracks) > 0 })
+	// A playlist that stops being editable leaves the edit mode.
+	ui.Watch(pg.editable.Get, func(editable, _ bool) {
+		if !editable && pg.editing.Peek() {
+			pg.editing.Set(false)
 		}
 	})
+
+	// The dates of the ledger are worded again when the words would change.
+	stampsOf := ui.NewMemoFunc(func() stampInfo {
+		pg.tick.Get()
+		now := c.Now()
+		if p.now != nil {
+			now = p.now()
+		}
+		ci := pg.collab.Get()
+		var collab *services.PlaylistCollaboration
+		if ci.ok {
+			collab = &ci.c
+		}
+		return stampsOf(pg.pl.Get(), collab, now)
+	}, func(a, b stampInfo) bool { return a.wake == b.wake && slices.Equal(a.cells, b.cells) })
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Watch(func() [2]int64 { return [2]int64{int64(stampsOf.Get().wake), int64(pg.tick.Get())} }, func(v [2]int64, _ [2]int64) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		if wake := time.Duration(v[0]); wake > 0 {
+			cancel = c.After(max(time.Millisecond, wake), func() {
+				cancel = nil
+				pg.tick.Update(func(n int) int { return n + 1 })
+			})
+		}
+	})
+	pg.ledgerCells = ui.NewMemoFunc(func() []ledgerCell {
+		ci := pg.collab.Get()
+		var collab *services.PlaylistCollaboration
+		if ci.ok {
+			collab = &ci.c
+		}
+		return p.ledger(pg.d.Get(), collab, stampsOf.Get().cells...)
+	}, slices.Equal)
+	return pg
 }
 
 // favourited reports whether id is Apple's Favourite Songs playlist in tree.
@@ -148,13 +316,13 @@ func favourited(tree services.PlaylistTree, id string) bool {
 
 // loadError is the page when the playlist could not be had: not found with
 // a way back to the library's playlists, otherwise Try again.
-func (p *playlists) loadError(c *ui.Context, id string, q store.Result[services.PlaylistDetail]) {
+func (p *playlists) loadError(pg *page) {
 	back := kit.BackAction(i18n.T("Go to Playlists"), playlistsPath, p.env.Routed(playlistsPath), func(path string) { p.env.Nav.Push(path) })
-	kit.DetailQueryError(c, kit.NounPlaylist, p.env.Queries, q, back, nil, keyDetail(id))
+	kit.DetailQueryError(kit.NounPlaylist, p.env.Queries, pg.q.Get, back, nil, keyDetail(pg.id))
 }
 
 // collabOf is the playlist's collaboration when it has one: only user
-// playlists shared to Apple Music (pl.u-…) are asked.
+// playlists shared to Apple Music (pl.u-…) are asked. It is followed.
 func (p *playlists) collabOf(id string, pl services.Playlist) *services.PlaylistCollaboration {
 	cid := pl.CatalogID
 	if cid == "" {
@@ -169,20 +337,6 @@ func (p *playlists) collabOf(id string, pl services.Playlist) *services.Playlist
 	return nil
 }
 
-// adders is who added each of d's songs, by row, when the playlist is
-// collaborative and Apple names at least one adder (the "Added by" column
-// shows then); else nil.
-func (p *playlists) adders(id string, d services.PlaylistDetail) []*services.SocialProfile {
-	collab := p.collabOf(id, d.Playlist)
-	if collab == nil {
-		return nil
-	}
-	if rows, some := p.page.addedBy(d.Tracks, *collab); some {
-		return rows
-	}
-	return nil
-}
-
 // playList plays songs, the playlist as the page lists them (sorted, and
 // narrowed by the filter), from song start, or shuffled. Main thread.
 func (p *playlists) playList(id string, songs []services.Song, start int, shuffle bool) {
@@ -192,65 +346,76 @@ func (p *playlists) playList(id string, songs []services.Song, start int, shuffl
 
 // setEditing enters or leaves the edit mode; the focus moves to the button
 // that replaces the pressed one.
-func (pg *page) setEditing(c *ui.Context, on bool) {
-	pg.editing, pg.focusToggle = on, true
-	pg.editor = editor{}
+func (pg *page) setEditing(on bool) {
+	pg.focusToggle = true
+	pg.editor = newEditor()
 	// The editor arranges the playlist itself, in its own order and whole.
 	pg.clearView()
-	c.Invalidate()
+	pg.editing.Set(on)
+}
+
+// listMode is what the page lists of the playlist's songs.
+type listMode int
+
+const (
+	listTracks listMode = iota
+	listEmpty
+	listEditor
+	listEditorEmpty
+)
+
+// listKey is what decides how the songs are listed: the list is made again
+// when it changes.
+type listKey struct {
+	mode listMode
+	name string
+	// editable and hasBy are the list's columns and actions, fixed as it is
+	// made.
+	editable, hasBy bool
 }
 
 // playlistBody is the loaded page: the header, the songs (or the editor, or
 // an empty state) and the shelves.
-func (p *playlists) playlistBody(c *ui.Context, id string, d services.PlaylistDetail, pane *kit.Pane) {
-	pg := &p.page
-	pl := d.Playlist
-	// A playlist is editable only when it is a library playlist with canEdit.
-	editable := d.Kind == "library" && pl.CanEdit
-	if pg.editing && !editable {
-		pg.editing = false
-	}
-	inEdit := editable && pg.editing
-	collab := p.collabOf(id, pl)
-	menus := p.itemMenus()
-
-	var byline func()
-	switch {
-	case collab != nil:
-		byline = func() { p.collaboratorsByline(c, *collab) }
-	case curatorName(d) != "":
-		byline = func() { p.byline(c, d) }
-	}
-	stamps := p.stamps(c, pl, collab)
-	var find func()
-	if !inEdit && len(d.Tracks) > 0 {
-		find = func() { p.songFinder(c, d.Tracks, p.adders(id, d)) }
-	}
-	p.header(c, d, byline, p.ledger(d, collab, stamps...), func(head ui.Element) { p.headerActions(c, head, id, d, editable, inEdit, menus) }, find)
-
-	switch {
-	case inEdit && len(d.Tracks) > 0:
-		p.editorList(c, id, d, pane)
-	case inEdit:
-		emptyBlock(c, i18n.T("Nothing left to arrange"),
-			i18n.T("Add songs with “Add to playlist” in any song, album or playlist menu."))
-	case len(d.Tracks) > 0:
-		p.trackList(c, id, d, editable, menus, pane)
-	default:
-		text := i18n.T("Songs added to it in Apple Music on any device appear here after the next sync.")
-		if editable {
-			text = i18n.T("Add songs with “Add to playlist” in any song, album or playlist menu, or pick from the suggestions below.")
+func (p *playlists) playlistBody(pg *page, pane *kit.Pane) {
+	menus := p.itemMenus(pg)
+	p.header(pg, menus)
+	p.collaboratorsDialog(pg)
+	ui.DynamicOn(func() listKey {
+		d := pg.d.Get()
+		k := listKey{name: d.Playlist.Name, editable: pg.editable.Get(), hasBy: pg.by.Get() != nil}
+		switch n := len(d.Tracks); {
+		case pg.inEdit.Get() && n > 0:
+			k.mode = listEditor
+		case pg.inEdit.Get():
+			k.mode = listEditorEmpty
+		case n > 0:
+			k.mode = listTracks
+		default:
+			k.mode = listEmpty
 		}
-		emptyBlock(c, i18n.T("This playlist is empty"), text)
-	}
-
-	if editable && !inEdit {
-		p.suggestionsShelf(c, id, pl.Name, d.Tracks)
-	}
-	p.featuredShelf(c, d, menus)
-	p.moreShelf(c, d, menus)
+		return k
+	}, func(k listKey) {
+		switch k.mode {
+		case listEditor:
+			p.editorList(pg, pane)
+		case listEditorEmpty:
+			emptyBlock(i18n.T("Nothing left to arrange"),
+				i18n.T("Add songs with “Add to playlist” in any song, album or playlist menu."))
+		case listTracks:
+			p.trackList(pg, k, menus, pane)
+		default:
+			text := i18n.T("Songs added to it in Apple Music on any device appear here after the next sync.")
+			if k.editable {
+				text = i18n.T("Add songs with “Add to playlist” in any song, album or playlist menu, or pick from the suggestions below.")
+			}
+			emptyBlock(i18n.T("This playlist is empty"), text)
+		}
+	})
+	ui.Show(func() bool { return pg.editable.Get() && !pg.inEdit.Get() }, func() { p.suggestionsShelf(pg) })
+	p.featuredShelf(pg, menus)
+	p.moreShelf(pg, menus)
 	if menus != nil {
-		menus.Popup(c)
+		menus.Popup()
 	}
 }
 
@@ -262,23 +427,78 @@ func curatorName(d services.PlaylistDetail) string {
 	return d.Playlist.Curator
 }
 
-// byline is who made the playlist: a link to the curator's or profile's page
-// when Sona has one, else plain text.
-func (p *playlists) byline(c *ui.Context, d services.PlaylistDetail) {
+// bylineKind is whose name the header's byline shows.
+type bylineKind int
+
+const (
+	bylineNone bylineKind = iota
+	bylineCollaborators
+	bylineCurator
+)
+
+// bylineKey is what the byline shows: it is made again when it changes.
+type bylineKey struct {
+	kind bylineKind
+	// label and faces word a collaborative playlist's byline; name and path
+	// a curator's.
+	label, faces string
+	name, path   string
+}
+
+// bylineRow is who made the playlist: the collaborators of a shared
+// playlist, else a link to the curator's or profile's page when Sona has
+// one, or plain text.
+func (p *playlists) bylineRow(pg *page) {
+	key := func() bylineKey {
+		d := pg.d.Get()
+		if ci := pg.collab.Get(); ci.ok {
+			var faces []string
+			for _, pr := range ci.c.Collaborators[:min(stackFaces, len(ci.c.Collaborators))] {
+				faces = append(faces, pr.ID+"|"+personName(pr)+"|"+pr.Art.Small)
+			}
+			return bylineKey{kind: bylineCollaborators, label: collaboratorsLabel(ci.c), faces: strings.Join(faces, "\n")}
+		}
+		if name := curatorName(d); name != "" {
+			return bylineKey{kind: bylineCurator, name: name, path: curatorPath(d)}
+		}
+		return bylineKey{}
+	}
+	ui.Show(func() bool { return key().kind != bylineNone }, func() {
+		ui.Row().Key("byline").Style(style.Margin(6, 0, 0, 0), style.MinWidth(0), style.TextColor(theme.C("ink")),
+			style.FontSize(theme.Current().Type["heading"].Size), style.FontWeight(500)).Children(func() {
+			ui.DynamicOn(key, func(k bylineKey) {
+				switch k.kind {
+				case bylineCollaborators:
+					p.collaboratorsByline(pg)
+				case bylineCurator:
+					p.byline(k.name, k.path)
+				}
+			})
+		})
+	})
+}
+
+// curatorPath is the page of the playlist's curator or profile, "" when it
+// has none.
+func curatorPath(d services.PlaylistDetail) string {
 	cur := d.Curator
-	name := curatorName(d)
-	path := ""
 	switch {
 	case cur.ID != "" && (cur.Kind == "apple-curator" || cur.Kind == "curator"):
-		path = "/curator/" + cur.ID
+		return "/curator/" + cur.ID
 	case cur.ID != "" && cur.Kind == "profile":
-		path = "/profile/" + cur.ID
+		return "/profile/" + cur.ID
 	}
+	return ""
+}
+
+// byline is who made the playlist: a link to the curator's or profile's page
+// when Sona has one, else plain text.
+func (p *playlists) byline(name, path string) {
 	if path != "" && p.env.Routed(path) {
-		ui.Link(c.Key("curator"), name, path).TextColor(theme.C("ink")).SingleLine()
+		ui.Link(name, path).Key("curator").Style(style.TextColor(theme.C("ink")), style.SingleLine(true))
 		return
 	}
-	ui.Text(c, name).TextColor(theme.C("ink-muted")).SingleLine()
+	ui.Text(name).Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
 }
 
 // stampKind is how the ledger words the date beside "Updated …".
@@ -316,7 +536,14 @@ func stampKindOf(pl services.Playlist, collab *services.PlaylistCollaboration) s
 	return stampAdded
 }
 
-// stamps are the ledger's dated cells: the date the library holds the
+// stampInfo is the ledger's dated cells and how long they stay right.
+type stampInfo struct {
+	cells []ledgerCell
+	// wake is when the words would change (0: they never do).
+	wake time.Duration
+}
+
+// stampsOf are the ledger's dated cells: the date the library holds the
 // playlist ("Created" for the user's own, "Added" for one somebody else
 // made; Apple gives no creation date for those, see
 // docs/apple-music-reference.md) and when it last changed, each with the
@@ -325,11 +552,7 @@ func stampKindOf(pl services.Playlist, collab *services.PlaylistCollaboration) s
 // date beside it. A personal mix shows only "Updated". Unknown dates leave
 // their cell out. The page is asked back when the words would change: at the
 // next local midnight, and every minute while the update was today.
-func (p *playlists) stamps(c *ui.Context, pl services.Playlist, collab *services.PlaylistCollaboration) []ledgerCell {
-	now := c.Now()
-	if p.now != nil {
-		now = p.now()
-	}
+func stampsOf(pl services.Playlist, collab *services.PlaylistCollaboration, now time.Time) stampInfo {
 	kind := stampKindOf(pl, collab)
 	var dated, updated *time.Time
 	if pl.DateAdded > 0 && kind != stampNone {
@@ -341,17 +564,16 @@ func (p *playlists) stamps(c *ui.Context, pl services.Playlist, collab *services
 		updated = &t
 	}
 	if dated == nil && updated == nil {
-		return nil
+		return stampInfo{}
 	}
 	wake := i18n.NextMidnight(now, time.Local).Sub(now)
 	if updated != nil && i18n.CalendarDays(*updated, now, time.Local) <= 0 {
 		wake = min(wake, time.Minute)
 	}
-	c.After(max(time.Millisecond, wake))
-	return stampCells(dated, kind, updated, now)
+	return stampInfo{cells: stampCells(dated, kind, updated, now), wake: max(time.Millisecond, wake)}
 }
 
-// stampCells words the date and the update against now; see stamps.
+// stampCells words the date and the update against now; see stampsOf.
 func stampCells(dated *time.Time, kind stampKind, updated *time.Time, now time.Time) []ledgerCell {
 	var cells []ledgerCell
 	if dated != nil {
@@ -389,71 +611,75 @@ func datedText(kind stampKind, t, now time.Time) string {
 	return i18n.T("Created {date}", "date", i18n.FormatDate(t, i18n.DateLong))
 }
 
+// playKey is what the Play and Shuffle buttons are named for.
+type playKey struct{ name, play, shuffle string }
+
 // headerActions are the header's controls: Play and Shuffle, the library
 // button of a catalogue playlist, the ratings, Edit and the item menu; in edit
 // mode Done and "Name and description" replace them.
-func (p *playlists) headerActions(c *ui.Context, head ui.Element, id string, d services.PlaylistDetail, editable, inEdit bool, menus *kit.ActionMenus) {
-	pg := &p.page
-	pl := d.Playlist
-	if inEdit {
-		done := kit.Button(c.Key("done"), i18n.T("Done"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "check"})
+func (p *playlists) headerActions(pg *page, head ui.Element, menus *kit.ActionMenus) {
+	id := pg.id
+	ui.Show(pg.inEdit, func() {
+		done := keepfocus.Mark(kit.Button(i18n.T("Done"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "check"}).Key("done"), "playlist.done")
 		if pg.focusToggle {
 			pg.focusToggle = false
-			done.Focus()
+			done.AutoFocus()
 		}
-		if done.Clicked() {
-			pg.setEditing(c, false)
+		done.OnClick(func() { pg.setEditing(false) })
+		kit.Button(i18n.T("Name and description"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).Key("details").HasPopup(ui.PopupDialog).OnClick(func() {
+			d := pg.d.Peek()
+			p.dialogs.show(dialogState{kind: dialogDetails, id: id, name: d.Playlist.Name, description: d.Playlist.Description, isPublic: d.IsPublic})
+		})
+		kit.Button(i18n.T("Cover"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "image"}).Key("cover").HasPopup(ui.PopupDialog).OnClick(func() {
+			p.changeCover(id, pg.pl.Peek().Name)
+		})
+	}, func() {
+		// Play and Shuffle take the songs as the page lists them.
+		playable := ui.NewMemo(func() bool {
+			return slices.ContainsFunc(pg.shown.Get().songs, func(s services.Song) bool { return s.Playable })
+		})
+		ui.DynamicOn(func() playKey {
+			k := playKey{name: pg.pl.Get().Name}
+			if trimmed(pg.query.Get()) {
+				// Name the controls for what they queue: the songs found.
+				n := len(pg.shown.Get().songs)
+				k.play = i18n.T("{found, plural, one {Play the # song found} other {Play the # songs found}}", "found", n)
+				k.shuffle = i18n.T("{found, plural, one {Shuffle the # song found} other {Shuffle the # songs found}}", "found", n)
+			}
+			return k
+		}, func(k playKey) {
+			kit.PlayButtons(kit.PlayButtonsOpts{
+				Label: k.name, PlayLabel: k.play, ShuffleLabel: k.shuffle, Shuffle: true,
+				Disabled: func() bool { return !playable.Get() },
+				OnPlay:   func() { p.playList(id, pg.shown.Peek().songs, 0, false) },
+				OnShuffle: func() {
+					p.playList(id, pg.shown.Peek().songs, 0, true)
+				},
+			})
+		})
+		ui.DynamicOn(pg.pl.Get, func(pl services.Playlist) {
+			if st := p.env.ItemStates; st != nil {
+				item := kit.StateOfPlaylist(pl)
+				if pl.Source == services.SourceCatalog {
+					st.LibraryButton(kit.StatePlaylists, item, pl.Name, "")
+				}
+				st.RatingButtons(kit.StatePlaylists, item, pl.Name)
+			}
+		})
+		ui.Show(pg.editable, func() {
+			edit := keepfocus.Mark(kit.Button(i18n.T("Edit"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "pencil"}).Key("edit"), "playlist.edit")
+			if pg.focusToggle {
+				pg.focusToggle = false
+				edit.AutoFocus()
+			}
+			edit.OnClick(func() { pg.setEditing(true) })
+		})
+		if menus != nil {
+			ui.DynamicOn(pg.pl.Get, func(pl services.Playlist) {
+				menus.Trigger(head, kit.ActionTarget{Item: kit.PlaylistItem(pl), Name: pl.Name}, kit.TriggerOpts{Header: true})
+			})
 		}
-		if kit.Button(c.Key("details"), i18n.T("Name and description"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).HasPopup(ui.PopupDialog).Clicked() {
-			p.dialogs.show(dialogState{kind: dialogDetails, id: id, name: pl.Name, description: pl.Description, isPublic: d.IsPublic})
-		}
-		if kit.Button(c.Key("cover"), i18n.T("Cover"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "image"}).HasPopup(ui.PopupDialog).Clicked() {
-			p.changeCover(id, pl.Name)
-		}
-		return
-	}
-	// Play and Shuffle take the songs as the page lists them.
-	songs := pg.view(d.Tracks, p.adders(id, d)).songs
-	playable := false
-	for _, s := range songs {
-		if s.Playable {
-			playable = true
-			break
-		}
-	}
-	opts := kit.PlayButtonsOpts{Label: pl.Name, Shuffle: true, Disabled: !playable}
-	if pg.filtering() {
-		// Name the controls for what they queue: the songs found.
-		opts.PlayLabel = i18n.T("{found, plural, one {Play the # song found} other {Play the # songs found}}", "found", len(songs))
-		opts.ShuffleLabel = i18n.T("{found, plural, one {Shuffle the # song found} other {Shuffle the # songs found}}", "found", len(songs))
-	}
-	play, shuffle := kit.PlayButtons(c, opts)
-	if play {
-		p.playList(id, songs, 0, false)
-	}
-	if shuffle {
-		p.playList(id, songs, 0, true)
-	}
-	if st := p.env.ItemStates; st != nil {
-		item := kit.StateOfPlaylist(pl)
-		if pl.Source == services.SourceCatalog {
-			st.LibraryButton(c, kit.StatePlaylists, item, pl.Name, "")
-		}
-		st.RatingButtons(c, kit.StatePlaylists, item, pl.Name)
-	}
-	if editable {
-		edit := kit.Button(c.Key("edit"), i18n.T("Edit"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "pencil"})
-		if pg.focusToggle {
-			pg.focusToggle = false
-			edit.Focus()
-		}
-		if edit.Clicked() {
-			pg.setEditing(c, true)
-		}
-	}
-	if menus != nil {
-		menus.Trigger(c, head, kit.ActionTarget{Item: kit.PlaylistItem(pl), Name: pl.Name}, kit.TriggerOpts{Header: true})
-	}
+	})
 }
 
 // trackList is the playlist's songs: number, artwork, artist and album
@@ -463,62 +689,69 @@ func (p *playlists) headerActions(c *ui.Context, head ui.Element, id string, d s
 // column go through the songs' places in the playlist. An editable playlist
 // gives its rows the playlist as their container, so their menus offer
 // Remove from playlist.
-func (p *playlists) trackList(c *ui.Context, id string, d services.PlaylistDetail, editable bool, menus *kit.ActionMenus, pane *kit.Pane) {
-	pg := &p.page
-	// The finder in the header's strip was built first: a key typed in it
-	// changes the query, and the songs listed, their count and what is
-	// announced all follow that query.
-	by := p.adders(id, d)
-	v := pg.view(d.Tracks, by)
-	songs := v.songs
-	if len(songs) == 0 {
-		theme.Text(c, i18n.T("No song in this playlist matches “{query}”.", "query", pg.query), "sub").
-			TextColor(theme.C("ink-muted")).Padding(16, 8)
-		return
-	}
-	pg.sort.Duration = true
-	pg.sort.OnSort = func(key string) {
-		pg.sort.Toggle(key)
-		c.Announce(sortAnnouncement(pg.sort))
-		c.Invalidate()
-	}
-	o := p.env.TrackOpts(menus, false)
-	o.Label = i18n.T("Songs in {playlistName}", "playlistName", d.Playlist.Name)
-	o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Artist: true, Album: true}
-	o.OnPlay = func(i int) { p.playList(id, songs, i, false) }
-	o.Sort = &pg.sort
-	o.NoPopup = true
-	o.Pane = pane
-	if editable {
-		o.Container = &kit.ActionContainer{Kind: "playlist", ID: id, Editable: true, Order: v.order}
-	}
-	if by != nil {
-		o.AddedBy = func(i int) *services.SocialProfile { return by[v.place(i)] }
-	}
-	kit.TrackList(c, &pg.list, len(songs), func(i int) *services.Song { return &songs[i] }, o)
+func (p *playlists) trackList(pg *page, k listKey, menus *kit.ActionMenus, pane *kit.Pane) {
+	c := ui.Current()
+	id := pg.id
+	songs := func() []services.Song { return pg.shown.Get().songs }
+	ui.Show(func() bool { return len(songs()) == 0 }, func() {
+		theme.Text(func() string {
+			return i18n.T("No song in this playlist matches “{query}”.", "query", pg.query.Get())
+		}, "sub").Style(style.TextColor(theme.C("ink-muted")), style.Padding(16, 8))
+	}, func() {
+		pg.sort.Duration = true
+		pg.sort.OnSort = func(key string) {
+			pg.sort.Toggle(key)
+			c.Announce(sortAnnouncement(pg.sort))
+		}
+		o := p.env.TrackOpts(menus, false)
+		o.Label = i18n.T("Songs in {playlistName}", "playlistName", k.name)
+		o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Artist: true, Album: true}
+		o.OnPlay = func(i int) { p.playList(id, pg.shown.Peek().songs, i, false) }
+		o.Sort = &pg.sort
+		o.NoPopup = true
+		o.Pane = pane
+		if k.editable {
+			// Row i is the song at place Order[i] of the playlist while the
+			// page sorts or filters.
+			container := &kit.ActionContainer{Kind: "playlist", ID: id, Editable: true}
+			ui.WatchFunc(func() []int { return pg.shown.Get().order }, func(order, _ []int) { container.Order = order }, nil)
+			o.Container = container
+		}
+		if k.hasBy {
+			o.AddedBy = func(i int) *services.SocialProfile {
+				by := pg.by.Peek()
+				place := pg.shown.Peek().place(i)
+				if place < 0 || place >= len(by) {
+					return nil
+				}
+				return by[place]
+			}
+		}
+		kit.TrackList(&pg.list, func() int { return len(songs()) }, func(i int) *services.Song { return &songs()[i] }, o)
+	})
 }
 
 // songFinder is the field at the right end of the header's strip, "Find in
 // playlist", and, while it holds a query, how many of the playlist's songs
 // match it. Escape in the field clears it. A collaborative playlist's field
 // also matches who added a song (by), and its placeholder says so.
-func (p *playlists) songFinder(c *ui.Context, tracks []services.Song, by []*services.SocialProfile) {
-	pg := &p.page
-	// A reversed row: the field is built first (the count asks for the
-	// query it now holds) and sits at the row's right end, the count to its
+func (p *playlists) songFinder(pg *page) {
+	// A reversed row: the field sits at the row's right end, the count to its
 	// left.
-	ui.Row(c.Key("find")).Reverse().Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Column(c.Key("field")).Shrink(0).Role(ui.RoleSearch).Label(i18n.T("Find songs in this playlist")).Children(func() {
+	ui.Row().Key("find").Style(style.Reverse(true), style.Gap(12), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Column().Key("field").Style(style.NoShrink(true)).Role(ui.RoleSearch).Label(i18n.T("Find songs in this playlist")).Children(func() {
 			label := i18n.T("Find in playlist")
-			kit.SearchField(c, &pg.query, kit.SearchFieldOpts{Placeholder: findPlaceholder(by != nil), A11yLabel: label, Width: 240})
+			ui.DynamicOn(func() bool { return pg.by.Get() != nil }, func(collaborative bool) {
+				keepfocus.Mark(kit.SearchField(pg.query, kit.SearchFieldOpts{Placeholder: findPlaceholder(collaborative), A11yLabel: label, Width: 240}).Element, "playlist.find")
+			})
 		})
-		found := len(pg.view(tracks, by).songs)
-		if pg.filtering() {
-			theme.Figures(c, i18n.T("{found} of {total, plural, one {# song} other {# songs}}",
-				"found", i18n.FormatNumber(float64(found)), "total", len(tracks)), "sub").
-				TextColor(theme.C("ink-muted")).SingleLine()
-		}
-		p.announceFound(c, found)
+		ui.Show(func() bool { return trimmed(pg.query.Get()) }, func() {
+			theme.FiguresOf(func() string {
+				return i18n.T("{found} of {total, plural, one {# song} other {# songs}}",
+					"found", i18n.FormatNumber(float64(len(pg.shown.Get().songs))), "total", len(pg.d.Get().Tracks))
+			}, "sub").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
+		})
+		p.announceFound(pg)
 	})
 }
 
@@ -531,25 +764,30 @@ func findPlaceholder(collaborative bool) string {
 	return i18n.T("Find in playlist")
 }
 
+// foundSaid is the filter's result as it is read out.
+type foundSaid struct {
+	query string
+	found int
+}
+
 // announceFound reads out the filter's result when it changes (a filter's
 // result is not otherwise announced).
-func (p *playlists) announceFound(c *ui.Context, found int) {
-	pg := &p.page
-	text := ""
-	if pg.filtering() {
-		if found > 0 {
-			text = i18n.T("{matches, plural, one {# song matches} other {# songs match}}", "matches", found)
-		} else {
-			text = i18n.T("No song matches “{query}”", "query", pg.query)
+func (p *playlists) announceFound(pg *page) {
+	c := ui.Current()
+	ui.Watch(func() foundSaid {
+		if !trimmed(pg.query.Get()) {
+			return foundSaid{}
 		}
-	}
-	if text != "" && pg.announced != pg.query+"\x00"+text {
-		c.Announce(text)
-	}
-	pg.announced = ""
-	if text != "" {
-		pg.announced = pg.query + "\x00" + text
-	}
+		return foundSaid{pg.query.Get(), len(pg.shown.Get().songs)}
+	}, func(v, _ foundSaid) {
+		switch {
+		case v.query == "":
+		case v.found > 0:
+			c.Announce(i18n.T("{matches, plural, one {# song matches} other {# songs match}}", "matches", v.found))
+		default:
+			c.Announce(i18n.T("No song matches “{query}”", "query", v.query))
+		}
+	})
 }
 
 // sortAnnouncement says the order the songs are in now, as a click on a
@@ -578,45 +816,55 @@ func sortAnnouncement(s kit.TrackSortState) string {
 
 // featuredShelf is the playlist's featured artists as round tiles linking to
 // their pages.
-func (p *playlists) featuredShelf(c *ui.Context, d services.PlaylistDetail, menus *kit.ActionMenus) {
-	if len(d.FeaturedArtists) == 0 {
-		return
-	}
-	linked := p.env.Routed("/artist/x")
-	items := make([]kit.CoverItem, len(d.FeaturedArtists))
-	for i, a := range d.FeaturedArtists {
-		it := kit.ArtistItem(a)
-		items[i] = kit.CoverItem{Key: a.ID, Title: a.Name, Art: a.Art.Medium, Round: true, Motion: a.Motion, Item: &it}
-		if linked {
-			id := a.ID
-			items[i].Open = func() { p.env.Nav.Push("/artist/" + id) }
+func (p *playlists) featuredShelf(pg *page, menus *kit.ActionMenus) {
+	has := ui.NewMemo(func() bool { return len(pg.d.Get().FeaturedArtists) > 0 })
+	items := ui.NewMemoFunc(func() []kit.CoverItem {
+		linked := p.env.Routed("/artist/x")
+		d := pg.d.Get()
+		items := make([]kit.CoverItem, len(d.FeaturedArtists))
+		for i, a := range d.FeaturedArtists {
+			it := kit.ArtistItem(a)
+			items[i] = kit.CoverItem{Key: a.ID, Title: a.Name, Art: a.Art.Medium, Round: true, Motion: a.Motion, Item: &it}
+			if linked {
+				id := a.ID
+				items[i].Open = func() { p.env.Nav.Push("/artist/" + id) }
+			}
 		}
-	}
-	title := i18n.T("Featured Artists")
-	p.shelf(c, &p.page.featured, title, title, featuredTile, items, menus)
+		return items
+	}, nil)
+	ui.Show(has, func() {
+		title := i18n.T("Featured Artists")
+		p.shelf(&pg.featured, title, title, featuredTile, items, menus)
+	})
 }
 
 // moreShelf is the curator's other playlists ("More like this" when nobody
 // is named) linking to their pages.
-func (p *playlists) moreShelf(c *ui.Context, d services.PlaylistDetail, menus *kit.ActionMenus) {
-	if len(d.MoreByCurator) == 0 {
-		return
-	}
-	linked := p.env.Routed(playlistPath)
-	items := make([]kit.CoverItem, len(d.MoreByCurator))
-	for i, m := range d.MoreByCurator {
-		it := kit.PlaylistItem(m)
-		items[i] = kit.CoverItem{Key: m.ID, Title: m.Name, Subtitle: m.Curator, Art: m.Art.Medium, Motion: m.Motion, Item: &it}
-		if linked {
-			id := m.ID
-			items[i].Open = func() { p.openPlaylist(id) }
+func (p *playlists) moreShelf(pg *page, menus *kit.ActionMenus) {
+	has := ui.NewMemo(func() bool { return len(pg.d.Get().MoreByCurator) > 0 })
+	items := ui.NewMemoFunc(func() []kit.CoverItem {
+		linked := p.env.Routed(playlistPath)
+		d := pg.d.Get()
+		items := make([]kit.CoverItem, len(d.MoreByCurator))
+		for i, m := range d.MoreByCurator {
+			it := kit.PlaylistItem(m)
+			items[i] = kit.CoverItem{Key: m.ID, Title: m.Name, Subtitle: m.Curator, Art: m.Art.Medium, Motion: m.Motion, Item: &it}
+			if linked {
+				id := m.ID
+				items[i].Open = func() { p.openPlaylist(id) }
+			}
 		}
-	}
-	title := i18n.T("More Like This")
-	if name := d.Curator.Name; name != "" {
-		title = i18n.T("More from {curatorName}", "curatorName", name)
-	}
-	p.shelf(c, &p.page.more, title, i18n.T("More playlists from this curator"), moreTile, items, menus)
+		return items
+	}, nil)
+	ui.Show(has, func() {
+		ui.DynamicOn(func() string { return pg.d.Get().Curator.Name }, func(name string) {
+			title := i18n.T("More Like This")
+			if name != "" {
+				title = i18n.T("More from {curatorName}", "curatorName", name)
+			}
+			p.shelf(&pg.more, title, i18n.T("More playlists from this curator"), moreTile, items, menus)
+		})
+	})
 }
 
 // The shelves' smallest tiles: the featured artists are a row of small
@@ -627,9 +875,9 @@ const (
 )
 
 // shelf is a titled single row of cover tiles, minTile wide at least.
-func (p *playlists) shelf(c *ui.Context, st *kit.CoverState, title, label string, minTile float32, items []kit.CoverItem, menus *kit.ActionMenus) {
-	kit.Shelf(c, kit.ShelfOpts{Title: title}, func() {
-		kit.CoverRow(c, st, items, kit.CoverRowOpts{CoverOpts: kit.CoverOpts{
+func (p *playlists) shelf(st *kit.CoverState, title, label string, minTile float32, items *ui.Memo[[]kit.CoverItem], menus *kit.ActionMenus) {
+	kit.Shelf(kit.ShelfOpts{Title: title}, func() {
+		kit.CoverRow(st, items, kit.CoverRowOpts{CoverOpts: kit.CoverOpts{
 			Min: minTile, Label: label, Art: p.env.Art, Motion: p.env.Motion, Menus: menus, NoPopup: true,
 		}})
 	})

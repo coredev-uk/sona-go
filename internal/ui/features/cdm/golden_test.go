@@ -3,6 +3,7 @@ package cdm
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -20,13 +21,13 @@ func goldenNotice(t *testing.T, dark bool) *uitest.Session {
 	h := uitest.New(t, uitest.Bare())
 	h.Env.HasRoute = func(p string) bool { return p == "/settings" }
 	New(h.Env).Init()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(12).AlignItems(ui.Center).Background(theme.C("ground")).Children(func() { h.Env.PlayerNotice.Build(c) })
-	}, 360, 48)
 	if dark {
 		theme.SetMode(theme.ModeDark)
 		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	}
+	tt := h.Tester(t, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Align(s.Center), s.Background(theme.C("ground"))).Children(func() { h.Env.PlayerNotice.Build() })
+	}, 360, 48)
 	h.Bus.Emit(services.EventCDMStatus, services.CDMStatus{State: "downloading", Received: 42, Total: 100})
 	tt.Until("the percent", tt.Shows("42%"))
 	tt.Settle()

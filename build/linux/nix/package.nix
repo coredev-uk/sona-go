@@ -19,7 +19,7 @@
   pkg-config,
   makeWrapper,
   installShellFiles,
-  gtk3,
+  gtk4,
 }:
 
 let
@@ -75,7 +75,7 @@ in
   ];
 
   # The GStreamer set devenv.nix uses, and the libraries MyGo loads by soname.
-  buildInputs = [ gtk3 ] ++ runtime.gstreamer;
+  buildInputs = [ gtk4 ] ++ runtime.gstreamer;
 
   # The Go tests run in CI (`go test -race` under dbus-run-session).
   doCheck = false;

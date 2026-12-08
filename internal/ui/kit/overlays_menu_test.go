@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -15,24 +16,33 @@ type menuApp struct {
 	menu   Menu
 	items  []MenuItem
 	chosen []string
-	ctx    *ui.Context
 }
 
-func (a *menuApp) view(c *ui.Context) {
-	a.ctx = c
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-		trigger := ui.ButtonBase(c.Key("trigger")).Label("Open").Padding(8)
-		trigger.Children(func() { ui.Text(c, "Open") })
-		if trigger.Clicked() {
+// testFrame is how far a Tester's step moves its clock: the grace of the
+// menu-aim rule runs from the pointer's move, which the step's frame follows.
+const testFrame = 16 * time.Millisecond
+
+// typeKey presses key as a layout that types text does.
+func typeKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, text string) {
+	tt.KeyPress(mods, key)
+	tt.Type(text)
+	tt.KeyRelease(mods, key)
+}
+
+func (a *menuApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() {
+		trigger := ui.ButtonBase().Key("trigger").Label("Open").Style(style.Padding(8))
+		trigger.Children(func() { ui.Text("Open") })
+		trigger.OnClick(func() {
 			if a.menu.IsOpen() {
 				a.menu.Close()
 			} else {
 				a.menu.OpenFrom(trigger.FocusVisible())
 			}
-		}
-		ui.Button(c, "Elsewhere")
-		a.menu.Show(c, MenuOpts{ID: "m", Label: "Test menu", Width: 224}, trigger, a.items)
+		})
+		ui.Button("Elsewhere")
+		a.menu.Show(MenuOpts{ID: "m", Label: "Test menu", Width: 224}, trigger, func() []MenuItem { return a.items })
 	})
 }
 
@@ -40,7 +50,13 @@ func (a *menuApp) pick(key string) func() { return func() { a.chosen = append(a.
 
 func newMenuApp(t *testing.T) (*menuApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	a := newMenuAppItems(t)
+	return a, ui.NewTester(a.view, 480, 420)
+}
+
+func newMenuAppItems(t *testing.T) *menuApp {
+	t.Helper()
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	a := &menuApp{}
 	a.items = []MenuItem{
@@ -52,7 +68,7 @@ func newMenuApp(t *testing.T) (*menuApp, *ui.Tester) {
 		{Key: "reason", Label: "Add to queue", Icon: "list-plus", Reason: "Not available while listening to a live station", Run: a.pick("reason")},
 		{Key: "del", Label: "Delete", Icon: "trash", Destructive: true, Run: a.pick("del")},
 	}
-	return a, ui.NewTester(a.view, 480, 420)
+	return a
 }
 
 func TestMenuOpensFromTriggerAndChoosesByClick(t *testing.T) {
@@ -125,8 +141,8 @@ func TestMenuHomeEndAndTypeAhead(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyHome)
-	tt.TypeKey(0, ui.KeyF, "f")
-	tt.TypeKey(0, ui.KeyA, "a")
+	typeKey(tt, 0, ui.KeyF, "f")
+	typeKey(tt, 0, ui.KeyA, "a")
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(50e6)
 	if !slices.Equal(a.chosen, []string{"fav"}) {
@@ -148,6 +164,52 @@ func TestMenuEscapeClosesAndReturnsFocus(t *testing.T) {
 	}
 	if len(a.chosen) != 0 {
 		t.Errorf("Escape chose %v", a.chosen)
+	}
+}
+
+// A tip showing while the menu is open (the pointer rests on a button the
+// menu does not cover) leaves Escape to the menu, which holds the focus:
+// MyGo builds the tips after the view, over every overlay, so an overlay's
+// Escape alone would go to the tip and leave the menu open.
+func TestMenuEscapeClosesTheMenuUnderAShowingTip(t *testing.T) {
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	a := &menuApp{}
+	a.items = []MenuItem{{Key: "play", Label: "Play next", Run: a.pick("play")}}
+	// The tip's button is in the page, built before the menu, as a toolbar
+	// button is; beside the trigger, where the menu below it does not cover it.
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Row().Style(style.Padding(20), style.Gap(200)).Children(func() {
+			trigger := ui.ButtonBase().Key("trigger").Label("Open").Style(style.Padding(8))
+			trigger.Children(func() { ui.Text("Open") })
+			trigger.OnClick(func() {
+				a.menu.OpenFrom(trigger.FocusVisible())
+			})
+			ui.Button("Far").Tooltip("Far away")
+			a.menu.Show(MenuOpts{ID: "m", Label: "Test menu", Width: 224}, trigger, func() []MenuItem { return a.items })
+		})
+	}, 480, 420)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	if !a.menu.IsOpen() {
+		t.Fatal("Enter did not open the menu")
+	}
+	r, ok := tt.Find("Far")
+	if !ok {
+		t.Fatal("no Far button")
+	}
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Frame()
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("Far away") {
+		t.Fatalf("the tip does not show while the menu is open: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(50e6)
+	if a.menu.IsOpen() {
+		t.Error("Escape went to the tip and left the menu open")
 	}
 }
 
@@ -173,7 +235,7 @@ func TestMenuPressOutsideCloses(t *testing.T) {
 	if !ok {
 		t.Fatal("no Elsewhere button")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(50e6)
 	if a.menu.IsOpen() {
 		t.Error("a press outside did not close the menu")
@@ -243,7 +305,7 @@ func TestMenuCheckboxAndRadioRolesAndLabels(t *testing.T) {
 }
 
 func TestMenuIsCappedToTheRoomAndScrolls(t *testing.T) {
-	a, _ := newMenuApp(t)
+	a := newMenuAppItems(t)
 	for i := range 40 {
 		a.items = append(a.items, MenuItem{Key: "x" + string(rune('A'+i%26)) + string(rune('a'+i/26)), Label: "Row " + string(rune('A'+i%26)) + string(rune('a'+i/26))})
 	}
@@ -267,7 +329,7 @@ func TestMenuIsCappedToTheRoomAndScrolls(t *testing.T) {
 
 func TestMenuOpenedFromTheKeyboardUnderARestingPointerKeepsTheFirstRow(t *testing.T) {
 	a, tt := newMenuApp(t)
-	tt.Move(60, 117) // over Play last, where the menu's second row will be
+	tt.MoveTo(ui.Point{X: 60, Y: 117}) // over Play last, where the menu's second row will be
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -283,8 +345,8 @@ func TestMenuTypeAheadOfTheSameLetterGoesToTheNextRow(t *testing.T) {
 	a, tt := newMenuApp(t)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter) // on Play next
-	tt.TypeKey(0, ui.KeyP, "p")
-	tt.TypeKey(0, ui.KeyP, "p")
+	typeKey(tt, 0, ui.KeyP, "p")
+	typeKey(tt, 0, ui.KeyP, "p")
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(50e6)
 	// p -> Play last, p again -> on and round to Play next.
@@ -297,9 +359,9 @@ func TestMenuSpaceChoosesAgainOnceTheTypeAheadHasExpired(t *testing.T) {
 	a, tt := newMenuApp(t)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter) // on Play next
-	tt.TypeKey(0, ui.KeyP, "p")
-	tt.TypeKey(0, ui.KeyP, "p") // on, round to Play next
-	tt.TypeKey(0, ui.KeyP, "p") // Play last
+	typeKey(tt, 0, ui.KeyP, "p")
+	typeKey(tt, 0, ui.KeyP, "p") // on, round to Play next
+	typeKey(tt, 0, ui.KeyP, "p") // Play last
 	tt.Advance(2 * time.Second)
 	tt.Key(0, ui.KeySpace)
 	tt.Advance(50e6)
@@ -382,33 +444,33 @@ func aimMenuMotion(t *testing.T, reduced bool) (a *menuApp, tt *ui.Tester, midX,
 		t.Fatalf("no Three row: %q", tt.Texts())
 	}
 	midX, moreY, nextY, right = box.X+box.W/2, more.Y+more.H/2, next.Y+next.H/2, box.X+box.W
-	tt.Move(midX, moreY)
-	if !tt.HasText("Alpha") || a.menu.levels[0].hi != "more" {
-		t.Fatalf("the sub-menu did not open on the pointer: hi %q", a.menu.levels[0].hi)
+	tt.MoveTo(ui.Point{X: midX, Y: moreY})
+	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
+		t.Fatalf("the sub-menu did not open on the pointer: hi %q", menuHi(a, 0))
 	}
 	return a, tt, midX, moreY, nextY, right
 }
 
 // panelBox is the box of the menu's panel at level lv, as last laid out.
-func panelBox(a *menuApp, lv int) ui.Rect { return a.menu.subs[lv].Bounds(a.ctx) }
+func panelBox(a *menuApp, lv int) ui.Rect { return a.menu.panels[lv].Bounds() }
 
 // menuHi is the highlighted row of the menu at level lv, "" when that level is
 // not open.
 func menuHi(a *menuApp, lv int) string {
-	if lv >= len(a.menu.levels) {
+	if lv >= a.menu.depth() {
 		return ""
 	}
-	return a.menu.levels[lv].hi
+	return a.menu.hiKey(lv)
 }
 
 func TestMenuPointerHeadingForTheSubmenuKeepsItOpenAcrossASiblingRow(t *testing.T) {
 	a, tt, _, _, nextY, right := aimMenu(t)
 	// Down and across onto Three, toward the sub-menu: no highlight moves.
-	tt.Move(right-10, nextY)
+	tt.MoveTo(ui.Point{X: right - 10, Y: nextY})
 	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
 		t.Fatalf("crossing Three toward the sub-menu: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
 	}
-	tt.Advance(menuAimGrace - time.Millisecond)
+	tt.Advance(menuAimGrace - 2*testFrame - time.Millisecond) // the step after the move and Advance's own frame are 2 frames
 	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
 		t.Fatalf("1 ms before the grace ends: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
 	}
@@ -422,9 +484,9 @@ func TestMenuPointerHeadingForTheSubmenuKeepsItOpenAcrossASiblingRow(t *testing.
 
 func TestMenuPointerHeadingOnKeepsTheSubmenuAndReachesIt(t *testing.T) {
 	a, tt, midX, _, nextY, right := aimMenu(t)
-	tt.Move(midX+(right-midX)/2, nextY-2) // onto Three, halfway
+	tt.MoveTo(ui.Point{X: midX + (right-midX)/2, Y: nextY - 2}) // onto Three, halfway
 	tt.Advance(menuAimGrace / 2)
-	tt.Move(right-10, nextY) // on toward the sub-menu: the grace starts again
+	tt.MoveTo(ui.Point{X: right - 10, Y: nextY}) // on toward the sub-menu: the grace starts again
 	tt.Advance(menuAimGrace * 3 / 4)
 	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
 		t.Fatalf("moving on toward the sub-menu: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
@@ -433,7 +495,7 @@ func TestMenuPointerHeadingOnKeepsTheSubmenuAndReachesIt(t *testing.T) {
 	if !ok {
 		t.Fatal("no Alpha")
 	}
-	tt.Move(alpha.X+alpha.W/2, alpha.Y+alpha.H/2)
+	tt.MoveTo(ui.Point{X: alpha.X + alpha.W/2, Y: alpha.Y + alpha.H/2})
 	tt.Advance(time.Second)
 	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" || menuHi(a, 1) != "a" {
 		t.Fatalf("reaching the sub-menu: Alpha shown %v, highlighted %q and %q", tt.HasText("Alpha"), menuHi(a, 0), menuHi(a, 1))
@@ -442,13 +504,13 @@ func TestMenuPointerHeadingOnKeepsTheSubmenuAndReachesIt(t *testing.T) {
 
 func TestMenuPointerMovingAwayFromTheSubmenuSwitchesAtOnce(t *testing.T) {
 	a, tt, _, _, nextY, _ := aimMenu(t)
-	tt.Move(panelBox(a, 0).X+10, nextY) // away from it, onto Three
+	tt.MoveTo(ui.Point{X: panelBox(a, 0).X + 10, Y: nextY}) // away from it, onto Three
 	if tt.HasText("Alpha") || menuHi(a, 0) != "three" {
 		t.Fatalf("moving away: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
 	}
 
 	a, tt, midX, _, nextY, _ := aimMenu(t)
-	tt.Move(midX, nextY) // straight down: outside the triangle
+	tt.MoveTo(ui.Point{X: midX, Y: nextY}) // straight down: outside the triangle
 	if tt.HasText("Alpha") || menuHi(a, 0) != "three" {
 		t.Fatalf("moving straight down: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
 	}
@@ -459,7 +521,7 @@ func TestMenuPointerMovingAwayFromTheSubmenuSwitchesAtOnce(t *testing.T) {
 func aimedAndResting(t *testing.T) (*menuApp, *ui.Tester) {
 	t.Helper()
 	a, tt, _, _, nextY, right := aimMenu(t)
-	tt.Move(right-10, nextY)
+	tt.MoveTo(ui.Point{X: right - 10, Y: nextY})
 	tt.Advance(menuAimGrace / 2)
 	if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
 		t.Fatalf("aiming: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
@@ -486,7 +548,7 @@ func TestMenuKeysDuringTheAimGraceAreNotOverriddenByThePointer(t *testing.T) {
 	})
 	t.Run("type-ahead moves to the row typed", func(t *testing.T) {
 		a, tt := aimedAndResting(t)
-		tt.TypeKey(0, ui.KeyO, "o")
+		typeKey(tt, 0, ui.KeyO, "o")
 		tt.Advance(menuAimGrace + time.Millisecond)
 		if tt.HasText("Alpha") || menuHi(a, 0) != "one" {
 			t.Fatalf("type-ahead: Alpha shown %v, highlighted %q", tt.HasText("Alpha"), menuHi(a, 0))
@@ -497,7 +559,7 @@ func TestMenuKeysDuringTheAimGraceAreNotOverriddenByThePointer(t *testing.T) {
 func TestMenuPointerHeadingRightAfterTheSubmenuOpensKeepsIt(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		a, tt, _, _, nextY, right := aimMenuMotion(t, reduced)
-		tt.Move(right-10, nextY)
+		tt.MoveTo(ui.Point{X: right - 10, Y: nextY})
 		if !tt.HasText("Alpha") || menuHi(a, 0) != "more" {
 			t.Errorf("reduced motion %v: crossing Three right after the sub-menu opened: Alpha shown %v, highlighted %q", reduced, tt.HasText("Alpha"), menuHi(a, 0))
 		}
@@ -531,5 +593,67 @@ func TestMenuAimTowardTriangle(t *testing.T) {
 	}
 	if menuAimToward(ui.Rect{}, [2]float32{0, 0}, [2]float32{5, 5}) {
 		t.Error("an empty panel is aimed at")
+	}
+}
+
+// Items that change while a sub-menu is open (menu data that loads, a lookup
+// that answers) leave its panel, its focus and its highlight alone: the keys
+// still move in it.
+func TestMenuSubmenuSurvivesItsItemsChanging(t *testing.T) {
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	var chosen []string
+	data := ui.NewSignal(0)
+	var m Menu
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Padding(20)).Children(func() {
+			trigger := ui.ButtonBase().Key("trigger").Label("Open").Style(style.Padding(8))
+			trigger.Children(func() { ui.Text("Open") })
+			trigger.OnClick(func() { m.OpenFrom(true) })
+			m.Show(MenuOpts{ID: "m", Label: "Test menu"}, trigger, func() []MenuItem {
+				n := data.Get()
+				fav := "Favourite"
+				if n > 0 {
+					fav = "Undo favourite"
+				}
+				return []MenuItem{
+					{Key: "fav", Label: fav, Run: func() { chosen = append(chosen, "fav") }},
+					{Key: "more", Label: "More", Kind: MenuSub, Sub: []MenuItem{
+						{Key: "a", Label: "Alpha", Run: func() { chosen = append(chosen, "a") }},
+						{Key: "b", Label: "Beta", Run: func() { chosen = append(chosen, "b") }},
+						{Key: "c", Label: "Gamma", Run: func() { chosen = append(chosen, "c") }},
+					}},
+				}
+			})
+		})
+	}, 480, 420)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyRight) // into More: on Alpha
+	tt.Key(0, ui.KeyDown)  // Beta
+	if !tt.Focused("More") && !tt.HasText("Alpha") {
+		t.Fatal("the sub-menu is not open")
+	}
+	tt.Advance(300 * time.Millisecond) // past the panels coming in
+	alpha, _ := tt.Find("Alpha")
+
+	data.Set(1) // the data arrives: the rows of the menu follow it
+	tt.Frame()
+	if !tt.HasText("Undo favourite") {
+		t.Fatal("the row did not follow the data")
+	}
+	if again, ok := tt.Find("Alpha"); !ok || again != alpha {
+		t.Errorf("the sub-menu moved or was made again: %v then %v (%v)", alpha, again, ok)
+	}
+	if m.hiKey(1) != "b" {
+		t.Errorf("the sub-menu's highlight is %q, want b", m.hiKey(1))
+	}
+	tt.Key(0, ui.KeyDown) // Gamma: the keys still reach the sub-menu
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50 * time.Millisecond)
+	if !slices.Equal(chosen, []string{"c"}) {
+		t.Errorf("chosen %v, want Gamma after the arrows moved in the sub-menu", chosen)
 	}
 }
