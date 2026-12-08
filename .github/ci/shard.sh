@@ -22,7 +22,7 @@ cd "$(dirname "$0")/../.."
 pool=${1:?pool} idx=${2:?index} count=${3:?count}
 here=.github/ci
 playback=(./internal/playback/widevine ./internal/playback/cdmhost ./internal/addons/sandbox ./internal/diag ./internal/playback/native ./internal/playback/gst ./internal/ui/media)
-split=(./internal/ui/kit:2)
+split=(./internal/ui/kit:2 ./internal/ui/features/replay:3 ./internal/ui/features/player:2)
 uirace=(./internal/ui/store ./internal/ui/kit ./internal/ui/lyricsync)
 dev=(./internal/devinstance ./internal/ui/devstate ./internal/ui/app ./internal/ui/features/song ./internal/ui/features/discover ./internal/app ./internal/mpris)
 

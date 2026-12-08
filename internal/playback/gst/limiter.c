@@ -1,6 +1,7 @@
 #include "limiter.h"
 
 #include <gst/base/gstbasetransform.h>
+#include <stdint.h>
 #include <string.h>
 
 // The limiter's signal processing is in Go (limiter.go exports these, with
