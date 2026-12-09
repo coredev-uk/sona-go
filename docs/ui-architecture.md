@@ -2,7 +2,7 @@
 
 A map of `internal/ui`: the packages, the module contract, the store, strings, theme, kit, tests, the shell and every feature. How to add a page is in `site/src/content/docs/contributing/add-a-feature.md`; the UI rules are in `site/src/content/docs/contributing/ui-conventions.md`. `docs/architecture.md` has the process model, `docs/design.md` the visual direction and `internal/services/doc.go` the service contracts.
 
-Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`, v1.0.0-beta.7; GTK 4 and Vulkan on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
+Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`, v1.0.0-beta.9; GTK 4 and Vulkan on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
 
 ## Layout
 
@@ -489,7 +489,7 @@ macOS and Windows 11 have one, behind the sidebar alone (`docs/design.md`, "Wind
 
 - One dispatcher makes a `ui.Shortcut` for every chord bound (`dispatcher.attach`, made again when the bindings change), with the user's `config.Settings.Shortcuts` over the defaults, and runs the first shortcut bound to a pressed chord whose `When` holds. An `Unavailable` one takes the key, toasts and announces why. MyGo gives a focused text input the keys it types, and a focused button or slider Enter, Space and the arrows, first.
 - Each nav link gets `nav.<path>` (`nav.library.albums`): Ctrl+1…9 by position in the primary section, Alt+1…9 in the library's, unless the item names `Keys`. A link whose `Visible` is false is not in the menu and its shortcut is not allowed. The shell's own is `shell.sidebar` (Ctrl+B).
-- Back and forward are MyGo's, not shortcuts of ours. MyGo reports a held key as presses, so `Shortcut.Repeat` has no effect yet.
+- Back and forward are MyGo's, not shortcuts of ours. A key held down sends auto-repeat presses (`c.ShortcutRepeated()`, `Tester.KeyRepeat`): the dispatcher runs a shortcut for them only when it has `Shortcut.Repeat` (seek, volume, lyrics timing), so holding Space, M or S does not toggle again and again. The video view's own keys do the same (Left and Right seek on repeat; Space, K, F, M and Escape take the press alone).
 - The dispatcher rebinds on every `settings:changed` (`dispatcher.rebind`): a saved binding applies at once. `Env.Shortcuts()` lists every registered shortcut as a `module.BoundShortcut` in registration order (Settings → Shortcuts and Find a setting read it). Settings → Shortcuts refuses the router's own back and forward keys (`routerChord`) with a reason, as it refuses Tab.
 
 **macOS keys**
@@ -804,7 +804,7 @@ Registered after video and before radio and the player. It owns the `/playlist/{
 | Dialogs | `dialogs.show` | One at a time: add picker, new playlist and edit details (one form), folder new and rename, move to folder; deletes ask through `kit.Confirm`. A dialog takes focus on its second built frame, after MyGo noted what to return it to |
 | Cover picker | `covers.go` | *Change cover…* (`playlists.cover`) and *Cover* in edit mode: tiles from `PlaylistsService.CoverOptions` (Automatic, None, Your image, Apple Music's generated designs when Apple generates one), applied at once through `SetCover`; `UploadCover` runs the file chooser in the service (`Platform.Files`). The covers are Sona's own (`docs/apple-music-reference.md`, "Playlist artwork") |
 | Page | `header.go` | Own header (`kit.CollectionHeader` is not used) with a ledger strip: kind, songs, running time, a dated cell (the library's `dateAdded`; omitted for catalogue playlists and personal mixes; "Created …" for a playlist the user made or hosts, "Added …" for one added or joined: `stampKindOf`), "Updated …" (left out when on or before that day). Links render only when `Env.HasRoute` says they exist |
-| Edit mode | `trackedits.go` | Moves and removals are optimistic and sent in order per playlist: `edits.serial` hands each answer to the main thread in order, the next edit starting once the previous answer was posted. Go's answer replaces the optimistic one unless later edits are queued; a failure rolls back by refetching |
+| Edit mode | `trackedits.go` | Moves and removals are optimistic and sent in order per playlist: `edits.serial` hands each answer to the main thread in order, the next edit starting once the previous answer was posted. Go's answer replaces the optimistic one unless later edits were made since, whether or not they have answered (an edit counts until its answer has been shown); a failure rolls back by refetching |
 | Collaboration | | Read only, for `pl.u-` playlists (cached five minutes): the byline becomes the collaborators stack, the list shows who added each song (`addedByRows`: the next unclaimed attribution of the song's catalogue ID), the Collaborators dialog lists current and former collaborators |
 
 **Sort and find** (`view.go`, catalogue and library playlists alike)

@@ -275,26 +275,24 @@ func (p *playlists) addSuggestion(st *suggestState, id, playlist string, s servi
 	hidden[s.ID] = true
 	st.ver.Bump()
 	items := []services.PlaylistItem{{Kind: "song", ID: s.ID, Source: s.Source}}
-	p.edits.serial(id, func() (services.PlaylistDetail, error) {
+	p.edits.serial(id, p.env.Post, func() (services.PlaylistDetail, error) {
 		return p.api.Add(context.Background(), id, items)
-	}, func(d services.PlaylistDetail, err error, _ bool) {
-		p.env.Post(func() {
-			if err != nil {
-				delete(hidden, s.ID)
-				st.ver.Bump()
-				kit.ToastFailure(i18n.T("Couldn't add “{songName}” to “{playlistName}”", "songName", s.Name, "playlistName", playlist), err)
-				// An earlier add that did succeed was never shown in the
-				// list: SQLite has it.
-				if !p.edits.editing(id) {
-					p.env.Queries.Invalidate(keyDetail(id))
-				}
-				return
+	}, func(d services.PlaylistDetail, err error, later bool) {
+		if err != nil {
+			delete(hidden, s.ID)
+			st.ver.Bump()
+			kit.ToastFailure(i18n.T("Couldn't add “{songName}” to “{playlistName}”", "songName", s.Name, "playlistName", playlist), err)
+			// An earlier add that did succeed was never shown in the
+			// list: SQLite has it.
+			if !later {
+				p.env.Queries.Invalidate(keyDetail(id))
 			}
-			// Later edits are still on their way: their optimistic state
-			// stays, and their answer holds this song too.
-			if !p.edits.editing(id) {
-				store.Set(p.env.Queries, keyDetail(id), d)
-			}
-		})
+			return
+		}
+		// Later edits were made since: their optimistic state stays, and
+		// their answer holds this song too.
+		if !later {
+			store.Set(p.env.Queries, keyDetail(id), d)
+		}
 	})
 }

@@ -521,6 +521,54 @@ func TestViewKeysCallTheService(t *testing.T) {
 	}
 }
 
+// hold presses key and keeps it down for n auto-repeats, as a player holds a
+// key, then lets go.
+func hold(r *rig, mods ui.Modifiers, key ui.Key, n int) {
+	r.tt.KeyPress(mods, key)
+	for range n {
+		r.tt.KeyRepeat(mods, key)
+	}
+	r.tt.KeyRelease(mods, key)
+}
+
+// A key held down seeks on (Left and Right step with every auto-repeat) but
+// toggles once: holding Space, K, M, F or Escape does not pause and resume,
+// mute and unmute, or enter and leave full screen again and again.
+func TestViewHeldKeysSeekOnButTogglePlaybackOnce(t *testing.T) {
+	r := viewRig(t)
+	r.open()
+
+	hold(r, 0, ui.KeyRight, 2)
+	r.svc.Wait(t, 3)
+	if got, want := r.svc.Seeks(), []int64{35_000, 40_000, 45_000}; !slices.Equal(got, want) {
+		t.Errorf("Right held for two repeats seeks to %v, want %v", got, want)
+	}
+
+	hold(r, 0, ui.KeySpace, 3)
+	hold(r, 0, ui.KeyK, 3)
+	r.svc.Wait(t, 2)
+	r.svc.Quiet(t, "the auto-repeat of Space and K")
+	if got := r.svc.Snapshot(); !slices.Equal(got, []string{"seek", "seek", "seek", "toggle", "toggle"}) {
+		t.Errorf("Space and K held: %v", got)
+	}
+
+	hold(r, 0, ui.KeyM, 3)
+	r.svc.Wait(t, 1)
+	r.svc.Quiet(t, "the auto-repeat of M")
+	if got := r.svc.Volumes(); !slices.Equal(got, []float64{0}) {
+		t.Errorf("M held set the volume to %v, want it muted once", got)
+	}
+
+	hold(r, 0, ui.KeyF, 3)
+	if !r.win.full {
+		t.Error("F held did not go full screen once and stay")
+	}
+	hold(r, 0, ui.KeyEscape, 3)
+	if r.win.full || !r.env.Video.IsOpen() {
+		t.Errorf("Escape held in full screen: full %v, open %v; it leaves full screen and keeps the view", r.win.full, r.env.Video.IsOpen())
+	}
+}
+
 func TestMIsIgnoredWithoutAVolumeCapability(t *testing.T) {
 	r := viewRig(t)
 	r.caps.Volume = false

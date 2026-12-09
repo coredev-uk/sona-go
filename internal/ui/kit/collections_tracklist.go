@@ -426,18 +426,9 @@ func TrackList(st *TrackListState, count func() int, at func(i int) *services.So
 	}, nil)
 	// A list that got shorter (filtered, rows removed) must keep a row that
 	// is a Tab stop: the focused index never points past the last row.
-	ui.WatchFunc(items.Get, func(now, was []trackItem) {
+	ui.WatchFunc(items.Get, func(_, _ []trackItem) {
 		if n := st.nav.Count; n > 0 && st.nav.Focus() >= n {
 			st.nav.SetFocus(n - 1)
-		}
-		// A list in a page is as tall as its rows and never scrolls itself,
-		// but its anchor row, the first, follows its key when the items are
-		// reordered (a sort), and MyGo then makes every row between the
-		// anchor's new place and the top. Back to the top, only when the
-		// first row is another: rows added, removed or updated elsewhere
-		// leave it, and the page's scroll, where they are.
-		if !o.Scroll && st.list != nil && len(was) > 0 && len(now) > 0 && was[0].key != now[0].key {
-			st.list.ScrollTo(0, style.Start)
 		}
 	}, nil)
 	// Page Up and Page Down move a window of rows.
@@ -468,6 +459,12 @@ func TrackList(st *TrackListState, count func() int, at func(i int) *services.So
 				st.songRow(&o, tk, it, r)
 			}
 		})).MadeWhileShown(func(trackItem) bool { return true }).Overscan(trackOverscan).
+			// A list in a page is as tall as its rows and never scrolls itself:
+			// its place is the page's, so a sort leaves it, rather than
+			// following the first row's key to wherever that went and making
+			// every row on the way. A list that scrolls itself follows its
+			// top row.
+			KeepOffset(!o.Scroll).
 			Style(style.Width(style.Fill), style.Margin(4, 0, 0, 0)).
 			Role(ui.RoleNone) // the table holds the rows, as the header row sits beside them
 		if fixed {

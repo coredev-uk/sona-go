@@ -127,6 +127,35 @@ func TestMenuKeyboardOpenStartsOnFirstRowAndSkipsDisabled(t *testing.T) {
 	}
 }
 
+// A held arrow key walks the menu with its auto-repeat: each repeat is one
+// more row, skipping what cannot be chosen, and one Up held goes back the
+// same way.
+func TestMenuHeldArrowKeyWalksTheRows(t *testing.T) {
+	a, tt := newMenuApp(t)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	tt.KeyPress(0, ui.KeyDown)  // Play last
+	tt.KeyRepeat(0, ui.KeyDown) // skips the disabled Station: Favourite
+	tt.KeyRepeat(0, ui.KeyDown) // skips the reason row: Delete
+	tt.KeyRelease(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50e6)
+	if !slices.Equal(a.chosen, []string{"del"}) {
+		t.Fatalf("Down held for two repeats chose %v, want Delete", a.chosen)
+	}
+
+	a.chosen = nil
+	tt.Key(0, ui.KeyEnter)
+	tt.KeyPress(0, ui.KeyUp)  // Delete (wrapped)
+	tt.KeyRepeat(0, ui.KeyUp) // Favourite
+	tt.KeyRelease(0, ui.KeyUp)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50e6)
+	if !slices.Equal(a.chosen, []string{"fav"}) {
+		t.Errorf("Up held for one repeat chose %v, want Favourite", a.chosen)
+	}
+}
+
 func TestMenuHomeEndAndTypeAhead(t *testing.T) {
 	a, tt := newMenuApp(t)
 	tt.Key(0, ui.KeyTab)

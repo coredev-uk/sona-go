@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -109,6 +110,121 @@ func TestEditorAltArrowsMoveTheSongAndKeepTheFocus(t *testing.T) {
 	r.tt.Drain()
 	if got := r.order(abc...); !slices.Equal(got, abc) {
 		t.Errorf("final order %v", got)
+	}
+}
+
+// The answer to an earlier move reaches the main loop after a later move was
+// made and answered, but before that answer is posted: it must not put the
+// songs back in the order the user has already left. On a stale page Delete
+// would ask Go to remove the song at 1 (B, in Go's A B C), where the user
+// sees A at the top, and the focus the later move asked for would land on
+// the song standing at the top of the stale order. The posts are held here,
+// which is the main loop running late.
+func TestEditorEarlierAnswerDoesNotRevertALaterMove(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		split bool // the main loop draws between the answer and the focus
+	}{{"one run of the main loop", false}, {"a frame between the posts", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := editingRig(t)
+			type post struct {
+				fn  func()
+				ran bool
+			}
+			var (
+				mu      sync.Mutex
+				held    []*post
+				passing bool
+			)
+			r.p.env.Post = func(fn func()) {
+				mu.Lock()
+				defer mu.Unlock()
+				if passing {
+					r.tt.H.Main.Post(fn)
+					return
+				}
+				held = append(held, &post{fn: fn})
+			}
+			heldN := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(held)
+			}
+			// release hands the held posts at the places given to the main
+			// loop, in that order, and runs them.
+			release := func(at ...int) {
+				mu.Lock()
+				for _, i := range at {
+					held[i].ran = true
+					r.tt.H.Main.Post(held[i].fn)
+				}
+				mu.Unlock()
+				r.tt.Drain()
+			}
+			// settle lets every post through, held or to come.
+			settle := func() {
+				mu.Lock()
+				passing = true
+				for _, p := range held {
+					if !p.ran {
+						p.ran = true
+						r.tt.H.Main.Post(p.fn)
+					}
+				}
+				mu.Unlock()
+				r.tt.Until("the edits done", func() bool { return !r.p.edits.editing("p.1") })
+				r.tt.Drain()
+			}
+
+			first, second := make(chan struct{}), make(chan struct{})
+			r.api.setGate(first)
+			r.tt.Key(ui.Alt, ui.KeyDown)
+			release(0) // the focus follows the moved song
+			if !r.tt.Focused("Song A") {
+				t.Fatal("the focus left the moved song")
+			}
+			// The first move is answered, and its answer waits in the
+			// main loop's queue. (The second move reads the gate when it
+			// is called: the first must have read its own by then.)
+			r.tt.Until("the first move on its gate", func() bool { return r.api.waiting() == 1 })
+			r.api.setGate(second)
+			close(first)
+			r.tt.Until("the first answer", func() bool { return heldN() == 2 })
+			r.tt.Key(ui.Alt, ui.KeyUp)
+			if got := r.tt.Announcements(); !slices.Contains(got, "Moved Song A to position 1 of 3") {
+				t.Fatalf("Alt+Up announced %q", got)
+			}
+			// The second is answered too, and the main loop has not yet
+			// run what was posted: [1] is the first answer, [2] the focus
+			// of the second move, [3] its answer.
+			close(second)
+			r.tt.Until("the second answer", func() bool { return heldN() == 4 })
+			if tc.split {
+				release(1)
+				release(2)
+			} else {
+				release(1, 2)
+			}
+			if got := r.order(abc...); !slices.Equal(got, abc) {
+				t.Errorf("an earlier answer put the songs back in the order %v", got)
+			}
+			if !r.tt.Focused("Song A") {
+				t.Error("the focus left the moved song")
+			}
+
+			r.tt.Announcements()
+			r.tt.Key(0, ui.KeyDelete)
+			if got := r.tt.Announcements(); !slices.Contains(got, "Removed Song A") {
+				t.Errorf("Delete announced %q", got)
+			}
+			settle()
+			if got := r.order(abc...); !slices.Equal(got, []string{"Song B", "Song C"}) {
+				t.Errorf("the songs left are %v, want B and C", got)
+			}
+			if got := r.calls("RemoveTracks"); !slices.Equal(got, []string{"RemoveTracks p.1 [0] [a]"}) {
+				t.Errorf("Go was asked %v: Delete removed the song at 0, A", got)
+			}
+		})
 	}
 }
 

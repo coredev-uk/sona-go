@@ -262,6 +262,30 @@ func TestReelKeysMovePauseRestartAndLeave(t *testing.T) {
 	}
 }
 
+// A key held down sends its auto-repeat on: Space held pauses the deck once
+// and Space held again resumes it once, as one press each, not a pause and a
+// resume in turn for as long as the key is down.
+func TestReelHeldSpacePausesOnce(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720)
+	hold := func(k ui.Key) {
+		r.tt.KeyPress(0, k)
+		for range 3 { // the press and three repeats toggle an even number of times, so a toggle per repeat would show as no pause
+			r.tt.KeyRepeat(0, k)
+		}
+		r.tt.KeyRelease(0, k)
+		r.tt.Frame()
+	}
+	hold(ui.KeySpace)
+	if !r.r.reel.paused {
+		t.Fatal("Space held did not leave the deck paused")
+	}
+	hold(ui.KeySpace)
+	if r.r.reel.paused {
+		t.Fatal("Space held again did not resume the deck")
+	}
+}
+
 // A page arriving by the clock or Next comes after a transition; Right
 // during one jumps to its page, Left goes back a page; neither plays one.
 func TestReelKeysDuringATransitionJumpToThePage(t *testing.T) {

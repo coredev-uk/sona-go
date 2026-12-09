@@ -70,6 +70,11 @@ type serialOutcome struct {
 	later bool
 }
 
+// inline is a poster that runs the outcome where it is posted, on the edit's
+// goroutine: the tests that look at what serial hands over, not at when the
+// main thread runs it.
+func inline(fn func()) { fn() }
+
 func TestSerialRunsEditsInOrder(t *testing.T) {
 	synctest.Test(t, serialRunsEditsInOrder)
 }
@@ -94,8 +99,8 @@ func serialRunsEditsInOrder(t *testing.T) {
 	done := func(name string) func(services.PlaylistDetail, error, bool) {
 		return func(_ services.PlaylistDetail, err error, later bool) { outcomes <- serialOutcome{name, err, later} }
 	}
-	e.serial("p.s", step("first", gate), done("first"))
-	e.serial("p.s", step("second", nil), done("second"))
+	e.serial("p.s", inline, step("first", gate), done("first"))
+	e.serial("p.s", inline, step("second", nil), done("second"))
 	if !e.editing("p.s") {
 		t.Fatal("not editing with two queued")
 	}
@@ -124,11 +129,11 @@ func serialRunsEditsInOrder(t *testing.T) {
 	}
 }
 
-// TestSerialHandsOverEachOutcomeBeforeTheNextEditStarts holds the first
-// edit's outcome in done: the second edit must not start, so its outcome
+// TestSerialPostsEachOutcomeBeforeTheNextEditStarts holds the poster on the
+// first edit's outcome: the second edit must not start, so its outcome
 // cannot reach the main thread before the first's (the page would end on the
 // first answer, a state Go has left). Held deterministically, not by a race.
-func TestSerialHandsOverEachOutcomeBeforeTheNextEditStarts(t *testing.T) {
+func TestSerialPostsEachOutcomeBeforeTheNextEditStarts(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		queued bool // the second edit is made before the first answers
@@ -137,12 +142,12 @@ func TestSerialHandsOverEachOutcomeBeforeTheNextEditStarts(t *testing.T) {
 		{"made after the first answered", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { serialHandsOverInOrder(t, c.queued) })
+			synctest.Test(t, func(t *testing.T) { serialPostsInOrder(t, c.queued) })
 		})
 	}
 }
 
-func serialHandsOverInOrder(t *testing.T, queued bool) {
+func serialPostsInOrder(t *testing.T, queued bool) {
 	var e edits
 	var mu sync.Mutex
 	var ran []string
@@ -159,22 +164,27 @@ func serialHandsOverInOrder(t *testing.T, queued bool) {
 			return services.PlaylistDetail{}, nil
 		}
 	}
-	e.serial("p.h", step("first", gate), func(services.PlaylistDetail, error, bool) {
-		<-hold // the main thread has not been handed the first outcome yet
-		outcomes <- "first"
-	})
+	var posts int
+	post := func(fn func()) {
+		mu.Lock()
+		posts++
+		first := posts == 1
+		mu.Unlock()
+		if first {
+			<-hold // the main thread has not been handed the first outcome yet
+		}
+		fn()
+	}
+	e.serial("p.h", post, step("first", gate), func(services.PlaylistDetail, error, bool) { outcomes <- "first" })
 	second := func() {
-		e.serial("p.h", step("second", nil), func(services.PlaylistDetail, error, bool) { outcomes <- "second" })
+		e.serial("p.h", post, step("second", nil), func(services.PlaylistDetail, error, bool) { outcomes <- "second" })
 	}
 	if queued {
 		second()
 	}
 	close(gate)
-	synctest.Wait() // the first answered and its done is held
+	synctest.Wait() // the first answered and its outcome is held
 	if !queued {
-		if e.editing("p.h") {
-			t.Error("the count did not drop before done ran")
-		}
 		second()
 		synctest.Wait()
 	}
@@ -191,16 +201,59 @@ func serialHandsOverInOrder(t *testing.T, queued bool) {
 	}
 }
 
+// An outcome that the main thread runs after a later edit was made knows of
+// it, whether or not that edit has answered already: the later edit's answer
+// is what the page shows, and the earlier answer would put it back on a state
+// the user has left. The edit counts until its outcome has run.
+func TestSerialAnEarlierOutcomeKnowsOfALaterEditAnsweredBeforeItRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var e edits
+		var mu sync.Mutex
+		var queued []func() // the main thread's, run by the test
+		post := func(fn func()) {
+			mu.Lock()
+			queued = append(queued, fn)
+			mu.Unlock()
+		}
+		answer := func() (services.PlaylistDetail, error) { return services.PlaylistDetail{}, nil }
+		var later []bool
+		done := func(_ services.PlaylistDetail, _ error, l bool) { later = append(later, l) }
+		e.serial("p.l", post, answer, done)
+		e.serial("p.l", post, answer, done)
+		synctest.Wait() // both answered; neither outcome has run
+		if len(queued) != 2 {
+			t.Fatalf("%d outcomes posted, want 2", len(queued))
+		}
+		if !e.editing("p.l") {
+			t.Error("not editing with both answers still to show")
+		}
+		queued[0]()
+		if !slices.Equal(later, []bool{true}) {
+			t.Errorf("the first outcome ran with later=%v: the second edit's answer is not shown yet", later)
+		}
+		if !e.editing("p.l") {
+			t.Error("not editing with the second answer still to show")
+		}
+		queued[1]()
+		if !slices.Equal(later, []bool{true, false}) {
+			t.Errorf("outcomes ran with later=%v, want [true false]", later)
+		}
+		if e.editing("p.l") {
+			t.Error("still editing with both answers shown")
+		}
+	})
+}
+
 func TestSerialKeepsGoingAfterAFailedEdit(t *testing.T) {
 	var e edits
 	boom := errors.New("boom")
 	out := make(chan serialOutcome, 2)
-	e.serial("p.f", func() (services.PlaylistDetail, error) { return services.PlaylistDetail{}, boom },
+	e.serial("p.f", inline, func() (services.PlaylistDetail, error) { return services.PlaylistDetail{}, boom },
 		func(_ services.PlaylistDetail, err error, later bool) { out <- serialOutcome{"fail", err, later} })
 	if got := <-out; !errors.Is(got.err, boom) || got.later {
 		t.Errorf("failed edit outcome %+v", got)
 	}
-	e.serial("p.f", func() (services.PlaylistDetail, error) { return editDetail("a"), nil },
+	e.serial("p.f", inline, func() (services.PlaylistDetail, error) { return editDetail("a"), nil },
 		func(d services.PlaylistDetail, err error, later bool) {
 			if len(d.Tracks) != 1 {
 				err = errors.New("detail lost")
@@ -219,9 +272,9 @@ func TestSerialQueuesPerPlaylist(t *testing.T) {
 	var e edits
 	gate := make(chan struct{})
 	out := make(chan string, 2)
-	e.serial("p.one", func() (services.PlaylistDetail, error) { <-gate; return services.PlaylistDetail{}, nil },
+	e.serial("p.one", inline, func() (services.PlaylistDetail, error) { <-gate; return services.PlaylistDetail{}, nil },
 		func(services.PlaylistDetail, error, bool) { out <- "one" })
-	e.serial("p.two", func() (services.PlaylistDetail, error) { return services.PlaylistDetail{}, nil },
+	e.serial("p.two", inline, func() (services.PlaylistDetail, error) { return services.PlaylistDetail{}, nil },
 		func(services.PlaylistDetail, error, bool) { out <- "two" })
 	if got := <-out; got != "two" {
 		t.Errorf("%q finished first: another playlist's edit waited", got)

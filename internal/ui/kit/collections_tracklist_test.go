@@ -532,21 +532,21 @@ func trackRowsBuilt(tt *ui.Tester) int {
 // was. (MyGo's list follows its first row to its new place, the end of a
 // reversed list, and made every row from there up to fill the view.)
 func TestTrackListReorderedLongListMakesOnlyTheRowsShowing(t *testing.T) {
-	a := newCollTrackPage(t, 300)
+	a := newCollTrackPage(t, 2000)
 	tt := a.start(1000, 600)
 	tt.Frame()
 	tt.Frame()
 	if got := trackRowsBuilt(tt); got == 0 || got > 100 {
-		t.Fatalf("built %d of 300 rows before the sort", got)
+		t.Fatalf("built %d of 2000 rows before the sort", got)
 	}
 
 	a.reverse()
 	tt.Frame()
 	tt.Frame()
 	if got := trackRowsBuilt(tt); got > 100 {
-		t.Errorf("built %d of 300 rows after a sort at the top", got)
+		t.Errorf("built %d of 2000 rows after a sort at the top", got)
 	}
-	if !tt.HasText("Song 299") || tt.HasText("Song 0") {
+	if !tt.HasText("Song 1999") || tt.HasText("Song 0") {
 		t.Errorf("the reversed list is not at its top: %q", tt.Texts())
 	}
 
@@ -561,7 +561,7 @@ func TestTrackListReorderedLongListMakesOnlyTheRowsShowing(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	if got := trackRowsBuilt(tt); got == 0 || got > 100 {
-		t.Errorf("built %d of 300 rows after a sort in the middle of the page", got)
+		t.Errorf("built %d of 2000 rows after a sort in the middle of the page", got)
 	}
 	if got := a.pos.Y(); got != at {
 		t.Errorf("the sort moved the page from %v to %v", at, got)

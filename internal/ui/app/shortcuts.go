@@ -172,7 +172,10 @@ func (d *dispatcher) attach() {
 // run runs the first shortcut allowed for a chord that was pressed. A
 // shortcut that is Unavailable takes the key too, but only says why. A "?"
 // that came with no Key (kit.ShiftSlash) is Shift+/ pressed, unless a text
-// field has the focus or the focused element took it.
+// field has the focus or the focused element took it. A key held down sends
+// its auto-repeat on: only a shortcut with Repeat steps with it (seek,
+// volume); for the others the key is taken and nothing runs, so holding
+// Space does not pause and resume playback in turn.
 func (d *dispatcher) run(ch chord) {
 	if typesText(ch) && ui.Current().FocusTakesText() {
 		return // a letter, a digit or a mark is the field's text, not a command
@@ -182,7 +185,9 @@ func (d *dispatcher) run(ch chord) {
 		if !slices.Contains(s.chords, ch) || !allowed(s.Shortcut) {
 			continue
 		}
-		invoke(s.Shortcut)
+		if s.Repeat || !ui.Current().ShortcutRepeated() {
+			invoke(s.Shortcut)
+		}
 		return
 	}
 }

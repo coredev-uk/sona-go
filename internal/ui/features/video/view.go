@@ -357,13 +357,26 @@ func (v *video) layer() {
 // F is full screen, M mutes, Escape leaves full screen, then closes the view.
 // A focused button or link keeps Space and a focused slider its arrows;
 // Shift+arrows are not the view's, they go on to the player's 10 s seek.
+// A key held down brings the controls back and seeks on, but toggles only
+// once: the auto-repeat of Space, K, F, M or Escape does nothing else.
 func (v *video) keys(root ui.Element, plat *ui.Memo[platform]) {
-	on := func(mods ui.Modifiers, key ui.Key, fn func()) {
-		root.OnShortcut(mods, key, func() {
+	// An element's OnShortcut is an OnKey: the auto-repeat of a key held
+	// down is its KeyEvent.Repeat (Context.ShortcutRepeated is the window's
+	// shortcuts').
+	keyed := func(mods ui.Modifiers, key ui.Key, repeats bool, fn func()) {
+		root.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != mods || k.Key != key {
+				return false
+			}
 			v.view.wake()
-			fn()
+			if repeats || !k.Repeat {
+				fn()
+			}
+			return true
 		})
 	}
+	on := func(mods ui.Modifiers, key ui.Key, fn func()) { keyed(mods, key, true, fn) }
+	press := func(mods ui.Modifiers, key ui.Key, fn func()) { keyed(mods, key, false, fn) }
 	// Space is the view's only while the focus is on the view itself: a
 	// button or a link with the focus keeps it, and a slider does nothing
 	// with it.
@@ -372,13 +385,15 @@ func (v *video) keys(root ui.Element, plat *ui.Memo[platform]) {
 			return false
 		}
 		v.view.wake()
-		v.tr.Toggle()
+		if !k.Repeat {
+			v.tr.Toggle()
+		}
 		return true
 	})
 	for _, m := range []ui.Modifiers{0, ui.Shift} {
-		on(m, ui.KeyK, v.tr.Toggle)
-		on(m, ui.KeyF, func() { v.env.Video.SetFullscreen(!v.env.Video.Fullscreen()) })
-		on(m, ui.KeyM, func() {
+		press(m, ui.KeyK, v.tr.Toggle)
+		press(m, ui.KeyF, func() { v.env.Video.SetFullscreen(!v.env.Video.Fullscreen()) })
+		press(m, ui.KeyM, func() {
 			if plat.Peek().caps.Volume {
 				v.tr.ToggleMute()
 			}
@@ -386,7 +401,7 @@ func (v *video) keys(root ui.Element, plat *ui.Memo[platform]) {
 	}
 	on(0, ui.KeyLeft, func() { v.seekBy(-seekStep, v.now()) })
 	on(0, ui.KeyRight, func() { v.seekBy(seekStep, v.now()) })
-	on(0, ui.KeyEscape, func() {
+	press(0, ui.KeyEscape, func() {
 		if v.env.Video.Fullscreen() {
 			v.env.Video.SetFullscreen(false)
 		} else {

@@ -19,29 +19,26 @@ func (p *playlists) editTracks(id string, apply func(services.PlaylistDetail) se
 	if prev, ok := store.Peek[services.PlaylistDetail](q, key); ok {
 		store.Set(q, key, apply(prev))
 	}
-	p.edits.serial(id, func() (services.PlaylistDetail, error) { return call(context.Background()) },
-		func(d services.PlaylistDetail, err error, _ bool) {
-			p.env.Post(func() {
-				if err == nil {
-					// Later edits are still on their way: their optimistic
-					// state stays. (Asked here, on the main thread, where
-					// the edits made since the answer arrived are counted.)
-					if !p.edits.editing(id) {
-						store.Set(q, key, d)
-					}
-					return
+	p.edits.serial(id, p.env.Post, func() (services.PlaylistDetail, error) { return call(context.Background()) },
+		func(d services.PlaylistDetail, err error, later bool) {
+			if err == nil {
+				// Later edits were made since: their optimistic state
+				// stays, and their answers hold this edit's change.
+				if !later {
+					store.Set(q, key, d)
 				}
-				if services.CodeOf(err) == services.CodeConflict {
-					kit.ShowToast(kit.ToastSpec{
-						Title:       i18n.T("This Playlist Changed on Another Device"),
-						Description: i18n.T("Here is its latest version. Make the change again."),
-					})
-				} else {
-					kit.ToastFailure(what, err)
-				}
-				// SQLite holds Apple's current order either way.
-				q.Invalidate(key)
-			})
+				return
+			}
+			if services.CodeOf(err) == services.CodeConflict {
+				kit.ShowToast(kit.ToastSpec{
+					Title:       i18n.T("This Playlist Changed on Another Device"),
+					Description: i18n.T("Here is its latest version. Make the change again."),
+				})
+			} else {
+				kit.ToastFailure(what, err)
+			}
+			// SQLite holds Apple's current order either way.
+			q.Invalidate(key)
 		})
 }
 

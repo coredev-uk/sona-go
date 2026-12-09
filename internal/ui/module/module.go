@@ -232,9 +232,12 @@ type Shortcut struct {
 	// Unavailable, when it returns text, says why the key does nothing:
 	// the key is taken, a toast shows the reason and the palette hides it.
 	Unavailable func() string
-	Repeat      bool
-	NoPalette   bool
-	Run         func()
+	// Repeat lets the key step while it is held down (seek, volume): the
+	// dispatcher runs the shortcut for each auto-repeat. Without it only
+	// the press runs it, as for a toggle.
+	Repeat    bool
+	NoPalette bool
+	Run       func()
 }
 
 // BoundShortcut is a registered shortcut with the keys it answers to now

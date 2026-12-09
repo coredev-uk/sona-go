@@ -29,7 +29,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 | Part | Choice |
 | --- | --- |
-| Language and UI | Go 1.27.4 and MyGo v1.0.0-beta.7 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
+| Language and UI | Go 1.27.4 and MyGo v1.0.0-beta.9 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
 | Database | SQLite through `github.com/mattn/go-sqlite3` (FTS5 via the `sqlite_fts5` build tag), a libSQL-compatible schema, goose migrations and sqlc queries |
 | Platform libraries | `github.com/zalando/go-keyring` (Secret Service, Credential Manager; the macOS Keychain is Security.framework through purego, `internal/auth/store`), `github.com/godbus/dbus/v5`, `golang.org/x/sync` |
 | Artwork decoding | The standard library's `image/jpeg` and `image/png` only, with resizing in `internal/artwork`, so no TIFF, BMP or WebP decoder is linked |

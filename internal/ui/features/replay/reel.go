@@ -1045,7 +1045,9 @@ func (v *reelVoice) run(ctx context.Context, prefetch string) {
 // reelKey is the view's keys, asked for as the root's own, so they come before
 // the window's (Space pauses the deck and not the music): the user's bindings
 // of the reel's shortcuts, else their defaults. A focused button keeps Space
-// and Enter. The deck's keys wait for a deck; Escape always leaves.
+// and Enter. The deck's keys wait for a deck; Escape always leaves. A key
+// held down only brings the strip back: its auto-repeat does not pause, mute,
+// restart or leave again.
 func (r *replay) reelKey(c *ui.Context, ev ui.KeyEvent) bool {
 	d := &r.reel
 	now := c.Now()
@@ -1065,11 +1067,15 @@ func (r *replay) reelKey(c *ui.Context, ev ui.KeyEvent) bool {
 	switch {
 	case pressed(scReelClose, "Escape"):
 		r.reelWake(c, now)
-		r.closeReel()
+		if !ev.Repeat {
+			r.closeReel()
+		}
 		return true
 	case r.muteShown() && pressed(scReelMute, "M"):
 		r.reelWake(c, now)
-		r.toggleMute()
+		if !ev.Repeat {
+			r.toggleMute()
+		}
 		return true
 	case d.in == nil || len(d.pages) == 0:
 		return false
@@ -1083,11 +1089,15 @@ func (r *replay) reelKey(c *ui.Context, ev ui.KeyEvent) bool {
 		return true
 	case pressed(scReelPause, "Space"):
 		r.reelWake(c, now)
-		d.toggle(now)
+		if !ev.Repeat {
+			d.toggle(now)
+		}
 		return true
 	case pressed(scReelRestart, "Home"):
 		r.reelWake(c, now)
-		r.reelRestart(now)
+		if !ev.Repeat {
+			r.reelRestart(now)
+		}
 		return true
 	}
 	if ev.Mods != 0 {

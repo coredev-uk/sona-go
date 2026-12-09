@@ -63,9 +63,11 @@ func (a *App) view() {
 // remade makes content, and makes it again when the look or the language
 // changes: what it made goes first. The marked control that had the keyboard
 // focus (keepfocus) has it again; the pages' scroll places are their
-// states' (kit.PageFrame), which a page made again starts from. (ui.DynamicOn makes the new content before
-// the old goes, and a module's state bound to one element, a FocusBind on a
-// signal it keeps, would find two.)
+// states' (kit.PageFrame), which a page made again starts from. (ui.DynamicOn
+// makes the new content before the old goes, and a module's state that its
+// view sets as it is made and clears in an OnCleanup, as the player's
+// focusIn, would be cleared by the old content's cleanup after the new one
+// set it.)
 func (a *App) remade(content func()) {
 	c := ui.Current()
 	live, first := ui.NewSignal(true), true
