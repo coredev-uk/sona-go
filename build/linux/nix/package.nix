@@ -53,7 +53,7 @@ in
   pname = "sona";
   inherit version src;
 
-  vendorHash = "sha256-hbLw+MbVUEk+dCKoAKwXz3dSzv1iPq4UHDYTY20Kg1A=";
+  vendorHash = "sha256-LcyQj3zBV2f0BOWV+yJKYdAIYr/BMvmAWu2vnwy3CuU=";
 
   subPackages = [ "cmd/sona" ];
   tags = [
