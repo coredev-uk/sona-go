@@ -41,14 +41,17 @@
 #     only installs with Settings → Updates → Test versions on. It runs in the
 #     `release` environment, whose branch rules decide where it may run.
 #   - with `nightly` on (main only) is the nightly rc, at once.
-# The nightly rc (the schedule, 03:17 UTC) builds main as
+# The nightly rc starts when CI's nightly schedule (ci.yml, 03:23 UTC) has
+# finished on main, and builds the commit that run tested, so the checks job
+# never runs CI's Linux jobs a second time. A red CI night publishes nothing:
+# the plan fails and says so. It builds main as
 # v<next>-rc.<n>: <next> is the open release PR's version (VERSION on
 # release-please--branches--main), else the patch after VERSION, and <n> is
 # one past the highest rc tag of <next>, so nightlies and hand-made rcs are
 # one sequence and each is newer than the last for the updater. It publishes
 # a prerelease like a dispatched one, after the same CI gate as a release. It
 # runs only when something landed on main since the last nightly or release:
-# a night whose head already has a v* tag (each nightly tags the head it
+# a night whose commit already has a v* tag (each nightly tags the commit it
 # built) builds nothing, and a failed night is retried the next.
 # Without the SONA_UPDATE_KEY (forks, a run outside the environment: no
 # Proton Pass token)
@@ -82,27 +85,37 @@ on:
         description: Publish the nightly rc of main now (prerelease is then ignored)
         type: boolean
         default: false
-  schedule:
-    - cron: "17 3 * * *"
+  # Every run of CI on main ends in one of these; only a scheduled one goes
+  # past the plan job's `if`. workflow_run runs this file as it is on main,
+  # never a pull request's copy.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
 # One release run per tag (per ref for a dry run); a second never cancels a
-# first that is already uploading.
+# first that is already uploading. The runs CI's pushes to main start skip at
+# once, each in a group of its own, so none can take a pending nightly's place.
 concurrency:
-  group: release-${{ inputs.tag || github.ref }}
+  group: release-${{ inputs.tag || (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'schedule' && github.run_id) || github.ref }}
   cancel-in-progress: false
 
 jobs:
   plan:
     name: Plan the run
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read # find the CI run of the tagged commit
     outputs:
+      # What every job builds: the tag, the commit CI's nightly tested, or
+      # (empty) the dispatched ref.
+      ref: ${{ inputs.tag || github.event.workflow_run.head_sha }}
       checks: ${{ steps.ci.outputs.checks }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -113,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || github.event.workflow_run.head_sha }}
           persist-credentials: false
 
       # A release is VERSION at its tag, which must equal the tag. A nightly
@@ -129,6 +142,8 @@ jobs:
           TAG: ${{ inputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
           NIGHTLY: ${{ inputs.nightly }}
+          CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          CI_URL: ${{ github.event.workflow_run.html_url }}
         run: |
           base=$(cat VERSION)
           nightly=false skip=false
@@ -138,7 +153,11 @@ jobs:
               exit 1
             fi
             version=$base tag=$TAG publish=true prerelease=false
-          elif [ "$EVENT" = schedule ] || [ "$NIGHTLY" = true ]; then
+          elif [ "$EVENT" = workflow_run ] || [ "$NIGHTLY" = true ]; then
+            if [ "$EVENT" = workflow_run ] && [ "$CI_CONCLUSION" != success ]; then
+              echo "::error::CI's nightly run ($CI_URL) ended $CI_CONCLUSION: no nightly rc tonight"
+              exit 1
+            fi
             if [ "$GITHUB_REF" != refs/heads/main ]; then
               echo "::error::the nightly rc builds main, not $GITHUB_REF"
               exit 1
@@ -155,10 +174,10 @@ jobs:
             version=$next-rc.$((${n:-0} + 1))
             tag=v$version publish=true prerelease=true
             head=$(git rev-parse HEAD)
-            if [ "$EVENT" = schedule ] &&
+            if [ "$EVENT" = workflow_run ] &&
               gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[] | select(.object.type == "commit") | .object.sha' | grep -qxF "$head"; then
               skip=true publish=false
-              echo "::notice::main's head $head is already tagged: nothing new since the last nightly or release"
+              echo "::notice::$head is already tagged: nothing new since the last nightly or release"
             fi
           elif [ -n "$PRERELEASE" ]; then
             if ! printf '%s' "$PRERELEASE" | grep -Eq '^[a-z]+\.(0|[1-9][0-9]*)$'; then
@@ -187,10 +206,11 @@ jobs:
           } >>"$GITHUB_OUTPUT"
           echo "### Release plan: $version (publish: $publish, prerelease: $prerelease, nightly: $nightly, skip: $skip)" >>"$GITHUB_STEP_SUMMARY"
 
-      # A release is the commit of a merged release PR, and a nightly main's
-      # head, which CI has run (or is running) on main: when a CI run of this
+      # A release is the commit of a merged release PR, and a nightly the
+      # commit CI's green nightly tested: when a scheduled CI run of this
       # commit has passed, the checks job below does not run it again. A
-      # dispatched prerelease or dry run runs it only when asked.
+      # dispatched nightly may find none and run them. A dispatched
+      # prerelease or dry run runs them only when asked.
       - name: Do the checks need to run?
         id: ci
         env:
@@ -254,7 +274,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       # A prerelease's version is VERSION-<rc>; the packages read VERSION.
@@ -351,7 +371,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -444,7 +464,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -539,7 +559,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -591,7 +611,7 @@ jobs:
       # since the previous tag (cmd/rcnotes).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.plan.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -636,11 +656,12 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             test "$PRERELEASE" = true || { echo "::error::no draft release for $TAG"; exit 1; }
             go run ./cmd/rcnotes -exclude "$TAG" -out rc-changes.md
+            sha=$(git rev-parse HEAD)
             {
-              echo "Test build $VERSION from $GITHUB_SHA. Not for general use: it only updates to later test builds, with Settings → Updates → Test versions on."
+              echo "Test build $VERSION from $sha. Not for general use: it only updates to later test builds, with Settings → Updates → Test versions on."
               if [ -s rc-changes.md ]; then echo; cat rc-changes.md; fi
             } >prerelease-notes.md
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$sha" \
               --title "Sona $VERSION" --notes-file prerelease-notes.md
           fi
           draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)

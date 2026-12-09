@@ -1,0 +1,35 @@
+# zizmor's settings (zizmor.yml runs it on every pull request that changes
+# .github/). Each ignore names the files it covers and why the finding does
+# not apply there; a new finding anywhere else fails the check.
+rules:
+  # The CI image is found when the run starts and used by its digest
+  # (build/ci/find-image.sh), which zizmor can't see through the expression.
+  unpinned-images:
+    ignore:
+      - ci.yml
+      - golden-update.yml
+  # Both run on CI's completed runs on main and never check out a pull
+  # request's code: cache-prune.yml checks out nothing, and release.yml goes
+  # past its plan job only for CI's scheduled run of this repository, then
+  # builds the commit that run tested.
+  dangerous-triggers:
+    ignore:
+      - cache-prune.yml
+      - release.yml
+  # Fixed paths and what the repository's own scripts print, in the setup
+  # actions and in release.yml's jobs, which build only main, a tag or the
+  # dispatched branch.
+  github-env:
+    ignore:
+      - action.yml
+      - release.yml
+  # The actor check only keeps other runs from asking; the octo-sts trust
+  # policy (.github/chainguard/nix-vendor-hash.sts.yaml) is what refuses them.
+  bot-conditions:
+    ignore:
+      - nix-vendor-hash.yml
+  # release.yml reads the release environment's Proton Pass token, which a
+  # called workflow only gets when its caller passes it on.
+  secrets-inherit:
+    ignore:
+      - release-please.yml

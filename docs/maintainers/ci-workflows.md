@@ -49,7 +49,7 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 | `fuzz.yml` | Sundays 04:41 UTC, dispatch with `fuzztime` | Every Go fuzz target, one job per target ("Fuzzing") |
 | `release-please.yml`, `release.yml` | See `release.md` | The release PR and tag; builds, smoke-tests, attests and publishes the three platforms (nightly rc, dry run, prerelease) |
 | `release-secrets.yml` | Monthly, dispatch | Checks the release secrets resolve |
-| `flatpak.yml` | Dispatch | Builds the Flatpak (`repository.md`, "Packaging: Flatpak") |
+| `zizmor.yml` | Pull requests changing `.github/` | zizmor's security audit of the workflows and actions; the findings it accepts are in `.github/zizmor.yml`, each with its reason |
 | `renovate.yaml` | Schedule | Dependency updates |
 
 ### `ci.yml` jobs
@@ -70,7 +70,7 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 - `build/ci/find-image.sh` takes `<tag>` for a pull request run (else `pr-<tag>`); for every other run (main, nightly, release) only a `<tag>` whose provenance says `images.yml` built it on `refs/heads/main` (`gh attestation verify`). An image without the attestation is rebuilt by the next main run of `images.yml`. A run pins the digest it finds and keys Go's caches by it.
 - The Linux release build image (`build/linux/release/Containerfile`) is not published: `release.sh` builds it in the release job (about three minutes).
 - Rebuild by hand: `podman build $(build/ci/tag.sh args) -f build/ci/Containerfile build/ci`.
-- Base images are named by digest (`FROM` lines of the CI and release images, the Flatpak workflow's `container:`). Renovate keeps the digests current weekly and never moves a tag; the release image's digest PR is labelled `verdict/review` because only a release dry run builds it. By hand: `docker buildx imagetools inspect <image>:<tag> --format '{{.Manifest.Digest}}'` into the `FROM` line. `release.sh` refuses a `FROM` line without a digest.
+- Base images are named by digest (`FROM` lines of the CI and release images). Renovate keeps the digests current weekly and never moves a tag; the release image's digest PR is labelled `verdict/review` because only a release dry run builds it. By hand: `docker buildx imagetools inspect <image>:<tag> --format '{{.Manifest.Digest}}'` into the `FROM` line. `release.sh` refuses a `FROM` line without a digest.
 
 **The static checks in CI.** The "Lint" jobs (four legs: `host`, `tags`, `cross`, `static`) run `check`'s list (`justfile`; `devenv shell -- check`): a change to one is a change to the other, and each names the other in a comment. A failing command fails its leg and so the required "Go vet and test (-race)".
 
@@ -121,12 +121,12 @@ Every tool is fixed to a version and a checksum in the repository before it runs
 
 ## Rules for workflow changes
 
-- Trigger pull requests with `pull_request`, never `pull_request_target` or `workflow_run` (`cache-prune.yml` is the one `workflow_run`: it reacts to pushes to main only and runs no repository code).
+- Trigger pull requests with `pull_request`, never `pull_request_target` or `workflow_run`. The two `workflow_run` triggers react to CI on main only: `cache-prune.yml` to its pushes, running no repository code, and `release.yml` to its scheduled run of this repository (the plan job's `if`), building the commit that run tested.
 - Start from `permissions: contents: read` and widen per job only where needed.
 - Pin every action to a full commit SHA with the version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Renovate keeps pins current.
 - `persist-credentials: false` on every checkout that doesn't push.
 - Pass expressions to scripts through `env:`, never inline in `run:`.
 - Secrets live in environments that only `main` (and release tags) deploy to, or, for a job that must run on a pull request's ref, that require a reviewer's approval, so no pull request run reads them unattended (`docs/maintainers/ci-and-secrets.md`).
-- Run `actionlint` on changed workflows.
+- Run `actionlint` on changed workflows. zizmor runs on the pull request; to accept a finding, add an ignore with its reason to `.github/zizmor.yml` (`nix run nixpkgs#zizmor -- --offline --min-severity medium .` runs it locally).
 - The test jobs run `.github/ci/test.sh` (gotestsum: a failing test is rerun twice; one that passes on a rerun passes the job and is listed in the job summary as flaky), then `.github/ci/skips.sh` (the `finish-tests` action), which fails the job on any skipped test that `.github/ci/skips-linux.txt` (or `skips-darwin.txt`) does not name. A skip means a missing prerequisite or a test nobody runs: add a test that can't run on a platform to the list with its reason; fix anything else in the job's setup.
 - Go's caches are restored by the key they were saved under (the CI image's digest, or the runner image's version on the bare runner, is part of the Linux key, so an image update never serves a cached pass), and `test.sh` leaves out `-artifacts` so unchanged packages report `(cached)`.
