@@ -108,8 +108,7 @@ Renovate opens pull requests for Go modules, GitHub
 Actions, the docs site's npm packages (`site/`, grouped into one weekly pull
 request; its `overrides` in `site/package.json` pin transitive packages past
 a vulnerable range, so drop one once the package that needs it has moved on) and the digests of the container base images (the `FROM` lines of
-`build/ci/Containerfile` and `build/linux/release/Containerfile`, the Flatpak
-workflow's `container:` image; a tag is never moved by Renovate). MyGo's are
+`build/ci/Containerfile` and `build/linux/release/Containerfile`; a tag is never moved by Renovate). MyGo's are
 always left for review, and so is the release image's digest. A review bot
 checks and merges them; the pinned devenv inputs
 are bumped by hand (see "Pinned inputs" above), and so are the downloaded
@@ -120,7 +119,7 @@ dependency bumps it in the same PR.
 
 ## Packaging: Flatpak
 
-`build/linux/flatpak/dev.coredev.Sona.yml` builds Sona from source in `org.gnome.Sdk//51` (runtime `org.gnome.Platform//51`, Go from `org.freedesktop.Sdk.Extension.golang`), offline as Flathub requires. The `.deb` is not involved. The dispatch-only `Flatpak` workflow (`.github/workflows/flatpak.yml`, not a required check) builds it in `ghcr.io/flathub-infra/flatpak-github-actions:gnome-51`, pinned by digest, and uploads `sona.flatpak`.
+`build/linux/flatpak/dev.coredev.Sona.yml` builds Sona from source in `org.gnome.Sdk//51` (runtime `org.gnome.Platform//51`, Go from `org.freedesktop.Sdk.Extension.golang`), offline as Flathub requires. The `.deb` is not involved. Nothing builds it in CI and no release ships it; build it locally (below).
 
 Not yet: a metainfo file and a `git` source at a tag in place of the working-tree `dir` source, both needed for Flathub.
 

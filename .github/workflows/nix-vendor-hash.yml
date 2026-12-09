@@ -1,8 +1,8 @@
 # Keeps vendorHash in build/linux/nix/package.nix in step with go.mod and go.sum. Every
 # module change moves that hash, and Renovate's dependency bumps change go.sum but not the
 # hash, so the flake's build (and coredev-uk/nixos, which installs Sona from it) then fails
-# with a hash mismatch. This builds the Go modules whenever a pull request touches them or the
-# package, and on every push to main. On a mismatch in Renovate's pull request it commits the
+# with a hash mismatch. This builds the Go modules whenever a pull request or a push to main
+# touches them or the package. On a mismatch in Renovate's pull request it commits the
 # hash Nix reported to the branch as bot-cecil; the push is made with the App's token, so the
 # checks run again on it (GITHUB_TOKEN pushes start no workflow).
 #
@@ -24,8 +24,11 @@ name: Nix vendorHash
 
 on:
   pull_request:
+  # Paths here only on the push: the pull request's check always reports (the step below
+  # decides whether to build), so it can stay required.
   push:
     branches: [main]
+    paths: [go.mod, go.sum, flake.nix, flake.lock, "build/linux/nix/**"]
 
 permissions: {}
 

@@ -63,9 +63,9 @@ gh run download <run-id> -n linux-release    # also -n macos-release, -n windows
 
 ### Nightly rc
 
-- Every night at 03:17 UTC `release.yml` builds `main` as `v<next>-rc.<n>` and publishes it as a prerelease.
+- Each night, when CI's nightly schedule on `main` has finished, `release.yml` builds the commit that run tested as `v<next>-rc.<n>` and publishes it as a prerelease. It starts from CI's run (`workflow_run`), so it never reruns CI's Linux jobs; a red CI night fails its plan and publishes nothing.
 - `<next>` is the open release PR's version (`VERSION` on `release-please--branches--main`), else the patch after `VERSION`. `<n>` is one past the highest `v<next>-rc.*` tag, so a nightly is newer than the last rc and older than its release. A hand-made rc takes a free number from the same sequence.
-- It waits for CI on main's head like a release, and runs only when something landed since the last nightly or release: each nightly tags the head it built, and a night whose head already has a `v*` tag builds nothing (a failed night is retried the next).
+- It runs only when something landed since the last nightly or release: each nightly tags the commit it built, and a night whose commit already has a `v*` tag builds nothing (a failed night is retried the next).
 - Run one now: `gh workflow run release.yml --ref main -f nightly=true` (main only). macOS and Windows update to it with Test versions on; Linux takes the files from the prerelease's page.
 
 ### Platforms in a release
@@ -179,7 +179,7 @@ Before merging a release PR, install the release candidate's files:
 - Squash merging only, with the commit message defaulting to "Pull request title" (title `PR_TITLE`, body blank): the default "commit or PR title" takes a lone commit's subject instead of the checked PR title.
 - "Allow GitHub Actions to create and approve pull requests" is not needed: the App opens the PR.
 - The `release` environment allows branch `main`, the ref of the release-please run that calls `release.yml` and of the nightly.
-- `release.yml` runs when `release-please.yml` calls it, on its nightly schedule and on dispatch (no `push: tags` trigger), so pushing a tag builds nothing; the `release tags` ruleset keeps `v*` tags immutable.
+- `release.yml` runs when `release-please.yml` calls it, after CI's nightly schedule on `main` and on dispatch (no `push: tags` trigger), so pushing a tag builds nothing; the `release tags` ruleset keeps `v*` tags immutable.
 
 ## 1. Automated gates
 
