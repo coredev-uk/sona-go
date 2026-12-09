@@ -2,7 +2,7 @@
 
 A map of `internal/ui`: the packages, the module contract, the store, strings, theme, kit, tests, the shell and every feature. How to add a page is in `site/src/content/docs/contributing/add-a-feature.md`; the UI rules are in `site/src/content/docs/contributing/ui-conventions.md`. `docs/architecture.md` has the process model, `docs/design.md` the visual direction and `internal/services/doc.go` the service contracts.
 
-Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`, v1.0.0-beta.9; GTK 4 and Vulkan on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
+Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`, v1.0.0-beta.10; GTK 4 and Vulkan on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
 
 ## Layout
 
