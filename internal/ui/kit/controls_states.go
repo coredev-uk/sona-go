@@ -544,7 +544,7 @@ func Notes(text any, lines int) ui.Element {
 		return n
 	}
 	e.Children(func() {
-		body := ui.Column().Key("text").Role(ui.RoleGroup) // a group: the toggle points at it
+		body := ui.Column().Key("text").Role(ui.RoleGroup).Label(i18n.T("Notes")) // a group the toggle points at; MyGo leaves an unlabelled one off the tree
 		body.Children(func() {
 			keptFor(paras, func(p paragraph) int { return p.i }, func(p paragraph) {
 				t := theme.Text(p.text, "body").Style(s.TextColor(theme.C("ink")))

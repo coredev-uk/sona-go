@@ -327,8 +327,12 @@ func (v *video) layer() {
 		})).Role(ui.RoleGroup).
 		Label(i18n.T("Music video")).Description(help).TabStop(false).FocusRing(false).AutoFocus()
 	if !theme.ReducedMotion() {
-		// The view fades in over 200 ms.
-		root.Style(s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: fadeIn}}))
+		// The view fades in over 200 ms. Its own opacity, not s.Enter: the
+		// view is made along with the layer it is in, and an element made
+		// with its parent does not enter.
+		in := ui.NewAnimated(0, ui.Animation{Duration: fadeIn, Ease: ui.Linear})
+		root.Style(s.Opacity(in.Get))
+		in.Set(1)
 	}
 	// Any pointer move or press, and any key that reaches the view, brings
 	// the controls back.

@@ -231,9 +231,11 @@ func TestTheSwitchSavesEnabled(t *testing.T) {
 	r.tt.Until("on", r.tt.Shows("Flat · shapes everything Sona plays", "On"))
 	r.tt.MustClick("On")
 	r.tt.Until("off", r.tt.Shows("Off · Sona plays the music as mastered"))
-	if eq, _ := r.fake.lastSaved(); eq.Enabled {
-		t.Errorf("saved %+v, want disabled", eq)
-	}
+	// The page shows the change at once; the save follows on its own goroutine.
+	r.tt.Until("the disabling save", func() bool {
+		eq, ok := r.fake.lastSaved()
+		return ok && !eq.Enabled
+	})
 }
 
 func TestAFaderPreviewsThroughAudioAndSavesACustomCurve(t *testing.T) {

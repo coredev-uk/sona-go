@@ -1,4 +1,4 @@
-// Command sona is the Sona desktop app: MyGo's native UI (GTK3 on Linux,
+// Command sona is the Sona desktop app: MyGo's native UI (GTK 4 on Linux,
 // AppKit, Win32) drawn by the same process that holds all Apple Music
 // networking, credentials, caching and playback. What differs per OS (the
 // playback engine, desktop integrations, single instance) is built in
@@ -429,13 +429,11 @@ func run(started time.Time) error {
 	} else {
 		firstRun = route == services.OnboardingRoute
 	}
+	// Before Run: GTK names the windows' app id and class, and the
+	// accessibility bus the application, after the program as it starts.
+	setApplicationID(log)
 	var ui *uiapp.App
 	mygo.App.WhenReady(func() {
-		// After MyGo's own Init, which names the program after the
-		// executable: the app id and WM_CLASS GTK reports and the name on
-		// the accessibility bus must stay the application id, and the
-		// first window takes its class from the program name.
-		setApplicationID(log)
 		// --hidden (the XDG autostart entry's) or, on macOS and Windows, the
 		// login item the user asked to start in the tray (login_desktop.go).
 		hidden := act.Hidden() || loginStartsHidden(cur.Desktop)

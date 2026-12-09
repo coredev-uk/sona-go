@@ -991,12 +991,55 @@ func TestPosterShowsTheCoverUntilThePictureComes(t *testing.T) {
 	}
 }
 
+// viewShade is how dark the view's ground reads at (x, y): the view fades in
+// over the page, so its opacity shows as the pixel going from the page's to
+// the view's.
+func viewShade(r *rig) int {
+	c := pixel(r.tt, 20, 20)
+	return int(c.R) + int(c.G) + int(c.B)
+}
+
 func TestViewFadesInOverTwoHundredMilliseconds(t *testing.T) {
-	t.Skip("mygo 1.0: the fade-in is the layer's s.Enter transition, run by MyGo: the view keeps no opacity of its own to read")
+	if !onLinux {
+		t.Skip("pixel readings are compared on Linux only")
+	}
+	r := viewRig(t)
+	r.play(store.StatePlaying)
+	before := viewShade(r)
+	r.env.Video.Open()
+	r.tt.Frame()
+	start := viewShade(r)
+	r.tt.Advance(100 * time.Millisecond)
+	mid := viewShade(r)
+	r.tt.Advance(150 * time.Millisecond)
+	end := viewShade(r)
+	if end == before {
+		t.Fatalf("the view did not appear: shade %d throughout", end)
+	}
+	in := func(shade int) float64 { return float64(shade-before) / float64(end-before) }
+	if got := in(start); got > 0.2 {
+		t.Errorf("the view is %.2f in as it opens, want it still the page's", got)
+	}
+	if got := in(mid); got < 0.3 || got > 0.7 {
+		t.Errorf("the view is %.2f in half way through the fade-in, want about 0.5", got)
+	}
 }
 
 func TestViewAppearsAtOnceWhenMotionIsReduced(t *testing.T) {
-	t.Skip("mygo 1.0: with reduced motion the view adds no fade-in; there is no opacity state to read")
+	if !onLinux {
+		t.Skip("pixel readings are compared on Linux only")
+	}
+	theme.SetReducedMotion(true)
+	t.Cleanup(func() { theme.SetReducedMotion(false) })
+	r := viewRig(t)
+	r.play(store.StatePlaying)
+	r.env.Video.Open()
+	r.tt.Frame()
+	first := viewShade(r)
+	r.tt.Advance(fadeIn)
+	if end := viewShade(r); end != first {
+		t.Errorf("shade %d as the view opens, %d once it would have faded in: it must appear at once", first, end)
+	}
 }
 
 func TestProblemKeepsThePictureBoxBuilt(t *testing.T) {

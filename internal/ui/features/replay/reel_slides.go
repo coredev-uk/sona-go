@@ -51,6 +51,17 @@ const (
 	reelPicCap = 1.6
 )
 
+// reelObject is the character an inline object (a glyph or a picture)
+// stands in. MyGo documents the object replacement character (U+FFFC), but
+// no font Sona ships has it: each system sets it in a fallback font of its
+// own, and MyGo takes that font's ascent and descent into the line the
+// object stands in, so a line with a picture grew by what the system had
+// installed and the page's text moved with it. An em dash is in the
+// interface font, breaks as U+FFFC does (before and after) and reads as it
+// does, a neutral without a script. It is not a space: MyGo gives a space
+// its font has no glyph for the width of a space, not the object's.
+const reelObject = "\u2014"
+
 // The motion: a page's paragraphs rise and fade in once, one after another
 // (after its transition); the months arrive in calendar order; the minutes
 // count up once.
@@ -400,12 +411,12 @@ func shapeParagraph(sents []sentence, st paraStyle, width float32, rtl bool) *pa
 			}
 			if t.Glyph != "" {
 				objs[at] = objSpec{glyph: theme.Icon(t.Glyph), color: col, w: glyph, above: glyph}
-				add(ui.Span{Text: "\uFFFC", ObjectWidth: glyph, ObjectHeight: glyph})
+				add(ui.Span{Text: reelObject, ObjectWidth: glyph, ObjectHeight: glyph})
 				add(ui.Span{Text: nbsp})
 			}
 			for _, p := range t.Pics {
 				objs[at] = objSpec{pic: p, w: pic, above: picUp}
-				add(ui.Span{Text: "\uFFFC", ObjectWidth: pic, ObjectHeight: picUp, ObjectDescent: picDown})
+				add(ui.Span{Text: reelObject, ObjectWidth: pic, ObjectHeight: picUp, ObjectDescent: picDown})
 				add(ui.Span{Text: nbsp})
 			}
 			text(run.text, mygostyle.Of(mygostyle.TextColor(col), mygostyle.FontWeight(markWeight)))

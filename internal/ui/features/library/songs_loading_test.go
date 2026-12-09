@@ -219,6 +219,10 @@ func TestSongsFindTypingOnWhileLoadingKeepsTheLoadingRowsSteady(t *testing.T) {
 		t.Fatalf("no loading rows for a read past the delay; texts %q", r.tt.Texts())
 	}
 
+	// The first read starts on a goroutine: it has asked before the next
+	// query is typed, however busy the machine is.
+	r.tt.Until("the first read", func() bool { return len(held.asked()) >= 1 })
+
 	// Another keystroke, and another query behind it: the state is neither
 	// taken back for the delay nor shown again.
 	r.tt.Type("e")

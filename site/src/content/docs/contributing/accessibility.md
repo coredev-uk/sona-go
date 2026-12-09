@@ -333,6 +333,7 @@ Where CI runs them:
 
 - The `ui.Tester` checks are `go test`s, so they run wherever CI runs the Go tests: Linux on every pull request, macOS in the nightly and on dispatch. Windows builds and vets them but does not run them.
 - The e2e check runs on Linux only (headless sway, AT-SPI), in the CI "E2E (headless sway)" job.
+- The e2e check reads each element's role by the name GTK 4 reports on the AT-SPI bus (`window`, `group`, `region`, `button`, `toggle button`, `heading`…): a menu button is a `button` with the has-popup state, and the player bar is a `region`.
 - The Orca walk runs in the CI "Orca walk (headless sway)" job, on dispatch only (`only` = `orca` or `all`), and with `orca-walk`.
 
 ### Listening with Orca

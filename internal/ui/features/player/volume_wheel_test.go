@@ -51,11 +51,12 @@ func TestWheelOverTheVolumeChangesIt(t *testing.T) {
 		if v := r.volume(); !near(v, 0.6-kit.WheelNotch) {
 			t.Errorf("over %s, two notches down: volume %v, want %v", over, v, 0.6-kit.WheelNotch)
 		}
-		r.fake.Wait(t, 3)
-		vols := r.fake.Volumes()
-		if len(vols) != 3 || !near(vols[len(vols)-1], 0.6-kit.WheelNotch) {
-			t.Errorf("over %s: the service was told %v", over, vols)
-		}
+		// Changes that queue up behind one being sent collapse into the
+		// newest, which goes out last: the service ends on the final volume.
+		r.tt.Until("the service told the last volume", func() bool {
+			vols := r.fake.Volumes()
+			return len(vols) > 0 && near(vols[len(vols)-1], 0.6-kit.WheelNotch)
+		})
 	}
 }
 
@@ -83,7 +84,10 @@ func TestTrackpadOverTheVolumeIsProportional(t *testing.T) {
 	if v := r.volume(); !near(v, 0.5+2*kit.WheelNotch) {
 		t.Errorf("2 DIPs moved the volume to %v", v)
 	}
-	r.fake.Wait(t, 3)
+	r.tt.Until("the service told the last volume", func() bool {
+		vols := r.fake.Volumes()
+		return len(vols) > 0 && near(vols[len(vols)-1], 0.5+2*kit.WheelNotch)
+	})
 }
 
 func TestWheelOverTheVolumeStopsAtBothEnds(t *testing.T) {

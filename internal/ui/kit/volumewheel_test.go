@@ -58,10 +58,11 @@ func TestVolumeWheelClampsAtBothEnds(t *testing.T) {
 	if v := play.State().Volume; math.Abs(v-WheelNotch) > 1e-9 {
 		t.Errorf("up from 0: volume %v, want %v", v, WheelNotch)
 	}
-	// A notch at an end asks nothing of the service.
-	want := up + down + 1
-	if got := svc.wait(t, want); len(got) != want {
-		t.Errorf("the service was asked %d times, want %d: %v", len(got), want, got)
+	// The service ends on the last volume (changes that queue up collapse
+	// into the newest); a notch at an end asks nothing of it.
+	svc.waitLast(t, volumeCommand(WheelNotch))
+	if got := svc.count(); got > up+down+1 {
+		t.Errorf("the service was asked %d times, want at most %d", got, up+down+1)
 	}
 }
 
@@ -150,7 +151,7 @@ func TestVolumeWheelAccumulatesAndTurnsAtOnce(t *testing.T) {
 	if v := play.State().Volume; math.Abs(v-start) > 1e-9 {
 		t.Errorf("1%% down: volume %v, want %v", v, start)
 	}
-	svc.wait(t, 2)
+	svc.waitLast(t, volumeCommand(start))
 }
 
 func TestVolumeWheelDropsTravelPastAnEnd(t *testing.T) {

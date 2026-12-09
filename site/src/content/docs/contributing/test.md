@@ -86,6 +86,7 @@ The smoke (`e2e/`, build tag `e2e`) builds `bin/sona-e2e` with `-tags probe,sqli
 - The probe build adds MyGo's automation plugin and two seams: `SONA_E2E=1` swaps in the fake playback engine, and `SONA_E2E_CDN=host:port` sends all the app's HTTP to a local server of the fixture's covers.
 - `E2E_OUT=<dir>` keeps the capture (`smoke.png`) and the app's stderr. `E2E_BIN=<path>` runs an existing binary.
 - `headless` needs `sway`, `wtype` and `at-spi2-core`. devenv has them; elsewhere install them with your package manager.
+- `headless` sets `GTK_A11Y=atspi` and drops `GTK_THEME` and `GTK_MODULES`: GTK 4 bridges the accessibility tree to AT-SPI itself, and a desktop that sets `GTK_A11Y=none` in every session would otherwise leave the app off the accessibility bus.
 - Never run a probe build outside tests: anything that opens its socket can drive it.
 
 ### The Orca walk

@@ -5008,6 +5008,7 @@ msgstr "Not supported"
 
 #: internal/ui/features/album/body.go
 #: internal/ui/features/video/page.go
+#: internal/ui/kit/controls_states.go
 msgid "Notes"
 msgstr "Notes"
 

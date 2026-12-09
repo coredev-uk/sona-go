@@ -717,6 +717,34 @@ func TestReelInlinePicturesStandInTheirLines(t *testing.T) {
 	}
 }
 
+// An inline object takes nothing from the system: its line has the
+// interface font's own extent, not that of the fallback font the system
+// picks for a character the font lacks (the object replacement character was
+// one, and the lines with pictures grew by whatever fonts were installed),
+// and the words after it stand clear of the object's own width.
+func TestReelInlineObjectsTakeNothingFromTheSystem(t *testing.T) {
+	if err := theme.RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	const w = 30
+	for _, size := range []float32{28, 48, 69} {
+		look := style.Of(style.Font(theme.FontFamily), style.FontSize(size), style.FontWeight(500))
+		plain := ui.ShapeText("Hg", look, 0).Lines[0]
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: "H"}, {Text: reelObject, ObjectWidth: w, ObjectHeight: 10, ObjectDescent: 4}, {Text: "g"}}, look, ui.TextShape{})
+		if len(l.Lines) != 1 || len(l.Lines[0].Glyphs) != 3 {
+			t.Fatalf("size %v: %d lines, want one of three glyphs", size, len(l.Lines))
+		}
+		line := l.Lines[0]
+		if line.Ascent != plain.Ascent || line.Descent != plain.Descent {
+			t.Errorf("size %v: the line with an object extends %v above and %v below the baseline, the font's own %v and %v", size, line.Ascent, line.Descent, plain.Ascent, plain.Descent)
+		}
+		obj, after := line.Glyphs[1], line.Glyphs[2]
+		if !obj.Object || after.X-obj.X < w-0.5 {
+			t.Errorf("size %v: the word after the object starts %v after it, the object is %v wide", size, after.X-obj.X, float32(w))
+		}
+	}
+}
+
 // An accent that does not read on the stage moves to one that does; a grey
 // cover's is ink.
 func TestReelAccentReadsOnTheStage(t *testing.T) {

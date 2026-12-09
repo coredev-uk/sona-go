@@ -133,7 +133,7 @@ func (p *platform) TitleBar() windowchrome.Platform {
 	}
 }
 
-// trayTemplate is nil on Linux: AppIndicator shows the colour icon.
+// trayTemplate is nil on Linux: the StatusNotifierItem shows the colour icon.
 func trayTemplate() []byte { return nil }
 
 // buttonLayout reads the desktop's title bar buttons: KWin's on KDE Plasma,

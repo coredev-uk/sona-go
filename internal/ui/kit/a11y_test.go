@@ -803,7 +803,6 @@ func TestButtonReasonIsDisabledButFocusableAndSaysWhy(t *testing.T) {
 // "Read more" says it controls the text it shows more of, and whether it is
 // open.
 func TestNotesToggleControlsItsText(t *testing.T) {
-	t.Skip("mygo 1.0: a role-group Column with no label is left out of the accessibility tree, so the toggle's Controls target is not on it")
 	long := strings.Repeat("A sentence that goes on and on about nothing in particular. ", 12) + "\n\nSecond paragraph."
 	tt := controlsTester(t, 700, 600, func() { Notes(long, 0) })
 	tt.Advance(100 * time.Millisecond)
@@ -857,7 +856,6 @@ func TestErrorBlockMessageIsAnAlertWithoutItsButton(t *testing.T) {
 // An error block's second line (the reason) is selectable muted text: a
 // triple click takes it and Ctrl/Cmd+C copies it; the title is not part of it.
 func TestErrorBlockReasonIsSelectable(t *testing.T) {
-	t.Skip("mygo 1.0: triple-click selection of a Selectable text does not reach the Tester's clipboard as it did; not investigated further")
 	tt := controlsTester(t, 600, 200, func() {
 		ErrorBlock("Couldn't load this album", errors.New("boom"), ErrorBlockOpts{OnRetry: func() {}})
 	})
@@ -868,21 +866,26 @@ func TestErrorBlockReasonIsSelectable(t *testing.T) {
 	}
 	x, y := at.X+at.W/2, at.Y+at.H/2
 	tt.SetClipboard("kept")
-	tt.ClickAt(ui.Point{X: x, Y: y})
-	tt.ClickAt(ui.Point{X: x, Y: y})
-	tt.ClickAt(ui.Point{X: x, Y: y})
+	tripleClickAt(tt, ui.Point{X: x, Y: y})
 	tt.Key(ui.Cmd, ui.KeyC)
 	if got := tt.Clipboard(); got != "Something went wrong." {
 		t.Errorf("a triple click on the reason copied %q", got)
 	}
 	title, _ := tt.Find("Couldn't load this album")
 	tt.SetClipboard("kept")
-	tt.ClickAt(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
-	tt.ClickAt(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
-	tt.ClickAt(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
+	tripleClickAt(tt, ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
 	tt.Key(ui.Cmd, ui.KeyC)
 	if got := tt.Clipboard(); got != "kept" {
 		t.Errorf("the title copied %q", got)
+	}
+}
+
+// tripleClickAt presses and releases at p with click counts 1, 2 and 3: the
+// Tester's ClickAt always counts 1.
+func tripleClickAt(tt *ui.Tester, p ui.Point) {
+	for i := 1; i <= 3; i++ {
+		tt.PressButton(p, 0, i)
+		tt.ReleaseButton(p, 0)
 	}
 }
 

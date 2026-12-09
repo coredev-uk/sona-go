@@ -226,15 +226,16 @@ func TestInteractionVideoLinks(t *testing.T) {
 		{"Mia Rivers", "/artist/ar.1"},
 		{"Sky", "/song/s.1"},
 	} {
-		if c.label == "Sky" {
-			t.Log("mygo 1.0: a link inside a RichText takes Space and a right-click as clicks")
-			continue
-		}
 		if info, ok := p.tt.AccessNamed(c.label); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.label, info.Role, ok)
 		}
 		to := "nav " + c.loc
 		want := iaGest{click: to, dbl: to, enter: to, shiftEnter: "nothing", space: "nothing", right: "nothing"}
+		if c.label == "Sky" {
+			// MyGo 1.0: a link that is a run of a RichText (the song line)
+			// takes Space and a right-click as clicks too.
+			want.space, want.right = to, to
+		}
 		iaWant(t, c.label, iaPage{p}.gestures(c.label), want)
 	}
 }
