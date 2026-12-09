@@ -97,9 +97,9 @@ type artistsPage struct {
 	first, last int
 
 	want artistsWant
-	// focusDetail is an artist whose detail takes the focus once it shows.
+	// focusDetail is an artist whose detail takes the focus once its read
+	// has answered.
 	focusDetail string
-	focusTries  int
 	// inDetail: a narrow window shows the artist alone; seen: it was known
 	// at the last frame.
 	inDetail, seen bool
@@ -351,7 +351,7 @@ func (v *artistsView) enter() {
 	if id != v.urlID {
 		v.open(id, true)
 	}
-	pg.focusDetail, pg.focusTries = id, 0
+	pg.focusDetail = id
 }
 
 func (v *artistsView) back() {
@@ -713,6 +713,8 @@ func (v *artistsView) detail(c *ui.Context, e services.ArtistEntry) {
 		group, nameLevel = 2, 1
 	}
 
+	var first *kit.GridNav // where the detail's focus goes
+	var pending bool       // the detail's read is still out
 	sc := ui.Scroll(c.Key("detail:" + e.ID)).TrackScroll(&pg.detailPos).Grow(1).Basis(0).MinWidth(0).MinHeight(0)
 	sc.Children(func() {
 		ui.Column(c).Padding(28, gutter+tk.Metric["scrollbar"], 48, gutter).Children(func() {
@@ -762,7 +764,7 @@ func (v *artistsView) detail(c *ui.Context, e services.ArtistEntry) {
 			})
 			ui.Box(c.Key("rule")).FillWidth().Height(1).Background(theme.C("line")).Margin(28, 0, 0, 0)
 			ui.Column(c.Key("body")).FillWidth().Gap(40).Margin(28, 0, 0, 0).Children(func() {
-				v.body(c, e, albums, group, sc)
+				first, pending = v.body(c, e, albums, group, sc)
 			})
 		})
 	})
@@ -772,23 +774,14 @@ func (v *artistsView) detail(c *ui.Context, e services.ArtistEntry) {
 			pg.want = artistsWantBack
 		}
 	}
-	// The detail takes the focus: the first album once it is up.
-	if pg.focusDetail == e.ID {
-		nav := pg.albums.Nav()
-		if pg.albums.Nav().Count == 0 {
-			nav = pg.singles.Nav()
+	// The detail takes the focus once its read has answered: its first list's
+	// first item, or nowhere when it lists nothing. While the read is out the
+	// skeleton has nothing to focus, and the answer builds the view again.
+	if pg.focusDetail == e.ID && !pending {
+		if first != nil && first.Count > 0 {
+			first.Want(0)
 		}
-		if pg.albums.Nav().Count == 0 && pg.singles.Nav().Count == 0 {
-			nav = pg.songs.Nav()
-		}
-		if nav.Count > 0 {
-			nav.Want(0)
-			pg.focusDetail = ""
-		} else if pg.focusTries++; pg.focusTries > 30 {
-			pg.focusDetail = ""
-		} else {
-			c.Invalidate()
-		}
+		pg.focusDetail = ""
 	}
 }
 
@@ -816,32 +809,39 @@ func (v *artistsView) play(e services.ArtistEntry, shuffle bool) {
 }
 
 // body is what the detail lists: the albums, or the songs of an artist with
-// no album, or why neither shows.
-func (v *artistsView) body(c *ui.Context, e services.ArtistEntry, res store.Result[services.ArtistAlbums], group int, sc ui.Element) {
+// no album, or why neither shows. It returns the list the detail's focus goes
+// to (nil: none) and whether the read is still out.
+func (v *artistsView) body(c *ui.Context, e services.ArtistEntry, res store.Result[services.ArtistAlbums], group int, sc ui.Element) (first *kit.GridNav, pending bool) {
 	pg, l := v.pg, v.l
 	switch {
 	case !res.HasData && res.Err != nil:
 		kit.QueryError(c, l.env.Queries, i18n.T("Couldn't read this artist's albums from this computer"), res, keyArtistAlbums(e.ID))
+		return nil, false
 	case !res.HasData:
 		v.tilesSkeleton(c)
+		return nil, true
 	case len(res.Data.Albums) == 0:
-		v.songsOnly(c, e, group, sc)
-	default:
-		var full, releases []services.Album
-		for _, a := range res.Data.Albums {
-			if a.Single { // Go decides what is a single or EP
-				releases = append(releases, a)
-			} else {
-				full = append(full, a)
-			}
-		}
-		if len(full) > 0 {
-			v.section(c, "albums", i18n.T("Albums"), i18n.T("Albums by {name} in your library", "name", e.Name), full, &pg.albums, &pg.albumMenus, group)
-		}
-		if len(releases) > 0 {
-			v.section(c, "singles", i18n.T("Singles and EPs"), i18n.T("Singles and EPs by {name} in your library", "name", e.Name), releases, &pg.singles, &pg.singleMenus, group)
+		return v.songsOnly(c, e, group, sc)
+	}
+	var full, releases []services.Album
+	for _, a := range res.Data.Albums {
+		if a.Single { // Go decides what is a single or EP
+			releases = append(releases, a)
+		} else {
+			full = append(full, a)
 		}
 	}
+	if len(full) > 0 {
+		v.section(c, "albums", i18n.T("Albums"), i18n.T("Albums by {name} in your library", "name", e.Name), full, &pg.albums, &pg.albumMenus, group)
+		first = pg.albums.Nav()
+	}
+	if len(releases) > 0 {
+		v.section(c, "singles", i18n.T("Singles and EPs"), i18n.T("Singles and EPs by {name} in your library", "name", e.Name), releases, &pg.singles, &pg.singleMenus, group)
+		if first == nil {
+			first = pg.singles.Nav()
+		}
+	}
+	return first, false
 }
 
 // section is a heading over a grid of release tiles.
@@ -874,12 +874,12 @@ func (v *artistsView) tilesSkeleton(c *ui.Context) {
 
 // songsOnly is SongsOnly: an artist whose library holds songs but no album
 // shows their songs where the albums would be.
-func (v *artistsView) songsOnly(c *ui.Context, e services.ArtistEntry, group int, sc ui.Element) {
+func (v *artistsView) songsOnly(c *ui.Context, e services.ArtistEntry, group int, sc ui.Element) (first *kit.GridNav, pending bool) {
 	pg, l := v.pg, v.l
 	if e.Songs == 0 {
 		theme.Text(c, i18n.T("Add music by {name} to collect it here.", "name", e.Name), "ui").
 			TextColor(theme.C("ink-muted")).MaxWidth(480)
-		return
+		return nil, false
 	}
 	res := store.Use(l.env.Queries, store.LibraryArtist(e.ID), func(ctx context.Context) (services.ArtistDetail, error) {
 		return l.lib.Artist(ctx, e.ID)
@@ -887,10 +887,10 @@ func (v *artistsView) songsOnly(c *ui.Context, e services.ArtistEntry, group int
 	switch {
 	case !res.HasData && res.Err != nil:
 		kit.QueryError(c, l.env.Queries, i18n.T("Couldn't read this artist's songs from this computer"), res, store.LibraryArtist(e.ID))
-		return
+		return nil, false
 	case !res.HasData:
 		v.tilesSkeleton(c)
-		return
+		return nil, true
 	}
 	songs := res.Data.Songs
 	from := artistsFrom(e.ID)
@@ -904,6 +904,7 @@ func (v *artistsView) songsOnly(c *ui.Context, e services.ArtistEntry, group int
 			Role(ui.RoleHeading).Level(group)
 		kit.TrackList(c, &pg.songs, len(songs), func(i int) *services.Song { return &songs[i] }, opts)
 	})
+	return pg.songs.Nav(), false
 }
 
 // artistsReleaseTile is an album's tile in the artist's detail (v0.2.0's
