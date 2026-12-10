@@ -64,6 +64,8 @@ jobs:
       linux: ${{ steps.what.outputs.linux }}
       windows: ${{ steps.what.outputs.windows }}
       macos: ${{ steps.what.outputs.macos }}
+      race: ${{ steps.what.outputs.race }}
+      vendorhash-pending: ${{ steps.what.outputs.vendorhash-pending }}
       ui-groups: ${{ steps.groups.outputs.groups }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,18 +82,35 @@ jobs:
           SHA: ${{ forgejo.sha }}
         run: .forgejo/ci/changed-files.sh "$RUNNER_TEMP/changed-files.txt"
 
+      # Renovate's pull request that moves go.sum is held back until nix-vendor-hash.yml commits
+      # its vendorHash (changes.sh): that push runs CI again, so the jobs would only run twice.
+      # Unless the check already passed on this commit, as on a rerun when the hash didn't move.
+      - name: Has the vendorHash check passed on this commit?
+        id: vendorhash
+        if: ${{ forgejo.event_name == 'pull_request' }}
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          SHA: ${{ forgejo.event.pull_request.head.sha }}
+        run: |
+          state=$(curl -fsS -H "Authorization: token $TOKEN" "$API/commits/$SHA/status" |
+            jq -r '[.statuses[] | select(.context == "Nix vendorHash / Nix vendorHash (pull_request)")][0].status // ""') || state=
+          echo "ok=$([ "$state" = success ] && echo true || echo false)" | tee -a "$GITHUB_OUTPUT"
+
       - name: What does the change need?
         id: what
         env:
           EVENT: ${{ forgejo.event_name }}
           ONLY: ${{ inputs.only }}
+          PR_AUTHOR: ${{ forgejo.event.pull_request.user.login }}
+          VENDORHASH_OK: ${{ steps.vendorhash.outputs.ok }}
         run: |
           .github/ci/changes_test.sh
           .github/ci/changes.sh "$RUNNER_TEMP/changed-files.txt" | tee -a "$GITHUB_OUTPUT"
 
-      # changes.sh lists the UI shards (four rows on a pull request, eight on the nightly); a
-      # job here runs several, so deal them out round robin into two jobs (four on the nightly,
-      # whose rows are 12-minute full -race passes).
+      # changes.sh lists the UI shards (four rows on a pull request, three on one that only moves
+      # dependencies, eight on the nightly); a job here runs several, so deal them out round robin
+      # into two jobs (four on the nightly, whose rows are 12-minute full -race passes).
       - name: Group the UI shards
         id: groups
         env:
@@ -192,7 +211,8 @@ jobs:
           key: ${{ steps.setup.outputs.cache-key }}
 
   # Everything that is neither UI nor playback: services, the database, authentication, the
-  # dev-only tests of internal/app, internal/mpris and internal/devinstance.
+  # dev-only tests of internal/app, internal/mpris and internal/devinstance. Under -race but on a
+  # pull request that only moves dependencies (changes.sh, `race`): its merge's push runs it.
   test:
     name: Race tests, core
     needs: [changes, image]
@@ -204,6 +224,7 @@ jobs:
     env:
       SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
       TEST_FLAGS: ${{ forgejo.event_name == 'schedule' && '-count=1' || '' }}
+      RACE: ${{ needs.changes.outputs.race == 'false' && '0' || '1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,7 +236,7 @@ jobs:
           packages: none
           flavor: race-core-1
 
-      - name: go test -race (core)
+      - name: go test (core)
         run: .github/ci/session-bus.sh .github/ci/test.sh core 1 1
 
       - uses: ./.forgejo/actions/finish-tests
@@ -235,11 +256,12 @@ jobs:
   # GStreamer's H.264 codecs and a PipeWire daemon. They always run (-count=1). The `sona-ci-vm`
   # lane is a Kata VM, privileged inside it and running as uid 1000: user namespaces are allowed
   # there (no AppArmor), so there is no sysctl to lift, and as root the confined CDM child could
-  # read its parent's /proc/<pid>/environ.
+  # read its parent's /proc/<pid>/environ. Not on a pull request that only moves dependencies
+  # (changes.sh, `race`): the VM lane is the cluster's scarcest, and the merge's push runs it.
   playback:
     name: Race tests, playback
     needs: [changes, image]
-    if: ${{ needs.changes.outputs.linux == 'true' }}
+    if: ${{ needs.changes.outputs.linux == 'true' && needs.changes.outputs.race == 'true' }}
     runs-on: sona-ci-vm
     timeout-minutes: 20
     container:
@@ -474,6 +496,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Not held back for the vendorHash
+        if: ${{ needs.changes.outputs.vendorhash-pending == 'true' }}
+        run: |
+          echo "::error::held back until nix-vendor-hash.yml commits the vendorHash, whose push runs CI again; if the vendorHash check passes without a commit, re-run this workflow"
+          exit 1
+
       - name: Every job passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -489,6 +517,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Not held back for the vendorHash
+        if: ${{ needs.changes.outputs.vendorhash-pending == 'true' }}
+        run: |
+          echo "::error::held back until nix-vendor-hash.yml commits the vendorHash, whose push runs CI again; if the vendorHash check passes without a commit, re-run this workflow"
+          exit 1
+
       - name: Every shard passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
