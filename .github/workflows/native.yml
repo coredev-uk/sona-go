@@ -365,7 +365,19 @@ jobs:
           SHA: ${{ inputs.sha }}
           CONTEXT: native / macOS
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/ci/forgejo-status.sh
+        run: |
+          # No checkout: no repository code runs in this job, which holds the token.
+          if [[ -z $FORGEJO_TOKEN ]]; then echo "::notice::no FORGEJO_TOKEN: nothing to report back"; exit 0; fi
+          if jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null; then
+            state=success description="passed on GitHub"
+          else
+            state=failure description="failed on GitHub"
+          fi
+          jq -n --arg c "$CONTEXT" --arg s "$state" --arg d "$description" --arg u "$URL" \
+            '{context: $c, state: $s, description: $d, target_url: $u}' |
+            curl -fsS -H "Authorization: token $FORGEJO_TOKEN" -H 'Content-Type: application/json' \
+              -X POST "https://git.coredev.uk/api/v1/repos/coredev/sona-go/statuses/$SHA" -d @- >/dev/null
+          echo "$CONTEXT: $state"
   report-windows:
     name: Report Windows
     needs: [windows]
@@ -381,4 +393,16 @@ jobs:
           SHA: ${{ inputs.sha }}
           CONTEXT: native / Windows
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/ci/forgejo-status.sh
+        run: |
+          # No checkout: no repository code runs in this job, which holds the token.
+          if [[ -z $FORGEJO_TOKEN ]]; then echo "::notice::no FORGEJO_TOKEN: nothing to report back"; exit 0; fi
+          if jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null; then
+            state=success description="passed on GitHub"
+          else
+            state=failure description="failed on GitHub"
+          fi
+          jq -n --arg c "$CONTEXT" --arg s "$state" --arg d "$description" --arg u "$URL" \
+            '{context: $c, state: $s, description: $d, target_url: $u}' |
+            curl -fsS -H "Authorization: token $FORGEJO_TOKEN" -H 'Content-Type: application/json' \
+              -X POST "https://git.coredev.uk/api/v1/repos/coredev/sona-go/statuses/$SHA" -d @- >/dev/null
+          echo "$CONTEXT: $state"
