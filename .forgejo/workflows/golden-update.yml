@@ -99,6 +99,7 @@ jobs:
     steps:
       - name: Act as bot-cecil
         id: jwt
+        if: ${{ needs.update.outputs.changed == 'true' }}
         env:
           AUDIENCE: ${{ vars.SONA_GOLDEN_AUDIENCE }} # the integration's audience, not a secret
         run: |
@@ -111,12 +112,12 @@ jobs:
       - name: Remove the label when nothing changed
         if: ${{ needs.update.outputs.changed != 'true' }}
         env:
-          JWT: ${{ steps.jwt.outputs.jwt }}
+          TOKEN: ${{ forgejo.token }}
           API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
           PR: ${{ forgejo.event.pull_request.number }}
         run: |
-          id=$(curl -fsS -H "Authorization: Bearer $JWT" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
-          curl -fsS -H "Authorization: Bearer $JWT" -X DELETE "$API/issues/$PR/labels/$id"
+          id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
+          curl -fsS -H "Authorization: token $TOKEN" -X DELETE "$API/issues/$PR/labels/$id"
           echo "::notice::no golden image differs from the CI image's"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,6 +137,7 @@ jobs:
         if: ${{ needs.update.outputs.changed == 'true' }}
         env:
           JWT: ${{ steps.jwt.outputs.jwt }}
+          TOKEN: ${{ forgejo.token }}
           API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
           PR: ${{ forgejo.event.pull_request.number }}
           HEAD_SHA: ${{ forgejo.event.pull_request.head.sha }}
@@ -155,5 +157,6 @@ jobs:
           xargs -a "$RUNNER_TEMP/paths.txt" git add --
           git commit -m "test(ui): update golden images (rendered in the CI image)"
           git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$HEAD_REF"
-          id=$(curl -fsS -H "Authorization: Bearer $JWT" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
-          curl -fsS -H "Authorization: Bearer $JWT" -X DELETE "$API/issues/$PR/labels/$id"
+          # The label goes with the job's own token: the integration's scope is the repository's code only.
+          id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
+          curl -fsS -H "Authorization: token $TOKEN" -X DELETE "$API/issues/$PR/labels/$id"

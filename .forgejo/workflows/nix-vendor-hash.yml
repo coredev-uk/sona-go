@@ -5,9 +5,13 @@
 # mismatch in Renovate's pull request it commits the hash Nix reported to the branch as bot-cecil;
 # that push starts the checks again (a push with the job's own token would start no workflow).
 #
-# Two jobs, so the branch's code never runs next to bot-cecil's access:
-#   check  evaluates and builds the branch's Go modules with the job's read-only token, and hands
-#          the hash Nix got over as an output;
+# Three jobs, so the branch's code never runs next to bot-cecil's access:
+#   build  evaluates and builds the branch's Go modules with the job's read-only token, and hands
+#          the hash Nix got over as an output. It succeeds when only the hash is wrong: Forgejo's
+#          runner reports the outputs of a successful job alone, so a failed `build` would leave
+#          `needs.build.outputs.hash` empty and `fix` skipped;
+#   check  the required check: it fails with the hash to use when `build` found a mismatch, or
+#          when `build` failed for another reason;
 #   fix    acts as bot-cecil, runs no repository code beyond the checkout, and writes only a hash
 #          of the expected shape into the vendorHash line.
 # Any other pull request only gets the failing check, with the hash to use in its error.
@@ -36,14 +40,14 @@ concurrency:
   cancel-in-progress: ${{ forgejo.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: Nix vendorHash
+  build:
+    name: Build the Go modules
     runs-on: nix # Nix sandboxes its builds there
     timeout-minutes: 20
     outputs:
       hash: ${{ steps.build.outputs.hash }}
     steps:
-      # Always reports, so it can be a required check: a pull request that touches neither the
+      # Always reports, so `check` can be required: a pull request that touches neither the
       # modules nor the package passes without building.
       - name: Did the Go modules or the Nix package change?
         id: want
@@ -84,17 +88,38 @@ jobs:
             exit 1
           fi
           echo "hash=$got" >>"$GITHUB_OUTPUT"
-          echo "::error file=build/linux/nix/package.nix::vendorHash is out of date; it should be $got"
-          exit 1
+          echo "vendorHash is out of date; it should be $got"
+
+  check:
+    name: Nix vendorHash
+    needs: build
+    # Runs after a failed build too: a failure is what it reports.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Is vendorHash current?
+        env:
+          RESULT: ${{ needs.build.result }}
+          HASH: ${{ needs.build.outputs.hash }}
+        run: |
+          if [ -n "$HASH" ]; then
+            echo "::error file=build/linux/nix/package.nix::vendorHash is out of date; it should be $HASH"
+            exit 1
+          fi
+          if [ "$RESULT" != success ]; then
+            echo "::error::the Go modules build ended as $RESULT"
+            exit 1
+          fi
 
   fix:
     name: Commit the vendorHash to the pull request
-    needs: check
+    needs: build
     # Renovate's pull requests only: for anyone else's run the integration refuses the token (its
     # actor rule), so the job isn't started. The pull request's author, not forgejo.actor, which is
     # only the last pusher.
     if: >-
-      ${{ always() && needs.check.result == 'failure' && needs.check.outputs.hash != ''
+      ${{ needs.build.outputs.hash != ''
       && forgejo.event_name == 'pull_request'
       && forgejo.event.pull_request.head.repo.full_name == forgejo.repository
       && forgejo.event.pull_request.user.login == 'bot-cecil' }}
@@ -121,7 +146,7 @@ jobs:
       - name: Commit and push
         env:
           JWT: ${{ steps.jwt.outputs.jwt }}
-          HASH: ${{ needs.check.outputs.hash }}
+          HASH: ${{ needs.build.outputs.hash }}
           HEAD_SHA: ${{ forgejo.event.pull_request.head.sha }}
           HEAD_REF: ${{ forgejo.event.pull_request.head.ref }}
           MESSAGE: "fix(nix): update vendorHash"
