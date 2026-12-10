@@ -4,8 +4,8 @@
 # through the push mirror, where release.yml builds, signs and publishes it.
 
 [package]
-# No version in a file but VERSION: knope reads the current one from the latest v* tag.
-versioned_files = ["VERSION"]
+# No versioned file: knope has no kind for a plain VERSION file, so it reads the current version
+# from the latest v* tag and the prepare-release workflow below writes VERSION.
 changelog = "CHANGELOG.md"
 
 [[package.extra_changelog_sections]]
@@ -28,6 +28,11 @@ command = "git switch -C release"
 
 [[workflows.steps]]
 type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = "echo $version > VERSION && git add VERSION"
+shell = true
 
 [[workflows.steps]]
 type = "Command"
