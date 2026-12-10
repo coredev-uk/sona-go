@@ -27,7 +27,7 @@ The bot-cecil App's private key is not in this repository, in any of its environ
 - **Renew the token** (it expires 2027-11-14): run `pass-cli pat renew --pat-name sona-ci --expiration 1y`. It keeps its access to "CI", prints a new token string and stops the old one at once, so set the new one straight away with `gh secret set PROTON_PASS_PERSONAL_ACCESS_TOKEN --env release` and `--env live`.
 - **Check it:** the monthly "Release secrets" run (`release-secrets.yml`) catches an expired or revoked token before a release. Dispatch it after any change.
 
-`release-please.yml` calls `release.yml` with `secrets: inherit`, since a called workflow sees its environment's secret (the Proton Pass token) only that way. With the App's credentials passed by name as secrets, v0.3.0 shipped without them or the manifests and was replaced by v0.3.1. The publish job's token now needs no secret, but the Proton Pass token still does.
+`release.yml` runs on the push of a `v*` tag, so its jobs read the `release` environment's secret (the Proton Pass token) directly. The publish job's token needs no secret, but the Proton Pass token does: without it v0.3.0 shipped without the credentials or the manifests and was replaced by v0.3.1.
 
 **Without the update key** (a fork, a run outside the environment) the signing step is skipped and says so in the run summary. The release then has no `update-<target>.json` or `release.json`, so macOS and Windows installs don't self-update, and the update check and the release notes read GitHub's rate-limited API. In this repository `publish` refuses instead: it checks that `SONA_UPDATE_KEY` and the Last.fm and Discord credentials are all there before it signs or publishes.
 
@@ -37,13 +37,13 @@ The bot-cecil App's private key is not in this repository, in any of its environ
 | --- | --- | --- |
 | `MUSIC_USER_TOKEN` (a real account's Music User Token, about six months' access to its library and playback) | Proton Pass item "Apple Music User Token" in the vault "CI"; the `live` environment holds the vault token | Jobs that name `environment: live` and run from `main`: `live.yml` (weekly schedule, dispatch), `windows-playback.yml` (weekly schedule, dispatch) |
 | Last.fm API key and secret, Discord application ID (compiled into every release binary, so readable by anyone who has one; the risk is someone else's builds or abuse posing as Sona before a release), and the Ed25519 update key | Proton Pass items in the vault "CI"; the `release` environment holds the vault token | Jobs that name `environment: release` and run from `main` or a `v*` tag: `release.yml`'s build job (not a dispatched dry run, which has no environment), `release-secrets.yml` (monthly, dispatch, prints only whether each is set) |
-| bot-cecil GitHub App token (minted by octo-sts under a trust policy in `.github/chainguard/`; the App's token is how release-please and the release publish step write, as Renovate does) | octo-sts holds the key. The policies name the exact OIDC subject: the job's environment (`bot-cecil`: `main` and `v*` tags; `release`: `main`; `golden-update`: required reviewers), or for `nix-vendor-hash.yml`'s fix job a pull request run on a `renovate/` branch started by bot-cecil or bot-clarence, and the workflow file at the refs it runs on | Jobs that name the environment: `renovate.yaml`, `release-please.yml`, `nix-branch.yml`'s push job (`bot-cecil`); the `publish` job of `release.yml` (`release`); `golden-update.yml`'s push job (a reviewer approves each run, which runs on a pull request's ref and so can't satisfy a branch policy). `nix-vendor-hash.yml`'s fix job names none: its policy admits only Renovate's runs. Each gets a job-scoped token (contents, pull requests, issues write for release-please; contents write to publish) |
+| bot-cecil GitHub App token (minted by octo-sts under a trust policy in `.github/chainguard/`; the App's token is how the release publish step writes, as Renovate does) | octo-sts holds the key. The policies name the exact OIDC subject: the job's environment (`bot-cecil`: `main` and `v*` tags; `release`: `main` and `v*` tags; `golden-update`: required reviewers), or for `nix-vendor-hash.yml`'s fix job a pull request run on a `renovate/` branch started by bot-cecil or bot-clarence, and the workflow file at the refs it runs on | Jobs that name the environment: `renovate.yaml`, `nix-branch.yml`'s push job (`bot-cecil`); the `publish` job of `release.yml` (`release`); `golden-update.yml`'s push job (a reviewer approves each run, which runs on a pull request's ref and so can't satisfy a branch policy). `nix-vendor-hash.yml`'s fix job names none: its policy admits only Renovate's runs. Each gets a job-scoped token (contents, pull requests, issues write for release-please; contents write to publish) |
 | `GITHUB_TOKEN` write scopes | Per job | `live` (`issues: write`, to report a failed scheduled run), `issue-labels.yml` (`issues: write`, to add labels), `release.yml`'s build job (`id-token` and `attestations: write`, for the build provenance); every other job reads only; releases are written with the App token |
 | Release assets and tags | GitHub releases | The `publish` job, after the CI checks and the build; the `release tags` ruleset keeps `v*` tags immutable and lets only repository admins and the bot-cecil App create them |
 
 ## bot-cecil App permissions
 
-release-please and the publish job act as the bot-cecil GitHub App (the same
+The publish job acts as the bot-cecil GitHub App (the same
 App Renovate uses), through a token minted by
 `octo-sts/action` in each job, which exchanges the job's OIDC token (`id-token: write`) for it under the trust policy `.github/chainguard/<workflow>.sts.yaml` (none of this is a secret). The App must be
 installed on this repository with at least these repository permissions, all
@@ -51,9 +51,9 @@ of which Renovate's token (`renovate.yaml`) already requests:
 
 | Permission     | Level | Used by                                                            |
 | -------------- | ----- | ------------------------------------------------------------------ |
-| Contents       | write | release-please: release branch, tag, draft release; publish job: upload and publish; golden-update.yml: push the regenerated golden images to a pull request's branch; nix-vendor-hash.yml: push the updated vendorHash to a pull request's branch; nix-branch.yml: push the flake's `nix` branch |
-| Pull requests  | write | release-please: open and update the release PR; golden-update.yml: remove the `update-goldens` label (with Issues: a pull request's label needs both) |
-| Issues         | write | release-please: the `autorelease:` labels on the release PR; golden-update.yml: remove the `update-goldens` label |
+| Contents       | write | publish job: the draft release, its upload and publish; golden-update.yml: push the regenerated golden images to a pull request's branch; nix-vendor-hash.yml: push the updated vendorHash to a pull request's branch; nix-branch.yml: push the flake's `nix` branch |
+| Pull requests  | write | golden-update.yml: remove the `update-goldens` label (with Issues: a pull request's label needs both) |
+| Issues         | write | golden-update.yml: remove the `update-goldens` label |
 | Workflows      | write | nix-branch.yml: merging main onto the `nix` branch brings main's workflow changes with it, and GitHub refuses an App's push of those without this |
 
 Each job gets only what its trust policy lists (`permissions:`), so the token is

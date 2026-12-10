@@ -6,7 +6,7 @@
 #
 # Who may publish what. The tag every other run pulls is written only by a run
 # on main (a push, the weekly run, a dispatch), which also attests the build
-# provenance of the manifest it pushed; build/ci/find-image.sh verifies that
+# provenance of the manifest it pushed; build/ci/find-image.sh (and .forgejo/ci/find-image.sh) verifies that
 # attestation (images.yml, refs/heads/main) before main, the nightly and a
 # release run in the image. A pull request of this repository that changes
 # build/ci or go.mod and finds no image of the tag builds it under
@@ -20,13 +20,9 @@
 name: Images
 
 on:
+  # Every branch: the mirror carries a pull request's branch from git.coredev.uk,
+  # and a branch other than main publishes pr-<tag>.
   push:
-    branches: [main]
-    paths:
-      - build/ci/**
-      - go.mod
-      - .github/workflows/images.yml
-  pull_request:
     paths:
       - build/ci/**
       - go.mod
@@ -46,8 +42,6 @@ jobs:
   # Which tag the CI image has, and whether it must be built.
   ci-image-plan:
     name: CI image tag
-    # A fork's pull request can't push packages.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

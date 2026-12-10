@@ -8,13 +8,17 @@ rules:
     ignore:
       - ci.yml
       - golden-update.yml
-  # Both run on CI's completed runs on main and never check out a pull
-  # request's code: cache-prune.yml checks out nothing, and release.yml goes
-  # past its plan job only for CI's scheduled run of this repository, then
-  # builds the commit that run tested.
+  # Runs on CI's completed runs on main and never checks out a pull request's
+  # code: it checks out nothing.
   dangerous-triggers:
     ignore:
       - cache-prune.yml
+  # A tag's run restores what runs on main saved (only main saves, at most once
+  # a day) and saves under the tag's own scope, which only a rerun of that tag
+  # reads. A tag only exists on a commit of main (the plan job checks), and the
+  # publishing jobs run in the release environment.
+  cache-poisoning:
+    ignore:
       - release.yml
   # Fixed paths and what the repository's own scripts print, in the setup
   # actions and in release.yml's jobs, which build only main, a tag or the
@@ -28,8 +32,3 @@ rules:
   bot-conditions:
     ignore:
       - nix-vendor-hash.yml
-  # release.yml reads the release environment's Proton Pass token, which a
-  # called workflow only gets when its caller passes it on.
-  secrets-inherit:
-    ignore:
-      - release-please.yml
