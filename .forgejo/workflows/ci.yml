@@ -1,0 +1,521 @@
+# Linux CI on Forgejo, in the home cluster (docs/maintainers/ci-workflows.md, "Forgejo"): every push
+# to main and every pull request; the nightly (`schedule`) runs everything and, when it passes, tags
+# the night's release candidate. macOS and Windows are not built here: `native` hands them to
+# GitHub's runners (native.yml, dispatched through the API) and their results come back as commit
+# statuses named `native / macOS` and `native / Windows`.
+#
+# The jobs are fewer and larger than on GitHub (each costs a pod start and a cache restore here):
+#   changes     which files changed, so which jobs run (.github/ci/changes.sh, the same script)
+#   image       the CI image of this commit, found on ghcr (.forgejo/ci/find-image.sh)
+#   check       the lint legs, the checks and the vulnerability scan, as steps of one job
+#   test        the core packages under -race
+#   playback    the playback packages: real CDM, user namespaces, a PipeWire daemon (a Kata VM)
+#   ui          the UI shards, in two jobs (four on the nightly)
+#   e2e         the end-to-end smoke in headless sway; the UI probe after it on a push to main
+#   native      dispatches macOS and Windows to GitHub when their files changed
+#   go, ui-gate the required checks, which keep their GitHub names; a job skipped by `if` counts
+#               as passed, and a required check that never reports stays pending forever, so they
+#               always run
+# `sona-ci` and `sona-ci-vm` are the runner's labels for coredev/sona-go (home-ops,
+# forgejo-runner); `ubuntu-latest` is its plain lane. A job on the lanes runs in the image `image`
+# finds (`container: image:`), which carries Go, the toolchains, GTK, GStreamer, sway and Node.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Nightly: every package under -race, tests rerun (-count=1) so the test cache can't hide what
+  # changed outside the code (the image, the network).
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: >-
+          Which jobs to run: all (what the nightly runs, without tagging), pr (every check and test
+          job, a pull request's UI shards), macos, windows (that job alone, on GitHub)
+        type: choice
+        options: [all, pr, macos, windows]
+        default: all
+
+defaults:
+  run:
+    shell: bash
+
+# A pull request's newer push cancels its older run. On main every commit gets its own run:
+# Clarence checks each merge commit's CI, and a shared group would drop a pending run when a newer
+# commit lands, which it reads as a failed merge.
+concurrency:
+  group: ci-${{ forgejo.workflow }}-${{ forgejo.event_name == 'pull_request' && forgejo.ref || forgejo.sha }}
+  cancel-in-progress: ${{ forgejo.event_name == 'pull_request' }}
+
+env:
+  CGO_ENABLED: "1"
+  GOFLAGS: -tags=sqlite_fts5
+
+jobs:
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      check: ${{ steps.what.outputs.check }}
+      linux: ${{ steps.what.outputs.linux }}
+      windows: ${{ steps.what.outputs.windows }}
+      macos: ${{ steps.what.outputs.macos }}
+      ui-groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which files changed?
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          PR: ${{ forgejo.event.pull_request.number }}
+          BEFORE: ${{ forgejo.event.before }}
+          SHA: ${{ forgejo.sha }}
+        run: .forgejo/ci/changed-files.sh "$RUNNER_TEMP/changed-files.txt"
+
+      - name: What does the change need?
+        id: what
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          .github/ci/changes_test.sh
+          .github/ci/changes.sh "$RUNNER_TEMP/changed-files.txt" | tee -a "$GITHUB_OUTPUT"
+
+      # changes.sh lists the UI shards (four rows on a pull request, eight on the nightly); a
+      # job here runs several, so deal them out round robin into two jobs (four on the nightly,
+      # whose rows are 12-minute full -race passes).
+      - name: Group the UI shards
+        id: groups
+        env:
+          ROWS: ${{ steps.what.outputs.ui-matrix }}
+        run: |
+          rows=$ROWS
+          n=2
+          jq -e 'any(.[]; .pool == "ui" and .race == "1")' <<<"$rows" >/dev/null && n=4
+          groups=$(jq -c --argjson n "$n" '[range(0; $n) as $i | {id: ($i + 1), name: "\($i + 1) of \($n)", rows: [to_entries[] | select(.key % $n == $i) | .value]}] | map(select(.rows | length > 0))' <<<"$rows")
+          echo "groups=$groups" | tee -a "$GITHUB_OUTPUT"
+
+  # The image the Linux jobs run in (build/ci/Containerfile, built by images.yml on GitHub from the
+  # mirror's push). The job pins the digest found here, so the weekly rebuild never changes a run
+  # in progress, and the digest keys Go's caches.
+  image:
+    name: CI image
+    needs: changes
+    if: ${{ needs.changes.outputs.check == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      ref: ${{ steps.find.outputs.ref }}
+      id: ${{ steps.find.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the image
+        id: find
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          GITHUB_READ_TOKEN: ${{ secrets.GITHUB_READ_TOKEN }}
+        run: .forgejo/ci/find-image.sh
+
+  # What `check` runs (justfile; devenv shell -- check): the same six builds as GitHub's four legs,
+  # in series with one Go and golangci-lint cache. golangci-lint's `govet` linter runs go vet's
+  # analyzers, so there is no separate `go vet`. A step added to `check` is added here too. These
+  # steps run no tests, so the cache restores across CI image updates. govulncheck (docs/maintainers/
+  # ci-workflows.md, "Vulnerability scan") does not run on a push to main: an advisory published
+  # after a pull request passed would otherwise fail the merge.
+  check:
+    name: Check
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.check == 'true' }}
+    runs-on: sona-ci
+    timeout-minutes: 25
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: check
+          across-images: "true"
+          extra-paths: ~/.cache/golangci-lint
+
+      - name: golangci-lint (host and e2e builds)
+        run: |
+          golangci-lint run ./...
+          golangci-lint run --build-tags e2e,sqlite_fts5 ./...
+
+      - name: golangci-lint (development and probe builds)
+        run: |
+          golangci-lint run --build-tags dev,sqlite_fts5 ./...
+          golangci-lint run --build-tags probe,sqlite_fts5 ./...
+
+      # MyGo is pure Go on Windows and macOS: every package must type-check there with cgo off.
+      - name: golangci-lint (Windows and macOS, cgo off)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=windows GOARCH=amd64 golangci-lint run ./...
+          GOOS=darwin GOARCH=arm64 golangci-lint run ./...
+
+      - name: Type-check macOS, path case, MyGo's lifetime check, catalogues, gofumpt
+        run: |
+          go run ./cmd/typecheck -os darwin -arch arm64 ./...
+          go run ./cmd/pathcase
+          go tool mygo vet internal/ui
+          go run ./cmd/i18ntool extract -check
+          sh build/gofumpt.sh
+
+      - name: govulncheck
+        if: ${{ forgejo.event_name != 'push' }}
+        run: go tool govulncheck -show verbose -tags sqlite_fts5 ./...
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # Everything that is neither UI nor playback: services, the database, authentication, the
+  # dev-only tests of internal/app, internal/mpris and internal/devinstance.
+  test:
+    name: Race tests, core
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.linux == 'true' }}
+    runs-on: sona-ci
+    timeout-minutes: 15
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+      TEST_FLAGS: ${{ forgejo.event_name == 'schedule' && '-count=1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: race-core-1
+
+      - name: go test -race (core)
+        run: .github/ci/session-bus.sh .github/ci/test.sh core 1 1
+
+      - uses: ./.forgejo/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-core
+          check: ${{ job.status == 'success' }}
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # The playback packages, which need the real Widevine CDM, user namespaces, Apple's previews,
+  # GStreamer's H.264 codecs and a PipeWire daemon. They always run (-count=1). The `sona-ci-vm`
+  # lane is a Kata VM, privileged inside it and running as uid 1000: user namespaces are allowed
+  # there (no AppArmor), so there is no sysctl to lift, and as root the confined CDM child could
+  # read its parent's /proc/<pid>/environ.
+  playback:
+    name: Race tests, playback
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.linux == 'true' }}
+    runs-on: sona-ci-vm
+    timeout-minutes: 20
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: race-playback
+
+      # The real-CDM tests use Google's Widevine CDM, downloaded and verified the way Sona does it
+      # (cmd/cdmfetch, internal/playback/cdm). The cache is renewed weekly.
+      - uses: ./.github/actions/setup-cdm
+        with:
+          key: week
+
+      - name: go test -race (playback packages)
+        env:
+          SONA_CDM_REQUIRE: "1"
+          SONA_CDMHOST_REQUIRE_NAMESPACES: "1"
+          SONA_ADDON_REQUIRE_SANDBOX: "1"
+          SONA_PREVIEW_REQUIRE: "1"
+          TEST_FLAGS: -count=1
+        run: dbus-run-session -- .github/ci/with-pipewire.sh .github/ci/test.sh playback 1 1
+
+      - uses: ./.forgejo/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-playback
+          check: ${{ job.status == 'success' }}
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # The native UI's tests (the ui.Tester tests of internal/ui, goldens included, and the dev-only
+  # tests of its packages), on MyGo's CPU renderer with no display. changes.sh's shards are dealt
+  # into groups; a job runs its group's rows one after the other, each with results of its own.
+  # A failed golden leaves its picture and a diff in the ui-golden-diffs artifact.
+  ui:
+    name: UI shards (${{ matrix.name }})
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.linux == 'true' }}
+    runs-on: sona-ci
+    # The full race pass (the nightly's rows) takes about 12 minutes a row.
+    timeout-minutes: 60
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.ui-groups) }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+      MYGO_GPU: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: ui-${{ matrix.id }}
+
+      - name: go test (UI shards)
+        env:
+          ROWS: ${{ toJSON(matrix.rows) }}
+          NIGHTLY: ${{ forgejo.event_name == 'schedule' && '-count=1' || '' }}
+        run: |
+          status=0 i=0
+          while read -r row; do
+            i=$((i + 1))
+            pool=$(jq -r .pool <<<"$row") index=$(jq -r .index <<<"$row")
+            count=$(jq -r .count <<<"$row") race=$(jq -r .race <<<"$row")
+            flags=$NIGHTLY
+            # Its packages get 18 of the 20 minutes, not go test's 10: features/player alone took
+            # 9m40s in v0.7.0-rc.9's run (test-reference.md, "Timing in tests").
+            [ "$pool" = ui ] && [ "$race" = 1 ] && flags="$flags -timeout 18m"
+            echo "::group::$pool $index/$count (race=$race)"
+            RESULTS_DIR=$RUNNER_TEMP/test-results/$i RACE=$race TEST_FLAGS=$flags \
+              .github/ci/session-bus.sh .github/ci/test.sh "$pool" "$index" "$count" || status=1
+            echo "::endgroup::"
+          done < <(jq -c '.[]' <<<"$ROWS")
+          exit "$status"
+
+      - uses: ./.forgejo/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-ui-${{ matrix.id }}
+          check: ${{ job.status == 'success' }}
+
+      - name: Keep the pictures of a failed golden
+        if: ${{ failure() }}
+        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        with:
+          name: ui-golden-diffs-${{ matrix.id }}
+          path: ${{ runner.temp }}/ui-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # The built app from outside (e2e/): a probe build (MyGo's automation plugin, a fake playback
+  # engine, a local server for the covers) on the synthetic fixture profile, in a headless sway
+  # with private session and AT-SPI buses (e2e/headless.sh), no network. After it, on a push to
+  # main, the UI probe: the native UI's numbers after a merge (cmd/uiprobe), posted as the job
+  # summary; compare runs with each other, not with a desktop GPU.
+  e2e:
+    name: E2E (headless sway)
+    needs: [changes, image]
+    if: ${{ needs.changes.outputs.linux == 'true' }}
+    runs-on: sona-ci
+    timeout-minutes: 35
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    env:
+      SONA_CI_IMAGE: ${{ needs.image.outputs.id }}
+      E2E_OUT: ${{ forgejo.workspace }}/e2e-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          packages: none
+          flavor: e2e
+
+      - name: E2E smoke and AT-SPI check
+        run: e2e/headless.sh -- go test -tags e2e -count=1 -v ./e2e/...
+
+      - name: UI probe
+        if: ${{ forgejo.event_name == 'push' }}
+        env:
+          E2E_UIPROBE: "1"
+          E2E_OUT: ${{ forgejo.workspace }}/uiprobe-out
+        run: |
+          e2e/headless.sh -- go test -tags e2e -count=1 -v -run '^TestUIProbe$' -timeout 20m ./e2e/...
+          {
+            echo "## UI probe (headless sway, software rendering)"
+            echo
+            echo "### First paint"
+            cat "$E2E_OUT/uiprobe-firstpaint.md" 2>/dev/null || echo "not measured"
+            echo
+            echo "### Albums scroll, PSS and idle CPU"
+            echo
+            cat "$E2E_OUT/uiprobe-albums.md" 2>/dev/null || echo "not measured"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the capture and the app's log
+        if: ${{ always() }}
+        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        with:
+          name: e2e-out
+          path: ${{ forgejo.workspace }}/e2e-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  # macOS and Windows: GitHub's runners, through native.yml there (docs/maintainers/ci-workflows.md,
+  # "Forgejo"). Needed only for their own files, the nightly and a dispatch; otherwise the two
+  # statuses are written as passed here, so a required context always reports. A dispatched run
+  # reports its own result back (native.yml's token is the bot-github user's); only the nightly
+  # waits for it, since a job that waits holds a runner slot for 30-75 minutes.
+  native:
+    name: Native (macOS, Windows)
+    needs: changes
+    if: ${{ always() && !cancelled() && needs.changes.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      WANT_MACOS: ${{ needs.changes.outputs.macos }}
+      WANT_WINDOWS: ${{ needs.changes.outputs.windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dispatch native.yml on GitHub
+        id: dispatch
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          ONLY: ${{ inputs.only }}
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          SHA: ${{ forgejo.event.pull_request.head.sha || forgejo.sha }}
+          REF: ${{ forgejo.head_ref || forgejo.ref_name }}
+          RUN_URL: ${{ forgejo.server_url }}/${{ forgejo.repository }}/actions/runs/${{ forgejo.run_number }}
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.GITHUB_DISPATCH_TOKEN }}
+          WAIT: ${{ forgejo.event_name == 'schedule' }}
+        run: .forgejo/ci/native.sh dispatch
+
+      # A cancelled Forgejo run must stop the GitHub run it started (a push of a pull request
+      # cancels the old run, and GitHub's runs of macOS are the scarce ones).
+      - name: Cancel the GitHub run
+        if: ${{ cancelled() }}
+        env:
+          GITHUB_DISPATCH_TOKEN: ${{ secrets.GITHUB_DISPATCH_TOKEN }}
+          GITHUB_RUN_ID_NATIVE: ${{ steps.dispatch.outputs.github-run }}
+        run: .forgejo/ci/native.sh cancel
+
+  # The required check of this name: the lint legs, the vulnerability scan and the Linux test
+  # jobs but the UI's. Skipped jobs (a documentation-only change) pass.
+  go:
+    name: Go vet and test (-race)
+    needs: [changes, image, check, test, playback]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null
+
+  # The required check of this name: the UI shards, goldens included.
+  ui-gate:
+    name: UI tests (goldens)
+    needs: [changes, image, ui]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null
+
+  # The nightly's last job: when every job above passed, tag the commit as the next release
+  # candidate. The tag reaches GitHub through the push mirror, and release.yml there builds, signs
+  # and publishes the rc from it. A night whose head already has a v* tag builds nothing.
+  nightly-tag:
+    name: Tag the release candidate
+    needs: [go, ui-gate, e2e, native]
+    if: ${{ forgejo.event_name == 'schedule' && needs.go.result == 'success' && needs.ui-gate.result == 'success' && needs.e2e.result == 'success' && needs.native.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Next rc tag
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          SHA: ${{ forgejo.sha }}
+        run: .forgejo/ci/rc-tag.sh
