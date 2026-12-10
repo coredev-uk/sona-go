@@ -4,7 +4,7 @@
 
 [![Downloads](https://img.shields.io/github/downloads/coredev-uk/sona-go/total)](https://github.com/coredev-uk/sona-go/releases)
 [![Latest release](https://img.shields.io/github/v/release/coredev-uk/sona-go?include_prereleases)](https://github.com/coredev-uk/sona-go/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/coredev-uk/sona-go/ci.yml?branch=main)](https://github.com/coredev-uk/sona-go/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/gitea/last-commit/coredev/sona-go?gitea_url=https%3A%2F%2Fgit.coredev.uk&label=last%20commit)](https://git.coredev.uk/coredev/sona-go/actions)
 
 A native Apple Music client for Linux, macOS and Windows.
 
@@ -22,8 +22,8 @@ A native Apple Music client for Linux, macOS and Windows.
 
 ## Contributing
 
-Report bugs with the [bug report form](https://github.com/coredev-uk/sona-go/issues/new?template=bug_report.yml)
-and request features with the [feature request form](https://github.com/coredev-uk/sona-go/issues/new?template=feature_request.yml).
+Report bugs with the [bug report form](https://git.coredev.uk/coredev/sona-go/issues/new?template=bug_report.yml)
+and request features with the [feature request form](https://git.coredev.uk/coredev/sona-go/issues/new?template=feature_request.yml).
 Ask questions and share ideas in [Discussions](https://github.com/coredev-uk/sona-go/discussions).
 To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

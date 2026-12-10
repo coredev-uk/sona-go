@@ -2,17 +2,6 @@
 # .github/). Each ignore names the files it covers and why the finding does
 # not apply there; a new finding anywhere else fails the check.
 rules:
-  # The CI image is found when the run starts and used by its digest
-  # (build/ci/find-image.sh), which zizmor can't see through the expression.
-  unpinned-images:
-    ignore:
-      - ci.yml
-      - golden-update.yml
-  # Runs on CI's completed runs on main and never checks out a pull request's
-  # code: it checks out nothing.
-  dangerous-triggers:
-    ignore:
-      - cache-prune.yml
   # A tag's run restores what runs on main saved (only main saves, at most once
   # a day) and saves under the tag's own scope, which only a rerun of that tag
   # reads. A tag only exists on a commit of main (the plan job checks), and the
@@ -27,8 +16,3 @@ rules:
     ignore:
       - action.yml
       - release.yml
-  # The actor check only keeps other runs from asking; the octo-sts trust
-  # policy (.github/chainguard/nix-vendor-hash.sts.yaml) is what refuses them.
-  bot-conditions:
-    ignore:
-      - nix-vendor-hash.yml

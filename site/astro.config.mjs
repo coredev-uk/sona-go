@@ -13,8 +13,8 @@ export default defineConfig({
       description: 'Sona is a native Apple Music client for Linux, macOS and Windows.',
       logo: { src: './src/assets/sona-mark.svg', alt: '' },
       favicon: '/favicon.svg',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/coredev-uk/sona-go' }],
-      editLink: { baseUrl: 'https://github.com/coredev-uk/sona-go/edit/main/site/' },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://git.coredev.uk/coredev/sona-go' }],
+      editLink: { baseUrl: 'https://git.coredev.uk/coredev/sona-go/_edit/main/site/' },
       customCss: ['./src/styles/sona.css'],
       plugins: [starlightLinksValidator()],
       sidebar: [

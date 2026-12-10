@@ -17,7 +17,7 @@ Thanks for taking the time to contribute. Everyone taking part follows the [Code
 On Linux and macOS you need [Nix](https://nixos.org/download) and [devenv](https://devenv.sh) 2.4 or newer. [direnv](https://direnv.net) is optional.
 
 ```sh
-git clone https://github.com/coredev-uk/sona-go.git
+git clone https://git.coredev.uk/coredev/sona-go.git
 cd sona-go
 devenv shell        # the first run downloads the toolchain
 dev                 # build and run Sona, rebuilding on every change
@@ -33,7 +33,7 @@ Development tools: **Inspect** is in every item's right-click menu and shows the
 
 ## Issues
 
-Use the matching [issue form](https://github.com/coredev-uk/sona-go/issues/new/choose):
+Use the matching [issue form](https://git.coredev.uk/coredev/sona-go/issues/new/choose):
 
 - **Bug report.** Say your platform, how you installed Sona and the closest area, and paste the diagnostics bundle.
 - **Feature request.** For anything larger than a fix, open an issue before writing code, so the design can be agreed first.
