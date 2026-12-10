@@ -127,7 +127,7 @@ jobs:
 
       - name: Download the images
         if: ${{ needs.update.outputs.changed == 'true' }}
-        uses: https://data.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e # v4
+        uses: https://data.forgejo.org/forgejo/download-artifact@769f970437aa3291b13f35dc23fc87967d7fb19f # v7
         with:
           name: goldens
           path: ${{ runner.temp }}
