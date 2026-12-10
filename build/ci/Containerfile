@@ -8,6 +8,10 @@
 #
 # The playback job stays on the bare runner (it changes a host sysctl).
 #
+# Node.js is here for the Forgejo runner, which runs a JavaScript action
+# (actions/checkout, actions/cache) with the `node` of the job's own container;
+# GitHub's runner brings its own.
+#
 # To run what CI runs on a Mac (golden updates, site/src/content/docs/contributing/test.md, "Update
 # golden images"): podman run --rm -v "$PWD":/src -w /src ghcr.io/coredev-uk/sona-ci:<tag> go test ./internal/ui/... -update
 #
@@ -26,9 +30,10 @@ ARG GOTESTSUM_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 # The packages of .github/actions/setup-linux (vet, test and e2e lists) plus
 # what a container job's actions need (git for checkout, tar and zstd for
-# actions/cache, jq for the scripts, curl for the Go download).
+# actions/cache, node for JavaScript actions on Forgejo, jq for the scripts,
+# curl for the Go download).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq tar zstd xz-utils \
+      ca-certificates curl git jq tar zstd xz-utils nodejs \
       build-essential pkg-config \
       libgtk-3-dev libayatana-appindicator3-dev libepoxy-dev libgl-dev \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \

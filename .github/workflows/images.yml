@@ -154,6 +154,14 @@ jobs:
           podman manifest push --all --digestfile "$RUNNER_TEMP/digest" "$image:$TAG" "docker://$image:$TAG"
           echo "digest=$(cat "$RUNNER_TEMP/digest")" >>"$GITHUB_OUTPUT"
           echo "### Pushed $image:$TAG (amd64, arm64)" >>"$GITHUB_STEP_SUMMARY"
+          # The moving `main` tag follows the newest image a run on main
+          # published, so the cluster's CI nodes can pre-pull it (home-ops,
+          # forgejo-runner). No job runs from it: jobs pin the attested digest
+          # build/ci/find-image.sh finds.
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            podman manifest push --all "$image:$TAG" "docker://$image:main"
+            echo "### Moved $image:main to it" >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       # What find-image.sh verifies before a run on main, the nightly or a
       # release uses the image: provenance from this workflow on main.
