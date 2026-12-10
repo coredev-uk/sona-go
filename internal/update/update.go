@@ -200,8 +200,9 @@ func ReleaseNotes(body, version string) string {
 }
 
 // WithoutVersionHeading is notes without a leading heading line that names
-// version: release-please opens an entry with "## [0.8.0](compare-url)
-// (2026-11-27)", which the release notes dialog's own title and date repeat.
+// version: knope opens an entry with "## 0.8.0 (2026-11-27)" (release-please,
+// up to 0.8.0, with "## [0.8.0](compare-url) (2026-11-27)"), which the
+// release notes dialog's own title and date repeat.
 // The heading is any level and its text starts with version or [version]
 // (with or without a leading "v"), not followed by more of a version
 // ("0.8.0-rc.1" is another one). Blank lines after it go too. Any other

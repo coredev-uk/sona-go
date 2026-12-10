@@ -15,16 +15,15 @@ Branch protection, how releases are cut by automation, how self-updates are buil
 
 ## Release automation
 
-Releases are automated with release-please
-(`.github/workflows/release-please.yml`, config in
-`release-please-config.json`). Your PR title is what it reads: PRs are
+Releases are automated with knope (`knope.toml`, run by
+`.forgejo/workflows/release.yml` on git.coredev.uk). Your PR title is what it reads: PRs are
 squash-merged, so the title becomes the commit subject. `feat` titles land
 under Features, `fix` under Bug Fixes, `perf` under Performance and `revert`
 under Reverts in `CHANGELOG.md`; `refactor`, `docs`, `test`, `ci`, `build`
 and `chore` stay out of the changelog. Mark a breaking change with `!`
-(`feat!: …`) or a `BREAKING CHANGE:` footer. release-please keeps one
+(`feat!: …`) or a `BREAKING CHANGE:` footer. knope keeps one
 release PR open that bumps `VERSION` and `CHANGELOG.md`; a maintainer merges
-it, which tags `v<VERSION>` and runs `release.yml`: the Linux packages
+it, which tags `v<VERSION>` there; the tag reaches GitHub through the push mirror and runs `release.yml`: the Linux packages
 (.deb, .rpm, Arch, AppImage), the macOS app for Apple silicon (`.dmg`,
 GStreamer bundled, ad-hoc signed; `build/darwin`) and the Windows x64
 installer and portable zip (`build/windows`), each smoke-tested, then the
@@ -32,7 +31,7 @@ signed update manifests, one `SHA256SUMS` and build attestations, published
 with the release. Never edit `VERSION` or `CHANGELOG.md` by hand. Changing the packaging or
 `release.yml`? Dispatch `release.yml` on your branch (`gh workflow run
 release.yml --ref <branch>`): it builds and smoke-tests every platform and
-publishes nothing (`-f prerelease=rc.1` publishes a test prerelease instead).
+publishes nothing.
 The release steps are maintainer documentation: `docs/maintainers/release.md`.
 
 ## Self-updates (macOS and Windows)

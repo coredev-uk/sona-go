@@ -22,7 +22,7 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 | macOS files: `*_darwin.go`, a `//go:build` naming only darwin, `build/darwin/**`, `.github/actions/setup-macos/**` and `setup-macos-gstreamer` | + the macOS job (and only then) |
 | `.github/workflows/ci.yml`, `go.mod`, `go.sum`, `build/ci/**` (the CI image), `devenv.*`, `justfile`, `.github/ci/changes*.sh` | Everything |
 | Docs only (`docs/**`, `site/**`, `*.md`) | Nothing heavy: the required checks still report, as skipped |
-| The nightly, a release (`workflow_call` with `linux-only`; `release.yml` builds the Mac and Windows), a dispatch (`only=all`; `pr` is the same without the full UI race pass; `macos` and `windows` run that job alone; `uiprobe`, `orca`: that job alone) | Everything |
+| The nightly, a dispatch (`only=all`; `pr` is the same without the full UI race pass; `macos` and `windows` run that job alone; `uiprobe`, `orca`: that job alone) | Everything |
 
 - A change that touches several kinds runs the union.
 - A file the script can't place is shared code: a path unknown to it, a `//go:build` with only negated operating systems (`!windows`), a deleted file with no platform in its name.
@@ -41,14 +41,14 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 | `windows-playback.yml` | Weekly, dispatch; from main, `live` environment | playspike on windows-2025 plays a full track privately through the CDM host child to `fakesink`; its last line says whether Apple licensed the host. A failing weekly run opens an issue |
 | `native.yml` | Dispatch only (Forgejo's CI sends it; by hand with a `sha`) | The macOS and Windows jobs of `ci.yml` (`macos-build`, `macos-test`, `windows`) for one commit, on GitHub-hosted runners, then `report-macos` and `report-windows` post `native / macOS` and `native / Windows` back to the commit on git.coredev.uk with the `native` environment's `FORGEJO_TOKEN` (the bot-github user's, write on `coredev/sona-go` only; none, and so no report, by hand). Until Forgejo's CI replaces `ci.yml`, `ci.yml` keeps its own copies of these jobs |
 | `build-deps.yml` | Push to main changing `build/windows/gstreamer.sha256` or `build/darwin/gstreamer.sha256`; dispatch | Mirrors the pinned GStreamer packages as assets of the `build-deps` prerelease (never "latest", no `v*` tag). A Windows and a macOS job restore them from the setup actions' cache entry, fall back to gstreamer.freedesktop.org, check each against its pin and upload it. `build/gstreamer-fetch.sh` downloads from the mirror first. After bumping GStreamer, let this run on main before a release, or dispatch it |
-| `images.yml` | `build/ci/**` or `go.mod` change (pull requests of this repository too), weekly, dispatch | Builds the CI image (below) |
+| `images.yml` | `build/ci/**` or `go.mod` change on any branch (the mirror carries pull requests' branches from git.coredev.uk), weekly, dispatch | Builds the CI image (below) |
 | `golden-update.yml`, `nix-vendor-hash.yml`, `nix-branch.yml` | See `ci-and-secrets.md` | Commit as the bot-cecil App: golden updates, the Nix `vendorHash` of `build/linux/nix/package.nix`, the flake's `nix` branch |
 | `cache-prune.yml` | After each CI run on main (`workflow_run`) | Prunes caches ("Caches"); checks out and runs nothing from the repository |
 | `pr-title.yml` | Pull requests | Conventional Commits title |
 | `issue-labels.yml` | Issues | The issue forms' `platform/*` and `area/*` labels (`cmd/issuelabels`) |
 | `live.yml` | Weekly | Apple Music contract tests, private mode |
 | `fuzz.yml` | Sundays 04:41 UTC, dispatch with `fuzztime` | Every Go fuzz target, one job per target ("Fuzzing") |
-| `release-please.yml`, `release.yml` | See `release.md` | The release PR and tag; builds, smoke-tests, attests and publishes the three platforms (nightly rc, dry run, prerelease) |
+| `release.yml` | A `v*` tag the push mirror carries from git.coredev.uk; dispatch (dry run). See `release.md` | Waits for the tagged commit's CI statuses there; builds, smoke-tests, attests and publishes the three platforms (release, rc), or only builds them (dry run) |
 | `release-secrets.yml` | Monthly, dispatch | Checks the release secrets resolve |
 | `zizmor.yml` | Pull requests changing `.github/` | zizmor's security audit of the workflows and actions; the findings it accepts are in `.github/zizmor.yml`, each with its reason |
 | `renovate.yaml` | Schedule | Dependency updates |
@@ -138,7 +138,7 @@ Every tool is fixed to a version and a checksum in the repository before it runs
 
 ## Rules for workflow changes
 
-- Trigger pull requests with `pull_request`, never `pull_request_target` or `workflow_run`. The two `workflow_run` triggers react to CI on main only: `cache-prune.yml` to its pushes, running no repository code, and `release.yml` to its scheduled run of this repository (the plan job's `if`), building the commit that run tested.
+- Trigger pull requests with `pull_request`, never `pull_request_target` or `workflow_run`. The one `workflow_run` trigger, `cache-prune.yml`'s, reacts to CI on main only and runs no repository code.
 - Start from `permissions: contents: read` and widen per job only where needed.
 - Pin every action to a full commit SHA with the version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Renovate keeps pins current.
 - `persist-credentials: false` on every checkout that doesn't push.
