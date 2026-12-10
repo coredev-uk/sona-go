@@ -1,3 +1,6 @@
+> [!WARNING]
+> This repository has moved to **[git.coredev.uk/coredev/sona-go](https://git.coredev.uk/coredev/sona-go)**. GitHub is a read-only mirror: to open an issue or contribute, go there.
+
 <img src="build/appicon.svg" alt="" width="100" align="left">
 
 ### Sona
