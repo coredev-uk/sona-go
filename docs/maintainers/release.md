@@ -28,7 +28,7 @@ A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple
    - `plan`: the tag must equal `VERSION` and tag a commit of `main`.
    - `checks`: waits (up to 90 minutes) for the required CI statuses of the tagged commit on git.coredev.uk: the three gathers of the push run and `native / macOS` and `native / Windows`. Red or missing after the wait fails the run.
    - `linux`, `macos`, `windows` (environment `release`, in parallel): each builds and smoke-tests its files with `VERSION` in `main.version`, attests their build provenance and keeps them as the `linux-release`, `macos-release` and `windows-release` run artifacts. `linux` also writes its `SHA256SUMS`.
-   - `publish` (environment `release`, as bot-cecil): checks the Linux checksums, makes the draft release from the changelog section (`--verify-tag`: the tag exists), signs the update manifests and `release.json`, writes one `SHA256SUMS` over everything and attests it, uploads everything to the draft (`--clobber`) and publishes it as `Sona X.Y.Z`, marked latest. `releases/latest` never returns a draft, so the update notice, AppImageUpdate and the self-updaters only see a release once its files are on it.
+   - `publish` (environment `release`, with the job's own `GITHUB_TOKEN`): checks the Linux checksums, makes the draft release from the changelog section (`--verify-tag`: the tag exists), signs the update manifests and `release.json`, writes one `SHA256SUMS` over everything and attests it, uploads everything to the draft (`--clobber`) and publishes it as `Sona X.Y.Z`, marked latest. `releases/latest` never returns a draft, so the update notice, AppImageUpdate and the self-updaters only see a release once its files are on it.
 5. Check a download: `sha256sum -c SHA256SUMS` and `gh attestation verify sona_X.Y.Z_amd64.deb --repo coredev-uk/sona-go` (any file; the attestation is the build's signed provenance from the workflow's OIDC token).
 6. Stable releases only (never an rc): update the AUR `sona-bin` package by hand. Unpack `sona-bin-<v>-aur.tar.gz` (`PKGBUILD`, `.SRCINFO`, the 0BSD `LICENSE`).
    - First time: `git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/sona-bin.git` (AUR user `coredev`), copy the three files in, `git add PKGBUILD .SRCINFO LICENSE`, commit, `git push`.
@@ -174,7 +174,7 @@ Before merging a release PR, install the release candidate's files:
 ### Repository settings the release needs
 
 - On git.coredev.uk: squash merging, the merge message the PR title. A protected-tag rule on `v*` lets only the Forgejo `Release` and `CI` workflows' job token and admins create tags. The variable `SONA_RELEASE_AUDIENCE` is the audience of bot-cecil's Authorized Integration "sona-go release PR" ([ci-and-secrets.md](ci-and-secrets.md)).
-- On GitHub: the `release` environment allows branch `main` and tags `v*`, the refs of the tag push and of the dry run's checks; the `release tags` ruleset keeps `v*` tags immutable, and lets only repository admins, the bot-cecil App and the push mirror's deploy key create them.
+- On GitHub: the `release` environment allows branch `main` and tags `v*`, the refs of the tag push and of the dry run's checks; the `release tags` ruleset keeps `v*` tags immutable, and lets only repository admins and the push mirror's deploy key create them.
 - `release.yml` has a `push: tags` trigger and nothing else that starts it but a dispatch (the dry run).
 
 ## 1. Automated gates
