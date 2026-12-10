@@ -1,0 +1,384 @@
+# The macOS and Windows builds of a commit Forgejo is testing, which Forgejo's CI (.forgejo/workflows/
+# ci.yml, job `native`) dispatches here through the API (docs/maintainers/ci-workflows.md, "Forgejo"). The
+# GitHub-hosted runners are free for this public repository. Run by hand (Actions > native > Run workflow)
+# it builds a commit and reports nowhere.
+#
+# The jobs are ci.yml's own (macos-build, macos-test, windows), run for the `sha` input; ci.yml keeps
+# its copies until Forgejo's CI replaces it, and then these are the only ones. The statuses `native /
+# macOS` and `native / Windows` go back to the commit on git.coredev.uk when the `native` environment
+# holds FORGEJO_TOKEN (the bot-github user's, write on coredev/sona-go only); Forgejo set them pending when
+# it dispatched. Nothing here writes to this repository, and the token is read only by the two `report`
+# jobs, which run no repository code.
+name: native
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "The commit to build (it has to be on GitHub: the push mirror carries it)"
+        required: true
+        type: string
+      macos:
+        description: Run the macOS job
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      windows:
+        description: Run the Windows job
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      full:
+        description: The nightly's pass (macOS UI shards too)
+        type: choice
+        options: ["true", "false"]
+        default: "false"
+      forgejo_run:
+        description: The Forgejo run that dispatched this (a link in the statuses), empty by hand
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: native-${{ inputs.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # macOS: the production build, go vet, and the core and playback tests with the real CDM and
+  # Seatbelt (platforms.md, "Platform support"). macOS uses the official GStreamer packages
+  # release.yml's build uses, not devenv. GitHub runs at most five macOS jobs at a time for the
+  # whole account, so one job leaves room for the rest. Go's caches are saved on main (once a
+  # day) and restored everywhere.
+  macos-build:
+    name: macOS build, vet, core and playback tests
+    if: ${{ inputs.macos == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_fts5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-macos
+        id: setup
+        with:
+          flavor: mac-race-core-1
+
+      # Every cgo object and the link itself must target the same macOS
+      # (build/darwin/MIN_MACOS, exported by setup-macos); ld warns otherwise.
+      - name: Build bin/sona (production, no deployment-target warnings)
+        run: |
+          go build -tags mygo_noinspector,sqlite_fts5 -ldflags "$(build/ldflags.sh --goos darwin --no-credentials)" -o bin/sona ./cmd/sona 2>&1 | tee "$RUNNER_TEMP/build.log"
+          .github/ci/no-deploy-warnings.sh "$RUNNER_TEMP/build.log"
+          otool -l bin/sona | grep -A4 LC_BUILD_VERSION
+
+      - name: go vet
+        run: go vet ./...
+
+      # The playback tests run the real-CDM and sandbox tests with the macOS
+      # CDM (mac_arm64), which the job downloads and caches as Linux's does.
+      - uses: ./.github/actions/setup-cdm
+
+      - name: go test -race (core, playback)
+        env:
+          SONA_CDM_REQUIRE: "1"
+        run: |
+          .github/ci/test.sh core 1 1 2>&1 | tee "$RUNNER_TEMP/test.log"
+          TEST_FLAGS=-count=1 .github/ci/test.sh playback 1 1 2>&1 | tee -a "$RUNNER_TEMP/test.log"
+          .github/ci/no-deploy-warnings.sh "$RUNNER_TEMP/test.log"
+
+      - uses: ./.github/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-macos-core-playback
+          check: ${{ job.status == 'success' }}
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+
+  # The UI packages' `go test -race` on macOS, in two shards (shard.sh): the
+  # nightly's pass only (`full`).
+  macos-test:
+    name: macOS tests (${{ matrix.pool }} ${{ matrix.index }}/${{ matrix.count }})
+    if: ${{ inputs.macos == 'true' && inputs.full == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pool: ui, index: 1, count: 2 }
+          - { pool: ui, index: 2, count: 2 }
+    env:
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_fts5
+      # A UI package under -race beside the shard's other packages on a shared
+      # macOS runner can pass go test's 10 minutes (the player's did on the
+      # nightly of 2026-11-22): a hang guard, not a speed limit (site/src/content/docs/contributing/test-reference.md,
+      # "Timing in tests"), kept under the job's 30 minutes so a hang still
+      # dumps its goroutines.
+      TEST_FLAGS: -timeout 25m
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-macos
+        id: setup
+        with:
+          flavor: mac-race-${{ matrix.pool }}-${{ matrix.index }}
+
+      - name: go test -race (no deployment-target warnings)
+        env:
+          POOL: ${{ matrix.pool }}
+          INDEX: ${{ matrix.index }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          .github/ci/test.sh "$POOL" "$INDEX" "$COUNT" 2>&1 | tee "$RUNNER_TEMP/test.log"
+          .github/ci/no-deploy-warnings.sh "$RUNNER_TEMP/test.log"
+
+      - uses: ./.github/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-macos-${{ matrix.pool }}-${{ matrix.index }}
+          check: ${{ job.status == 'success' }}
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+
+  # Windows: GStreamer and the MSVC-built CDM shim DLL, the build, the previews, the
+  # CDM, sandbox and host tests.
+  windows:
+    name: Windows build
+    if: ${{ inputs.windows == 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      # mattn/go-sqlite3 needs cgo: the runner's MinGW-w64 gcc. MyGo itself
+      # is pure Go on Windows.
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_fts5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Where Go's caches are
+        id: dirs
+        run: |
+          echo "build=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
+
+      # The key follows install-gstreamer.sh too: Go reuses a linked test binary
+      # from its cache without noticing that cgo's link flags changed. The date
+      # in it makes a run on main save at most once a day (setup-linux does
+      # the same for the Linux jobs); a pull request only restores.
+      - name: Work out the cache key
+        id: keys
+        env:
+          HASH: ${{ hashFiles('go.mod', 'go.sum', 'build/windows/install-gstreamer.sh') }}
+        run: |
+          stamp=$(date -u +%Y%m%d)
+          {
+            echo "key=go-windows-$HASH-$stamp-$GITHUB_RUN_ID"
+            echo "restore=go-windows-$HASH-"
+            echo "fresh=go-windows-$HASH-$stamp-"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Restore Go's modules and builds
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.dirs.outputs.build }}
+            ${{ steps.dirs.outputs.mod }}
+          key: ${{ steps.keys.outputs.key }}
+          restore-keys: ${{ steps.keys.outputs.restore }}
+
+      # The official GStreamer packages (cgo links them) and the CDM shim DLL
+      # (built with MSVC, the ABI of Google's CDM).
+      - uses: ./.github/actions/setup-windows
+
+      - name: go vet (cgo on)
+        run: gcc --version && go vet ./...
+
+      - name: Build sona.exe
+        run: |
+          go build -tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false \
+            -ldflags "$(build/ldflags.sh --goos windows --no-credentials)" -o bin/sona.exe ./cmd/sona
+          ls -l bin/sona.exe
+
+      - name: Build playspike.exe
+        run: go build -trimpath -buildvcs=false -o bin/playspike.exe ./cmd/playspike
+
+      # The program must start: GStreamer's DLLs resolve and the link is sound.
+      - name: playspike starts
+        run: |
+          out=$(bin/playspike.exe -h 2>&1 || true)
+          printf '%s\n' "$out" | head -n 6
+          grep -q 'Usage of' <<<"$out"
+          "$PKG_CONFIG" --libs gstreamer-1.0 gstreamer-app-1.0
+
+      # The pipeline end to end with no secret: two 30-second previews (the
+      # developer token only: no Music User Token, no CDM) through the engine,
+      # the host child and GStreamer's decoders, to fakesink. This build
+      # links the installed GStreamer; the packaged one is smoke-tested by
+      # release.yml (build/windows/smoke.sh). It needs Apple's catalogue and
+      # clips over the network, which a runner now and then cannot reach:
+      # playspike ends with status 75 when the network failed (cmd/playspike,
+      # networkError) and 1 when the player did, so only a 75 is run again,
+      # up to four attempts with a growing wait between them. Any other
+      # failure, or a fourth 75, fails the step.
+      - name: Preview playback (fakesink)
+        env:
+          SONA_PRIVATE: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/preview" # no .env to find
+          cd "$RUNNER_TEMP/preview"
+          unset MUSIC_USER_TOKEN SONA_CDM_SHIM
+          attempts=4
+          for attempt in $(seq 1 "$attempts"); do
+            rc=0
+            timeout 600 "$GITHUB_WORKSPACE/bin/playspike.exe" -preview -sink fakesink -storefront us >preview.out 2>&1 || rc=$?
+            cat preview.out
+            if [ "$rc" -ne 75 ] || [ "$attempt" -eq "$attempts" ]; then break; fi
+            wait=$((20 * 3 ** (attempt - 1)))
+            echo "::warning title=Preview playback::the network failed (attempt $attempt of $attempts); trying again in ${wait}s"
+            sleep "$wait"
+          done
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=Preview playback::playspike exited with status $rc (75: the network failed on every attempt)"
+            exit 1
+          fi
+          grep -q 'preview advancing' preview.out
+          grep -q 'next preview playing' preview.out
+
+      # Motion artwork plays through Windows' own Media Foundation (MyGo's
+      # ui/video, internal/ui/media), no GStreamer: a generated H.264 clip
+      # (x264enc, from the installed GStreamer's gst-launch-1.0) is opened the
+      # way MotionCover does, becomes Ready once a ui.Video builds it, shows a
+      # moving picture and loops. The test also logs what the PR reports: the
+      # open and first-picture time over five opens, and the gap at the loop
+      # point. A skipped test fails the step: a runner with no Media
+      # Foundation must not read as a pass. Only the test of a platform with no
+      # decoder, and the one that needs a file of the motion cache, may skip.
+      - name: Motion artwork (Media Foundation) tests
+        run: |
+          .github/ci/strict-test.sh "$RUNNER_TEMP/media.log" --lines 120 \
+            --pass TestOpenMotion --pass TestOpenMotionOfAFileThatIsNotAVideo \
+            --pass TestNativePlaysAndLoops --pass TestNativeOpenTime \
+            --allow-skip 'TestOpenMotionWithoutDecoder|TestMotionFileOfTheCache' \
+            -- go test -count=1 -timeout 10m -v ./internal/ui/media/
+
+      # Discord presence over a named pipe (internal/discord/ipc_windows.go):
+      # a pipe this test serves carries the handshake and the activity, and
+      # one whose server is another user's gets nothing (docs/security-review.md,
+      # "Discord IPC sockets").
+      - name: Discord pipe tests
+        run: go test -count=1 -timeout 5m -v ./internal/discord/
+
+      # Google's CDM, downloaded and verified the way Sona does, loaded
+      # through the shim DLL (SONA_CDM_SHIM, set by setup-windows).
+      - name: CDM tests
+        env:
+          SONA_CDM_REQUIRE: "1"
+        run: go test -count=1 -timeout 10m ./internal/playback/widevine/ ./internal/playback/cdm/...
+
+      # The CDM host child's AppContainer sandbox (docs/security-review.md,
+      # "Windows sandbox"): a probe child and the host run in it. With
+      # SONA_CDMHOST_REQUIRE_SANDBOX set, a runner that refuses AppContainers
+      # fails these instead of skipping them, and a skip fails the step, but
+      # for TestSandboxedHostReportsMMCSS: it plays to a real render endpoint,
+      # and windows-2025 runners have none (#313; it runs on a PC).
+      - name: Sandbox tests
+        env:
+          SONA_CDM_REQUIRE: "1"
+          SONA_CDMHOST_REQUIRE_SANDBOX: "1"
+          SONA_APPCONTAINER_REQUIRE: "1"
+        run: |
+          .github/ci/strict-test.sh "$RUNNER_TEMP/sandbox.log" --allow-skip 'TestSandboxedHostReportsMMCSS ' \
+            -- go test -count=1 -timeout 15m -v -run 'AppContainer|SandboxedHost|SandboxLoadsCDM|SandboxGaps|GrantAccess|RemoveSandbox|RemoveProfiles|ReadFolders|EnvHelpers' \
+            ./internal/playback/cdmhost/ ./internal/appcontainer/ ./internal/addons/sandbox/
+
+      # The host child, GStreamer and the engine on Windows, against fakesink
+      # and the real CDM.
+      - name: Host and engine tests
+        env:
+          SONA_CDM_REQUIRE: "1"
+          SONA_CDMHOST_REQUIRE_SANDBOX: "1"
+        run: |
+          rc=0
+          .github/ci/strict-test.sh "$RUNNER_TEMP/cdmhost.log" -- go test -count=1 -timeout 10m -v ./internal/playback/cdmhost/ || rc=1
+          go test -count=1 -timeout 20m ./internal/playback/gst/ ./internal/playback/native/ ./internal/playback/gstbundle/ || rc=1
+          exit $rc
+
+      - name: Save Go's modules and builds
+        if: ${{ always() && github.ref == 'refs/heads/main' && !startsWith(steps.cache.outputs.cache-matched-key, steps.keys.outputs.fresh) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.dirs.outputs.build }}
+            ${{ steps.dirs.outputs.mod }}
+          key: ${{ steps.keys.outputs.key }}
+
+
+  # Writes the result back to the commit on Forgejo. No repository code runs here.
+  report-macos:
+    name: Report macOS
+    needs: [macos-build, macos-test]
+    if: ${{ always() && inputs.macos == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: native
+    steps:
+      - name: Post native / macOS
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+          RESULTS: ${{ toJSON(needs) }}
+          SHA: ${{ inputs.sha }}
+          CONTEXT: native / macOS
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/ci/forgejo-status.sh
+  report-windows:
+    name: Report Windows
+    needs: [windows]
+    if: ${{ always() && inputs.windows == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: native
+    steps:
+      - name: Post native / Windows
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+          RESULTS: ${{ toJSON(needs) }}
+          SHA: ${{ inputs.sha }}
+          CONTEXT: native / Windows
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/ci/forgejo-status.sh
