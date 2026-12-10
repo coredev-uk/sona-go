@@ -1,0 +1,130 @@
+# The CI image (build/ci/Containerfile), built on the `docker` lane (a Docker daemon in a Kata VM
+# next to the job) and pushed to git.coredev.uk/coredev/sona-ci:<tag> (build/ci/tag.sh: the
+# Containerfile's hash with the Go and gotestsum versions of go.mod). amd64 only: the cluster's
+# nodes are amd64. The package is public, so everything reads it anonymously
+# (.forgejo/ci/find-image.sh); only this workflow writes it, with bot-registry's token, the
+# repository secret REGISTRY_PUSH_TOKEN.
+#
+# Who may publish what. The tag every other run pulls is written only by a run on main (a push,
+# the weekly run, a dispatch); any other ref publishes pr-<tag>, which only pull request runs
+# read. There is no build-provenance attestation to check: the secret reaches only runs of this
+# repository (a fork's pull request gets no secrets), and every consumer pins the digest it found
+# (docs/maintainers/ci-and-secrets.md, "Where the images come from"). A pull request's CI waits
+# for the image (ci.yml, "CI image"); the weekly run and a dispatch rebuild it to pick up the
+# distribution's updates, and CI pins the digest it finds, so a rebuild never changes a run in
+# progress. A run on main also moves `main` to the image, which only warms the CI nodes' image
+# stores (home-ops, forgejo-runner): no job runs from it.
+#
+# The Linux release build image (build/linux/release/Containerfile) is not published: release.sh
+# builds it in the release job.
+name: Images
+
+on:
+  # Every branch: a pull request's branch publishes pr-<tag>.
+  push:
+    paths:
+      - build/ci/**
+      - go.mod
+      - .forgejo/workflows/images.yml
+      - .forgejo/ci/find-image.sh
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+env:
+  IMAGE: git.coredev.uk/coredev/sona-ci
+
+jobs:
+  # Which tag the CI image has, and whether it must be built.
+  plan:
+    name: CI image tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      prefix: ${{ steps.plan.outputs.prefix }}
+      args: ${{ steps.plan.outputs.args }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only main publishes the tag itself; any other ref publishes pr-<tag>. A push that finds an
+      # image already there builds nothing; the weekly run and a dispatch always rebuild.
+      - name: Name the image and look for it
+        id: plan
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          REF: ${{ forgejo.ref }}
+        run: |
+          tag=$(build/ci/tag.sh)
+          prefix=pr-
+          lookup=pull_request
+          if [ "$REF" = refs/heads/main ]; then
+            prefix=
+            lookup=push
+          fi
+          {
+            echo "tag=$tag"
+            echo "prefix=$prefix"
+            echo "args=$(build/ci/tag.sh args)"
+          } >>"$GITHUB_OUTPUT"
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          elif EVENT=$lookup .forgejo/ci/find-image.sh --check; then
+            echo "build=false" >>"$GITHUB_OUTPUT"
+            echo "an image of $tag exists"
+          else
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: CI image (amd64)
+    needs: plan
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: docker
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        env:
+          TAG: ${{ needs.plan.outputs.prefix }}${{ needs.plan.outputs.tag }}
+          ARGS: ${{ needs.plan.outputs.args }}
+        run: |
+          # shellcheck disable=SC2086
+          docker build --pull $ARGS \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "$IMAGE:$TAG" -f build/ci/Containerfile build/ci
+
+      - name: Push the image
+        env:
+          # bot-registry's write:package token.
+          REGISTRY_PUSH_TOKEN: ${{ secrets.REGISTRY_PUSH_TOKEN }}
+          TAG: ${{ needs.plan.outputs.prefix }}${{ needs.plan.outputs.tag }}
+          REF: ${{ forgejo.ref }}
+        run: |
+          docker login git.coredev.uk -u bot-registry --password-stdin <<<"$REGISTRY_PUSH_TOKEN"
+          docker push "$IMAGE:$TAG"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")
+          echo "### Pushed $IMAGE:$TAG" >>"$GITHUB_STEP_SUMMARY"
+          echo "$digest" >>"$GITHUB_STEP_SUMMARY"
+          # The moving `main` tag follows the newest image a run on main published, so the
+          # cluster's CI nodes can pre-pull it (home-ops, forgejo-runner).
+          if [ "$REF" = refs/heads/main ]; then
+            docker tag "$IMAGE:$TAG" "$IMAGE:main"
+            docker push "$IMAGE:main"
+            echo "### Moved $IMAGE:main to it" >>"$GITHUB_STEP_SUMMARY"
+          fi

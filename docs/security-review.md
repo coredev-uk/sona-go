@@ -757,7 +757,7 @@ The controls live in [maintainers/ci-and-secrets.md](maintainers/ci-and-secrets.
 
 - Every tool the release build runs is fixed to a version and checked against a hash kept in the repository before it runs; the Go toolchain archive is checked against its published SHA-256; a release, nightly or prerelease run restores and saves no Go cache.
 - `makensis` runs on the package folder before the update archive exists, and the folder must hash the same afterwards.
-- A tag is never trusted by name: main, the nightly and the release use the CI image only after `build/ci/find-image.sh` verifies `images.yml`'s build provenance on `refs/heads/main`, by digest. Base images in the Containerfiles are named by digest. A pull request's image build writes `pr-<tag>`, never `<tag>`.
+- A tag is never trusted by name: main, the nightly and the release use only the `<tag>` image of the CI image, never a `pr-<tag>`, and by digest (`.forgejo/ci/find-image.sh`; no attestation backs it: `ci-and-secrets.md`, "Where the images come from"). Base images in the Containerfiles are named by digest. A pull request's image build writes `pr-<tag>`, never `<tag>`.
 - The release bot's App key is held by octo-sts, not by GitHub; jobs exchange their OIDC token for an installation token under a trust policy in `.github/chainguard/`. The "release tags" ruleset restricts creating, updating and deleting `v*` tags to repository admins and the bot.
 
 ## Findings

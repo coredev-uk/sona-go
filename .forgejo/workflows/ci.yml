@@ -6,7 +6,7 @@
 #
 # The jobs are fewer and larger than on GitHub (each costs a pod start and a cache restore here):
 #   changes     which files changed, so which jobs run (.github/ci/changes.sh, the same script)
-#   image       the CI image of this commit, found on ghcr (.forgejo/ci/find-image.sh)
+#   image       the CI image of this commit, found on git.coredev.uk (.forgejo/ci/find-image.sh)
 #   check       the lint legs, the checks and the vulnerability scan, as steps of one job
 #   test        the core packages under -race
 #   playback    the playback packages: real CDM, user namespaces, a PipeWire daemon (a Kata VM)
@@ -103,9 +103,8 @@ jobs:
           groups=$(jq -c --argjson n "$n" '[range(0; $n) as $i | {id: ($i + 1), name: "\($i + 1) of \($n)", rows: [to_entries[] | select(.key % $n == $i) | .value]}] | map(select(.rows | length > 0))' <<<"$rows")
           echo "groups=$groups" | tee -a "$GITHUB_OUTPUT"
 
-  # The image the Linux jobs run in (build/ci/Containerfile, built by images.yml on GitHub from the
-  # mirror's push). The job pins the digest found here, so the weekly rebuild never changes a run
-  # in progress, and the digest keys Go's caches.
+  # The image the Linux jobs run in (build/ci/Containerfile, built by images.yml here). The job pins the digest found
+  # here, so the weekly rebuild never changes a run in progress, and the digest keys Go's caches.
   image:
     name: CI image
     needs: changes
@@ -124,7 +123,6 @@ jobs:
         id: find
         env:
           EVENT: ${{ forgejo.event_name }}
-          GITHUB_READ_TOKEN: ${{ secrets.MIRROR_READ_TOKEN }}
         run: .forgejo/ci/find-image.sh
 
   # What `check` runs (justfile; devenv shell -- check): the same six builds as GitHub's four legs,

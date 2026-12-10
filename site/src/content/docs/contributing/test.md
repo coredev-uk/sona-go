@@ -64,14 +64,12 @@ When a change moves the picture on purpose:
 - On a Mac, or any machine whose text differs from CI's, ask a maintainer to regenerate the goldens on your pull request, or update them in the CI image:
 
   ```sh
-  image=ghcr.io/coredev-uk/sona-ci:$(build/ci/tag.sh)
-  podman pull "$image"
-  gh attestation verify "oci://$image" -R coredev-uk/sona-go \
-    --signer-workflow coredev-uk/sona-go/.github/workflows/images.yml --source-ref refs/heads/main
-  podman run --rm -v "$PWD":/src -w /src -e MYGO_GPU=0 "$image" go test ./internal/ui/... -update
+  image=git.coredev.uk/coredev/sona-ci:$(build/ci/tag.sh)
+  podman pull --platform linux/amd64 "$image"
+  podman run --rm --platform linux/amd64 -v "$PWD":/src -w /src -e MYGO_GPU=0 "$image" go test ./internal/ui/... -update
   ```
 
-  The tag is writable by any workflow of the repository; the build provenance is not, so verify it before you run the image. A change of your own to `build/ci` is built as `pr-<tag>` and has none: build it by hand. CI is the reference: an arm64 machine may draw text a hair differently from its amd64 runners, so push and check the run.
+  The image is amd64 only: on an Apple-silicon Mac it runs under emulation, slowly, and may draw text a hair differently from CI's runners. CI is the reference, so push and check the run. A change of your own to `build/ci` is built as `pr-<tag>`: build it by hand.
 
 Small marks on artwork have two more checks, the overlay assertions and the marks contact sheet ([Test Reference](/contributing/test-reference/#overlay-checks)).
 
