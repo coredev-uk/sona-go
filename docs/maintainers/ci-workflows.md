@@ -33,14 +33,13 @@ What each workflow does (Sona's CI runs on git.coredev.uk; GitHub keeps the macO
 
 ## GitHub workflows
 
-`.github/workflows/`: what stays on GitHub. Everything else is on Forgejo ("Forgejo", below).
+`.github/workflows/`: what stays on GitHub. Everything else, the CI image build included (`images.yml`), is on Forgejo ("Forgejo", below).
 
 | Workflow | When | What |
 |---|---|---|
 | `native.yml` | Dispatch only (Forgejo's CI sends it; by hand with a `sha`) | The macOS and Windows jobs (`macos-build`, `macos-test`, `windows`) for one commit, on GitHub-hosted runners, then `report-macos` and `report-windows` post `native / macOS` and `native / Windows` back to the commit on git.coredev.uk with the `native` environment's `FORGEJO_TOKEN` (the bot-github user's, write on `coredev/sona-go` only; none, and so no report, by hand) |
 | `windows-playback.yml` | Weekly, dispatch; from main, `live` environment | playspike on windows-2025 plays a full track privately through the CDM host child to `fakesink`; its last line says whether Apple licensed the host. A failing weekly run opens an issue |
 | `build-deps.yml` | Push to main changing `build/windows/gstreamer.sha256` or `build/darwin/gstreamer.sha256`; dispatch | Mirrors the pinned GStreamer packages as assets of the `build-deps` prerelease (never "latest", no `v*` tag). A Windows and a macOS job restore them from the setup actions' cache entry, fall back to gstreamer.freedesktop.org, check each against its pin and upload it. `build/gstreamer-fetch.sh` downloads from the mirror first. After bumping GStreamer, let this run on main before a release, or dispatch it |
-| `images.yml` | `build/ci/**` or `go.mod` change on any branch (the push mirror carries pull requests' branches from git.coredev.uk), weekly, dispatch | Builds the CI image (below) |
 | `release.yml` | A `v*` tag the push mirror carries from git.coredev.uk; dispatch (dry run). See `release.md` | Waits for the tagged commit's CI statuses on Forgejo; builds, smoke-tests, attests and publishes the three platforms (release, rc), or only builds them (dry run) |
 | `release-secrets.yml` | Monthly, dispatch | Checks the release secrets resolve |
 | `live.yml` | Weekly | Apple Music contract tests, private mode |
