@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.9.0](https://github.com/coredev-uk/sona-go/compare/v0.8.0...v0.9.0) (2026-12-10)
+
+
+### Features
+
+* **home:** a larger greeting that uses your Apple Music name ([#737](https://github.com/coredev-uk/sona-go/issues/737)) ([be9d0b7](https://github.com/coredev-uk/sona-go/commit/be9d0b78fda4777570f0ff767e2941c3d3408662))
+* **motion:** let users keep motion going on battery power ([#774](https://github.com/coredev-uk/sona-go/issues/774)) ([7882768](https://github.com/coredev-uk/sona-go/commit/788276889b61c5742beb2f1212042d476d12cd03))
+* **playback:** add +6 dB of volume headroom behind a true-peak limiter ([#777](https://github.com/coredev-uk/sona-go/issues/777)) ([0c0adf3](https://github.com/coredev-uk/sona-go/commit/0c0adf3b603f204fe5b8121c15f3584b8a9b6580))
+* **playback:** choose Spatial Audio's mix by output, and play Dolby Atmos through macOS's spatializer ([#782](https://github.com/coredev-uk/sona-go/issues/782)) ([9c814c4](https://github.com/coredev-uk/sona-go/commit/9c814c4251cd0ecb3835b69819f3c746ae2d7900))
+* **playback:** crossfade that fades out early and lands on the music ([#778](https://github.com/coredev-uk/sona-go/issues/778)) ([55dca7c](https://github.com/coredev-uk/sona-go/commit/55dca7cefdad1689cf09d9a482abd0b6b30eb6a0))
+* **replay:** each page of the reel plays its song's preview ([#759](https://github.com/coredev-uk/sona-go/issues/759)) ([498f4e7](https://github.com/coredev-uk/sona-go/commit/498f4e7516d2d11a212691b6c03ec77de7161296))
+* **replay:** play reel songs from their chorus ([#795](https://github.com/coredev-uk/sona-go/issues/795)) ([f922fd7](https://github.com/coredev-uk/sona-go/commit/f922fd7dfb6b7da0aa4cfec08e70814553f48df0))
+* **replay:** Replay in the app ([#757](https://github.com/coredev-uk/sona-go/issues/757)) ([eba49d1](https://github.com/coredev-uk/sona-go/commit/eba49d14e2346d773a8f481bf25feae83f9d06f0))
+* **replay:** the highlight reel ([#758](https://github.com/coredev-uk/sona-go/issues/758)) ([f8ef76b](https://github.com/coredev-uk/sona-go/commit/f8ef76badd1699d5c0e093d401c4b7e08a894509))
+* **ui:** Apple Digital Master badge and Dolby's double-D in the player ([#792](https://github.com/coredev-uk/sona-go/issues/792)) ([2992204](https://github.com/coredev-uk/sona-go/commit/2992204f062e3d0f31ef005d1ab3247d3bb382c3))
+* **ui:** drop the equaliser bars when paused ([#747](https://github.com/coredev-uk/sona-go/issues/747)) ([7b4474e](https://github.com/coredev-uk/sona-go/commit/7b4474e03552e32cc1447056a2535f1c0f5417fe))
+* **ui:** immersive washes breathe with the music ([#772](https://github.com/coredev-uk/sona-go/issues/772)) ([4295092](https://github.com/coredev-uk/sona-go/commit/4295092456829fc8a4bc30724c0df982a4410c52))
+* **ui:** show the Dolby Atmos logo on Atmos releases and shorten the Spatial Audio copy ([#788](https://github.com/coredev-uk/sona-go/issues/788)) ([fc49541](https://github.com/coredev-uk/sona-go/commit/fc4954159bcebb4173a73f36d705fdd57d6343a9))
+* **ui:** the now-playing bars follow the bass, mids and highs that play ([#768](https://github.com/coredev-uk/sona-go/issues/768)) ([7c398fa](https://github.com/coredev-uk/sona-go/commit/7c398fa2921b0b9b6b8636f4d68370c6b1df287e))
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/pressly/goose/v3 to v3.30.2 ([#705](https://github.com/coredev-uk/sona-go/issues/705)) ([305672d](https://github.com/coredev-uk/sona-go/commit/305672d0ff1c6c096e6b83c4ad408890fc24f7bc))
+* **deps:** update module golang.org/x/sys to v0.51.0 ([#805](https://github.com/coredev-uk/sona-go/issues/805)) ([4c85cd0](https://github.com/coredev-uk/sona-go/commit/4c85cd024a670c87a1208625089b8d40b6fc71d8))
+* **diagnostics:** anonymise what was played, looked at and searched for before copying ([#740](https://github.com/coredev-uk/sona-go/issues/740)) ([1398513](https://github.com/coredev-uk/sona-go/commit/139851325707c7190222f0520a702cf8926f4b10))
+* **levels:** read each band against its recent range so the bars move ([#770](https://github.com/coredev-uk/sona-go/issues/770)) ([9925dd7](https://github.com/coredev-uk/sona-go/commit/9925dd73f8c384af029f95459ed6b675a04c30d0))
+* **library:** focus an artist's detail once its albums are read ([#808](https://github.com/coredev-uk/sona-go/issues/808)) ([eab2ac0](https://github.com/coredev-uk/sona-go/commit/eab2ac0638759aec5817e586dd55b420503ad501))
+* **library:** keep the Songs find field and the URL in step ([#765](https://github.com/coredev-uk/sona-go/issues/765)) ([7751494](https://github.com/coredev-uk/sona-go/commit/7751494d58f67c9622d570721dc73a3eb0d8183e))
+* **library:** the Songs find keeps its rows while a find loads ([#756](https://github.com/coredev-uk/sona-go/issues/756)) ([047ba71](https://github.com/coredev-uk/sona-go/commit/047ba7124b03e4451b68eb0434fc614e73464ff6))
+* **motion:** refuse a stream whose frames overlap, and spell out copied box sizes ([#743](https://github.com/coredev-uk/sona-go/issues/743)) ([89cfb14](https://github.com/coredev-uk/sona-go/commit/89cfb14154a559bcf8e6880793aac1538bf09a21))
+* **playback:** a music video plays when its init segment has more than its video track ([#735](https://github.com/coredev-uk/sona-go/issues/735)) ([e41a790](https://github.com/coredev-uk/sona-go/commit/e41a790eee812e1e6c08fc799134f0f30be2c460))
+* **playback:** include stdint.h in the limiter element ([#801](https://github.com/coredev-uk/sona-go/issues/801)) ([0da2e44](https://github.com/coredev-uk/sona-go/commit/0da2e44f241a2ed6866096e780f3514efc7c3170))
+* **player:** the seek bar takes the pointer above the bar's right-hand controls ([#773](https://github.com/coredev-uk/sona-go/issues/773)) ([7a723df](https://github.com/coredev-uk/sona-go/commit/7a723df1fc04636412eb938d4522356db6604d44))
+* **replay:** keep the reel's next preview cached and its pause whole ([#763](https://github.com/coredev-uk/sona-go/issues/763)) ([6f08c7b](https://github.com/coredev-uk/sona-go/commit/6f08c7b0e58c4885fdfae8abcce3623aae24c62e))
+* **replay:** page charts from Apple's position and tidy their loading ([#764](https://github.com/coredev-uk/sona-go/issues/764)) ([fd8ad16](https://github.com/coredev-uk/sona-go/commit/fd8ad16d1520fbcd1fec576adebec1130b298a2a))
+* **replay:** the reel announces its answer and starts afresh per year ([#766](https://github.com/coredev-uk/sona-go/issues/766)) ([0f78c71](https://github.com/coredev-uk/sona-go/commit/0f78c710b2f50ad4b5ec3e660f4ddeaaf059ba54))
+* **ui:** make the immersive wash's reaction to the music visible ([#775](https://github.com/coredev-uk/sona-go/issues/775)) ([a44eb51](https://github.com/coredev-uk/sona-go/commit/a44eb511f30a9219a76035436c29ebd58d4593e7))
+* **ui:** no gap after the comma in tabular figures ([#755](https://github.com/coredev-uk/sona-go/issues/755)) ([9a17d3c](https://github.com/coredev-uk/sona-go/commit/9a17d3c89ad693dd22a35504b3923f8ea6044eb3))
+* **ui:** the now-playing bars wait for sound before they move ([#771](https://github.com/coredev-uk/sona-go/issues/771)) ([f4b1105](https://github.com/coredev-uk/sona-go/commit/f4b1105c24ea4f7d7bbc88bf4035206ea25b9cae))
+
 ## [0.8.0](https://github.com/coredev-uk/sona-go/compare/v0.7.0...v0.8.0) (2026-11-27)
 
 
