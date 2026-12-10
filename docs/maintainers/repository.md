@@ -84,10 +84,10 @@ nixpkgs), run `devenv update` and `nix flake update`, then `check`, `tests`,
 `play-spike`, `nix build .#sona-source` and the app, and commit
 `devenv.yaml`, `devenv.lock`, `flake.nix` and `flake.lock` together.
 
-Go is the one exception: `build/linux/nix/go.nix` builds Go 1.27.4 from its
-source tarball on the pinned nixpkgs, because nixos-unstable still ships 1.27.3
-(GO-2026-6859 needs 1.27.4; it is in staging-next only). `devenv.nix` and the
-Nix package both use it. When the nixpkgs you bump to has `go_1_27` at 1.27.4
+Go is the one exception: `build/linux/nix/go.nix` builds Go 1.27.5 from its
+source tarball on the pinned nixpkgs, because the pinned nixos-unstable ships
+1.27.3 (the December 2026 security release needs 1.27.5). `devenv.nix` and the
+Nix package both use it. When the nixpkgs you bump to has `go_1_27` at 1.27.5
 or newer, delete `go.nix` and go back to `pkgs.go_1_27`. A Go release bump
 changes `go.mod`, `build/ci/go.sha256`, `build/linux/release/Containerfile`
 (`GO_VERSION` and `GO_SHA256`), `go.nix`'s version and hash (all from
