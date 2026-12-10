@@ -1,0 +1,38 @@
+# Releases (docs/maintainers/release.md): knope keeps one release PR open on main with the next
+# version and its CHANGELOG.md section, from the Conventional Commit titles merged since the last
+# tag. Merging that PR tags the merge commit (.forgejo/workflows/release.yml), which reaches GitHub
+# through the push mirror, where release.yml builds, signs and publishes it.
+
+[package]
+# No version in a file but VERSION: knope reads the current one from the latest v* tag.
+versioned_files = ["VERSION"]
+changelog = "CHANGELOG.md"
+
+[[package.extra_changelog_sections]]
+name = "Performance"
+types = ["perf"]
+
+[[package.extra_changelog_sections]]
+name = "Reverts"
+types = ["revert"]
+
+# Run by .forgejo/workflows/release.yml on every push to main but the release PR's own merge. The
+# workflow then opens or updates the release PR itself: knope sends its token as a query parameter,
+# which Forgejo does not accept for the job's bot-cecil credential.
+[[workflows]]
+name = "prepare-release"
+
+[[workflows.steps]]
+type = "Command"
+command = "git switch -C release"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = "git commit -m \"chore: release $version\""
+
+[[workflows.steps]]
+type = "Command"
+command = "git push --force origin release"

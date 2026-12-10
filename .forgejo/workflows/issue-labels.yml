@@ -1,0 +1,49 @@
+# Labels an issue from the answers of its form (cmd/issuelabels): the form's `platform/*` and `area/*`
+# labels. The Forgejo twin of GitHub's issue-labels.yml: the same program, and the labels added through
+# the API with the job's token instead of `gh`.
+name: Issue labels
+
+on:
+  issues:
+    types: [opened, edited]
+
+concurrency:
+  group: issue-labels-${{ forgejo.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    name: Label from the form
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            go.mod
+            cmd/issuelabels
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Add the labels the answers call for
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          NUMBER: ${{ forgejo.event.issue.number }}
+          BODY: ${{ forgejo.event.issue.body }}
+          HAVE: ${{ join(forgejo.event.issue.labels.*.name, ',') }}
+        run: |
+          labels=$(printf '%s' "$BODY" | go run ./cmd/issuelabels -have "$HAVE" | paste -sd, -)
+          if [ -z "$labels" ]; then
+            echo "No form answers to label from."
+            exit 0
+          fi
+          jq -n --arg l "$labels" '{labels: ($l | split(","))}' |
+            curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
+              -X POST "$API/issues/$NUMBER/labels" -d @- >/dev/null
+          echo "Added: $labels"

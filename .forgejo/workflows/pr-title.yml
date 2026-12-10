@@ -1,0 +1,26 @@
+# The pull request title is a Conventional Commit: squash merges use it, and knope builds the
+# changelog and the next version from the titles. GitHub's twin uses amannn/action-semantic-pull-request,
+# which reads GitHub's API; this checks the same rule in bash.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  conventional-title:
+    name: Conventional Commits title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ forgejo.event.pull_request.title }}
+        run: |
+          types='feat|fix|perf|refactor|docs|test|ci|build|chore|revert'
+          if [[ $TITLE =~ ^($types)(\([^\)]+\))?!?:\ [^[:space:]] ]]; then
+            echo "ok: $TITLE"
+          else
+            echo "::error::\"$TITLE\" is not a Conventional Commits title: <type>[(scope)][!]: <subject>, type one of ${types//|/, }; the subject must not start with whitespace"
+            exit 1
+          fi

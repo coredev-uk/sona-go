@@ -82,6 +82,22 @@ What each GitHub Actions workflow does, the CI image, and the rules for changing
 - The tree has no findings in any of the six, so a new one fails the job whatever lines it touches. Fix it; a `//nolint` needs its reason on the same line.
 - `go tool mygo vet internal/ui` and `go run ./cmd/i18ntool extract -check` need nothing the image lacks.
 
+## Forgejo
+
+`.forgejo/workflows/` is Sona's CI on git.coredev.uk, run by the home cluster's runner; GitHub ignores the directory. Forgejo runs `.github/workflows` until `.forgejo/workflows` exists, so what is there replaces GitHub's copies at the cutover. The runner's labels for this repository: `sona-ci` (an unprivileged pod, 3Gi requested and 6Gi limit, 4 CPUs), `sona-ci-vm` (a Kata VM, privileged inside it, uid 1000: playback only) and `ubuntu-latest`; `nix` for the Nix jobs.
+
+| Workflow | What |
+|---|---|
+| `ci.yml` | Push to main, pull requests, the nightly (`schedule`) and dispatch. The jobs: `changes` (`changes.sh`, the same script), `image` (`.forgejo/ci/find-image.sh`: the image of this commit on ghcr, waiting for GitHub's `images.yml`), `check` (the lint legs, the checks and `govulncheck` as steps of one job), `test` (core, race), `playback` (`sona-ci-vm`), `ui` (the UI shards of `changes.sh`, dealt into two jobs, four on the nightly), `e2e` (and, on a push to main, the UI probe), `native` (dispatches `native.yml` when macOS or Windows files changed, and always on the nightly), the required checks `go` ("Go vet and test (-race)") and `ui-gate` ("UI tests (goldens)"), and on the nightly `nightly-tag`, which tags the commit `v<next>-rc.<n>` (`.forgejo/ci/rc-tag.sh`) when every job passed |
+| `release.yml` | knope keeps the release PR open (opened as bot-cecil); merging it tags `v<VERSION>` here |
+| `golden-update.yml`, `nix-vendor-hash.yml`, `nix-branch.yml` | As on GitHub, committing as bot-cecil through Authorized Integrations; `nix-branch.yml` reads the GitHub releases and runs on its schedule and on dispatch |
+| `pr-title.yml`, `issue-labels.yml`, `secret-scan.yml`, `fuzz.yml` | As on GitHub |
+
+- Jobs on `sona-ci` and `sona-ci-vm` run in `container: image: <ghcr ref>@<digest>` from `image`; `setup-linux` and `setup-cdm` are GitHub's composite actions, used as they are (`.forgejo/actions/finish-tests` replaces `finish-tests`, whose artifact action does not work against Forgejo).
+- No `permissions:`, `environment:` or `workflow_run`. The job token writes commit statuses on pull requests of this repository too, and secrets reach those runs; a fork's pull request gets neither.
+- The `native` job needs the repository secret `GITHUB_DISPATCH_TOKEN` (fine-grained, Actions read and write on `coredev-uk/sona-go` only; without it the statuses read `warning`) and the push mirror to have carried the commit to GitHub. A cancelled run cancels the GitHub run it started.
+- Secrets and variables of the Forgejo repository: `GITHUB_DISPATCH_TOKEN`, `GITHUB_READ_TOKEN` (read only: attestations and releases; optional for `find-image.sh`), and the variables `SONA_RELEASE_AUDIENCE`, `SONA_VENDORHASH_AUDIENCE`, `SONA_GOLDEN_AUDIENCE` and `SONA_NIXBRANCH_AUDIENCE`: the audiences of bot-cecil's Authorized Integrations "sona-go release PR", "sona-go vendorHash", "sona-go golden update" and "sona-go nix branch" (`forgejo admin user create-authorized-integration --username bot-cecil --issuer urn:forgejo:authorized-integrations:actions`, claim rules on `repository`, `event_name`, `ref` or `actor`, and `workflow_ref` of the workflow file, `--scope write:repository --repo coredev/sona-go`).
+
 ## Vulnerability scan
 
 The "Vulnerability scan" job runs `go tool govulncheck -show verbose -tags sqlite_fts5 ./...`. The tool is a `tool` of `go.mod`, so Renovate moves it like any module.

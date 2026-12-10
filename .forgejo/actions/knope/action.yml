@@ -1,0 +1,19 @@
+# Installs knope from its GitHub release, checked against the release's published SHA-256.
+# knope-dev/action downloads with the gh CLI, which the runner image doesn't have.
+name: knope
+description: Install knope
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.24.0
+        SHA256: 256a1e8bfafb63f49e8b649243767aae0f43c1a8f109a69a251993dcbd6a0c38
+      run: |
+        dir=$(mktemp -d)
+        curl -fsSL -o "$dir/knope.tgz" \
+          "https://github.com/knope-dev/knope/releases/download/knope/v$VERSION/knope-x86_64-unknown-linux-musl.tgz"
+        echo "$SHA256  $dir/knope.tgz" | sha256sum -c -
+        tar -xzf "$dir/knope.tgz" -C "$dir"
+        install -m 0755 "$dir/knope-x86_64-unknown-linux-musl/knope" /usr/local/bin/knope
+        knope --version
