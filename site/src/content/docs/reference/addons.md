@@ -9,7 +9,7 @@ An add-on is a program that runs beside Sona, hears what plays and may ask Sona 
 
 - It speaks **protocol v2**: one JSON object per line, in both directions, over its standard input and output.
 - It can be written in any language. `internal/cli/testdata/addon-client.sh` (shell) and `addon-client.py` (Python) are two complete clients; Sona's tests run both.
-- [coredev-uk/sona-addons](https://github.com/coredev-uk/sona-addons) (MIT) has complete add-ons to copy: a now-playing webhook, a Home Assistant bridge, a song.link action and a Python client.
+- [coredev/sona-addons](https://git.coredev.uk/coredev/sona-addons) (MIT) has complete add-ons to copy: a now-playing webhook, a Home Assistant bridge, a song.link action and a Python client.
 - The Go side is `internal/cli` (`addon.go`, `addon_session.go`).
 - `sona addons dev` runs a native add-on on Linux only for now, and a WebAssembly one on every system.
 
@@ -489,7 +489,7 @@ These rules are for native add-ons; a [WebAssembly add-on](#webassembly-add-ons)
 
 ### Developing an add-on
 
-[coredev-uk/sona-addons](https://github.com/coredev-uk/sona-addons) has samples that run under this command, a small Go client of the protocol and a fake Sona for tests.
+[coredev/sona-addons](https://git.coredev.uk/coredev/sona-addons) has samples that run under this command, a small Go client of the protocol and a fake Sona for tests.
 
 **See what your add-on is sent.** Turn on Settings → Diagnostics → Developer tools, then right-click any song, album, artist or playlist and choose **Inspect**. **What an add-on gets** shows the exact protocol JSON for that item: the `target` of an `invoke` and, for a song, the `track` of a `now-playing` event. Sona builds both with the code that talks to add-ons, and **Copy as JSON** puts them on the clipboard for your tests. Inspect is your own look at your own data, so it shows a private listen or a preview that an add-on would never see, and says so. It sends nothing anywhere.
 
