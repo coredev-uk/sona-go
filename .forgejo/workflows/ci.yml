@@ -367,7 +367,7 @@ jobs:
 
       - name: Keep the pictures of a failed golden
         if: ${{ failure() }}
-        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
         with:
           name: ui-golden-diffs-${{ matrix.id }}
           path: ${{ runner.temp }}/ui-artifacts
@@ -431,7 +431,7 @@ jobs:
 
       - name: Keep the capture and the app's log
         if: ${{ always() }}
-        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
         with:
           name: e2e-out
           path: ${{ forgejo.workspace }}/e2e-out
