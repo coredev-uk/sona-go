@@ -5,7 +5,7 @@
 # carries the branch to GitHub), so updating their flake input is the whole update.
 #
 # The releases stay on GitHub, so the check reads them there (the `gh` of nixpkgs, with the read-only
-# GITHUB_READ_TOKEN secret). It runs every night after the nightly rc has published (05:47 UTC, so
+# MIRROR_READ_TOKEN secret). It runs every night after the nightly rc has published (05:47 UTC, so
 # a release or rc reaches the branch within a day) and on dispatch. Each run checks both builds' Arch
 # packages against their SHA256SUMS and build provenance, merges main into the branch, writes the
 # pins, builds the flake's `sona` and `sona-nightly` with them, and pushes one commit when anything
@@ -61,7 +61,7 @@ jobs:
       - name: Find and check the published builds
         id: pins
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_READ_TOKEN }}
+          GH_TOKEN: ${{ secrets.MIRROR_READ_TOKEN }}
           REPO: coredev-uk/sona-go
         run: |
           pin() {
