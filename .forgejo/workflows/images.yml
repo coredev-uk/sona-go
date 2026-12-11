@@ -91,7 +91,9 @@ jobs:
     name: CI image (amd64)
     needs: plan
     if: ${{ needs.plan.outputs.build == 'true' }}
-    runs-on: docker
+    # The lane that keeps the daemon's images and build cache on the node, for anything but a
+    # stranger's pull request (home-ops docs/forgejo.md, Runners).
+    runs-on: ${{ (forgejo.event_name != 'pull_request' || contains(fromJSON('["core","bot-cecil","bot-clarence"]'), forgejo.event.pull_request.user.login)) && 'docker-cache' || 'docker' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
