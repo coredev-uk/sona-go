@@ -1,0 +1,32 @@
+name: Finish the tests
+description: >-
+  What follows .github/ci/test.sh on Forgejo: every skipped test must be one the allow-list names
+  (.github/ci/skips.sh), and the go test results are kept as an artifact. Call it with
+  `if: always()`. The twin of .github/actions/finish-tests, which uses GitHub's artifact action
+  (v4 and later do not work against Forgejo).
+inputs:
+  artifact:
+    description: Name of the artifact that holds the test results
+    required: true
+  check:
+    description: "Whether to check the skips: `job.status == 'success'`"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Skipped tests are allowed ones
+      if: ${{ inputs.check == 'true' }}
+      shell: bash
+      run: |
+        # A job that runs several shards keeps each one's results in a directory of its own.
+        mapfile -t dirs < <(find "$RUNNER_TEMP/test-results" -name "*.json" -printf "%h\n" | sort -u)
+        .github/ci/skips.sh "${dirs[@]}"
+
+    - name: Keep the test results
+      if: ${{ always() }}
+      uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/test-results
+        if-no-files-found: ignore
+        retention-days: 3

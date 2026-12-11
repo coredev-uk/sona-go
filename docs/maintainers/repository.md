@@ -15,16 +15,15 @@ Branch protection, how releases are cut by automation, how self-updates are buil
 
 ## Release automation
 
-Releases are automated with release-please
-(`.github/workflows/release-please.yml`, config in
-`release-please-config.json`). Your PR title is what it reads: PRs are
+Releases are automated with knope (`knope.toml`, run by
+`.forgejo/workflows/release.yml` on git.coredev.uk). Your PR title is what it reads: PRs are
 squash-merged, so the title becomes the commit subject. `feat` titles land
 under Features, `fix` under Bug Fixes, `perf` under Performance and `revert`
 under Reverts in `CHANGELOG.md`; `refactor`, `docs`, `test`, `ci`, `build`
 and `chore` stay out of the changelog. Mark a breaking change with `!`
-(`feat!: …`) or a `BREAKING CHANGE:` footer. release-please keeps one
+(`feat!: …`) or a `BREAKING CHANGE:` footer. knope keeps one
 release PR open that bumps `VERSION` and `CHANGELOG.md`; a maintainer merges
-it, which tags `v<VERSION>` and runs `release.yml`: the Linux packages
+it, which tags `v<VERSION>` there; the tag reaches GitHub through the push mirror and runs `release.yml`: the Linux packages
 (.deb, .rpm, Arch, AppImage), the macOS app for Apple silicon (`.dmg`,
 GStreamer bundled, ad-hoc signed; `build/darwin`) and the Windows x64
 installer and portable zip (`build/windows`), each smoke-tested, then the
@@ -32,7 +31,7 @@ signed update manifests, one `SHA256SUMS` and build attestations, published
 with the release. Never edit `VERSION` or `CHANGELOG.md` by hand. Changing the packaging or
 `release.yml`? Dispatch `release.yml` on your branch (`gh workflow run
 release.yml --ref <branch>`): it builds and smoke-tests every platform and
-publishes nothing (`-f prerelease=rc.1` publishes a test prerelease instead).
+publishes nothing.
 The release steps are maintainer documentation: `docs/maintainers/release.md`.
 
 ## Self-updates (macOS and Windows)
@@ -85,10 +84,10 @@ nixpkgs), run `devenv update` and `nix flake update`, then `check`, `tests`,
 `play-spike`, `nix build .#sona-source` and the app, and commit
 `devenv.yaml`, `devenv.lock`, `flake.nix` and `flake.lock` together.
 
-Go is the one exception: `build/linux/nix/go.nix` builds Go 1.27.4 from its
-source tarball on the pinned nixpkgs, because nixos-unstable still ships 1.27.3
-(GO-2026-6859 needs 1.27.4; it is in staging-next only). `devenv.nix` and the
-Nix package both use it. When the nixpkgs you bump to has `go_1_27` at 1.27.4
+Go is the one exception: `build/linux/nix/go.nix` builds Go 1.27.5 from its
+source tarball on the pinned nixpkgs, because the pinned nixos-unstable ships
+1.27.3 (the December 2026 security release needs 1.27.5). `devenv.nix` and the
+Nix package both use it. When the nixpkgs you bump to has `go_1_27` at 1.27.5
 or newer, delete `go.nix` and go back to `pkgs.go_1_27`. A Go release bump
 changes `go.mod`, `build/ci/go.sha256`, `build/linux/release/Containerfile`
 (`GO_VERSION` and `GO_SHA256`), `go.nix`'s version and hash (all from
@@ -108,8 +107,7 @@ Renovate opens pull requests for Go modules, GitHub
 Actions, the docs site's npm packages (`site/`, grouped into one weekly pull
 request; its `overrides` in `site/package.json` pin transitive packages past
 a vulnerable range, so drop one once the package that needs it has moved on) and the digests of the container base images (the `FROM` lines of
-`build/ci/Containerfile` and `build/linux/release/Containerfile`, the Flatpak
-workflow's `container:` image; a tag is never moved by Renovate). MyGo's are
+`build/ci/Containerfile` and `build/linux/release/Containerfile`; a tag is never moved by Renovate). MyGo's are
 always left for review, and so is the release image's digest. A review bot
 checks and merges them; the pinned devenv inputs
 are bumped by hand (see "Pinned inputs" above), and so are the downloaded
@@ -120,7 +118,7 @@ dependency bumps it in the same PR.
 
 ## Packaging: Flatpak
 
-`build/linux/flatpak/dev.coredev.Sona.yml` builds Sona from source in `org.gnome.Sdk//51` (runtime `org.gnome.Platform//51`, Go from `org.freedesktop.Sdk.Extension.golang`), offline as Flathub requires. The `.deb` is not involved. The dispatch-only `Flatpak` workflow (`.github/workflows/flatpak.yml`, not a required check) builds it in `ghcr.io/flathub-infra/flatpak-github-actions:gnome-51`, pinned by digest, and uploads `sona.flatpak`.
+`build/linux/flatpak/dev.coredev.Sona.yml` builds Sona from source in `org.gnome.Sdk//51` (runtime `org.gnome.Platform//51`, Go from `org.freedesktop.Sdk.Extension.golang`), offline as Flathub requires. The `.deb` is not involved. Nothing builds it in CI and no release ships it; build it locally (below).
 
 Not yet: a metainfo file and a `git` source at a tag in place of the working-tree `dir` source, both needed for Flathub.
 

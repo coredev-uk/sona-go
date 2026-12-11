@@ -1,0 +1,103 @@
+# The release PR and the release tag. knope (knope.toml) keeps one release PR open on main: the next
+# version, from the Conventional Commit titles merged since the last tag, written to VERSION and as a
+# CHANGELOG.md section. Merging that PR releases it: this workflow tags the merge commit. The tag
+# reaches GitHub through the push mirror, and release.yml there (on `push: tags`) builds, signs and
+# publishes the release; the GitHub release is where the update feed and the assets stay.
+#
+# The release PR is opened as bot-cecil, not with the job's own token: Forgejo starts no workflow for
+# what that token does, so the PR would never get its CI run. bot-cecil's access is the Authorized
+# Integration "sona-go release PR" (audience in the variable SONA_RELEASE_AUDIENCE): Forgejo accepts
+# this job's OIDC token as bot-cecil, with write:repository on coredev/sona-go only, and only from
+# this file on a push to main. No long-lived token is stored. The token goes in headers only (curl,
+# git's http.extraHeader): knope's own forge steps would put it in the URL, so knope only writes
+# files. The tag is made with the job's own token, which can write on a push (the tag rule on `v*`
+# must allow it).
+#
+# There is no wait for main's CI (Forgejo has no workflow_run): the release PR only changes VERSION
+# and CHANGELOG.md, its own CI ran on the code it merges, and release.yml's `checks` reads the CI
+# statuses of the tagged commit before it publishes anything.
+#
+# A release PR waits until its milestone has nothing else open (AGENTS.md): Clarence holds the merge.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+enable-openid-connect: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: >-
+      forgejo.event_name == 'push' && !startsWith(forgejo.event.head_commit.message, 'chore: release ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags and commits since the last release
+          persist-credentials: false
+
+      - uses: ./.forgejo/actions/knope
+
+      - name: Open or update the release PR
+        env:
+          AUDIENCE: ${{ vars.SONA_RELEASE_AUDIENCE }} # the integration's audience, not a secret
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+        run: |
+          [ -n "$AUDIENCE" ] || { echo "::error::the variable SONA_RELEASE_AUDIENCE is not set (docs/maintainers/ci-and-secrets.md)"; exit 1; }
+          if ! knope prepare-release --dry-run | grep -q '^Would add the following to CHANGELOG.md'; then
+            echo "Nothing to release since the last tag"
+            exit 0
+          fi
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          echo "::add-mask::$jwt"
+          git config user.name bot-cecil
+          git config user.email bot-cecil@noreply.git.coredev.uk
+          # Commits the version and changelog to the release branch and force-pushes it as bot-cecil.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: Bearer $jwt" knope prepare-release
+
+          version=$(tr -d '[:space:]' <VERSION)
+          notes=$(awk '/^## /{n++; next} n==1' CHANGELOG.md)
+          body=$(jq -n --arg v "$version" --arg notes "$notes" '{
+            title: "chore: release \($v)",
+            body: ("Merging this PR tags v\($v); the tag reaches GitHub through the mirror and release.yml builds and publishes it. Edit the changelog through the merged PRs'"'"' titles, not here: this PR is rewritten on every merge to main.\n" + $notes)
+          }')
+          api() { curl -fsS -H "Authorization: Bearer $jwt" -H 'Content-Type: application/json' "$@"; }
+          pr=$(api "$API/pulls?state=open&limit=50" | jq -r '[.[] | select(.head.ref == "release")][0].number // empty')
+          if [ -n "$pr" ]; then
+            api -X PATCH "$API/pulls/$pr" -d "$body" >/dev/null
+            echo "Updated the release PR #$pr for $version"
+          else
+            pr=$(api -X POST "$API/pulls" -d "$(jq '. + {base: "main", head: "release"}' <<<"$body")" | jq -r .number)
+            echo "Opened the release PR #$pr for $version"
+          fi
+
+  tag:
+    if: >-
+      forgejo.event_name == 'push' && startsWith(forgejo.event.head_commit.message, 'chore: release ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The version knope wrote to VERSION, as the merged release PR left it.
+      - name: Tag the release
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+        run: |
+          version=$(tr -d '[:space:]' <VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION is not a release version: $version"; exit 1; }
+          jq -n --arg t "v$version" --arg sha "$GITHUB_SHA" '{tag_name: $t, target: $sha, message: $t}' |
+            curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
+              -X POST "$API/tags" -d @- >/dev/null
+          echo "Tagged v$version"

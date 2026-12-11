@@ -1,7 +1,8 @@
 # Sona as a flake: `nix run github:coredev-uk/sona-go/nix`, `nix profile add
-# github:coredev-uk/sona-go/nix`, or `inputs.sona.url` with `overlays.default`
-# (pkgs.sona) or `packages.<system>.default` in a NixOS or Home Manager
-# configuration. Development stays in devenv.
+# github:coredev-uk/sona-go/nix`, or `inputs.sona.url` with
+# `packages.<system>.<channel>` (stable or nightly, as the Zen flake's beta and
+# twilight) or `overlays.default` (pkgs.sona, pkgs.sona-nightly) in a NixOS or
+# Home Manager configuration. Development stays in devenv.
 #
 # Two refs, the same flake:
 #   nix    main plus build/linux/nix/pins.json, the published builds the
@@ -9,18 +10,19 @@
 #          request: on every published release and nightly rc it checks the
 #          new Arch package, merges main and moves the pins. Updating the flake
 #          input is all an update takes.
-#   main   no pins: `sona` is `sona-source`, main's code built from source.
+#   main   no pins: stable and nightly are sona-source, main's code built from
+#          source.
 #
-#   sona          the latest release (build/linux/nix/release.nix) on
-#                 x86_64-linux, with the Last.fm and Discord credentials only
-#                 the release build has; sona-source on aarch64-linux, which
-#                 has no release build, and on a ref without pins
-#   sona-nightly  the newest published build, the nightly rc of main (or the
-#                 release, when that is newer), on the nix ref; sona-source on
-#                 aarch64-linux
-#   sona-source   built from this checkout (build/linux/nix/package.nix, the
-#                 one the desktop VM tests install, tests/vm); no Last.fm
-#                 scrobbling or Discord presence
+#   stable       the latest release (build/linux/nix/release.nix) on
+#                x86_64-linux, with the Last.fm and Discord credentials only
+#                the release build has; the default package
+#   nightly      the newest published build, the nightly rc of main (or the
+#                release, when that is newer)
+#   sona-source  built from this checkout (build/linux/nix/package.nix, the
+#                one the desktop VM tests install, tests/vm); no Last.fm
+#                scrobbling or Discord presence. stable and nightly are this
+#                on aarch64-linux, which has no release build, and on a ref
+#                without pins
 {
   description = "Sona: a native Apple Music client";
 
@@ -43,24 +45,24 @@
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       pinsFile = ./build/linux/nix/pins.json;
       pins = if builtins.pathExists pinsFile then lib.importJSON pinsFile else null;
-      # The names depend on the pins only, never on pkgs: an overlay whose
-      # names depend on `final` recurses forever.
+      # The names never depend on pkgs: an overlay whose names depend on
+      # `final` recurses forever.
       sonaPackages =
         pkgs:
         let
           sona-source = pkgs.callPackage ./build/linux/nix/package.nix { };
           release =
-            pin:
-            if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
-              pkgs.callPackage ./build/linux/nix/release.nix { inherit pin; }
+            channel:
+            if pins != null && pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
+              pkgs.callPackage ./build/linux/nix/release.nix { pin = pins.${channel}; }
             else
               sona-source;
         in
         {
           inherit sona-source;
-          sona = if pins != null then release pins.release else sona-source;
-        }
-        // lib.optionalAttrs (pins != null) { sona-nightly = release pins.nightly; };
+          stable = release "release";
+          nightly = release "nightly";
+        };
     in
     {
       packages = forAllSystems (
@@ -68,10 +70,20 @@
         let
           p = sonaPackages pkgs;
         in
-        p // { default = p.sona; }
+        p // { default = p.stable; }
       );
 
-      overlays.default = final: _: sonaPackages final;
+      # pkgs.stable would mean nothing next to the rest of nixpkgs.
+      overlays.default =
+        final: _:
+        let
+          p = sonaPackages final;
+        in
+        {
+          inherit (p) sona-source;
+          sona = p.stable;
+          sona-nightly = p.nightly;
+        };
 
       checks = forAllSystems (
         pkgs: removeAttrs self.packages.${pkgs.stdenv.hostPlatform.system} [ "default" ]

@@ -1,0 +1,176 @@
+# Keeps vendorHash in build/linux/nix/package.nix in step with go.mod and go.sum. Every module change
+# moves that hash, and Renovate's dependency bumps change go.sum but not the hash, so the flake's
+# build (and coredev-uk/nixos, which installs Sona from it) then fails with a hash mismatch. This
+# builds the Go modules whenever a pull request or a push to main touches them or the package. On a
+# mismatch in Renovate's pull request it commits the hash Nix reported to the branch as bot-cecil;
+# that push starts the checks again (a push with the job's own token would start no workflow).
+#
+# Three jobs, so the branch's code never runs next to bot-cecil's access:
+#   build  evaluates and builds the branch's Go modules with the job's read-only token, and hands
+#          the hash Nix got over as an output. It succeeds when only the hash is wrong: Forgejo's
+#          runner reports the outputs of a successful job alone, so a failed `build` would leave
+#          `needs.build.outputs.hash` empty and `fix` skipped;
+#   check  the required check: it fails with the hash to use when `build` found a mismatch, or
+#          when `build` failed for another reason;
+#   fix    acts as bot-cecil, runs no repository code beyond the checkout, and writes only a hash
+#          of the expected shape into the vendorHash line.
+# Any other pull request only gets the failing check, with the hash to use in its error.
+#
+# bot-cecil's access is the Authorized Integration "sona-go vendorHash" (audience in the variable SONA_VENDORHASH_AUDIENCE): Forgejo
+# accepts this job's OIDC token as bot-cecil, with write:repository on coredev/sona-go only, for
+# pull_request runs of this file whose actor is bot-cecil (docs/maintainers/ci-and-secrets.md).
+# A pull request runs the branch's copy of this workflow, so a branch someone else pushed could
+# rewrite the fix job, but its run is refused. No long-lived token is stored.
+name: Nix vendorHash
+
+on:
+  pull_request:
+  # Paths here only on the push: the pull request's check always reports (the step below decides
+  # whether to build), so it can stay required.
+  push:
+    branches: [main]
+    paths: [go.mod, go.sum, flake.nix, flake.lock, "build/linux/nix/**"]
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: nix-vendor-hash-${{ forgejo.event.pull_request.number || forgejo.sha }}
+  cancel-in-progress: ${{ forgejo.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the Go modules
+    runs-on: nix # Nix sandboxes its builds there
+    timeout-minutes: 20
+    outputs:
+      hash: ${{ steps.build.outputs.hash }}
+    steps:
+      # Always reports, so `check` can be required: a pull request that touches neither the
+      # modules nor the package passes without building.
+      - name: Did the Go modules or the Nix package change?
+        id: want
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          PR: ${{ forgejo.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ] ||
+            curl -fsS -H "Authorization: token $TOKEN" "$API/pulls/$PR/files?limit=1000" |
+            jq -r '.[].filename' | grep -qxE 'go\.(mod|sum)|flake\.(nix|lock)|build/linux/nix/.+'; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=false" >>"$GITHUB_OUTPUT"
+            echo "::notice::no Go module or Nix package change"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.want.outputs.run == 'true'
+        with:
+          ref: ${{ forgejo.event.pull_request.head.sha || forgejo.sha }}
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.want.outputs.run == 'true'
+
+      - name: Build the Go modules
+        id: build
+        if: steps.want.outputs.run == 'true'
+        run: |
+          if nix build --no-link -L .#sona-source.goModules 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            echo "vendorHash is current"
+            exit 0
+          fi
+          got=$(sed -n 's|^ *got: *\(sha256-[A-Za-z0-9+/]\{43\}=\)$|\1|p' "$RUNNER_TEMP/build.log" | head -1)
+          if [ -z "$got" ]; then
+            echo "::error::the Go modules failed to build for another reason than vendorHash"
+            exit 1
+          fi
+          echo "hash=$got" >>"$GITHUB_OUTPUT"
+          echo "vendorHash is out of date; it should be $got"
+
+  check:
+    name: Nix vendorHash
+    needs: build
+    # Runs after a failed build too: a failure is what it reports.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Is vendorHash current?
+        env:
+          RESULT: ${{ needs.build.result }}
+          HASH: ${{ needs.build.outputs.hash }}
+        run: |
+          if [ -n "$HASH" ]; then
+            echo "::error file=build/linux/nix/package.nix::vendorHash is out of date; it should be $HASH"
+            exit 1
+          fi
+          if [ "$RESULT" != success ]; then
+            echo "::error::the Go modules build ended as $RESULT"
+            exit 1
+          fi
+
+  fix:
+    name: Commit the vendorHash to the pull request
+    needs: build
+    # Renovate's pull requests only: for anyone else's run the integration refuses the token (its
+    # actor rule), so the job isn't started. The pull request's author, not forgejo.actor, which is
+    # only the last pusher.
+    if: >-
+      ${{ needs.build.outputs.hash != ''
+      && forgejo.event_name == 'pull_request'
+      && forgejo.event.pull_request.head.repo.full_name == forgejo.repository
+      && forgejo.event.pull_request.user.login == 'bot-cecil' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    enable-openid-connect: true
+    steps:
+      - name: Act as bot-cecil
+        id: jwt
+        env:
+          AUDIENCE: ${{ vars.SONA_VENDORHASH_AUDIENCE }} # the integration's audience, not a secret
+        run: |
+          [ -n "$AUDIENCE" ] || { echo "::error::the variable SONA_VENDORHASH_AUDIENCE is not set (docs/maintainers/ci-and-secrets.md)"; exit 1; }
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          echo "::add-mask::$jwt"
+          echo "jwt=$jwt" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ forgejo.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - name: Commit and push
+        env:
+          JWT: ${{ steps.jwt.outputs.jwt }}
+          HASH: ${{ needs.build.outputs.hash }}
+          HEAD_SHA: ${{ forgejo.event.pull_request.head.sha }}
+          HEAD_REF: ${{ forgejo.event.pull_request.head.ref }}
+          MESSAGE: "fix(nix): update vendorHash"
+        run: |
+          # The branch must still be where the hash was computed; a newer push has its own run.
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            echo "::notice::the branch moved since the check; its own run checks it"
+            exit 0
+          fi
+          # Once only: if Nix still disagrees after this job's own commit, a person has to look.
+          if [ "$(git log -1 --format=%s)" = "$MESSAGE" ]; then
+            echo "::error::vendorHash is still wrong after the last update; it should be $HASH"
+            exit 1
+          fi
+          [[ $HASH =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]] || {
+            echo "::error::unexpected hash: $HASH"
+            exit 1
+          }
+          sed -i -E "s|^(  vendorHash = \")sha256-[A-Za-z0-9+/]{43}=(\";)$|\1$HASH\2|" build/linux/nix/package.nix
+          if git diff --quiet; then
+            echo "::error::no vendorHash line to update in build/linux/nix/package.nix"
+            exit 1
+          fi
+          git config user.name bot-cecil
+          git config user.email bot-cecil@noreply.git.coredev.uk
+          git commit -qam "$MESSAGE"
+          git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$HEAD_REF"

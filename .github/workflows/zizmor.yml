@@ -1,0 +1,30 @@
+# zizmor's security audit of the workflows and the setup actions, on every
+# pull request that changes .github/. The findings it accepts are in
+# .github/zizmor.yml, each with its reason. Offline audits only: the online
+# ones call GitHub's API, and their version-comment check flags the Proton
+# Pass action's deliberate pin to a commit after v1.1.0.
+name: zizmor
+
+on:
+  pull_request:
+    paths: [".github/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          online-audits: false
+          min-severity: medium
+          advanced-security: false

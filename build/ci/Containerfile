@@ -1,23 +1,23 @@
-# The image Sona's CI runs the Linux vet, type-check, core, UI and end-to-end
-# jobs in (.github/workflows/ci.yml, "container:"), published by images.yml as
-# ghcr.io/coredev-uk/sona-ci:<tag> for amd64 and arm64 (build/ci/tag.sh names
-# the tag). Everything the jobs install from the distribution is here, so a job
-# starts with the toolchain ready and the system libraries (Pango, fonts,
-# GStreamer) are the same on every run until the image is rebuilt: the UI
-# goldens depend on them.
+# The image Sona's CI runs the Linux vet, type-check, core, UI, playback and
+# end-to-end jobs in (.forgejo/workflows/ci.yml, "container:"), published by
+# .forgejo/workflows/images.yml as git.coredev.uk/coredev/sona-ci:<tag> for
+# amd64 (build/ci/tag.sh names the tag). Everything the jobs install from the
+# distribution is here, so a job starts with the toolchain ready and the
+# system libraries (Pango, fonts, GStreamer) are the same on every run until
+# the image is rebuilt: the UI goldens depend on them.
 #
-# The playback job stays on the bare runner (it changes a host sysctl).
+# Node.js is here for the Forgejo runner, which runs a JavaScript action
+# (actions/checkout, actions/cache) with the `node` of the job's own container.
 #
 # To run what CI runs on a Mac (golden updates, site/src/content/docs/contributing/test.md, "Update
-# golden images"): podman run --rm -v "$PWD":/src -w /src ghcr.io/coredev-uk/sona-ci:<tag> go test ./internal/ui/... -update
+# golden images"): podman run --rm --platform linux/amd64 -v "$PWD":/src -w /src git.coredev.uk/coredev/sona-ci:<tag> go test ./internal/ui/... -update
 #
 # The base image is named by digest, so a rebuild starts from the bytes this
 # file names, whatever the registry's tag points at by then; Renovate moves the
 # digest (it never changes the Ubuntu release: that is decided here, by hand).
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
-# Links the published image to this repository, so its workflows may pull it.
-LABEL org.opencontainers.image.source="https://github.com/coredev-uk/sona-go"
+LABEL org.opencontainers.image.source="https://git.coredev.uk/coredev/sona-go"
 
 # The versions come from go.mod (build/ci/tag.sh): a bump there is a new image.
 ARG GO_VERSION
@@ -26,9 +26,10 @@ ARG GOTESTSUM_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 # The packages of .github/actions/setup-linux (vet, test and e2e lists) plus
 # what a container job's actions need (git for checkout, tar and zstd for
-# actions/cache, jq for the scripts, curl for the Go download).
+# actions/cache, node for JavaScript actions on Forgejo, jq for the scripts,
+# curl for the Go download).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq tar zstd xz-utils \
+      ca-certificates curl git jq tar zstd xz-utils nodejs \
       build-essential pkg-config \
       libgtk-3-dev libayatana-appindicator3-dev libepoxy-dev libgl-dev \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \

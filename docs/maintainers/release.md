@@ -6,7 +6,7 @@ How a release is cut and what to check before merging the release PR: work throu
 
 A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple silicon (`.dmg`), Windows x64 builds (a per-user installer and a portable `.zip`) and the signed update manifests that macOS and Windows installs update from.
 
-`.github/workflows/release-please.yml` runs on every push to `main` (it skips itself while the repository is private). release-please reads the Conventional Commits subjects merged since the last release (PRs are squash-merged, so these are the PR titles) and keeps one release PR, `chore(main): release X.Y.Z` on `release-please--branches--main`, which bumps `VERSION`, `CHANGELOG.md` and `.release-please-manifest.json`. Settings: `release-please-config.json`. The action is pinned by SHA and Renovate updates it. Dry run of the release PR: `npx release-please@17.6.0 release-pr --dry-run --debug --repo-url=coredev-uk/sona-go --token="$(gh auth token)"` (17.6.0 is the CLI release-please-action v5.0.0 bundles).
+[knope](https://knope.tech) (`knope.toml`) reads the Conventional Commits subjects merged since the last release (PRs are squash-merged, so these are the PR titles) and keeps one release PR on git.coredev.uk, `chore: release X.Y.Z` on the branch `release`, which bumps `VERSION` and `CHANGELOG.md`. `.forgejo/workflows/release.yml` runs it on every push to `main` and opens or updates the PR as bot-cecil (an Authorized Integration, so CI runs on it); the knope CLI is pinned in `.forgejo/actions/knope`. The version is the last `v*` tag's plus the bump.
 
 | PR title type | Changelog section | Bump before 1.0 |
 | --- | --- | --- |
@@ -15,22 +15,20 @@ A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple
 | `perf` | Performance | patch |
 | `revert` | Reverts | patch |
 | `refactor`, `docs`, `test`, `ci`, `build`, `chore` (Renovate's `chore(deps)`) | hidden | none on their own |
-| `type!:` or a `BREAKING CHANGE:` footer | ⚠ BREAKING CHANGES, first | minor (`bump-minor-pre-major`) |
+| `type!:` or a `BREAKING CHANGE:` footer | ⚠ BREAKING CHANGES, first | minor |
 
 - Hidden types never open a release PR by themselves: `chore(deps)` waits for the next release; `fix(deps)` (Go modules, which ship in the binary) opens or updates a patch release PR.
-- 1.0.0 is a choice, not a bump: set `"release-as": "1.0.0"` in the package entry of `release-please-config.json` for that release and remove it afterwards.
-- To reword a merged PR's changelog line, put `BEGIN_COMMIT_OVERRIDE`, the new Conventional Commits line(s) and `END_COMMIT_OVERRIDE` in that PR's body; the next run uses them.
-
+- 1.0.0 is a choice, not a bump: write `1.0.0` to `VERSION` on the `release` branch's PR by hand; knope keeps it until the next release.
 ### Merging a release
 
 1. Run "Automated gates" and "Desktop matrix" against the release PR's head. The release's milestone (`X.Y.Z`) has no other open issue or PR: move what will not make it to the next one.
-2. release-please pushes the release PR as the bot-cecil GitHub App ([permissions](ci-and-secrets.md#bot-cecil-app-permissions)), so CI and the PR title check run on it. Wait for the three required checks ("Go vet and test (-race)", "Conventional Commits title", "gitleaks"). If a push changed nothing and the checks are missing, close and reopen the PR.
-3. Merge it through Clarence (`@bot-clarence merge`, [clarence.md](clarence.md)) with its title unchanged: release-please finds it by the title and the `autorelease: pending` label.
-4. The Release Please run for that merge tags `vX.Y.Z` on the merge commit, creates a draft GitHub release holding the changelog entry (the PR's label becomes `autorelease: tagged`) and calls `release.yml`:
-   - `plan`: the tag must equal `VERSION`.
-   - `checks`: the Linux CI jobs (`ci.yml` with `linux-only`).
+2. the release PR is pushed as bot-cecil (Forgejo's `bot-cecil` user, [ci-and-secrets.md](ci-and-secrets.md)), so CI and the PR title check run on it. Wait for the required checks ("CI / Go vet and test (-race) (pull_request)", "CI / UI tests (goldens) (pull_request)", "CI / E2E (headless sway) (pull_request)", "PR title / Conventional Commits title (pull_request)", "Secret scan / gitleaks (pull_request)", and "native / macOS" and "native / Windows", which GitHub posts back).
+3. Merge it through Clarence (`@bot-clarence merge`, [clarence.md](clarence.md)) with its title unchanged: `release.yml` on git.coredev.uk recognises the merge by it.
+4. The Forgejo `Release` run for that merge tags `vX.Y.Z` on the merge commit (`POST /repos/coredev/sona-go/tags`). The push mirror carries the tag to GitHub, where `release.yml` runs on `push: tags`:
+   - `plan`: the tag must equal `VERSION` and tag a commit of `main`.
+   - `checks`: waits (up to 90 minutes) for the required CI statuses of the tagged commit on git.coredev.uk: the three gathers of the push run and `native / macOS` and `native / Windows`. Red or missing after the wait fails the run.
    - `linux`, `macos`, `windows` (environment `release`, in parallel): each builds and smoke-tests its files with `VERSION` in `main.version`, attests their build provenance and keeps them as the `linux-release`, `macos-release` and `windows-release` run artifacts. `linux` also writes its `SHA256SUMS`.
-   - `publish` (environment `release`, as bot-cecil): checks the Linux checksums, signs the update manifests and `release.json`, writes one `SHA256SUMS` over everything and attests it, uploads everything to the draft (`--clobber`) and publishes it as `Sona X.Y.Z`, marked latest. `releases/latest` never returns a draft, so the update notice, AppImageUpdate and the self-updaters only see a release once its files are on it.
+   - `publish` (environment `release`, with the job's own `GITHUB_TOKEN`): checks the Linux checksums, makes the draft release from the changelog section (`--verify-tag`: the tag exists), signs the update manifests and `release.json`, writes one `SHA256SUMS` over everything and attests it, uploads everything to the draft (`--clobber`) and publishes it as `Sona X.Y.Z`, marked latest. `releases/latest` never returns a draft, so the update notice, AppImageUpdate and the self-updaters only see a release once its files are on it.
 5. Check a download: `sha256sum -c SHA256SUMS` and `gh attestation verify sona_X.Y.Z_amd64.deb --repo coredev-uk/sona-go` (any file; the attestation is the build's signed provenance from the workflow's OIDC token).
 6. Stable releases only (never an rc): update the AUR `sona-bin` package by hand. Unpack `sona-bin-<v>-aur.tar.gz` (`PKGBUILD`, `.SRCINFO`, the 0BSD `LICENSE`).
    - First time: `git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/sona-bin.git` (AUR user `coredev`), copy the three files in, `git add PKGBUILD .SRCINFO LICENSE`, commit, `git push`.
@@ -41,8 +39,8 @@ A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple
 
 ### When a release build fails
 
-- Transient: "Re-run failed jobs" on that Release Please run builds the same tag again. `publish` uploads over what an earlier attempt attached and leaves an already published release alone.
-- Needs a code change: delete only the draft (`gh release delete vX.Y.Z --yes`, keeping the tag) and merge the fix. release-please falls back to the `vX.Y.Z` tag as the last release and the fix ships as the next patch release.
+- Transient: "Re-run failed jobs" on that Release run (on GitHub) builds the same tag again. `publish` uploads over what an earlier attempt attached and leaves an already published release alone.
+- Needs a code change: delete only the draft (`gh release delete vX.Y.Z --yes`, keeping the tag) and merge the fix on git.coredev.uk; knope takes the `vX.Y.Z` tag as the last release and the fix ships as the next patch release. Never delete or move the tag on GitHub: the mirror would put it back from Forgejo.
 - Never revert the merged release PR: `VERSION` and the tag would disagree.
 
 ### Dry run
@@ -50,27 +48,26 @@ A release has Linux packages (.deb, .rpm, Arch, AppImage), a macOS app for Apple
 Before merging a release, and after any change to `release.yml`, `release.sh`, `build/darwin`, `build/windows` or the packaging, build the packages without publishing:
 
 ```sh
-gh workflow run release.yml --ref <branch>   # add -f checks=true to run the CI jobs first
+gh workflow run release.yml --ref <branch>
 gh run watch
 gh run download <run-id> -n linux-release    # also -n macos-release, -n windows-release
 ```
 
-- With `prerelease` empty the run builds and smoke-tests all three platforms and uploads them as run artifacts (kept 7 days). It never attests, signs or publishes.
+- The run builds and smoke-tests all three platforms and uploads them as run artifacts (kept 7 days). It never attests, signs or publishes. The branch must be on GitHub (the push mirror carries branches from git.coredev.uk).
 - It runs without the `release` environment (which deploys only from `main`), so these builds have no Last.fm or Discord credentials compiled in. `release-secrets.yml` checks that the Proton Pass token and all four items resolve (monthly and on dispatch; [ci-and-secrets.md](ci-and-secrets.md)).
 - A dry run has no signing key, so the `release-info` job stands in: it makes a throwaway key (`go tool mygo keygen`), signs a sample release body with `releasesign -release-info`, verifies it with `releasesign -verify -pub-env` and checks with `jq` that the notes were cut at the install-notes marker and lost the version's heading. The run is red if the asset can't be built, signed or verified.
-- `-f prerelease=rc.1` builds `v<VERSION>-rc.1` from the branch in the `release` environment, signs the manifests and publishes a GitHub prerelease. Only builds with Settings → Updates → Test versions on update to it. It is for a `VERSION` not yet released: once `vVERSION` is tagged the run refuses. The environment's deployment branch rules must allow the branch.
-- `-f nightly=true` (from `main`) builds the next version's rc, named after the open release PR's version (`v0.4.0-rc.2` while release-please proposes 0.4.0).
+- A prerelease is an rc tag made on git.coredev.uk, not a dispatch: `POST /repos/coredev/sona-go/tags` with `{"tag_name":"v<VERSION>-rc.1","target":"<sha of a commit on main>"}`. The mirror carries it and `release.yml` builds it in the `release` environment, signs the manifests and publishes a GitHub prerelease. Only builds with Settings → Updates → Test versions on update to it. Never create a tag on GitHub: the mirror deletes it at its next sync.
 
 ### Nightly rc
 
-- Every night at 03:17 UTC `release.yml` builds `main` as `v<next>-rc.<n>` and publishes it as a prerelease.
-- `<next>` is the open release PR's version (`VERSION` on `release-please--branches--main`), else the patch after `VERSION`. `<n>` is one past the highest `v<next>-rc.*` tag, so a nightly is newer than the last rc and older than its release. A hand-made rc takes a free number from the same sequence.
-- It waits for CI on main's head like a release, and runs only when something landed since the last nightly or release: each nightly tags the head it built, and a night whose head already has a `v*` tag builds nothing (a failed night is retried the next).
-- Run one now: `gh workflow run release.yml --ref main -f nightly=true` (main only). macOS and Windows update to it with Test versions on; Linux takes the files from the prerelease's page.
+- Each night at 03:23 UTC, the schedule of `.forgejo/workflows/ci.yml` on git.coredev.uk runs the full pass (every package under `-race`, `native` waited on). Its last job, `nightly-tag` (`.forgejo/ci/rc-tag.sh`), tags the commit it tested as `v<next>-rc.<n>`; the mirror carries the tag and `release.yml` builds it and publishes a prerelease. A red night tags nothing.
+- `<next>` is the open release PR's version (`VERSION` on the `release` branch), else the patch after `VERSION`. `<n>` is one past the highest `v<next>-rc.*` tag, so a nightly is newer than the last rc and older than its release. A hand-made rc takes a free number from the same sequence.
+- It tags only when something landed since the last nightly or release: each nightly tags the commit it built, and a night whose commit already has a `v*` tag creates none (a failed night is retried the next).
+- Run one now: dispatch `CI` on git.coredev.uk with `only=all` (it tags too on a schedule only: create the rc tag by hand, above). macOS and Windows update to it with Test versions on; Linux takes the files from the prerelease's page.
 
 ### Platforms in a release
 
-`release.yml` runs `plan`, then `checks` (ci.yml with `linux-only`: the macOS and Windows development builds never hold a release up), then `linux`, `macos` and `windows` in parallel, then `publish`.
+`release.yml` runs `plan`, `checks` (the CI statuses of the tagged commit on git.coredev.uk) with `linux`, `macos` and `windows` in parallel, then `publish`.
 
 | Job | Runner | Builds | Smoke test in the job |
 | --- | --- | --- | --- |
@@ -145,9 +142,9 @@ With Test versions Sona finds the newest tag in `https://github.com/coredev-uk/s
 
 #### Release notes
 
-- A release's draft holds release-please's changelog entry; `publish` appends `.github/release-notes/install.md` (first-run steps, verifying downloads) after the `<!-- sona-install-notes -->` line.
+- A release's draft holds the changelog section knope wrote to `CHANGELOG.md`; `publish` appends `.github/release-notes/install.md` (first-run steps, verifying downloads) after the `<!-- sona-install-notes -->` line.
 - The marker is a contract: Sona shows the notes in a dialog ("What's new", Settings → General), from the update manifest where it updates itself and from the signed `release.json` elsewhere. Both end before the marker (`update.InstallNotesMarker`) and lose the version's heading, so they match.
-- A prerelease has no draft, so `publish` writes its notes: the "Test build" line, then `go run ./cmd/rcnotes`'s list of changes since the previous prerelease or release (the nearest `v*` tag in the built commit's history, never the tag being built). The same text is the manifests' and `release.json`'s notes.
+- A prerelease has no changelog section, so `publish` writes its notes: the "Test build" line, then `go run ./cmd/rcnotes`'s list of changes since the previous prerelease or release (the nearest `v*` tag in the built commit's history, never the tag being built). The same text is the manifests' and `release.json`'s notes.
   - Features, fixes, performance changes, reverts and breaking changes are listed with their `(#N)`, at most 30; docs, CI, tests, build, refactor, chore and style are one count line.
   - The first prerelease of a version lists every change since the previous release; a commit that already has a tag says "No changes".
   - Preview: `go run ./cmd/rcnotes -exclude v<VERSION>-rc.<N>` (reads git only; `-since <tag>` and `-ref <commit>` pick the range).
@@ -166,7 +163,7 @@ Before merging a release PR, install the release candidate's files:
   - The uninstaller removes the app, the URL handlers and the sandboxes' AppContainer profiles (`%LOCALAPPDATA%\Packages\sona.cdmhost` and the add-ons' `sona.addon.<id>` folders; `sona.exe --remove-sandbox` is the same step for the zip), and keeps the user's data.
   - A setup run while Sona runs (also from the tray) says "Sona is running" with Retry and Cancel; Retry after quitting goes on. A setup over an install where an update kept a previous version leaves Settings → Diagnostics → Updates with no previous version.
 - **Updates (macOS and Windows)**
-  - Install rc.N, publish rc.N+1 (dispatch on `main` with `nightly=true`), turn Test versions on, see the notice, "Install and restart"; settings, sign-in and the queue survive. A deliberately broken build rolls back.
+  - Install rc.N, publish rc.N+1 (tag the next rc on git.coredev.uk), turn Test versions on, see the notice, "Install and restart"; settings, sign-in and the queue survive. A deliberately broken build rolls back.
   - On Windows, do it with a track playing (the host child exits, so no host outlives the swap), then play a song after the restart: the host starts in the AppContainer (the log has `cdmhost: granted the sandbox read access to a folder` if the update's files lacked the entry) and Diagnostics → Updates shows `previous` rc.N.
   - Also make one install fail (hold a file in `lib\` open without delete sharing, e.g. PowerShell's `[IO.File]::Open($path,'Open','Read','None')`): the slip offers "Try again" and "View release", Diagnostics' `installError.detail` names the cause, and playing works again without restarting Sona.
 - **Restoring the previous version (macOS and Windows)**
@@ -174,21 +171,20 @@ Before merging a release PR, install the release candidate's files:
   - The sidebar does not offer rc.N+1 again, Settings → General still says it is available, and "Check now" brings the notice back. Copy diagnostics shows `lastRollback` with `"manual": true`. Linux and development builds have no row.
   - On Windows restore once within 5 minutes of playing (the log has `ending the playback host: Sona is replacing its files` first), and once with a file in `lib\` held open as above: the restore fails, `sona.exe --version` still says rc.N+1, no `.*.old-*` entry is left and `previous\` is whole, so a retry after closing the file works.
 
-### Repository settings release-please needs
+### Repository settings the release needs
 
-- Squash merging only, with the commit message defaulting to "Pull request title" (title `PR_TITLE`, body blank): the default "commit or PR title" takes a lone commit's subject instead of the checked PR title.
-- "Allow GitHub Actions to create and approve pull requests" is not needed: the App opens the PR.
-- The `release` environment allows branch `main`, the ref of the release-please run that calls `release.yml` and of the nightly.
-- `release.yml` runs when `release-please.yml` calls it, on its nightly schedule and on dispatch (no `push: tags` trigger), so pushing a tag builds nothing; the `release tags` ruleset keeps `v*` tags immutable.
+- On git.coredev.uk: squash merging, the merge message the PR title. A protected-tag rule on `v*` lets only the Forgejo `Release` and `CI` workflows' job token and admins create tags. The variable `SONA_RELEASE_AUDIENCE` is the audience of bot-cecil's Authorized Integration "sona-go release PR" ([ci-and-secrets.md](ci-and-secrets.md)).
+- On GitHub: the `release` environment allows branch `main` and tags `v*`, the refs of the tag push and of the dry run's checks; the `release tags` ruleset keeps `v*` tags immutable, and lets only repository admins and the push mirror's deploy key create them.
+- `release.yml` has a `push: tags` trigger and nothing else that starts it but a dispatch (the dry run).
 
 ## 1. Automated gates
 
 - [ ] `VERSION` holds the new version (the release PR writes it); nothing else carries it (the build scripts read it).
-- [ ] CI is green on the release PR's head (`.github/workflows/ci.yml`: "Go vet and test (-race)", "UI tests (goldens)", "E2E (headless sway)" and, where they run, "macOS build and test" and "Windows build").
+- [ ] CI is green on the release PR's head (`.forgejo/workflows/ci.yml`: "Go vet and test (-race)", "UI tests (goldens)", "E2E (headless sway)" and, where they run, `native / macOS` and `native / Windows`).
 - [ ] Locally in devenv: `go test -race ./internal/playback/...` with the real CDM (found by `cdmtest`; `SONA_CDM_REQUIRE=1` so none skip) and `go run ./cmd/playspike -seek 90`.
 - [ ] `bash build/linux/release/release.sh` (devenv `release`) passes: builds .deb, .rpm, Arch package, AppImage + .zsync, the AUR files and SHA256SUMS; smoke-tests the .deb (Ubuntu 24.04), .rpm and AppImage (Fedora 45) and the Arch package through the AUR PKGBUILD (`sona --version`, every library resolves, the GStreamer elements exist, first frame under Xvfb).
 - [ ] The dry run ("Dry run") on the release PR's branch passes.
-- [ ] After the merge, `release.yml` re-runs the same, attests and publishes; then the checksum and attestation check and the AUR push ("Releasing", steps 5 and 6).
+- [ ] After the merge, `release.yml` re-checks the CI statuses, attests and publishes; then the checksum and attestation check and the AUR push ("Releasing", steps 5 and 6).
 
 ## 2. Desktop matrix
 

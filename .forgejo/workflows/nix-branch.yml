@@ -1,37 +1,32 @@
 # Keeps the flake's `nix` branch on the latest published builds, with no pull request to merge.
 # The branch is main plus build/linux/nix/pins.json (flake.nix): `release` is the latest release,
-# the flake's `sona`, and `nightly` the newest published build, the nightly rc of main or the
-# release when that is newer, `sona-nightly`. Flake users follow `github:coredev-uk/sona-go/nix`,
-# so updating their flake input is the whole update.
+# the flake's `stable`, and `nightly` the newest published build, the nightly rc of main or the
+# release when that is newer, the flake's `nightly`. Flake users follow
+# `github:coredev-uk/sona-go/nix` (the push mirror carries the branch to GitHub), so updating their
+# flake input is the whole update.
 #
-# It runs on every published release and prerelease, every night (to merge main when nothing was
-# published), and on dispatch. Each run checks both builds' Arch packages against their
-# SHA256SUMS and build provenance, merges main into the branch, writes the pins, builds the
-# flake's `sona` and `sona-nightly` with them, and pushes one commit when anything changed.
-# The branch is never force-pushed, so every commit a flake.lock names stays on it. main's
-# ruleset covers main only; nothing else may push to `nix`.
+# The releases stay on GitHub, so the check reads them there (the `gh` of nixpkgs, with the read-only
+# MIRROR_READ_TOKEN secret). It runs every night after the nightly rc has published (05:47 UTC, so
+# a release or rc reaches the branch within a day) and on dispatch. Each run checks both builds' Arch
+# packages against their SHA256SUMS and build provenance, merges main into the branch, writes the
+# pins, builds the flake's `stable` and `nightly` with them, and pushes one commit when anything
+# changed. The branch is never force-pushed, so every commit a flake.lock names stays on it.
 #
-# Two jobs, as nix-vendor-hash.yml, so repository code never runs next to a secret:
-#   check  verifies the packages, merges and builds the flake with a read-only token and no
-#          secrets, and hands over the pins, the two commits it merged and the tree it built;
-#   push   has bot-cecil's token and runs no repository code: it makes the same merge with git,
-#          writes only versions and hashes of the expected shapes, and pushes only if the
-#          result is the tree the check built.
-#
-# Maintainer setup: the bot-cecil environment (main and v* tags only). bot-cecil's token comes from
-# octo-sts (octo-sts.hera.ac, which holds the App's key) under .github/chainguard/nix-branch.sts.yaml,
-# with Contents and Workflows write (merging main
-# brings its workflow changes onto the branch, which GitHub refuses an App without Workflows).
+# Two jobs, so repository code never runs next to bot-cecil's access:
+#   check  verifies the packages, merges and builds the flake with the job's read-only token, and
+#          hands over the pins, the two commits it merged and the tree it built;
+#   push   acts as bot-cecil (the Authorized Integration "sona-go nix branch", audience in the
+#          variable SONA_NIXBRANCH_AUDIENCE), runs no repository code: it makes the same merge with
+#          git, writes only versions and hashes of the expected shapes, and pushes only if the result
+#          is the tree the check built.
 name: Nix branch
 
 on:
-  release:
-    types: [published]
   schedule:
     - cron: "47 5 * * *" # after the nightly rc (release.yml, 03:17 UTC) has published
   workflow_dispatch:
 
-permissions: {}
+enable-openid-connect: true
 
 defaults:
   run:
@@ -47,11 +42,8 @@ env:
 jobs:
   check:
     name: Check the builds and the branch
-    runs-on: ubuntu-26.04
+    runs-on: nix # nixpkgs' gh and openssl; Nix sandboxes the builds there
     timeout-minutes: 30
-    permissions:
-      contents: read
-      attestations: read # gh attestation verify
     outputs:
       release-version: ${{ steps.pins.outputs.release-version }}
       release-hash: ${{ steps.pins.outputs.release-hash }}
@@ -65,11 +57,13 @@ jobs:
       # The latest release is the API's (never a prerelease or draft). Releases and rcs are
       # published in version order (release.yml refuses an rc older than a release), so the
       # newest published build is the most recently published one.
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
       - name: Find and check the published builds
         id: pins
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.MIRROR_READ_TOKEN }}
+          REPO: coredev-uk/sona-go
         run: |
           pin() {
             local name=$1 tag=$2
@@ -79,16 +73,16 @@ jobs:
             }
             local version=${BASH_REMATCH[1]}
             local file="sona-$version-1-x86_64.pkg.tar.zst" dir="$RUNNER_TEMP/$tag" sum
-            gh release download "$tag" --repo "$REPO" --pattern "$file" --pattern SHA256SUMS --dir "$dir" --clobber
+            nix run nixpkgs#gh -- release download "$tag" --repo "$REPO" --pattern "$file" --pattern SHA256SUMS --dir "$dir" --clobber
             (cd "$dir" && grep -E "^[0-9a-f]{64}  $file\$" SHA256SUMS | sha256sum --check --strict)
-            gh attestation verify "$dir/$file" --repo "$REPO"
-            sum=$(openssl dgst -sha256 -binary "$dir/$file" | base64 -w0)
+            nix run nixpkgs#gh -- attestation verify "$dir/$file" --repo "$REPO"
+            sum=$(nix run nixpkgs#openssl -- dgst -sha256 -binary "$dir/$file" | base64 -w0)
             echo "$name-version=$version" >>"$GITHUB_OUTPUT"
             echo "$name-hash=sha256-$sum" >>"$GITHUB_OUTPUT"
             echo "- $name: $tag" >>"$GITHUB_STEP_SUMMARY"
           }
-          pin release "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
-          pin nightly "$(gh api "repos/$REPO/releases?per_page=30" --jq '[.[] | select(.draft | not)] | max_by(.published_at) | .tag_name')"
+          pin release "$(nix run nixpkgs#gh -- api "repos/$REPO/releases/latest" --jq .tag_name)"
+          pin nightly "$(nix run nixpkgs#gh -- api "repos/$REPO/releases?per_page=30" --jq '[.[] | select(.draft | not)] | max_by(.published_at) | .tag_name')"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,42 +128,39 @@ jobs:
             echo "changed=$changed"
           } >>"$GITHUB_OUTPUT"
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-        if: steps.tree.outputs.changed == 'true'
-
       # Each package's install check runs `sona --version` through the wrapper, which loads every
       # library the binary links.
       - name: Build the flake's packages with the pins
         if: steps.tree.outputs.changed == 'true'
-        run: nix build --no-link -L .#sona .#sona-nightly
+        run: nix build --no-link -L .#stable .#nightly
 
   push:
     name: Push the branch
     needs: check
     if: ${{ needs.check.outputs.changed == 'true' }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: bot-cecil # the App's key: main and v* tags only
-    permissions:
-      id-token: write # the OIDC token octo-sts exchanges for bot-cecil's
     steps:
-      - name: Generate bot-cecil token
-        id: app-token
-        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
-        with:
-          domain: octo-sts.hera.ac
-          scope: ${{ github.repository }}
-          identity: nix-branch
+      - name: Act as bot-cecil
+        id: jwt
+        env:
+          AUDIENCE: ${{ vars.SONA_NIXBRANCH_AUDIENCE }} # the integration's audience, not a secret
+        run: |
+          [ -n "$AUDIENCE" ] || { echo "::error::the variable SONA_NIXBRANCH_AUDIENCE is not set (docs/maintainers/ci-and-secrets.md)"; exit 1; }
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          echo "::add-mask::$jwt"
+          echo "jwt=$jwt" >>"$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Merge, commit and push
         env:
+          JWT: ${{ steps.jwt.outputs.jwt }}
           RELEASE_VERSION: ${{ needs.check.outputs.release-version }}
           RELEASE_HASH: ${{ needs.check.outputs.release-hash }}
           NIGHTLY_VERSION: ${{ needs.check.outputs.nightly-version }}
@@ -177,7 +168,7 @@ jobs:
           BASE: ${{ needs.check.outputs.base }}
           MAIN: ${{ needs.check.outputs.main }}
           TREE: ${{ needs.check.outputs.tree }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ forgejo.server_url }}/${{ forgejo.repository }}/actions/runs/${{ forgejo.run_id }}
         run: |
           sha='^[0-9a-f]{40}$' hash='^sha256-[A-Za-z0-9+/]{43}=$'
           [[ $RELEASE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected release version: $RELEASE_VERSION"; exit 1; }
@@ -190,8 +181,8 @@ jobs:
             echo "::error::$BRANCH moved since the check (${BASE:-none} to ${current:-none})"
             exit 1
           fi
-          git config user.name "bot-cecil[bot]"
-          git config user.email "bot-cecil[bot]@users.noreply.github.com"
+          git config user.name bot-cecil
+          git config user.email bot-cecil@noreply.git.coredev.uk
           if [ -n "$BASE" ]; then
             git switch -q -c "$BRANCH" "$BASE"
             git merge -q --no-ff --no-commit "$MAIN"
@@ -205,7 +196,7 @@ jobs:
             echo "::error::the branch would not be the tree the check built ($TREE)"
             exit 1
           fi
-          git commit -q -m "chore(nix): sona $RELEASE_VERSION, sona-nightly $NIGHTLY_VERSION" \
+          git commit -q -m "chore(nix): sona $RELEASE_VERSION stable, $NIGHTLY_VERSION nightly" \
             -m "main at $MAIN. The Arch packages matched their SHA256SUMS and build provenance, and the flake's packages built: $RUN_URL"
-          git push origin "HEAD:refs/heads/$BRANCH"
-          echo "::notice::$BRANCH is $(git rev-parse HEAD): sona $RELEASE_VERSION, sona-nightly $NIGHTLY_VERSION"
+          git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$BRANCH"
+          echo "::notice::$BRANCH is $(git rev-parse HEAD): sona $RELEASE_VERSION stable, $NIGHTLY_VERSION nightly"

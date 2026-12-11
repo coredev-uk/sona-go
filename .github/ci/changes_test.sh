@@ -29,10 +29,25 @@ case_() {
 	: >"$list"
 	for f in $files; do echo "$f" >>"$list"; done
 	# shellcheck disable=SC2086
-	got=$(env -i PATH="$PATH" CHANGES_ROOT="$tmp" $env ./changes.sh "$list" 2>/dev/null | awk -F= '$1!="ui-matrix" && $2=="true"{printf "%s%s", sep, $1; sep=" "}')
+	got=$(env -i PATH="$PATH" CHANGES_ROOT="$tmp" $env ./changes.sh "$list" 2>/dev/null | awk -F= '$1 ~ /^(check|linux|windows|macos)$/ && $2=="true"{printf "%s%s", sep, $1; sep=" "}')
 	n=$((n + 1))
 	if [[ $got != "$want" ]]; then
 		echo "FAIL $name: got [$got], want [$want]"
+		fail=1
+	fi
+}
+
+# value NAME ENV FILES KEY WANT: one key's value.
+value() {
+	local name=$1 env=$2 files=$3 key=$4 want=$5 got list
+	list=$tmp/list
+	: >"$list"
+	for f in $files; do echo "$f" >>"$list"; done
+	# shellcheck disable=SC2086
+	got=$(env -i PATH="$PATH" CHANGES_ROOT="$tmp" $env ./changes.sh "$list" 2>/dev/null | sed -n "s/^$key=//p")
+	n=$((n + 1))
+	if [[ $got != "$want" ]]; then
+		echo "FAIL $name: $key=[$got], want [$want]"
 		fail=1
 	fi
 }
@@ -103,15 +118,43 @@ case_ "dispatch windows"          "EVENT=workflow_dispatch ONLY=windows" "" "win
 case_ "dispatch uiprobe" "EVENT=workflow_dispatch ONLY=uiprobe" "" ""
 case_ "dispatch orca" "EVENT=workflow_dispatch ONLY=orca" "" ""
 
+# A pull request that only moves dependencies runs without the race passes;
+# its merge's push and anything else keep them.
+VH=build/linux/nix/package.nix
+value "deps only" "$PR" "go.mod go.sum" race false
+value "deps and vendorHash" "$PR" "go.mod go.sum $VH" race false
+value "go.mod alone (toolchain)" "$PR" "go.mod" race false
+value "deps and code" "$PR" "go.mod go.sum internal/services/a.go" race true
+value "vendorHash alone" "$PR" "$VH" race false
+value "deps push to main" "$PUSH" "go.mod go.sum" race true
+value "shared code race" "$PR" "internal/ui/app/app.go" race true
+value "nightly race" "EVENT=schedule" "go.mod go.sum" race true
+case_ "deps only runs the rest" "$PR" "go.mod go.sum" "check linux windows macos"
+
+# Renovate's go.sum change waits for its vendorHash commit, unless the
+# vendorHash check already passed on the commit.
+BOT="EVENT=pull_request PR_AUTHOR=bot-cecil"
+value "renovate go.sum" "$BOT" "go.mod go.sum" vendorhash-pending true
+case_ "renovate go.sum runs nothing" "$BOT" "go.mod go.sum" ""
+value "renovate with vendorHash" "$BOT" "go.mod go.sum $VH" vendorhash-pending false
+case_ "renovate with vendorHash runs" "$BOT" "go.mod go.sum $VH" "check linux windows macos"
+value "renovate, vendorHash passed" "$BOT VENDORHASH_OK=true" "go.mod go.sum" vendorhash-pending false
+value "renovate go.mod alone" "$BOT" "go.mod" vendorhash-pending false
+value "renovate code" "$BOT" "internal/services/a.go" vendorhash-pending false
+value "person's go.sum" "EVENT=pull_request PR_AUTHOR=core" "go.mod go.sum" vendorhash-pending false
+value "renovate push" "EVENT=push PR_AUTHOR=bot-cecil" "go.mod go.sum" vendorhash-pending false
+
 # The UI shards: a pull request's, and the nightly's with the full race pass.
 matrix() { env -i PATH="$PATH" CHANGES_ROOT="$tmp" "$@" ./changes.sh /dev/null | sed -n 's/^ui-matrix=//p'; }
 [[ $(matrix EVENT=pull_request | jq length) == 4 ]] || { echo "FAIL ui-matrix of a pull request"; fail=1; }
+printf 'go.mod\ngo.sum\n' >"$tmp/deps"
+[[ $(env -i PATH="$PATH" CHANGES_ROOT="$tmp" EVENT=pull_request ./changes.sh "$tmp/deps" | sed -n 's/^ui-matrix=//p' | jq length) == 3 ]] || { echo "FAIL ui-matrix of a dependency-only pull request"; fail=1; }
 [[ $(matrix EVENT=schedule | jq length) == 8 ]] || { echo "FAIL ui-matrix of the nightly"; fail=1; }
 [[ $(matrix EVENT=workflow_dispatch ONLY=pr | jq length) == 4 ]] || { echo "FAIL ui-matrix of dispatch pr"; fail=1; }
 [[ $(matrix EVENT=workflow_call RELEASE=true | jq length) == 8 ]] || { echo "FAIL ui-matrix of a release"; fail=1; }
 
 # A change whose file list is unknown runs everything.
-unknown=$(env -i PATH="$PATH" EVENT=pull_request ./changes.sh "$tmp/missing" 2>/dev/null | awk -F= '$1!="ui-matrix" && $2=="true"{printf "%s%s", sep, $1; sep=" "}')
+unknown=$(env -i PATH="$PATH" EVENT=pull_request ./changes.sh "$tmp/missing" 2>/dev/null | awk -F= '$1 ~ /^(check|linux|windows|macos)$/ && $2=="true"{printf "%s%s", sep, $1; sep=" "}')
 [[ $unknown == "check linux windows macos" ]] || { echo "FAIL unknown change: [$unknown]"; fail=1; }
 
 if [[ $fail -ne 0 ]]; then
