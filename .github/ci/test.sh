@@ -54,8 +54,11 @@ run() {
 	pkgs=("$@")
 	local report="$results/$name.rerun" st=0
 	rm -f "$report"
+	# testname: a line per test as it finishes (a failure with its output), so a
+	# long package (internal/ui/kit under -race, four minutes) shows progress
+	# instead of a silent log until the package ends.
 	# shellcheck disable=SC2086
-	"${gotestsum[@]}" --jsonfile "$results/$name.json" --format pkgname-and-test-fails \
+	"${gotestsum[@]}" --jsonfile "$results/$name.json" --format testname \
 		--rerun-fails=2 --rerun-fails-report="$report" --packages "${pkgs[*]}" \
 		-- ${race[@]+"${race[@]}"} ${TEST_FLAGS:-} ${flags[@]+"${flags[@]}"} || st=$?
 	if [[ $st -eq 0 && -s $report ]]; then
