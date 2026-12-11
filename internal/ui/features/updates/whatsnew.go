@@ -11,34 +11,29 @@ import (
 )
 
 // layers is the module's Layer: the release notes dialog of the update on
-// offer and the What's New dialog of the one just installed.
-func (u *updates) layers(c *ui.Context) {
-	u.dialog(c)
-	u.whatsNewDialog(c)
+// offer and the What's New dialog of the one just installed, and the
+// announcement of the update (made here because the layer is always built).
+func (u *updates) layers() {
+	u.announce()
+	u.dialog()
+	u.whatsNewDialog()
 }
-
-// recheck is how long pending notes wait before asking again whether the
-// dialog that held them is gone: kit has no signal for a dialog closing, and
-// asking every frame would redraw the window the whole time one is open.
-const recheck = 500 * time.Millisecond
 
 // idle reports whether nothing else holds the window: not the first-run setup
 // (a fresh install is not an update, but a computer set up before Sona
 // recorded versions may still be in it), the account dialog nor the release
-// notes of an update on offer (each closes by the user's input, which draws a
-// frame that builds this again), and no other dialog in the last frame the
-// shell finished. That one has no such signal: the caller rechecks after a
-// delay.
-func (u *updates) idle() (idle, dialog bool) {
+// notes of an update on offer, and no other dialog. Followed: What's New
+// opens as the last of them goes.
+func (u *updates) idle() bool {
 	s := u.env.Surfaces
 	if s.SetupOpen() || s.AccountOpen() || s.ReleaseNotesOpen() {
-		return false, false
+		return false
 	}
 	shown := u.dialogShown
 	if shown == nil {
 		shown = kit.DialogShown
 	}
-	return !shown(), shown()
+	return !shown()
 }
 
 // whatsNewDialog is the What's New dialog: the notes of the version just
@@ -49,34 +44,43 @@ func (u *updates) idle() (idle, dialog bool) {
 // dialog and are marked seen (UpdatesService.MarkWhatsNewSeen), so they show
 // once. Settings → General → Updates opens the running version's notes the
 // same way without waiting.
-func (u *updates) whatsNewDialog(c *ui.Context) {
+func (u *updates) whatsNewDialog() {
 	s := u.env.Surfaces
-	if _, ok := s.WhatsNew(); !ok {
-		pending := store.UseWhatsNew(u.env.Queries, u.env.Core)
-		if !pending.HasData || pending.Data.Version == "" {
+	open := ui.NewSignal(false)
+	pending := ui.NewMemo(func() bool {
+		if _, ok := s.WhatsNew(); ok {
+			return false
+		}
+		r := store.UseWhatsNew(u.env.Queries, u.env.Core)
+		return r.HasData && r.Data.Version != ""
+	})
+	ui.Watch(func() bool { return pending.Get() && u.idle() }, func(ready, _ bool) {
+		if !ready {
 			return
 		}
-		if idle, dialog := u.idle(); !idle {
-			if dialog {
-				c.After(recheck)
-			}
+		w, ok := store.Peek[services.WhatsNew](u.env.Queries, store.KeyWhatsNew)
+		if !ok || w.Version == "" {
 			return
 		}
-		w := pending.Data
 		s.OpenWhatsNew(w)
 		store.Set(u.env.Queries, store.KeyWhatsNew, services.WhatsNew{})
 		if u.markSeen != nil {
 			u.markSeen(w.Version)
 		}
-	}
-	w, _ := s.WhatsNew()
-	open := true
-	spec := kit.ReleaseNotesSpec{Version: w.Version, Notes: w.Notes}
-	if w.Published > 0 {
-		spec.Published = time.UnixMilli(w.Published)
-	}
-	u.whatsNew.Show(c, &open, spec)
-	if !open {
-		s.CloseWhatsNew()
-	}
+	})
+	// The dialog is open while Surfaces says so, and closing it tells Surfaces.
+	ui.Watch(func() bool { _, ok := s.WhatsNew(); return ok }, func(shown, _ bool) { open.Set(shown) })
+	ui.Watch(open.Get, func(now, was bool) {
+		if was && !now {
+			s.CloseWhatsNew()
+		}
+	})
+	u.whatsNew.Show(open, func() kit.ReleaseNotesSpec {
+		w, _ := s.WhatsNew()
+		spec := kit.ReleaseNotesSpec{Version: w.Version, Notes: w.Notes}
+		if w.Published > 0 {
+			spec.Published = time.UnixMilli(w.Published)
+		}
+		return spec
+	})
 }

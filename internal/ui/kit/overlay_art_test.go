@@ -26,10 +26,10 @@ func TestTrackRowOverlaysLieOnTheirCover(t *testing.T) {
 	for _, sc := range overlayScales {
 		items := trackItems(4)
 		st := &TrackShelfState{}
-		a, tt := newItemsApp(t, 640, 300, paletteArt{}, func(c *ui.Context, ctx ItemsCtx) {
-			ctx.Current = &services.QueueItem{ID: "2"}
-			ctx.Playing = true
-			TrackShelf(c, st, items, ctx, TrackShelfOpts{Title: "Top Songs", First: true})
+		a, tt := newItemsApp(t, 640, 300, paletteArt{}, func(ctx ItemsCtx) {
+			ctx.Current = func() *services.QueueItem { return &services.QueueItem{ID: "2"} }
+			ctx.Playing = func() bool { return true }
+			TrackShelf(st, items, ctx, TrackShelfOpts{Title: "Top Songs", First: true})
 		})
 		tt.SetScale(sc)
 		a.settle(t, tt)
@@ -86,8 +86,8 @@ var fluidWidths = []int{650, 701, 733, 790, 851}
 func fluidShelf(t *testing.T, w int, items []services.Item, sc float32) (*itemsApp, *ui.Tester) {
 	t.Helper()
 	st := &CoverShelfState{}
-	a, tt := newItemsApp(t, w, 500, paletteArt{}, func(c *ui.Context, ctx ItemsCtx) {
-		ItemShelf(c, st, "New Releases", items, ctx, ItemShelfOpts{First: true})
+	a, tt := newItemsApp(t, w, 500, paletteArt{}, func(ctx ItemsCtx) {
+		ItemShelf(st, "New Releases", items, ctx, ItemShelfOpts{First: true})
 	})
 	tt.SetScale(sc)
 	a.settle(t, tt)
@@ -148,7 +148,7 @@ func TestTilePlaysOnOpenMarkKeepsItsInsetOnFluidTiles(t *testing.T) {
 			st := stationItem(false, true)
 			st.Art = services.Art{Medium: "/art/ks1/400x400.jpg"}
 			_, tt := fluidShelf(t, w, []services.Item{st, albumItem(2), albumItem(3)}, sc)
-			tt.Move(60, 100)
+			tt.MoveTo(ui.Point{X: 60, Y: 100})
 			tt.Advance(time.Second)
 			tt.Frame()
 			cover, ok := overlay.ArtBounds(tt.Image(), sc, ui.Rect{X: 0, Y: 0, W: 195, H: 400})
@@ -176,7 +176,7 @@ func TestWideCardPlayDiscKeepsItsInsetOnAFractionalFrame(t *testing.T) {
 	for _, w := range []int{301, 317, 333, 349} {
 		for _, sc := range overlayScales {
 			_, tt, _ := wideApp(t, &fakeArt{gate: make(chan struct{})}, []services.Item{wideItem("1", artPath("1", 1000, 420), "")}, 2.4)
-			tt.SetSize(w, 400)
+			tt.Resize(float32(w), 400)
 			tt.SetScale(sc)
 			tt.Frame()
 			disc, ok := tt.Find("Play Item 1")

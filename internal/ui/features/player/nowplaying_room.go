@@ -4,13 +4,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/lyricsync"
-	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -29,9 +29,21 @@ const (
 )
 
 // roomOpen reports Full-Screen Lyrics showing: the shell's Layer is open,
-// and the window behind it inert.
+// and the window behind it inert. Followed.
 func (p *player) roomOpen() bool {
-	return p.ui.overlay == overlayRoom && lyricsync.SongID(p.env.Play.State().Current) != ""
+	return p.ui.overlay.Get() == overlayRoom && lyricsync.SongID(p.cur()) != ""
+}
+
+// keepArg is fn run in the colour scopes open now, whenever it runs later (a
+// Dynamic's or a For row's function): Full-Screen Lyrics is made in a
+// theme.Scope, which what is made after it closed must be told of.
+func keepArg[K any](fn func(K)) func(K) {
+	var arg K
+	call := theme.Keep(func() { fn(arg) })
+	return func(k K) {
+		arg = k
+		call()
+	}
 }
 
 // roomLayer is Full-Screen Lyrics for the shell's Layer slot: the whole
@@ -46,33 +58,23 @@ func (p *player) roomOpen() bool {
 // The view is dark whatever the theme: it is read across a room and left on
 // a TV, so it keeps the house board's dark form (theme.Scope over the dark
 // tokens) in light mode too.
-func (p *player) roomLayer(c *ui.Context) {
-	cur := p.env.Play.State().Current
-	songID := lyricsync.SongID(cur)
-	if p.ui.overlay == overlayRoom && songID == "" {
-		// Nothing to read once the queue is cleared or the song has no lyrics.
-		p.ui.closeOverlay()
-		c.Invalidate()
-	}
-	open := p.roomOpen()
-	p.roomFullscreen(open)
-	if w := p.env.Window; w != nil {
-		w.KeepScreenOn(stageScope, i18n.T("Showing lyrics"), open && p.env.Play.State().State == store.StatePlaying)
-	}
-	if !open {
-		p.np.roomShown, p.np.stage = false, nil
-		return
-	}
-	first := !p.np.roomShown
-	p.np.roomShown = true
-	if st := p.np.stage; first || st == nil || st.songID != songID {
-		next := newStage(songID)
-		if st != nil && !first {
-			next.carry(st)
+func (p *player) roomLayer() {
+	// Nothing to read once the queue is cleared or the song has no lyrics.
+	ui.Watch(func() bool { return p.ui.overlay.Get() == overlayRoom && lyricsync.SongID(p.cur()) == "" }, func(bad, _ bool) {
+		if bad {
+			p.ui.closeOverlay()
 		}
-		p.np.stage = next
+	})
+	ui.Watch(p.roomOpen, func(open, _ bool) { p.roomFullscreen(open) })
+	if w := p.env.Window; w != nil {
+		ui.Watch(func() bool { return p.roomOpen() && p.playing() }, func(on, _ bool) {
+			w.KeepScreenOn(stageScope, i18n.T("Showing lyrics"), on)
+		})
 	}
-	theme.Scope(theme.TokensFor(true).Color, func() { p.stageView(c, p.np.stage, cur) })
+	ui.Show(p.roomOpen, func() {
+		theme.Scope(theme.TokensFor(true).Color, func() { p.stageView(newStageChrome()) })
+		ui.OnCleanup(func() { p.np.stage = nil })
+	})
 }
 
 // roomFullscreen puts the window in full screen while the lyrics are open,
@@ -98,61 +100,90 @@ func (p *player) roomFullscreen(open bool) {
 	}
 }
 
+// stageShape is what the lines are shaped for: when it changes they are made
+// again.
+type stageShape struct {
+	g       stageGeom
+	prefs   lyricsPrefsView
+	reduced bool
+}
+
 // stageView is the view: the wash, what the lyrics are (the cascade, or its
 // stand-in), and the strip, over the dark ground. It keeps the idle clock.
-func (p *player) stageView(c *ui.Context, st *stage, cur *services.QueueItem) {
-	now := c.Now()
-	w, h := c.Size()
-	g := newStageGeom(w, h)
+// It is made once as Full-Screen Lyrics opens: a song change makes only the
+// lyrics again, so the focus on the strip, the fade in and the idle clock
+// carry on.
+func (p *player) stageView(st *stageChrome) {
+	c := ui.Current()
 	reduced := theme.ReducedMotion()
-	s := p.env.Play.State()
-	playing := s.State == store.StatePlaying
-
+	size := c.Size()
+	geom := ui.NewMemo(func() stageGeom {
+		z := size.Get()
+		return newStageGeom(z.Width, z.Height)
+	})
+	p.stageSeek = p.newSeek()
 	// The strip is there while paused (or loading, or failed), and for
 	// idleAfter after the pointer moved or a key was pressed.
-	idle := st.wake.IsZero() || now.Sub(st.wake) >= idleAfter
-	if playing && !idle {
-		c.After(idleAfter - now.Sub(st.wake))
+	shown := func() bool { return !p.playing() || !st.idle.Get() }
+	wake := func() {
+		st.wake = c.Now()
+		st.idle.Set(false)
+		if st.cancelIdle != nil {
+			st.cancelIdle()
+		}
+		st.cancelIdle = c.After(idleAfter, func() { st.idle.Set(true) })
 	}
-	shown := !playing || !idle
-
-	root := ui.Box(c.Key("room")).Fill().Background(theme.C("ground")).Role(ui.RoleGroup).Label(i18n.T("Full-Screen Lyrics")).
+	ui.OnCleanup(func() {
+		if st.cancelIdle != nil {
+			st.cancelIdle()
+		}
+	})
+	ground := theme.C("ground")
+	root := ui.Box().Key("room").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(ground),
+		style.Cursor(func() style.CursorShape {
+			if shown() {
+				return 0
+			}
+			return style.CursorNone
+		})).Role(ui.RoleGroup).Label(i18n.T("Full-Screen Lyrics")).
 		Description(i18n.T("Space plays and pauses, Up and Down go to the previous or next line, Left and Right go back or ahead 5 seconds, Home goes to the start, Escape leaves.")).
 		TabStop(false).FocusRing(false).AutoFocus()
-	if !shown {
-		root.Cursor(ui.CursorNone)
-	}
 	if !reduced {
 		m := theme.Current().Motion["backdrop"]
-		root.Transition(ui.ElementTransition{Colors: true, Enter: &ui.Motion{}, Duration: m.Duration, Ease: m.Ease})
+		root.Style(style.Enter(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}, Colors: true, Opacity: true}))
 	}
 	// Any pointer move or press, and any key that reaches the view, brings
-	// the strip back.
-	if x, y, over := root.PointerPosition(); over {
-		if st.ptrSeen && (x != st.ptrX || y != st.ptrY) {
-			st.wake = now
+	// the strip back. A key goes where it goes first (a Tab that finds no
+	// control moves nothing): the strip is there after it.
+	root.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputKeyDown:
+			c.Post(wake)
+		case ui.InputPointerDown:
+			wake()
+		}
+	})
+	root.OnPointerMove(func(x, y float32) {
+		if !st.ptrSeen || x != st.ptrX || y != st.ptrY {
+			wake()
 		}
 		st.ptrX, st.ptrY, st.ptrSeen = x, y, true
-	}
-	root.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputKeyDown, ui.InputPointerDown, ui.InputPointerMove:
-			st.wake = ev.Time
-		}
-		return false
 	})
 	root.Children(func() {
-		p.stageWash(c, st, cur, reduced, now)
-		p.stageBody(c, st, cur, g, reduced)
-		if shown {
-			p.stageStrip(c, st, cur, g, reduced)
+		p.stageWash(st, reduced)
+		ui.DynamicOn(func() string { return lyricsync.SongID(p.cur()) }, keepArg(func(songID string) {
+			song := newStage(songID, st)
+			p.np.stage = song
+			p.stageBody(song, geom, reduced)
+		}))
+		ui.Show(shown, theme.Keep(func() { p.stageStrip(st, geom, reduced) }))
+	})
+	// The strip went with the focus on it: the view takes it back.
+	ui.Watch(shown, func(on, was bool) {
+		if was && !on && !root.FocusWithin() {
+			root.Focus()
 		}
 	})
-	if !shown && st.stripFocused {
-		// The strip went with the focus on it: the view takes it back.
-		st.stripFocused = false
-		root.Focus()
-	}
 }
 
 // stageWash is the cover's pre-blurred wash (kit.Backdrop) under everything,
@@ -167,72 +198,69 @@ func (p *player) stageView(c *ui.Context, st *stage, cur *services.QueueItem) {
 // effects (which draw no wash), on battery unless the user keeps motion going
 // there (kit.MotionPolicy), and, as every animation, while the window is not
 // shown; the beat stops with it.
-func (p *player) stageWash(c *ui.Context, st *stage, cur *services.QueueItem, reduced bool, now time.Time) {
-	opts := washOf(cur)
-	opts.Scrim = theme.TokensFor(true).Scalar["backdrop-scrim"]
-	opts.Beat = p.env.Motion
-	if reduced || !p.env.Motion.Ambient() {
-		st.drifted = false
-	} else {
-		if !st.drifted {
-			st.drifted, st.driftAt = true, now
+func (p *player) stageWash(st *stageChrome, reduced bool) {
+	c := ui.Current()
+	scrim := theme.TokensFor(true).Scalar["backdrop-scrim"]
+	src := func() string {
+		if cur := p.cur(); cur != nil {
+			return cur.Backdrop
 		}
-		opts.Drift = &kit.BackdropDrift{Start: st.driftAt, Period: theme.Current().Motion["drift"].Duration, Scale: 1.08, X: -0.01, Y: -0.015}
+		return ""
 	}
-	kit.Backdrop(c.Key("wash"), p.env.Art, opts, nil).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true)
+	ui.DynamicOn(func() bool { return !reduced && p.env.Motion.Ambient() }, keepArg(func(ambient bool) {
+		opts := kit.BackdropOpts{Src: src, Tone: kit.ToneGround, Scrim: scrim, Beat: p.env.Motion}
+		if !ambient {
+			st.drifted = false
+		} else {
+			if !st.drifted {
+				st.drifted, st.driftAt = true, c.Now()
+			}
+			opts.Drift = &kit.BackdropDrift{Start: st.driftAt, Period: theme.Current().Motion["drift"].Duration, Scale: 1.08, X: -0.01, Y: -0.015}
+		}
+		kit.Backdrop(p.env.Art, opts, nil).Key("wash").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true)
+	}))
 }
 
 // stageBody is the lyrics: the cascade, or what stands for it while they
 // load, failed to load or do not exist.
-func (p *player) stageBody(c *ui.Context, st *stage, cur *services.QueueItem, g stageGeom, reduced bool) {
-	r := p.lyricsFor(st.songID)
-	switch {
-	case !r.HasData && r.Err == nil:
-		p.stageLoading(c, g)
-	case lyricsMissing(r):
-		p.stageNone(c, cur, g)
-	case !r.HasData:
-		ui.Column(c.Key("error")).Absolute().Left(g.left).Top(0).Bottom(g.h * (1 - 2*stageFocus)).Justify(ui.Center).MaxWidth(576).Children(func() {
-			kit.ErrorBlock(c, i18n.T("Couldn't load the lyrics"), r.Err, kit.ErrorBlockOpts{
-				OnRetry: func() { p.retryLyrics(st.songID) }, Retrying: r.Fetching,
-			})
-		})
-	default:
-		p.stageSung(c, st, &r.Data, g, reduced)
-	}
+func (p *player) stageBody(st *stage, geom *ui.Memo[stageGeom], reduced bool) {
+	prefs := p.prefsFor()
+	key := ui.NewMemo(func() stageShape { return stageShape{geom.Get(), prefs.get(), reduced} })
+	sig, result := p.lyricsViewFor(st.songID)
+	ui.DynamicOn(key.Get, keepArg(func(k stageShape) {
+		ui.DynamicOn(sig.Get, keepArg(func(lyricsSig) {
+			v := result()
+			g := k.g
+			switch v.kind {
+			case lyricsLoading:
+				p.stageLoading(g)
+			case lyricsNone:
+				p.stageNone(p.curM.Peek(), g)
+			case lyricsFailed:
+				ui.Column().Key("error").Style(style.Position(style.Absolute), style.Left(g.left), style.Top(0), style.Bottom(g.h*(1-2*stageFocus)), style.Justify(style.Center), style.MaxWidth(576)).Children(func() {
+					kit.ErrorBlock(i18n.T("Couldn't load the lyrics"), v.r.Err, kit.ErrorBlockOpts{
+						OnRetry: func() { p.retryLyrics(st.songID) }, Retrying: v.r.Fetching,
+					})
+				})
+			default:
+				l := v.r.Data
+				p.stageSung(st, &l, k)
+			}
+		}))
+	}))
 }
 
-// stageSung works out which line the column is at and builds the cascade.
-func (p *player) stageSung(c *ui.Context, st *stage, l *services.Lyrics, g stageGeom, reduced bool) {
+// stageSung follows the sung line and builds the cascade.
+func (p *player) stageSung(st *stage, l *services.Lyrics, k stageShape) {
 	st.load(l)
-	st.fit(g, p.prefsFor().get(), reduced)
-	n := len(l.Lines)
-	s := p.env.Play.State()
-	playing := s.State == store.StatePlaying
-	posMs := p.env.Play.Position().Milliseconds()
-	off := lyricsync.Session().Get(st.songID)
-
-	sung := lyricsync.Sheet{Active: -1, Anchor: -1, Next: lyricsync.Never}
-	clock := lyricsync.LyricsClock(posMs, off)
-	if st.synced {
-		sung = lyricsync.SungLine(st.spans, clock)
-	} else {
-		st.cursor = min(max(st.cursor, 0), n-1)
-		sung.Anchor = st.cursor
-	}
-	// A timer waits for the next line or rest instead of polling the position.
-	if playing && sung.Next != lyricsync.Never {
-		c.After(lyricsync.Dur(max(sung.Next-clock, 0) + 1))
-	}
-	if playing && reduced && st.wordTimed {
-		p.wakeAtWordChange(c, &st.lyricsModel, lyricsync.WordClock(posMs, off))
-	}
-	p.cascade(c, st, stageIn{g: g, anchor: min(max(sung.Anchor, 0), n-1), active: sung.Active, reduced: reduced})
+	st.fit(k.g, k.prefs, k.reduced)
+	sung := p.sungMemo(&st.lyricsModel, p.lyricsOffset(st.songID), k.reduced)
+	p.cascade(st, k.g, sung, k.reduced)
 }
 
 // stageLoading is the layout with flat bars where the lines will be: the
 // sung line's in the middle, two before and two after it. Nothing moves.
-func (p *player) stageLoading(c *ui.Context, g stageGeom) {
+func (p *player) stageLoading(g stageGeom) {
 	bars := [...]struct{ size, wide float32 }{{44, 0.34}, {52, 0.46}, {84, 0.62}, {58, 0.5}, {48, 0.4}}
 	const mid = 2
 	gap := round32(22 * g.scale)
@@ -244,36 +272,45 @@ func (p *player) stageLoading(c *ui.Context, g stageGeom) {
 		y += heights[i] + gap
 	}
 	shift := g.focus - (tops[mid] + heights[mid]/2)
-	ui.Box(c.Key("loading")).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).Role(ui.RoleStatus).Label(i18n.T("Loading lyrics")).
+	ink := theme.C("ink")
+	ui.Box().Key("loading").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true).Role(ui.RoleStatus).Label(i18n.T("Loading lyrics")).
 		Children(func() {
 			for i, b := range bars {
 				a := float32(0.1)
 				if i == mid {
 					a = 0.18
 				}
-				ui.Box(c.Key("bar:" + strconv.Itoa(i))).Absolute().Left(g.left).Top(shift + tops[i]).Width(round32(g.colW * b.wide)).Height(heights[i]).
-					Radius(heights[i] / 2).Background(theme.C("ink").Alpha(a))
+				ui.Box().Key("bar:"+strconv.Itoa(i)).Style(style.Position(style.Absolute), style.Left(g.left), style.Top(shift+tops[i]), style.Width(round32(g.colW*b.wide)), style.Height(heights[i]), style.Radius(heights[i]/2), style.Background(ink.Alpha(a)))
 			}
 		})
 }
 
 // stageNone is a song with no lyrics, or an instrumental: the wash, the
 // cover large in the column's place, the title and artist, and a quiet word.
-func (p *player) stageNone(c *ui.Context, cur *services.QueueItem, g stageGeom) {
+func (p *player) stageNone(cur *services.QueueItem, g stageGeom) {
+	if cur == nil {
+		return
+	}
 	cover := min(max(round32(0.42*g.h), 200), 640)
 	gap := round32(48 * g.scale)
-	ui.Row(c.Key("none")).Absolute().Left(g.left).Right(g.left).Top(0).Bottom(g.h * (1 - 2*stageFocus)).AlignItems(ui.Center).Gap(gap).
+	ui.Row().Key("none").Style(style.Position(style.Absolute), style.Left(g.left), style.Right(g.left), style.Top(0), style.Bottom(g.h*(1-2*stageFocus)), style.Align(style.Center), style.Gap(gap)).
 		Children(func() {
-			kit.Artwork(c.Key("cover"), p.env.Art, cur.Art.Large, cover, kit.ArtOpts{}).Shrink(0)
-			ui.Column(c.Key("words")).Grow(1).MinWidth(0).Gap(round32(10 * g.scale)).Children(func() {
+			kit.Artwork(p.env.Art, cur.Art.Large, cover, kit.ArtOpts{}).Key("cover").Style(style.NoShrink(true))
+			ui.Column().Key("words").Style(style.Grow(1), style.MinWidth(0), style.Gap(round32(10*g.scale))).Children(func() {
 				name, by, none := round32(max(44*g.scale, 28)), round32(max(26*g.scale, 18)), round32(max(24*g.scale, 17))
-				lineText(c.Key("name"), cur.Name, name, round32(name*1.15), 700, theme.C("ink")).Role(ui.RoleHeading)
+				lineText(cur.Name, name, round32(name*1.15), 700, theme.C("ink")).Role(ui.RoleHeading)
 				if cur.Artist != "" {
-					lineText(c.Key("artist"), cur.Artist, by, round32(by*1.25), 500, theme.C("ink-muted"))
+					lineText(cur.Artist, by, round32(by*1.25), 500, theme.C("ink-muted"))
 				}
-				lineText(c.Key("none"), i18n.T("No lyrics for this song"), none, round32(none*1.3), 400, theme.C("ink-muted")).Margin(round32(14*g.scale), 0, 0, 0)
+				lineText(i18n.T("No lyrics for this song"), none, round32(none*1.3), 400, theme.C("ink-muted")).Style(style.Margin(round32(14*g.scale), 0, 0, 0))
 			})
 		})
+}
+
+// stageFigures is a time in tabular figures at a size of its own.
+func stageFigures(text func() string, size, lineH float32, col style.Color) ui.Element {
+	return ui.Spans(func() []ui.Span { return theme.FigureSpans(text(), size) }).Style(style.FontFeatures("tnum"), style.FontSize(size), style.FixedLineHeight(lineH),
+		style.FontWeight(400), style.TextColor(col), style.SingleLine(true))
 }
 
 // stageStrip is the foot strip, as the verse block's foot: a 1 DIP rule, then
@@ -284,93 +321,104 @@ func (p *player) stageNone(c *ui.Context, cur *services.QueueItem, g stageGeom) 
 // as one. At the right the timing nudge and Exit full screen. The sides share
 // what the cluster leaves equally, so it stays at the strip's middle. It fades
 // in and out.
-func (p *player) stageStrip(c *ui.Context, st *stage, cur *services.QueueItem, g stageGeom, reduced bool) {
-	s := p.env.Play.State()
-	playing := s.State == store.StatePlaying
+func (p *player) stageStrip(st *stageChrome, geom *ui.Memo[stageGeom], reduced bool) {
+	ui.DynamicOn(geom.Get, keepArg(func(g stageGeom) { p.stageFoot(st, g, reduced) }))
+}
+
+func (p *player) stageFoot(st *stageChrome, g stageGeom, reduced bool) {
+	cur := p.curM.Peek()
+	if cur == nil {
+		return
+	}
 	ss := min(max(g.scale, 1), 2)
 	live := cur.Live
-	dur := time.Duration(s.DurationMs) * time.Millisecond
-	pos := p.stageSeek.Pos(min(p.env.Play.Position(), dur))
-	can := !live && dur > 0 && s.Controls.Seek
-	if !live {
-		p.stageSeek.Tick(c, playing, pos, dur) // the time moves
-	}
-	text := func(key, s string, size, h float32, weight int, tone string) ui.Element {
-		return lineText(c.Key(key), s, round32(size*ss), round32(h*ss), weight, theme.C(tone)).SingleLine()
-	}
-	figures := func(key, s string) ui.Element {
-		return theme.Tabular(c.Key(key), s).FontSize(round32(15 * ss)).FixedLineHeight(round32(20 * ss)).FontWeight(400).TextColor(theme.C("ink-muted")).SingleLine()
+	ink, muted := theme.C("ink"), theme.C("ink-muted")
+	text := func(s string, size, h float32, weight int, tone style.Color) ui.Element {
+		return lineText(s, round32(size*ss), round32(h*ss), weight, tone).Style(style.SingleLine(true))
 	}
 	// A dissolve under the strip: the coming lines fade out over the 150 DIP
 	// above its rule and are gone from the rule down, so no glyph shows behind
 	// the cover, the song or the time (the strip is 110 DIP of the 260).
 	ground := theme.C("ground")
-	fade := ui.Box(c.Key("strip-fade")).Absolute().Left(0).Right(0).Bottom(0).Height(round32(260 * ss)).IgnoreInput(true).
-		LinearGradient(ui.LinearGradient{From: ground.Alpha(0), To: ground, Angle: 180, End: 150.0 / 260})
-	strip := ui.Column(c.Key("strip")).Absolute().Left(g.left).Right(g.left).Bottom(0)
+	fade := ui.Box().Key("strip-fade").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(round32(260*ss)),
+		ui.GradientFill(ui.LinearGradient{From: ground.Alpha(0), To: ground, Angle: 180, End: 150.0 / 260})).IgnoreInput(true)
+	strip := ui.Column().Key("strip").Style(style.Position(style.Absolute), style.Left(g.left), style.Right(g.left), style.Bottom(0))
 	if !reduced {
 		m := theme.Current().Motion["backdrop"]
-		tr := ui.ElementTransition{Colors: true, Enter: &ui.Motion{}, Exit: &ui.Motion{}, Duration: m.Duration, Ease: m.Ease}
-		fade.Transition(tr)
-		strip.Transition(tr)
+		tr := s2(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}, Opacity: true, Colors: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)))
+		fade.Style(tr)
+		strip.Style(tr)
 	}
+	// The right side never gets less than the tools' own width, as last laid
+	// out (st.toolsW).
+	toolsW := st.toolsW
 	// The cluster is 44% of the window wide, at most 640 DIP (scaled); where
 	// the window is narrow it gives up width, down to what the transport
 	// needs, before the song's cover and name or the right controls do.
 	gap := round32(18 * ss)
-	room := g.w - 2*g.left - p.np.stripToolsW - 2*gap - round32(190*ss)
-	cluster := max(min(round32(0.44*g.w), round32(640*ss), room), 240)
+	cluster := func() float32 {
+		room := g.w - 2*g.left - toolsW.Get() - 2*gap - round32(190*ss)
+		return max(min(round32(0.44*g.w), round32(640*ss), room), 240)
+	}
 	strip.Role(ui.RoleGroup).Label(i18n.T("Song")).Children(func() {
-		ui.Box(c.Key("rule")).FillWidth().Height(1).Shrink(0).Background(theme.C("line"))
-		ui.Row(c.Key("foot")).FillWidth().Height(round32(109 * ss)).Gap(round32(18 * ss)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("song")).Grow(1).Basis(0).MinWidth(0).Gap(round32(18 * ss)).AlignItems(ui.Center).Children(func() {
-				kit.Artwork(c.Key("art"), p.env.Art, cur.Art.Small, round32(56*ss), kit.ArtOpts{}).Shrink(0)
-				ui.Column(c.Key("words")).Shrink(1).MinWidth(0).Children(func() {
-					text("name", cur.Name, 20, 26, 600, "ink")
-					text("artist", cur.Artist, 17, 24, 400, "ink-muted")
+		ui.Box().Key("rule").Style(style.Width(style.Fill), style.Height(1), style.NoShrink(true), style.Background(theme.C("line")))
+		ui.Row().Key("foot").Style(style.Width(style.Fill), style.Height(round32(109*ss)), style.Gap(round32(18*ss)), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("song").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(round32(18*ss)), style.Align(style.Center)).Children(func() {
+				kit.Artwork(p.env.Art, cur.Art.Small, round32(56*ss), kit.ArtOpts{}).Key("art").Style(style.NoShrink(true))
+				ui.Column().Key("words").Style(style.Shrink(1), style.MinWidth(0)).Children(func() {
+					text(cur.Name, 20, 26, 600, ink)
+					text(cur.Artist, 17, 24, 400, muted)
 				})
 			})
-			ui.Column(c.Key("cluster")).Width(cluster).Shrink(0).AlignItems(ui.Center).Gap(round32(6 * ss)).Children(func() {
+			ui.Column().Key("cluster").Style(style.Width(cluster), style.NoShrink(true), style.Align(style.Center), style.Gap(round32(6*ss))).Children(func() {
 				// The bar's transport: its buttons, commands and guards.
-				ui.Row(c.Key("transport")).Shrink(0).Gap(8).AlignItems(ui.Center).Role(ui.RoleGroup).Label(i18n.T("Playback controls")).Children(func() {
-					p.prevButton(c, s)
-					p.playButton(c, s)
-					p.nextButton(c, s)
+				ui.Row().Key("transport").Style(style.NoShrink(true), style.Gap(8), style.Align(style.Center)).Role(ui.RoleGroup).Label(i18n.T("Playback controls")).Children(func() {
+					p.prevButton()
+					p.playButton()
+					p.nextButton()
 				})
-				ui.Row(c.Key("scrub")).FillWidth().Gap(round32(10 * ss)).AlignItems(ui.Center).Children(func() {
-					elapsed, left := "–:––", "–:––"
-					if !live && dur > 0 {
-						elapsed, left = i18n.FormatDuration(pos), "\u2212"+i18n.FormatDuration(max(dur-pos, 0))
-					}
+				ui.Row().Key("scrub").Style(style.Width(style.Fill), style.Gap(round32(10*ss)), style.Align(style.Center)).Children(func() {
+					timed := func() bool { return !live && p.length() > 0 }
 					w := round32(60 * ss)
-					figures("elapsed", elapsed).Width(w).Shrink(0).TextAlign(ui.End)
-					p.stageSeek.slider(c, "seek", pos, dur, can, seekLook{fill: "amber-ink", centered: true, playing: playing, live: p.env.Play.Position}, p.seekTo).
-						Grow(1).MinWidth(0).Height(round32(20 * ss))
-					figures("left", left).Width(w).Shrink(0)
+					stageFigures(func() string {
+						if !timed() {
+							return "–:––"
+						}
+						return i18n.FormatDuration(p.stageSeek.drag.Pos())
+					}, round32(15*ss), round32(20*ss), muted).Style(style.Width(w), style.NoShrink(true), style.TextAlign(style.End))
+					p.seekSlider(p.stageSeek, "seek", seekLook{fill: "amber-ink", centered: true, motion: p.env.Motion}, p.can).
+						Style(style.Grow(1), style.MinWidth(0), style.Height(round32(20*ss)))
+					stageFigures(func() string {
+						if !timed() {
+							return "–:––"
+						}
+						return "\u2212" + i18n.FormatDuration(max(p.length()-p.stageSeek.drag.Pos(), 0))
+					}, round32(15*ss), round32(20*ss), muted).Style(style.Width(w), style.NoShrink(true))
 				})
 			})
 			// The sides share what the cluster leaves, but the right one never
 			// less than its own controls' width as last laid out (as the bar's
 			// right group): the song gives way first. The controls are out of
 			// the flow, at the strip's right edge, built after the scrubber.
-			ui.Box(c.Key("tools-room")).Grow(1).Basis(0).MinWidth(p.np.stripToolsW)
-			tools := ui.Row(c.Key("tools")).Absolute().Top(0).Bottom(0).Right(0).AlignItems(ui.Center).Gap(round32(8 * ss))
-			tools.Children(func() {
-				p.lyricsTiming(c, st.songID)
-				if kit.Button(c.Key("exit"), i18n.T("Exit full screen"), kit.ButtonOpts{
-					Variant: kit.Ghost, Size: kit.SizeSM, Icon: "minimize-2", Tip: i18n.T("Exit Full-Screen Lyrics"), Keys: p.env.KeysOf("player.close-overlay"),
-				}).Bind(&p.np.roomExit).Clicked() {
-					p.ui.closeOverlay()
+			tools := ui.Row().Key("tools").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Align(style.Center), style.Gap(round32(8*ss)))
+			ui.Watch(tools.Size().Get, func(z, _ ui.Size) {
+				if z.Width > 0 {
+					toolsW.Set(z.Width + gap)
 				}
 			})
-			if w := tools.Bounds().W + round32(18*ss); w != p.np.stripToolsW {
-				p.np.stripToolsW = w
-				c.Invalidate()
-			}
+			ui.Box().Key("tools-room").Style(style.Grow(1), style.Basis(0), style.MinWidth(toolsW.Get))
+			tools.Children(func() {
+				ui.DynamicOn(func() string { return lyricsync.SongID(p.cur()) }, keepArg(func(songID string) { p.lyricsTiming(songID) }))
+				kit.Button(i18n.T("Exit full screen"), kit.ButtonOpts{
+					Variant: kit.Ghost, Size: kit.SizeSM, Icon: "minimize-2", Tip: i18n.T("Exit Full-Screen Lyrics"), Keys: p.keysOf("player.close-overlay"),
+				}).Key("exit").Ref(&p.np.roomExit).OnClick(func() { p.ui.closeOverlay() })
+			})
 		})
 	})
-	st.stripFocused = strip.FocusWithin()
 }
+
+// s2 bundles attributes.
+func s2(a ...style.Attr) style.Attr { return style.Of(a...) }
 
 // stageScope is the context of Full-Screen Lyrics' own keys (stageShortcuts).
 const stageScope = "lyrics-room"
@@ -386,6 +434,9 @@ func (p *player) stageStep(dir int) {
 	n := len(st.lyr.Lines)
 	if !st.synced {
 		st.cursor = min(max(st.cursor+dir, 0), n-1)
+		if st.cursorSig != nil {
+			st.cursorSig.Set(st.cursor)
+		}
 		return
 	}
 	from := st.active

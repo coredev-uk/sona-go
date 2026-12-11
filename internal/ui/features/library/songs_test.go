@@ -133,8 +133,8 @@ func songsClickRow(r *pageRig, name string, mods ui.Modifiers, times int) {
 	if !ok {
 		r.t.Fatalf("no %q in %q", name, r.tt.Texts())
 	}
-	for range times {
-		r.tt.ClickAtWith(mods, rect.X+100, rect.Y+rect.H/2)
+	for n := range times {
+		clickAtWith(r.tt, mods, ui.Point{X: rect.X + 100, Y: rect.Y + rect.H/2}, n+1)
 	}
 }
 
@@ -195,12 +195,12 @@ func TestSongsHeaderClickTogglesTheSort(t *testing.T) {
 	// text's centre but not its left edge: click near the left edge, and at
 	// another height the second time so the two are never one double click.
 	x, y := rect.X+2, rect.Y+rect.H/2
-	r.tt.ClickAt(x, y)
+	r.tt.ClickAt(ui.Point{X: x, Y: y})
 	if got := r.router.Location(); got != songsPath+"?desc=false&sort=album" {
 		t.Fatalf("Album header: URL %q", got)
 	}
 	r.tt.Drain()
-	r.tt.ClickAt(x, y-2)
+	r.tt.ClickAt(ui.Point{X: x, Y: y - 2})
 	if got := r.router.Location(); got != songsPath+"?desc=true&sort=album" {
 		t.Fatalf("Album header again: URL %q", got)
 	}
@@ -390,7 +390,7 @@ func TestSongsLoadMorePagesAsTheListScrolls(t *testing.T) {
 	}
 	// Rows 200 and on (44 DIP each) are in range: the third page is read.
 	for i := 0; i < 60 && !slices.Contains(s.offsets(), 400); i++ {
-		r.tt.Scroll(500, 500, 0, 400)
+		r.tt.Scroll(ui.Point{X: 500, Y: 500}, 0, 400)
 		r.tt.Drain()
 	}
 	r.tt.Until("the third page", func() bool { return slices.Contains(s.offsets(), 400) })
@@ -513,7 +513,7 @@ func TestSongsFindFollowsBackAndForward(t *testing.T) {
 	r.tt.Until("every song", r.tt.Shows("14 songs"))
 	r.router.Forward()
 	r.tt.Until("the matches again", r.tt.Shows("2 of 14 songs"))
-	if !r.tt.HasText("Find in your songs") {
+	if _, ok := r.tt.AccessNamed("Find in your songs"); !ok {
 		t.Error("the find field is missing")
 	}
 }

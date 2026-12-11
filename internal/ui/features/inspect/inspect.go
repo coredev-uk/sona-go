@@ -30,13 +30,16 @@ const (
 	tabCount
 )
 
-// inspector is the feature's state: the one open panel.
+// inspector is the feature's state: the one open panel. The plain fields
+// (item to data) are replaced on the main thread with ver bumped: what shows
+// them reads ver.Track first.
 type inspector struct {
 	env *module.Env
 	// inspect is InspectService.Inspect; tests replace it.
 	inspect func(ctx context.Context, q services.InspectQuery) (services.InspectReport, error)
 
-	open    bool
+	open    *ui.Signal[bool]
+	ver     store.Version
 	item    kit.Item
 	query   services.InspectQuery
 	loading bool
@@ -48,26 +51,32 @@ type inspector struct {
 	data *panelData
 	// tab is the chosen tab; view says whether Overview is the ledger (0)
 	// or the JSON of what Sona mapped (1).
-	tab, view int
+	tab, view *ui.Signal[int]
 	// lists are the ledgers' places and choices (Overview, Library).
 	lists [2]ledgerState
-	// wantFilter asks the filter of the tab shown for the focus (Ctrl+F).
-	wantFilter bool
+	// filter gives the filter of the tab shown the focus (Ctrl+F); nil while
+	// no tab has one.
+	filter func()
 	// gen tells a late answer from one for an item opened since.
 	gen int
 }
 
-// ledgerState is a ledger's list state and the row chosen.
+// ledgerState is a ledger's list and the row chosen (by its label; "" for
+// none).
 type ledgerState struct {
-	list   ui.ListState
-	chosen int
+	list   *ui.ListElement[ledgerItem, string]
+	chosen *ui.Signal[string]
+}
+
+func newLedgerStates() [2]ledgerState {
+	return [2]ledgerState{{chosen: ui.NewSignal("")}, {chosen: ui.NewSignal("")}}
 }
 
 // New is the inspector module.
 func New(env *module.Env) module.Module { return newInspector(env).module() }
 
 func newInspector(env *module.Env) *inspector {
-	in := &inspector{env: env}
+	in := &inspector{env: env, open: ui.NewSignal(false), tab: ui.NewSignal(tabOverview), view: ui.NewSignal(0), lists: newLedgerStates()}
 	if env.Core != nil {
 		in.inspect = services.Service[services.InspectService](env.Core).Inspect
 	}
@@ -108,7 +117,7 @@ func (in *inspector) offer(on bool) {
 	}
 	in.env.Actions.ReplacePrefix(ActionID, defs...)
 	if !on {
-		in.open = false
+		in.open.Set(false)
 	}
 }
 
@@ -130,10 +139,12 @@ func (in *inspector) action(kind kit.ItemKind) kit.ActionDef {
 
 // show opens the panel on item and asks Go for its report.
 func (in *inspector) show(item kit.Item) {
-	in.open, in.item, in.query = true, item, queryOf(item)
-	in.tab, in.view, in.wantFilter = tabOverview, 0, false
-	in.lists = [2]ledgerState{{chosen: -1}, {chosen: -1}}
+	in.item, in.query = item, queryOf(item)
+	in.tab.Set(tabOverview)
+	in.view.Set(0)
+	in.lists = newLedgerStates()
 	in.load()
+	in.open.Set(true)
 }
 
 // load reads the report for the item shown: the panel shows its skeleton
@@ -144,22 +155,29 @@ func (in *inspector) load() {
 	in.loading, in.err, in.report, in.data = true, nil, services.InspectReport{}, nil
 	if in.inspect == nil {
 		in.loading = false
+		in.ver.Bump()
 		return
 	}
+	in.ver.Bump()
 	q := in.query
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 		defer cancel()
 		rep, err := in.inspect(ctx, q)
-		var data *panelData
+		var parsed *parsedReport
 		if err == nil {
-			data = buildData(rep)
+			parsed = parseReport(rep)
 		}
 		in.env.Post(func() {
 			if gen != in.gen {
 				return
 			}
+			var data *panelData
+			if parsed != nil {
+				data = parsed.panel()
+			}
 			in.loading, in.report, in.err, in.data = false, rep, err, data
+			in.ver.Bump()
 		})
 	}()
 }

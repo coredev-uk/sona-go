@@ -1,9 +1,9 @@
 package player
 
 import (
-	"sort"
-	"strconv"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -13,159 +13,78 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-const (
-	// queueOverscan is how many lines are built beyond those showing.
-	queueOverscan = 8
-	// queueRetries is how many frames a requested focus waits for its row
-	// to be built.
-	queueRetries = 10
-)
-
-// queueGeom is where the lines of the queue are, as the last build laid
-// them out: the drop line and the pointer's gap are placed by it.
-type queueGeom struct {
-	lines []line
-	// rowAt is the line of each queue row, from the current song's.
-	rowAt []int
-	// head is the station's heading line (-1 without), start the current
-	// song's queue index, userEnd where the user's part ends, n the queue's
-	// length.
-	head, start, userEnd, n int
-	// first is the first slot a drop may land in: nothing goes before the
-	// current song (with none, anywhere).
-	first int
-}
-
-func (g *queueGeom) height(i int) float32 { return g.lines[i].height() }
-
-// top is where line i starts in the body.
-func (g *queueGeom) top(i int) float32 { return g.lines[i].y }
-
-// total is the body's height.
-func (g *queueGeom) total() float32 {
-	if len(g.lines) == 0 {
-		return 0
-	}
-	last := len(g.lines) - 1
-	return g.top(last) + g.height(last)
-}
-
-// lineOf is the line of the queue row qi.
-func (g *queueGeom) lineOf(qi int) int { return g.rowAt[qi-g.start] }
-
-// groupOf is the group of queue row qi: 0 the playing song, 1 Next, 2 the
-// station's or AutoPlay's part. The groups are lists of their own, so a row
-// that changes group is built again.
-func (g *queueGeom) groupOf(qi int) int {
-	switch {
-	case qi == g.start:
-		return 0
-	case g.head >= 0 && qi >= g.userEnd:
-		return 2
-	}
-	return 1
-}
-
-// lineAt is the line at body offset off (the last one for an offset below
-// them all).
-func (g *queueGeom) lineAt(off float32) int {
-	i := sort.Search(len(g.lines), func(i int) bool { return g.lines[i].y > off })
-	return max(i-1, 0)
-}
-
-// slotAt is the gap a drop at off (from the body's top) lands in: before a
-// row in its top half, after it in its bottom half, clamped between the
-// current song and the end of the user's part.
-func (g *queueGeom) slotAt(off float32) int {
-	s := g.userEnd
-	for i, l := range g.lines {
-		top, h := g.top(i), g.height(i)
-		if off >= top+h {
-			continue
-		}
-		switch l.kind {
-		case lineRow:
-			s = l.qi + 1
-			if off < top+h/2 {
-				s = l.qi
-			}
-		case lineNow, lineNext:
-			s = g.first
-		}
-		break
-	}
-	return max(g.first, min(g.userEnd, s))
-}
-
-// slotTop is where the gap before queue[slot] is in the body: the top of its
-// row, or of the station's heading where the user's part ends.
-func (g *queueGeom) slotTop(slot int) float32 {
-	for i, l := range g.lines {
-		switch l.kind {
-		case lineNow, lineNext:
-		case lineRow:
-			if l.qi >= slot {
-				return g.top(i)
-			}
-		default:
-			return g.top(i)
-		}
-	}
-	return g.total()
-}
-
 // queueList is one list's own state.
 type queueList struct {
-	pos ui.ScrollState
-	// paneH is the scroller's height and body the lines' box (the last
-	// frame's): the window to build and the pointer's gap come from them.
-	paneH float32
-	body  ui.Rect
-	g     queueGeom
 	// slot is the gap a drop would land in (before queue[slot]) while a drag
-	// is over the list.
-	slot   int
-	slotOn bool
-	// want is the queue row asked to take the focus, plus one; 0 none.
-	want, tries int
-	// focusedNow is the entry whose row has the focus in this frame's build,
-	// focusedWas the last frame's.
-	focusedNow, focusedWas uint64
-	// focusedGroup: the group (queueGeom.groupOf) of the focused row last
-	// frame.
-	focusedGroup int
-	menuWas      bool
-	last         int64
+	// is over the list, slotOn whether one is, and dropY where the drop line
+	// is, from the list's top.
+	slot   *ui.Signal[int]
+	slotOn *ui.Signal[bool]
+	dropY  *ui.Signal[float32]
+	// want is the entry (by uid) asked to take the focus; 0 none. The row
+	// takes it as it is made.
+	want *ui.Signal[uint64]
+	// root is the list's box (the drop line is placed from its top), rows the
+	// rows built (by uid), which say where the lines are.
+	root ui.Element
+	rows map[uint64]ui.Element
+	// scroll is where the panel's scroll is; scrollTo scrolls it as little as
+	// shows line i; visible says which lines it shows (nil before the list
+	// is made).
+	scroll   *ui.ScrollState
+	scrollTo func(i int)
+	visible  func() (first, last int)
+	// focusedUID is the entry whose row had the focus last, focusedGroup its
+	// group then.
+	focusedUID   uint64
+	focusedGroup int8
+}
+
+func newQueueList() *queueList {
+	return &queueList{
+		slot: ui.NewSignal(0), slotOn: ui.NewSignal(false), dropY: ui.NewSignal(float32(0)),
+		want: ui.NewSignal(uint64(0)), rows: map[uint64]ui.Element{}, scroll: ui.NewScrollState(),
+	}
 }
 
 // focusRow asks for the focus to go to queue row qi: scrolled into view
-// when it is not built, and taken by the row when it builds.
+// when it is not built, and taken by the row when it is made.
 func (p *player) focusRow(st *queueList, items []services.QueueItem, qi int) {
 	if qi < 0 || qi >= len(items) {
 		return
 	}
-	p.queue.focus = &focusTarget{uid: items[qi].UID, qi: qi}
-	st.want, st.tries = qi+1, 0
-	st.scrollTo(qi)
+	uid := items[qi].UID
+	p.queue.focus = &focusTarget{uid: uid, qi: qi}
+	st.want.Set(0)
+	st.want.Set(uid)
+	if line := p.lineOfUID(uid); line >= 0 && st.scrollTo != nil {
+		st.scrollTo(line)
+	}
 }
 
-// scrollTo scrolls the list as little as shows row qi.
-func (st *queueList) scrollTo(qi int) {
-	g := &st.g
-	if st.paneH <= 0 || qi < g.start || qi >= g.n || len(g.lines) == 0 {
-		return
+// lineOfUID is the line of the queue row of entry uid, -1 for none.
+func (p *player) lineOfUID(uid uint64) int {
+	v := p.qv.Peek()
+	for i, l := range v.lines {
+		if l.kind == lineRow && l.uid == uid {
+			return i
+		}
 	}
-	i := g.lineOf(qi)
-	top, bottom := g.top(i), g.top(i)+g.height(i)
-	if i > 0 && g.lines[i-1].kind != lineRow {
-		top = g.top(i - 1) // the heading above it stays in view
+	return -1
+}
+
+// contentTop is where the list's lines start, in window DIPs (negative when
+// scrolled): from a row built and where it is laid out. ok is false with no
+// row built.
+func (st *queueList) contentTop(v queueView) (top float32, ok bool) {
+	for uid, el := range st.rows {
+		qi, found := v.byUID[uid]
+		if !found || qi < v.start || el.Bounds().H <= 0 {
+			continue
+		}
+		return el.Bounds().Y - v.geom.top(v.geom.lineOf(qi)), true
 	}
-	switch {
-	case top < st.pos.Y:
-		st.pos.Y = max(0, top)
-	case bottom > st.pos.Y+st.paneH:
-		st.pos.Y = bottom - st.paneH
-	}
+	return 0, false
 }
 
 // queueAccepts is what the queue takes: its own rows, and songs, music
@@ -186,7 +105,20 @@ func queueAccepts(p *kit.DragPayload) bool {
 // queueTarget is the queue's drop target: a drop on it moves a row to the
 // gap under the pointer, or adds what was dragged there (after the user's
 // songs when the queue is empty).
-func (p *player) queueTarget(c *ui.Context, st *queueList) kit.DropTarget {
+func (p *player) queueTarget(st *queueList) kit.DropTarget {
+	// slotOf is the gap under a pointer at window y; ok is false with no
+	// lines to drop between.
+	slotOf := func(y float32) (slot int, ok bool) {
+		v := p.qv.Peek()
+		if v.geom.n == 0 {
+			return 0, false
+		}
+		top, ok := st.contentTop(v)
+		if !ok {
+			return 0, false
+		}
+		return v.geom.slotAt(y - top), true
+	}
 	return kit.DropTarget{
 		Accepts: queueAccepts,
 		Describe: func(pl *kit.DragPayload) string {
@@ -195,21 +127,27 @@ func (p *player) queueTarget(c *ui.Context, st *queueList) kit.DropTarget {
 			}
 			return i18n.T("Add to the queue")
 		},
-		Hover: func(_ *kit.DragPayload, at *kit.DragPoint) {
+		Hover: func(pl *kit.DragPayload, at *kit.DragPoint) {
 			slot, on := 0, false
-			if at != nil && st.g.n > 0 && st.body.H > 0 {
-				slot, on = st.g.slotAt(at.Y-st.body.Y), true
+			if at != nil {
+				slot, on = slotOf(at.Y)
 			}
-			if slot != st.slot || on != st.slotOn {
-				st.slot, st.slotOn = slot, on
-				c.Invalidate()
+			// A row that does not move (its own gaps) shows no line.
+			if on && pl != nil && pl.Origin != nil && pl.Origin.List == queueDropID && (slot == pl.Origin.Index || slot == pl.Origin.Index+1) {
+				on = false
 			}
+			if on {
+				v := p.qv.Peek()
+				if top, ok := st.contentTop(v); ok {
+					st.dropY.Set(top + v.geom.slotTop(slot) - 1 - st.root.Bounds().Y)
+				}
+			}
+			st.slot.Set(slot)
+			st.slotOn.Set(on)
 		},
 		Drop: func(pl *kit.DragPayload, at kit.DragPoint) {
-			slot, on := 0, false
-			if st.g.n > 0 && st.body.H > 0 {
-				slot, on = st.g.slotAt(at.Y-st.body.Y), true
-			}
+			slot, on := slotOf(at.Y)
+			st.slotOn.Set(false)
 			if pl.Origin != nil && pl.Origin.List == queueDropID {
 				items := p.env.Play.Queue().Items
 				from := pl.Origin.Index
@@ -245,309 +183,269 @@ func (p *player) queueTarget(c *ui.Context, st *queueList) kit.DropTarget {
 // Playing's Up next (inView, which builds its own drop target and leaves the
 // summary to the view).
 //
-// The lines are built by hand over Scroll and TrackScroll: only those
-// showing, and eight beyond, are built; spacers hold the rest of the height.
-func (p *player) queueList(c *ui.Context, inView bool) {
-	st := &p.queue.lists[0]
+// The groups are lists of their own in one scroll: only the rows showing, and
+// a few beyond, are made (a page's scroll makes at most 4,096 rows of a list).
+func (p *player) queueList(inView bool) {
+	st := p.queue.lists[0]
 	if inView {
-		st = &p.queue.lists[1]
+		st = p.queue.lists[1]
 	}
-	s := p.env.Play.State()
-	q := p.env.Play.Queue()
-	items := q.Items
-	parts, start := p.queueParts(s, q)
 	px := float32(8)
 	if inView {
 		px = 4
 	}
-
-	// A list that was not built for a while is not the one that had the focus.
-	now := c.Now().UnixMilli()
-	if now-st.last > 1000 {
-		st.focusedWas = 0
-	}
-	st.last = now
-
-	root := ui.Column(c.Key("queue-list")).Grow(1).Basis(0).MinHeight(0).MinWidth(0)
+	st.rows = map[uint64]ui.Element{}
+	root := ui.Column().Key("queue-list").Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0))
+	st.root = root
 	over := p.queue.over
 	if inView {
-		over = kit.DropOn(root, queueDropID, p.queueTarget(c, st))
+		over = kit.DropOn(root, queueDropID, p.queueTarget(st))
 	}
+	empty := func() bool { return len(p.queueNow().items) == 0 }
 	root.Children(func() {
-		if len(items) == 0 {
-			p.queueEmpty(c, inView, over)
-			st.g = queueGeom{head: -1}
-			return
-		}
-		p.queueBody(c, st, inView, over, px, s, q, parts, start)
+		ui.Show(empty, func() { p.queueEmpty(inView, over) }, func() { p.queueBody(st, inView, px) })
+		// A row that does not move (its own gaps) shows no line.
+		ui.Show(func() bool { return over != nil && over() && st.slotOn.Get() }, func() {
+			ui.Box().Key("drop-line").Style(style.Position(style.Absolute), style.Left(8), style.Right(8), style.Top(func() float32 { return st.dropY.Get() }), style.Height(2), style.Radius(1), style.Background(theme.C("ink"))).IgnoreInput(true)
+		})
 	})
-	p.settle(c, st, items, &st.g)
-	p.rowMenu(c, st, items, s.Index)
+	p.settleMoves(st)
+	p.rowMenu(st)
 }
 
 // queueEmpty is the list with nothing in it: a dashed box that says how to
 // start a queue, and "Drop to start a queue" while a drag is over it.
-func (p *player) queueEmpty(c *ui.Context, inView, over bool) {
+func (p *player) queueEmpty(inView bool, over func() bool) {
 	tk := theme.Current()
 	mx := float32(16)
 	if inView {
 		mx = 0
 	}
-	box := ui.Column(c.Key("empty")).Margin(8, mx, 0, mx).Padding(20, 16).Radius(tk.Radius["lg"]).Border(1, theme.C("control-line")).BorderStyle(ui.BorderDashed)
-	title := i18n.T("The queue is empty")
-	if over {
-		box.Border(1, theme.C("ink").Alpha(0.4)).Background(theme.C("hover"))
-		title = i18n.T("Drop to start a queue")
-	}
+	hot := func() bool { return over != nil && over() }
+	box := ui.Column().Key("empty").Style(style.Margin(8, mx, 0, mx), style.Padding(20, 16), style.Radius(tk.Radius["lg"]), style.BorderWidth(1), style.BorderStyle(style.Dashed),
+		style.BorderColor(func() style.Color {
+			if hot() {
+				return theme.C("ink").Alpha(0.4)
+			}
+			return theme.C("control-line")
+		}),
+		style.Background(func() style.Color {
+			if hot() {
+				return theme.C("hover")
+			}
+			return style.Transparent
+		}))
 	box.Children(func() {
-		label(c, title, "ui").FontWeight(500).TextColor(theme.C("ink"))
-		t := tk.Type["sub"]
-		ui.Text(c, i18n.T("Play an album, playlist or station, choose Play next or Play last on any song, or drag songs here.")).
-			FontSize(t.Size).FixedLineHeight(t.LineHeight).TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0)
+		label(func() string {
+			if hot() {
+				return i18n.T("Drop to start a queue")
+			}
+			return i18n.T("The queue is empty")
+		}, "ui").Style(style.FontWeight(500), style.TextColor(theme.C("ink")))
+		ui.Text(i18n.T("Play an album, playlist or station, choose Play next or Play last on any song, or drag songs here.")).
+			Style(theme.Type("sub"), style.TextColor(theme.C("ink-muted")), style.Margin(4, 0, 0, 0))
 	})
 }
 
-// queueBody is the scroller with the lines and the drop line.
-func (p *player) queueBody(c *ui.Context, st *queueList, inView, over bool, px float32, s services.PlaybackState, q services.QueueState, parts queueParts, start int) {
-	items := q.Items
-	station := q.Station
-	index := s.Index
-	g := queueGeom{lines: parts.lines, rowAt: parts.rowAt, head: parts.head, start: start, userEnd: parts.userEnd, n: len(items), first: min(index+1, len(items))}
-	st.g = g
-	playing := s.State == store.StatePlaying || s.State == store.StateLoading
-	withheldOK := p.restricted()
-	autoPlay := station != nil && station.AutoPlay
-
-	headTitle, headDetail := "", ""
-	if station != nil {
-		if station.AutoPlay {
-			headTitle = i18n.T("AutoPlay")
-			// translators: Under the AutoPlay heading in the queue. Apple: ASE.Web.Music.UpNext.Autoplay.Description
-			headDetail = i18n.T("Similar music will keep playing")
-		} else {
-			headTitle = i18n.T("Then {stationName}", "stationName", station.Name)
-			headDetail = i18n.T("The station continues after your songs")
-		}
-	}
-
-	// The window: the lines showing and queueOverscan beyond, and the rows
-	// that must stay built (the one dragged, the one with the focus).
-	h := st.paneH
-	if h <= 0 {
-		h = queueRowH * 20
-	}
-	wFirst := max(0, g.lineAt(st.pos.Y)-queueOverscan)
-	wLast := min(len(g.lines)-1, g.lineAt(st.pos.Y+h)+queueOverscan)
-	pin1, pin2 := -1, -1
-	dragFrom, dragging := kit.DragPinned(st)
-	if dragging && dragFrom >= start && dragFrom < len(items) {
-		pin1 = g.lineOf(dragFrom)
-	}
-	focusQi := focusedRow(items, start, p.queue.focus)
-	if st.focusedWas != 0 && focusQi >= 0 {
-		pin2 = g.lineOf(focusQi)
-	}
-	// The lines built, in order: the window and the pinned ones, so that
-	// nothing below walks the whole queue.
-	built := make([]int, 0, max(wLast-wFirst+1, 0)+2)
-	lo, hi := min(pin1, pin2), max(pin1, pin2) // -1 for none
-	if lo >= 0 && lo < wFirst {
-		built = append(built, lo)
-	}
-	if hi >= 0 && hi != lo && hi < wFirst {
-		built = append(built, hi)
-	}
-	for i := wFirst; i <= wLast; i++ {
-		built = append(built, i)
-	}
-	if lo > wLast {
-		built = append(built, lo)
-	}
-	if hi > wLast && hi != lo {
-		built = append(built, hi)
-	}
-
-	// The Tab stop must be built: while the focused row is out of the
-	// window the first built row holds it.
-	tabQi := -1
-	for _, i := range built {
-		l := g.lines[i]
-		if l.kind != lineRow {
-			continue
-		}
-		if l.qi == focusQi {
-			tabQi = l.qi
-			break
-		}
-		if tabQi < 0 {
-			tabQi = l.qi
-		}
-	}
-
-	// The groups, in order: the playing song under its heading, Next (the
-	// songs after it; the station's too while it has no part of its own), the
-	// station's or AutoPlay's part under its heading, the note.
-	rowsEnd := len(g.lines)
-	if rowsEnd > 0 && g.lines[rowsEnd-1].kind == lineNote {
-		rowsEnd--
-	}
-	nowRow := -1 // the playing song's line
-	nextAt := 0  // the first line after it
-	if len(g.lines) > 0 && g.lines[0].kind == lineNow {
-		nowRow, nextAt = 1, 2
-	}
-	nextHead := nextAt < rowsEnd && g.lines[nextAt].kind == lineNext
-	nextFrom, nextEnd := nextAt, rowsEnd // the Next list's lines
-	if nextHead {
-		nextFrom++
-	}
-	nextRows := len(items) // the queue index where the Next list ends
-	if g.head >= 0 {
-		nextEnd, nextRows = g.head, g.userEnd
-	}
-
-	row := func(i int) {
-		l := g.lines[i]
-		it := &items[l.qi]
-		pos, size := l.qi-start, nextRows-start-1 // the list this row is in: Next
-		switch {
-		case l.cur:
-			pos, size = 1, 1
-		case g.head >= 0 && i > g.head:
-			pos, size = l.qi-g.userEnd+1, len(items)-g.userEnd
-		}
-		p.queueRow(c, st, queueRowIn{
-			item: it, qi: l.qi, start: start, userEnd: g.userEnd, n: len(items),
-			num: l.qi - start, pos: pos, size: size,
-			current: l.qi == index, playing: playing, upNext: l.qi == start+1,
-			tab: l.qi == tabQi, dragged: dragging && dragFrom == l.qi,
-			autoPlay: l.qi != index && it.Auto && autoPlay, withheld: withheldOK && it.Explicit,
-			inView: inView,
-		})
-	}
-	// section is the lines from..to as a list: only those built, the rest
-	// held by a spacer of their height.
-	section := func(key, name string, from, to int) {
-		if from >= to {
-			return
-		}
-		ui.Column(c.Key(key)).FillWidth().Role(ui.RoleList).Label(name).Children(func() {
-			// A spacer of the lines first..before not built, named for the
-			// line after it.
-			gap := func(first, before int) {
-				if first >= before {
-					return
-				}
-				end := g.total()
-				if before < len(g.lines) {
-					end = g.top(before)
-				}
-				ui.Box(c.Key("gap" + strconv.Itoa(before))).FillWidth().Height(end - g.top(first)).Shrink(0)
+// queueBody is the groups of the queue, in one scroll: the playing song, Next
+// and the station's or AutoPlay's part, each a list of its own.
+func (p *player) queueBody(st *queueList, inView bool, px float32) {
+	shape := ui.NewMemo(p.queueShapeNow)
+	var scroller ui.Element
+	ui.ScrollView().Ref(&scroller).TrackScroll(st.scroll).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+		body := ui.Column().Key("groups").Style(style.Width(style.Fill), style.Padding(0, px, 12))
+		body.FocusGroup(ui.Vertical)
+		body.Children(func() {
+			for group := int8(0); group < 3; group++ {
+				p.queueGroup(st, shape, inView, group)
 			}
-			at := from // the next line not yet shown
-			for _, i := range built {
-				if i < from {
-					continue
-				}
-				if i >= to {
-					break
-				}
-				gap(at, i)
-				row(i)
-				at = i + 1
-			}
-			gap(at, to)
+			ui.Show(func() bool { return shape.Get().note }, p.queueNote)
 		})
-	}
-
-	st.focusedNow = 0
-	sc := ui.Scroll(c.Key("queue-scroll")).TrackScroll(&st.pos).Grow(1).Basis(0).MinHeight(0).MinWidth(0)
-	sc.Children(func() {
-		ui.Column(c.Key("queue-content")).Padding(0, px, 12).Children(func() {
-			body := ui.Column(c.Key("body")).FillWidth()
-			body.Children(func() {
-				if nowRow >= 0 {
-					p.queueHead(c, "head-now", queueNowHeadH, i18n.T("Now Playing"), false, nil)
-					section("list-now", i18n.T("Now Playing"), nowRow, nowRow+1)
-				}
-				if nextHead {
-					var detail func()
-					if !inView {
-						// The pane's own foot says it on Now Playing.
-						detail = func() {
-							ui.Row(c.Key("detail")).MinWidth(0).Children(func() { p.queueSummary(c, nil) })
-						}
-					}
-					p.queueHead(c, "head-next", queueHeadH, i18n.TC("the queue's heading over the songs that play after the one playing", "Next"), false, detail)
-				}
-				section("list", i18n.TC("the queue's heading over the songs that play after the one playing", "Next"), nextFrom, nextEnd)
-				if g.head >= 0 {
-					p.queueHead(c, "head", queueHeadH, headTitle, station != nil && station.AutoPlay, func() {
-						label(c.Key("detail"), headDetail, "meta").TextColor(theme.C("ink-muted"))
-					})
-					section("list-station", headTitle, g.head+1, rowsEnd)
-				}
-				if rowsEnd < len(g.lines) {
-					p.queueNote(c)
-				}
-				// A row that does not move (its own gaps) shows no line.
-				if over && st.slotOn && (!dragging || (st.slot != dragFrom && st.slot != dragFrom+1)) {
-					ui.Box(c.Key("drop-line")).Absolute().Left(8).Right(8).Top(g.slotTop(st.slot) - 1).Height(2).
-						Radius(1).Background(theme.C("ink")).IgnoreInput(true)
-				}
-			})
-			st.body = body.Bounds()
+		// Home and End go to the first and the last row, built or not.
+		body.OnShortcut(0, ui.KeyHome, func() {
+			if v := p.qv.Peek(); v.start < len(v.items) {
+				p.focusRow(st, v.items, v.start)
+			}
+		})
+		body.OnShortcut(0, ui.KeyEnd, func() {
+			if v := p.qv.Peek(); v.start < len(v.items) {
+				p.focusRow(st, v.items, len(v.items)-1)
+			}
 		})
 	})
-	if b := sc.Bounds(); b.H != st.paneH {
-		st.paneH = b.H
-		c.Invalidate()
-	}
-
-	// A row that had the focus and left the list (removed, played) hands it
-	// to the row that takes its place; one that moved to the other list (an
-	// AutoPlay song that plays now) keeps it.
-	if st.focusedWas != 0 && st.focusedNow == 0 && st.want == 0 {
-		at := indexOfUID(items, st.focusedWas)
+	// The lines' places are the geometry's, from the top of the scroll.
+	st.scrollTo = func(i int) {
+		g := p.qv.Peek().geom
+		if i < 0 || i >= len(g.lines) {
+			return
+		}
+		top, bottom, y, h := g.top(i), g.top(i)+g.height(i), st.scroll.Y(), scroller.Bounds().H
 		switch {
-		case at < start:
-			if qi := focusedRow(items, start, p.queue.focus); qi >= 0 {
-				p.focusRow(st, items, qi)
-				c.Invalidate()
+		case top < y:
+			st.scroll.ScrollTo(0, top)
+		case bottom > y+h:
+			st.scroll.ScrollTo(0, bottom-h)
+		}
+	}
+	st.visible = func() (first, last int) {
+		g := p.qv.Peek().geom
+		if len(g.lines) == 0 {
+			return 0, 0
+		}
+		y := st.scroll.Y()
+		return g.lineAt(y), g.lineAt(y+scroller.Bounds().H) + 1
+	}
+	ui.OnCleanup(func() { st.scrollTo, st.visible = nil, nil })
+	p.handOverFocus(st)
+}
+
+// handOverFocus hands the focus on when the row that had it leaves the list
+// (removed, played) to the row that takes its place; one that moved to the
+// other list (an AutoPlay song that plays now) keeps it.
+func (p *player) handOverFocus(st *queueList) {
+	ui.WatchFunc(p.qv.Get, func(v, _ queueView) {
+		uid, group := st.focusedUID, st.focusedGroup
+		if uid == 0 {
+			return
+		}
+		// Check once the rows of this change are made (the list makes and drops
+		// its rows as it lays out, in the frame after).
+		frames := 0
+		ui.OnFrame(func(ui.Frame) bool {
+			if frames++; frames < 3 {
+				return true
 			}
-		case g.groupOf(at) != st.focusedGroup:
-			// The row moved between the two lists (an AutoPlay song that plays
-			// now): it is built under another parent, a new element, so it
-			// takes the focus again.
-			p.focusRow(st, items, at)
-			c.Invalidate()
+			if !st.root.Valid() || st.root.FocusWithin() || st.focusedUID != uid {
+				return false
+			}
+			v := p.qv.Peek()
+			at, ok := v.byUID[uid]
+			switch {
+			case !ok || at < v.start:
+				if qi := focusedRow(v.items, v.start, p.queue.focus); qi >= 0 {
+					p.focusRow(st, v.items, qi)
+				}
+			case int8(v.geom.groupOf(at)) != group:
+				// The row moved between the two lists (an AutoPlay song that plays
+				// now): it is made under another parent, a new element, so it takes
+				// the focus again.
+				p.focusRow(st, v.items, at)
+			}
+			return false
+		})
+	}, sameQueueView)
+}
+
+// queueShape is which parts of the queue the panel shows: the heading of each
+// group, the note, and how many rows each group holds.
+type queueShape struct {
+	now, next, head, note bool
+	rows                  [3]int
+}
+
+func (p *player) queueShapeNow() queueShape {
+	var sh queueShape
+	for _, l := range p.queueNow().lines {
+		switch l.kind {
+		case lineNow:
+			sh.now = true
+		case lineNext:
+			sh.next = true
+		case lineHead:
+			sh.head = true
+		case lineNote:
+			sh.note = true
+		case lineRow:
+			sh.rows[l.group]++
 		}
 	}
-	st.focusedWas = st.focusedNow
-	st.focusedGroup = 0
-	if st.focusedNow != 0 {
-		st.focusedGroup = g.groupOf(indexOfUID(items, st.focusedNow))
-	}
-	if st.want > 0 {
-		st.tries++
-		if st.tries > queueRetries {
-			st.want = 0
-		} else {
-			st.scrollTo(st.want - 1)
-			c.Invalidate()
+	return sh
+}
+
+// queueGroup is one group of the queue: its heading and, under it, its rows
+// as a list of their own (each says its place in it, and a screen reader
+// reads the groups apart). The rows are made only while they show in the
+// panel's scroll; their heights are fixed, so the lists are as tall as
+// their rows and the lines' places are the geometry's (queueGeom).
+func (p *player) queueGroup(st *queueList, shape *ui.Memo[queueShape], inView bool, group int8) {
+	var (
+		name    func() string
+		rowH    float32
+		heading func()
+		hasHead func() bool
+	)
+	station := func() *services.QueueStation { return p.queueNow().station }
+	autoPlay := func() bool { s := station(); return s != nil && s.AutoPlay }
+	switch group {
+	case 0:
+		name, rowH = func() string { return i18n.T("Now Playing") }, queueNowH
+		hasHead = func() bool { return shape.Get().now }
+		heading = func() { p.queueHead("head-now", queueNowHeadH, name, nil, nil) }
+	case 1:
+		name, rowH = func() string {
+			return i18n.TC("the queue's heading over the songs that play after the one playing", "Next")
+		}, queueRowH
+		hasHead = func() bool { return shape.Get().next }
+		heading = func() {
+			var detail func()
+			if !inView {
+				// The pane's own foot says it on Now Playing.
+				detail = func() {
+					ui.Row().Key("detail").Style(style.MinWidth(0)).Children(func() { p.queueSummary(nil) })
+				}
+			}
+			p.queueHead("head-next", queueHeadH, name, nil, detail)
+		}
+	default:
+		name, rowH = func() string {
+			if s := station(); s != nil && !s.AutoPlay {
+				return i18n.T("Then {stationName}", "stationName", s.Name)
+			}
+			return i18n.T("AutoPlay")
+		}, queueRowH
+		hasHead = func() bool { return shape.Get().head }
+		heading = func() {
+			p.queueHead("head", queueHeadH, name, autoPlay, func() {
+				label(func() string {
+					if autoPlay() {
+						// translators: Under the AutoPlay heading in the queue. Apple: ASE.Web.Music.UpNext.Autoplay.Description
+						return i18n.T("Similar music will keep playing")
+					}
+					return i18n.T("The station continues after your songs")
+				}, "meta").Style(style.TextColor(theme.C("ink-muted")))
+			})
 		}
 	}
+	rows := ui.NewMemoFunc(func() []queueLine {
+		var out []queueLine
+		for _, l := range p.queueNow().lines {
+			if l.kind == lineRow && l.group == group {
+				out = append(out, l)
+			}
+		}
+		return out
+	}, slices.Equal)
+	ui.Show(hasHead, heading)
+	ui.Show(func() bool { return shape.Get().rows[group] > 0 }, func() {
+		ui.List(rows, queueLine.key, func(l queueLine, r ui.ListRow) {
+			p.queueRow(st, l, r, func() int { return len(rows.Get()) }, inView)
+		}).RowHeight(rowH).Overscan(8).MadeWhileShown(func(queueLine) bool { return true }).Label(name).
+			Style(style.Width(style.Fill))
+	})
 }
 
 // queueHead is the heading of a group of the queue: its name, and under it a
-// line of detail where there is one. h is the line's height.
-func (p *player) queueHead(c *ui.Context, key string, h float32, title string, infinity bool, detail func()) {
-	ui.Column(c.Key(key)).FillWidth().Height(h).Shrink(0).Justify(ui.End).Padding(0, 8, 8).Children(func() {
-		ui.Row(c.Key("title")).Gap(6).AlignItems(ui.Center).Role(ui.RoleHeading).Level(3).Label(title).Children(func() {
-			if infinity {
-				ui.Icon(c.Key("infinity"), theme.Icon("infinity")).FontSize(16).TextColor(theme.C("ink")).Shrink(0)
+// line of detail where there is one. h is the line's height; infinity, when
+// it is not nil, says whether the heading has the infinity mark.
+func (p *player) queueHead(key string, h float32, title func() string, infinity func() bool, detail func()) {
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Height(h), style.NoShrink(true), style.Justify(style.End), style.Padding(0, 8, 8)).Children(func() {
+		ui.Row().Key("title").Style(style.Gap(6), style.Align(style.Center)).Role(ui.RoleHeading).Level(3).Label(title).Children(func() {
+			if infinity != nil {
+				ui.Show(infinity, func() {
+					ui.Icon(theme.Icon("infinity")).Key("infinity").Style(style.FontSize(16), style.TextColor(theme.C("ink")), style.NoShrink(true))
+				})
 			}
-			label(c.Key("text"), title, "ui").FontWeight(600).TextColor(theme.C("ink"))
+			label(title, "ui").Style(style.FontWeight(600), style.TextColor(theme.C("ink")))
 		})
 		if detail != nil {
 			detail()
@@ -556,9 +454,15 @@ func (p *player) queueHead(c *ui.Context, key string, h float32, title string, i
 }
 
 // queueNote is the line under the songs while AutoPlay is still on its way.
-func (p *player) queueNote(c *ui.Context) {
-	ui.Row(c.Key("note")).FillWidth().Height(queueNoteH).Shrink(0).AlignItems(ui.End).Gap(6).Padding(0, 8, 6).Children(func() {
-		ui.Icon(c.Key("infinity"), theme.Icon("infinity")).FontSize(14).TextColor(theme.C("ink-muted")).Shrink(0)
-		label(c.Key("text"), i18n.T("Then AutoPlay continues with similar music"), "meta").TextColor(theme.C("ink-muted"))
+func (p *player) queueNote() {
+	ui.Row().Key("note").Style(style.Width(style.Fill), style.Height(queueNoteH), style.NoShrink(true), style.Align(style.End), style.Gap(6), style.Padding(0, 8, 6)).Children(func() {
+		ui.Icon(theme.Icon("infinity")).Key("infinity").Style(style.FontSize(14), style.TextColor(theme.C("ink-muted")), style.NoShrink(true))
+		label(i18n.T("Then AutoPlay continues with similar music"), "meta").Style(style.TextColor(theme.C("ink-muted")))
 	})
+}
+
+// playingOrLoading says the song plays or is about to (the equaliser moves).
+func (p *player) playingOrLoading() bool {
+	s := p.state().State
+	return s == store.StatePlaying || s == store.StateLoading
 }

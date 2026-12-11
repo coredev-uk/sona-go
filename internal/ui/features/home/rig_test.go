@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -213,9 +214,9 @@ type rig struct {
 	// routes says which pages a module serves (default: the ones Home links to).
 	routes func(string) bool
 	// concerts is the concerts module's shelf (Env.ConcertsShelf); nil: none.
-	concerts func(c *ui.Context, first bool)
+	concerts func(first bool)
 	// newReleases is the newreleases module's shelf (Env.NewReleasesShelf); nil: none.
-	newReleases func(c *ui.Context, frame func(title string, more func(), body func()))
+	newReleases func(frame func(title string, more func(), body func()))
 }
 
 // signedIn is the status of an account that can read Home.
@@ -253,11 +254,11 @@ func withUI(o ...uitest.Option) rigOpt { return func(r *rig) { r.ui = o } }
 // withRoutes sets which pages a module serves.
 func withRoutes(f func(string) bool) rigOpt { return func(r *rig) { r.routes = f } }
 
-func withConcerts(f func(c *ui.Context, first bool)) rigOpt {
+func withConcerts(f func(first bool)) rigOpt {
 	return func(r *rig) { r.concerts = f }
 }
 
-func withNewReleases(f func(c *ui.Context, frame func(title string, more func(), body func()))) rigOpt {
+func withNewReleases(f func(frame func(title string, more func(), body func()))) rigOpt {
 	return func(r *rig) { r.newReleases = f }
 }
 
@@ -320,15 +321,16 @@ func newRig(t *testing.T, path string, w, hgt int, opts ...rigOpt) *rig {
 	}
 	r.home = newHome(env, r.disc, r.lib, r.prof)
 	r.home.init()
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	r.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // frames settle at once; motion is not what these tests check
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				switch {
 				case rt.Match(homePath):
-					r.home.homePage(c, rt)
+					r.home.homePage(rt)
 				case rt.Match(shelfPattern):
-					r.home.shelfPage(c, rt)
+					r.home.shelfPage(rt)
 				}
 			})
 		})
@@ -336,10 +338,14 @@ func newRig(t *testing.T, path string, w, hgt int, opts ...rigOpt) *rig {
 	return r
 }
 
-// until draws frames until every text is on screen.
+// until draws frames until every text is on screen, then two more: a list
+// that fits its columns to its width makes its rows a frame after the page
+// that holds it.
 func (r *rig) until(what string, texts ...string) {
 	r.t.Helper()
 	r.tt.Until(what, r.tt.Shows(texts...))
+	r.tt.Frame()
+	r.tt.Frame()
 }
 
 // gone is the condition that none of the texts is on screen.

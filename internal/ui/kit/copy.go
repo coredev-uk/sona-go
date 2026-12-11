@@ -16,19 +16,21 @@ type CopyOpts struct {
 	Done string
 }
 
-// CopyButton is a small ghost icon button that puts value on the system
+// CopyButton is a small ghost icon button that puts value (a string, or a
+// function, signal or memo giving one, read as it is clicked) on the system
 // clipboard (Env.Copy) and says so in a toast, or says the clipboard
 // wouldn't take it. It serves what selecting text cannot: an identifier for
-// someone at the keyboard, one Tab stop away from its value. It reports
-// nothing: the click is handled here.
-func CopyButton(c *ui.Context, copy func(string) bool, value string, o CopyOpts) ui.Element {
-	b := IconButton(c, "copy", o.Label, ButtonOpts{Variant: Ghost, Size: SizeXS, Muted: true})
-	if b.Clicked() {
-		if copy != nil && copy(value) {
+// someone at the keyboard, one Tab stop away from its value. The click is
+// handled here.
+func CopyButton(copy func(string) bool, value any, o CopyOpts) ui.Element {
+	get := getter[string](value)
+	b := IconButton("copy", o.Label, ButtonOpts{Variant: Ghost, Size: SizeXS, Muted: true})
+	b.OnClick(func() {
+		if copy != nil && copy(ui.Untrack(get)) {
 			ShowToast(ToastSpec{Title: o.Done})
 		} else {
 			ToastErrorf(i18n.ErrorText(services.CodeClipboard), "")
 		}
-	}
+	})
 	return b
 }

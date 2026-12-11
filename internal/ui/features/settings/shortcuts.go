@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -32,25 +32,19 @@ const (
 
 // shortcutsState is the section's own state: the filter.
 type shortcutsState struct {
-	filter string
+	filter *ui.Signal[string]
 }
 
 // recorder is one row's own state (ShortcutRow's useState): whether its
 // keys are being recorded, why a key was refused, and a chord waiting for
 // the user to settle a conflict.
 type recorder struct {
-	recording bool
-	refused   string
+	recording *ui.Signal[bool]
+	refused   *ui.Signal[string]
 	// refusals counts the refusals, so the same refusal twice is a new
 	// announcement.
-	refusals int
-	pending  *pendingChord
-	// refocus asks the next frame to put the focus back on the recorder:
-	// what it was in goes with the choice or the reset button.
-	refocus bool
-	// slash is a "?" the recorder took as it came (kit.IsShiftSlash): on GTK
-	// and AppKit it has no Key, which no Shortcut of its own can ask for.
-	slash bool
+	refusals *ui.Signal[int]
+	pending  *ui.Signal[*pendingChord]
 }
 
 // pendingChord is a chord waiting for the user to settle a conflict.
@@ -59,9 +53,23 @@ type pendingChord struct {
 	with  []module.Shortcut
 }
 
-func (r *recorder) stop() { r.recording, r.refused, r.slash = false, "", false }
+func (r *recorder) stop() {
+	r.recording.Set(false)
+	r.refused.Set("")
+}
 
-// shortcutView is what a frame of the section works from.
+// recorderOf is a row's recorder, its signals made on first use.
+func (s *settings) recorderOf(id string) *recorder {
+	r := stateOf[recorder](s, "recorder:"+id)
+	if r.recording == nil {
+		r.recording, r.refused, r.refusals, r.pending = ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(0), ui.NewSignal[*pendingChord](nil)
+	}
+	return r
+}
+
+// shortcutView is what the section works from: the registered shortcuts, the
+// user's changes and what they make of the keys. It is made again as the
+// settings or the registry change.
 type shortcutView struct {
 	all        []module.Shortcut
 	overrides  config.Shortcuts
@@ -73,27 +81,35 @@ type shortcutView struct {
 // group with its keys. Click a binding and press the new keys; a key
 // another shortcut uses in an overlapping scope asks first and moves it
 // here. Changes save to Go's settings (shortcuts) and apply at once.
-func (s *settings) shortcutsSection(c *ui.Context) {
-	cfg := s.cfg()
-	if !cfg.HasData {
-		if cfg.Err != nil {
-			kit.QueryFailed(c.Key("err"), s.env.Queries, i18n.T("Couldn't read Sona's settings"), cfg.Err, store.KeySettings)
-			return
-		}
-		s.loading(c, 8)
-		return
-	}
-	ss := stateOf[shortcutsState](s, "shortcuts")
-	all := shortcutsOf(s.shortcuts())
-	bind := resolveBindings(all, cfg.Data.Shortcuts)
-	v := &shortcutView{all: all, overrides: cfg.Data.Shortcuts, bind: bind, conflicted: conflictingIds(all, bind)}
+func (s *settings) shortcutsSection() {
+	ui.Show(func() bool { r := s.cfg(); return !r.HasData && r.Err != nil }, func() {
+		kit.QueryFailed(s.env.Queries, i18n.T("Couldn't read Sona's settings"), func() error { return s.cfg().Err }, store.KeySettings)
+	})
+	ui.Show(func() bool { r := s.cfg(); return !r.HasData && r.Err == nil }, func() { s.loading(8) })
+	ui.Show(func() bool { return s.cfg().HasData }, s.shortcutsBody)
+}
 
-	query := strings.TrimSpace(ss.filter)
-	shown := filterShortcuts(all, bind, query)
-	ui.Column(c.Key("shortcuts")).FillWidth().Gap(24).Children(func() {
-		s.shortcutTools(c, ss, len(v.overrides) == 0)
-		s.shortcutColumns(c, groupShortcuts(shown), v)
-		s.shortcutStatus(c, len(shown) == 0, query)
+func (s *settings) shortcutsBody() {
+	ss := stateOf[shortcutsState](s, "shortcuts")
+	if ss.filter == nil {
+		ss.filter = ui.NewSignal("")
+	}
+	view := ui.NewMemoFunc(func() *shortcutView {
+		all := shortcutsOf(s.shortcuts())
+		overrides := s.cfg().Data.Shortcuts
+		bind := resolveBindings(all, overrides)
+		return &shortcutView{all: all, overrides: overrides, bind: bind, conflicted: conflictingIds(all, bind)}
+	}, nil)
+	query := func() string { return strings.TrimSpace(ss.filter.Get()) }
+	shown := ui.NewMemoFunc(func() []module.Shortcut {
+		v := view.Get()
+		return filterShortcuts(v.all, v.bind, query())
+	}, nil)
+	groups := ui.NewMemoFunc(func() []shortcutGroup { return groupShortcuts(shown.Get()) }, nil)
+	ui.Column().Key("shortcuts").Style(style.Width(style.Fill), style.Gap(24)).Children(func() {
+		s.shortcutTools(ss, func() bool { return len(view.Get().overrides) == 0 })
+		s.shortcutColumns(groups, view)
+		s.shortcutStatus(func() bool { return len(shown.Get()) == 0 }, query)
 	})
 }
 
@@ -136,20 +152,24 @@ func filterShortcuts(all []module.Shortcut, b bindings, query string) []module.S
 // keyboard can reach when there is nothing to reset (a Reason, so that after
 // a reset it keeps the focus instead of dropping it): dimmed, and a click does
 // nothing.
-func (s *settings) shortcutTools(c *ui.Context, ss *shortcutsState, nothingToReset bool) {
-	ui.Row(c.Key("tools")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key("filter")).Grow(1).MinWidth(0).Children(func() {
-			kit.SearchField(c, &ss.filter, kit.SearchFieldOpts{
+func (s *settings) shortcutTools(ss *shortcutsState, nothingToReset func() bool) {
+	ui.Row().Key("tools").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Column().Key("filter").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			kit.SearchField(ss.filter, kit.SearchFieldOpts{
 				Placeholder: i18n.T("Filter by action or key"), A11yLabel: i18n.T("Filter shortcuts"),
 			})
 		})
 		// With nothing to reset it keeps the focus and says so.
-		reason := ""
-		if nothingToReset {
-			reason = i18n.T("No shortcut has been changed.")
+		reason := func() string {
+			if nothingToReset() {
+				return i18n.T("No shortcut has been changed.")
+			}
+			return ""
 		}
-		b := kit.Button(c.Key("reset-all"), i18n.T("Reset all"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Reason: reason})
-		if b.Clicked() && !nothingToReset {
+		kit.Button(i18n.T("Reset all"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Reason: reason}).Key("reset-all").OnClick(func() {
+			if nothingToReset() {
+				return
+			}
 			kit.Confirm(kit.ConfirmOptions{
 				Title:        i18n.T("Reset Every Shortcut?"),
 				Body:         i18n.T("All shortcuts go back to their default keys."),
@@ -159,7 +179,7 @@ func (s *settings) shortcutTools(c *ui.Context, ss *shortcutsState, nothingToRes
 					s.save(func(st *config.Settings) { st.Shortcuts = config.Shortcuts{} })
 				}
 			})
-		}
+		})
 	})
 }
 
@@ -187,29 +207,59 @@ func groupShortcuts(shown []module.Shortcut) []shortcutGroup {
 	return out
 }
 
+// columnLayout is how the groups run: in one column, or in two with the first
+// holding the first k groups.
+type columnLayout struct {
+	wide bool
+	k    int
+}
+
 // shortcutColumns lays the groups out: one column, or where the section is
 // wide enough two, the groups running on from the first to the second with
 // the break where the columns come out nearest in height (CSS columns
 // with break-inside: avoid).
-func (s *settings) shortcutColumns(c *ui.Context, groups []shortcutGroup, v *shortcutView) {
-	wrap := ui.Column(c.Key("columns")).FillWidth()
-	wide := watchWidth(c, wrap) >= twoColumnsWidth && len(groups) > 1
-	wrap.Children(func() {
-		if !wide {
-			for _, g := range groups {
-				s.shortcutGroup(c, g, v)
-			}
-			return
+func (s *settings) shortcutColumns(groups *ui.Memo[[]shortcutGroup], view *ui.Memo[*shortcutView]) {
+	wrap := ui.Column().Key("columns").Style(style.Width(style.Fill))
+	width := wrap.Size()
+	layout := ui.NewMemo(func() columnLayout {
+		gs := groups.Get()
+		if width.Get().Width < twoColumnsWidth || len(gs) <= 1 {
+			return columnLayout{}
 		}
-		k := splitColumns(groups)
-		ui.Row(c.Key("two")).FillWidth().Gap(columnGap).AlignItems(ui.Start).Children(func() {
-			for i, part := range [][]shortcutGroup{groups[:k], groups[k:]} {
-				ui.Column(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					for _, g := range part {
-						s.shortcutGroup(c, g, v)
-					}
-				})
+		return columnLayout{wide: true, k: splitColumns(gs)}
+	})
+	names := ui.NewMemoFunc(func() []module.ShortcutGroup {
+		var out []module.ShortcutGroup
+		for _, g := range groups.Get() {
+			out = append(out, g.group)
+		}
+		return out
+	}, slices.Equal)
+	// part is the groups of one column: those from..to of the groups now.
+	part := func(from func(n int) (int, int)) func() []module.ShortcutGroup {
+		return func() []module.ShortcutGroup {
+			n := names.Get()
+			lo, hi := from(len(n))
+			return n[min(lo, len(n)):min(hi, len(n))]
+		}
+	}
+	list := func(parts func() []module.ShortcutGroup) {
+		ui.For(parts, func(g module.ShortcutGroup) module.ShortcutGroup { return g }, func(g module.ShortcutGroup) { s.shortcutGroup(g, groups, view) })
+	}
+	wrap.Children(func() {
+		ui.DynamicOn(layout.Get, func(l columnLayout) {
+			if !l.wide {
+				list(part(func(n int) (int, int) { return 0, n }))
+				return
 			}
+			ui.Row().Key("two").Style(style.Width(style.Fill), style.Gap(columnGap), style.Align(style.Start)).Children(func() {
+				ui.Column().Key(0).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+					list(part(func(int) (int, int) { return 0, l.k }))
+				})
+				ui.Column().Key(1).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+					list(part(func(n int) (int, int) { return l.k, n }))
+				})
+			})
 		})
 	})
 }
@@ -236,84 +286,89 @@ func splitColumns(groups []shortcutGroup) int {
 	return best
 }
 
-// watchWidth is e's width in the last frame, and asks for another frame when
-// it is not the one the frame before saw, so what is laid out from a
-// measured width settles.
-func watchWidth(c *ui.Context, e ui.Element) float32 {
-	last := ui.Local(e, "watched", func() float32 { return -1 })
-	w := e.Bounds().W
-	if w != *last {
-		*last = w
-		c.After(time.Millisecond)
-	}
-	return w
-}
-
 // shortcutGroup is a group: its heading (an h3 under the section's h2) over
 // its rows.
-func (s *settings) shortcutGroup(c *ui.Context, g shortcutGroup, v *shortcutView) {
-	title := module.GroupTitle(g.group)
-	c = c.Key("group:" + string(g.group))
-	ui.Column(c).FillWidth().Padding(0, 0, groupPadBottom, 0).Role(ui.RoleGroup).Label(title).Children(func() {
-		theme.Text(c, title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(3).Margin(0, 0, 8, 0)
-		for _, sh := range g.list {
-			s.shortcutRow(c, sh, v)
+func (s *settings) shortcutGroup(g module.ShortcutGroup, groups *ui.Memo[[]shortcutGroup], view *ui.Memo[*shortcutView]) {
+	title := module.GroupTitle(g)
+	ids := ui.NewMemoFunc(func() []string {
+		for _, gg := range groups.Get() {
+			if gg.group == g {
+				out := make([]string, len(gg.list))
+				for i, sh := range gg.list {
+					out[i] = sh.ID
+				}
+				return out
+			}
 		}
+		return nil
+	}, slices.Equal)
+	ui.Column().Key("group:"+string(g)).Style(style.Width(style.Fill), style.Padding(0, 0, groupPadBottom, 0)).Role(ui.RoleGroup).Label(title).Children(func() {
+		theme.Text(title, "heading").Style(style.TextColor(theme.C("ink")), style.Margin(0, 0, 8, 0)).Role(ui.RoleHeading).Level(3)
+		ui.For(ids, func(id string) string { return id }, func(id string) {
+			i := slices.IndexFunc(view.Peek().all, func(sh module.Shortcut) bool { return sh.ID == id })
+			if i >= 0 {
+				s.shortcutRow(view.Peek().all[i], view)
+			}
+		})
 	})
 }
 
 // shortcutRow is ShortcutRow: the action, its keys as a recorder button,
 // the reset button, and under them the live note and a conflict to settle.
-func (s *settings) shortcutRow(c *ui.Context, sh module.Shortcut, v *shortcutView) {
+func (s *settings) shortcutRow(sh module.Shortcut, view *ui.Memo[*shortcutView]) {
 	id := "shortcut-" + sh.ID
-	c = c.Key(id)
 	s.seen[id] = true
-	rec := stateOf[recorder](s, "recorder:"+sh.ID)
-	chords := v.bind[sh.ID]
+	rec := s.recorderOf(sh.ID)
 	label := shortcutLabel(sh)
+	chords := func() []string { return view.Get().bind[sh.ID] }
+	conflicted := func() bool { return view.Get().conflicted[sh.ID] }
 
-	var others []module.Shortcut
-	if v.conflicted[sh.ID] {
-		for _, ch := range chords {
-			for _, o := range conflictsFor(v.all, v.bind, sh.ID, ch) {
-				if !slices.ContainsFunc(others, func(x module.Shortcut) bool { return x.ID == o.ID }) {
-					others = append(others, o)
+	// others are the shortcuts that share a key with this one.
+	others := func() []module.Shortcut {
+		v := view.Get()
+		var others []module.Shortcut
+		if v.conflicted[sh.ID] {
+			for _, ch := range v.bind[sh.ID] {
+				for _, o := range conflictsFor(v.all, v.bind, sh.ID, ch) {
+					if !slices.ContainsFunc(others, func(x module.Shortcut) bool { return x.ID == o.ID }) {
+						others = append(others, o)
+					}
 				}
 			}
 		}
+		return others
 	}
 	// note is the live region's text: what to do while recording, or why the
 	// keys are marked.
 	note := func() (msg string, danger bool) {
 		switch {
-		case rec.recording && rec.refused != "":
-			return rec.refused, false
-		case rec.recording:
+		case rec.recording.Get() && rec.refused.Get() != "":
+			return rec.refused.Get(), false
+		case rec.recording.Get():
 			return i18n.T("Press the new keys. Esc cancels, Backspace removes the shortcut."), false
-		case len(others) > 0:
-			return i18n.T("Also used by {otherNames}. Only the first one runs.", "otherNames", quoted(others)), true
+		}
+		if o := others(); len(o) > 0 {
+			return i18n.T("Also used by {otherNames}. Only the first one runs.", "otherNames", quoted(o)), true
 		}
 		return "", false
 	}
 
-	ui.Column(c).FillWidth().Children(func() {
-		s.line(c)
-		in := ui.Column(c.Key("in")).FillWidth().Margin(0, -rowWashInset).Padding(shortcutRowPad, rowWashInset).
-			Radius(theme.Current().Radius["md"])
+	ui.Column().Key(id).Style(style.Width(style.Fill)).Children(func() {
+		s.line()
+		in := ui.Column().Key("in").Style(style.Width(style.Fill), style.Margin(0, -rowWashInset), style.Padding(shortcutRowPad, rowWashInset), style.Radius(theme.Current().Radius["md"]))
 		s.wash(in, id)
 		in.Children(func() {
 			var recorderButton ui.Element
-			ui.Row(c.Key("top")).FillWidth().MinHeight(shortcutHeight).AlignItems(ui.Center).Justify(ui.SpaceBetween).
-				Gap(shortcutGap).Children(func() {
-				theme.Text(c, label, "body").TextColor(theme.C("ink")).Shrink(1).MinWidth(0)
-				ui.Row(c.Key("controls")).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
-					recorderButton = s.recorderButton(c, sh, rec, v, label, v.conflicted[sh.ID], note)
-					s.resetButton(c, sh, rec, v, label)
+			ui.Row().Key("top").Style(style.Width(style.Fill), style.MinHeight(shortcutHeight), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(shortcutGap)).Children(func() {
+				theme.Text(label, "body").Style(style.TextColor(theme.C("ink")), style.Shrink(1), style.MinWidth(0))
+				ui.Row().Key("controls").Style(style.NoShrink(true), style.Align(style.Center), style.Gap(6)).Children(func() {
+					recorderButton = s.recorderButton(sh, rec, view, label, chords, conflicted, note)
+					s.resetButton(sh, rec, view, label, func() { recorderButton.Focus() })
 				})
 			})
-			s.shortcutNote(c, rec, note)
-			s.shortcutChoice(c, sh, rec)
-			s.land(c, id, in, recorderButton)
+			s.shortcutNote(rec, note)
+			s.shortcutChoice(sh, rec, func() { recorderButton.Focus() })
+			s.land(id, in, recorderButton, nil)
 		})
 	})
 }
@@ -342,96 +397,85 @@ func chordsName(chords []string) string {
 // shortcut. Esc cancels, Backspace and Delete remove the keys, Tab and
 // Shift+Tab are refused (they move the focus), a modifier alone is
 // ignored, and losing the focus stops the recording.
-func (s *settings) recorderButton(c *ui.Context, sh module.Shortcut, rec *recorder, v *shortcutView, label string,
-	conflicted bool, note func() (string, bool),
+func (s *settings) recorderButton(sh module.Shortcut, rec *recorder, view *ui.Memo[*shortcutView], label string,
+	chords func() []string, conflicted func() bool, note func() (string, bool),
 ) ui.Element {
-	chords := v.bind[sh.ID]
-	keys := i18n.T("not set")
-	switch {
-	case rec.recording:
-		keys = i18n.T("Press keys…")
-	case len(chords) > 0:
-		keys = chordsName(chords)
-	}
-	b := ui.ButtonBase(c.Key("recorder")).Label(label + " " + keys).Role(ui.RoleToggleButton).Cursor(ui.CursorPointer)
-	if rec.recording && !b.Focused() {
-		rec.stop() // the focus left: a click elsewhere, another window
-	}
-	if rec.refocus {
-		rec.refocus = false
-		b.Focus()
-	}
-	if b.Clicked() {
-		rec.pending = nil
-		rec.recording = !rec.recording
-		rec.refused = ""
-	}
-	if rec.recording {
-		chord, ok := captureChord(b)
-		if rec.slash && !ok {
-			chord, ok = "?", true
-		}
-		rec.slash = false
-		if ok {
-			s.recorded(rec, sh, v, chord)
-		}
-		// The shell's dispatcher saw the "?" first, and lets it go.
-		b.HandleInput(func(ev ui.InputEvent) bool {
-			if !kit.IsShiftSlash(ev) {
-				return false
-			}
-			kit.TakeShiftSlash()
-			rec.slash = true
-			return true
-		})
-	}
-	b.Checked(rec.recording)
-	if msg, _ := note(); rec.recording || conflicted {
-		b.Description(msg)
-	}
-
-	border, fill := theme.C("control-line").Alpha(0.4), ui.Transparent
-	switch {
-	case rec.recording:
-		border, fill = theme.C("ink"), theme.C("raised")
-	case b.Hovered():
-		border, fill = theme.C("control-line"), theme.C("raised")
-	case conflicted:
-		border = theme.C("danger").Alpha(0.5)
-	}
-	b.Height(shortcutHeight).MinWidth(recorderWidth).PaddingX(8).Gap(6).AlignItems(ui.Center).Justify(ui.End).
-		Radius(theme.Current().Radius["md"]).Border(1, border).Background(fill)
-	theme.Fade(b, "feedback")
-	b.Children(func() {
+	keys := func() string {
 		switch {
-		case rec.recording:
-			theme.Text(c, i18n.T("Press keys…"), "secondary").TextColor(theme.C("ink-muted"))
-		case len(chords) > 0:
-			kit.Keycaps(c.Key("keys"), chords...)
-		default:
-			theme.Text(c, i18n.T("Not set"), "secondary").TextColor(theme.C("ink-faint"))
+		case rec.recording.Get():
+			return i18n.T("Press keys…")
+		case len(chords()) > 0:
+			return chordsName(chords())
+		}
+		return i18n.T("not set")
+	}
+	border, ink, raised, danger := theme.C("control-line"), theme.C("ink"), theme.C("raised"), theme.C("danger")
+	b := ui.ButtonBase().Key("recorder").Label(func() string { return label + " " + keys() }).Role(ui.RoleToggleButton).Checked(rec.recording).Style(
+		style.Cursor(style.CursorPointer),
+		style.Height(shortcutHeight), style.MinWidth(recorderWidth), style.PaddingX(8), style.Gap(6), style.Align(style.Center), style.Justify(style.End),
+		style.Radius(theme.Current().Radius["md"]), style.BorderWidth(1),
+		style.Dynamic(func() style.Attr {
+			switch {
+			case rec.recording.Get():
+				return style.Of(style.BorderColor(ink), style.Background(raised))
+			case conflicted():
+				return style.Of(style.BorderColor(danger.Alpha(0.5)), style.Background(style.Transparent), style.Hover(style.BorderColor(border), style.Background(raised)))
+			}
+			return style.Of(style.BorderColor(border.Alpha(0.4)), style.Background(style.Transparent), style.Hover(style.BorderColor(border), style.Background(raised)))
+		}), theme.FadeStyle("feedback"))
+	b.Description(func() string {
+		if msg, _ := note(); rec.recording.Get() || conflicted() {
+			return msg
+		}
+		return ""
+	})
+	b.OnClick(func() {
+		rec.pending.Set(nil)
+		rec.recording.Set(!rec.recording.Peek())
+		rec.refused.Set("")
+	})
+	// The focus leaving (a click elsewhere, another window) stops the recording.
+	b.OnFocus(func(in bool) {
+		if !in && rec.recording.Peek() {
+			rec.stop()
 		}
 	})
-	return b
-}
-
-// captureChord is the chord of the key pressed while the recorder has the
-// focus (eventChord): the recorder asks for every key with every set of
-// modifiers as a shortcut of its own, which a key goes to before the
-// window's, so a chord the shell runs is recorded instead of run. A lone
-// modifier is no key press and records nothing; a key no chord can name
-// (spell) is not asked for.
-func captureChord(b ui.Element) (chord string, ok bool) {
-	for _, key := range recordable {
-		for _, mods := range modifierCombos {
-			// Every one is asked for, even after a key came: what a frame
-			// does not ask for the next one does not claim.
-			if b.Shortcut(mods, key) && !ok {
-				chord, ok = spell(mods, key)
-			}
+	// While recording every key goes here and to no shortcut: the key comes
+	// to the recorder before the window's shortcuts.
+	b.OnKey(func(ev ui.KeyEvent) bool {
+		if !rec.recording.Peek() {
+			return false
 		}
-	}
-	return chord, ok
+		chord, ok := spell(ev.Mods, ev.Key)
+		slash := ev.Key == ui.KeyUnknown && ev.Code == ui.CodeSlash && ev.Mods == ui.Shift
+		if !ok && !slash {
+			return false
+		}
+		if ev.Repeat {
+			return true
+		}
+		if !ok {
+			// A "?" that has no Key (GTK, AppKit): the shell's dispatcher saw
+			// it first, and lets it go.
+			chord = "?"
+			kit.TakeShiftSlash()
+		}
+		s.recorded(rec, sh, view.Peek(), chord)
+		return true
+	})
+	b.Children(func() {
+		ui.Dynamic(func() {
+			switch {
+			case rec.recording.Get():
+				theme.Text(i18n.T("Press keys…"), "secondary").Style(style.TextColor(theme.C("ink-muted")))
+			case len(chords()) > 0:
+				kit.Keycaps(chords()...)
+			default:
+				theme.Text(i18n.T("Not set"), "secondary").Style(style.TextColor(theme.C("ink-faint")))
+			}
+		})
+	})
+	return b
 }
 
 // recorded is what a chord pressed while recording does.
@@ -445,16 +489,16 @@ func (s *settings) recorded(rec *recorder, sh module.Shortcut, v *shortcutView, 
 	case routerChord(chord, ui.Cmd):
 		// The router takes these before any shortcut: it would go back or
 		// forward whatever they were bound to.
-		rec.refused = i18n.T("{key} is Sona's own key for going back and forward. Choose another key.", "key", kit.ChordText(chord))
-		rec.refusals++
+		rec.refused.Set(i18n.T("{key} is Sona's own key for going back and forward. Choose another key.", "key", kit.ChordText(chord)))
+		rec.refusals.Set(rec.refusals.Peek() + 1)
 	case chord == "Tab" || chord == "Shift+Tab":
 		// They move the focus: not shortcuts.
-		rec.refused = i18n.T("{key} moves between controls. Choose another key.", "key", kit.ChordText(chord))
-		rec.refusals++
+		rec.refused.Set(i18n.T("{key} moves between controls. Choose another key.", "key", kit.ChordText(chord)))
+		rec.refusals.Set(rec.refusals.Peek() + 1)
 	default:
 		rec.stop()
 		if clash := conflictsFor(v.all, v.bind, sh.ID, chord); len(clash) > 0 {
-			rec.pending = &pendingChord{chord: chord, with: clash}
+			rec.pending.Set(&pendingChord{chord: chord, with: clash})
 		} else {
 			s.bindShortcut(sh.ID, []string{chord}, false)
 		}
@@ -470,11 +514,9 @@ func (s *settings) bindShortcut(id string, chords []string, steal bool) {
 
 // resetButton is the row's reset to the default keys. It is there while the
 // keys are changed; the space stays, as the button is invisible, not gone.
-func (s *settings) resetButton(c *ui.Context, sh module.Shortcut, rec *recorder, v *shortcutView, label string) {
-	if _, overridden := v.overrides[sh.ID]; !overridden {
-		ui.Box(c.Key("reset")).Size(shortcutHeight, shortcutHeight).Shrink(0)
-		return
-	}
+// focusRecorder puts the focus back on the recorder once the keys are back
+// to the default: this button goes with them.
+func (s *settings) resetButton(sh module.Shortcut, rec *recorder, view *ui.Memo[*shortcutView], label string, focusRecorder func()) {
 	name := i18n.T("Reset {label} to no key", "label", label)
 	if defaults := defaultChords(sh); len(defaults) > 0 {
 		words := make([]string, len(defaults))
@@ -483,82 +525,83 @@ func (s *settings) resetButton(c *ui.Context, sh module.Shortcut, rec *recorder,
 		}
 		name = i18n.T("Reset {label} to {defaults}", "label", label, "defaults", i18n.ListOr(words))
 	}
-	b := kit.IconButton(c.Key("reset"), "rotate-ccw", name, kit.ButtonOpts{
-		Variant: kit.Ghost, Size: kit.SizeSM, Muted: true, Tip: i18n.T("Reset to default"),
+	overridden := func() bool { _, ok := view.Get().overrides[sh.ID]; return ok }
+	ui.Show(overridden, func() {
+		kit.IconButton("rotate-ccw", name, kit.ButtonOpts{
+			Variant: kit.Ghost, Size: kit.SizeSM, Muted: true, Tip: i18n.T("Reset to default"),
+		}).Key("reset").OnClick(func() {
+			s.bindShortcut(sh.ID, defaultChords(sh), false)
+			s.env.Post(func() {
+				ui.Flush()
+				focusRecorder()
+			})
+		})
+	}, func() {
+		ui.Box().Key("reset").Style(style.Width(shortcutHeight), style.Height(shortcutHeight), style.NoShrink(true))
 	})
-	if b.Clicked() {
-		s.bindShortcut(sh.ID, defaultChords(sh), false)
-		// This button goes once the keys are back to the default.
-		rec.refocus = true
-	}
 }
 
 // shortcutNote is the live region under a row: what to do while recording
 // or why the keys are marked. A change is announced; a refusal is announced
 // again if it comes again.
-func (s *settings) shortcutNote(c *ui.Context, rec *recorder, note func() (string, bool)) {
-	msg, danger := note()
-	holder := ui.Column(c.Key("note")).FillWidth()
-	holder.Children(func() {
-		if msg == "" {
-			return
-		}
-		color := theme.C("ink-muted")
-		if danger {
-			color = theme.C("danger")
-		}
-		theme.Text(c, msg, "secondary").TextColor(color).Margin(6, 0, 0, 0)
+func (s *settings) shortcutNote(rec *recorder, note func() (string, bool)) {
+	c := ui.Current()
+	msg := func() string { m, _ := note(); return m }
+	ui.Column().Key("note").Style(style.Width(style.Fill)).Children(func() {
+		ui.Show(func() bool { return msg() != "" }, func() {
+			theme.Text(msg, "secondary").Style(style.Margin(6, 0, 0, 0), style.Dynamic(func() style.Attr {
+				if _, danger := note(); danger {
+					return style.TextColor(theme.C("danger"))
+				}
+				return style.TextColor(theme.C("ink-muted"))
+			}))
+		})
 	})
-	key := strconv.Itoa(rec.refusals) + ":" + msg
-	told := ui.Local(holder, "told", func() string { return key })
-	if *told != key {
-		*told = key
-		if msg != "" {
-			c.Announce(msg)
+	seen := false
+	ui.Watch(func() string { return strconv.Itoa(rec.refusals.Get()) + ":" + msg() }, func(string, string) {
+		if m := ui.Untrack(msg); seen && m != "" {
+			c.Announce(m)
 		}
-	}
+		seen = true
+	})
 }
 
 // shortcutChoice is the alert a conflicting chord asks with: the chord is
 // used by other shortcuts; Cancel, or Use it here, which moves the key
 // here. Escape cancels; either returns the focus to the recorder.
-func (s *settings) shortcutChoice(c *ui.Context, sh module.Shortcut, rec *recorder) {
-	p := rec.pending
-	if p == nil {
-		return
-	}
-	sentence := i18n.T("<0/> is used by {pendingNames}.", "pendingNames", quoted(p.with))
-	spoken := strings.Replace(sentence, "<0/>", kit.ChordText(p.chord), 1)
-	settle := func(steal bool) {
-		if steal {
-			s.bindShortcut(sh.ID, []string{p.chord}, true)
+func (s *settings) shortcutChoice(sh module.Shortcut, rec *recorder, focusRecorder func()) {
+	ui.DynamicOn(rec.pending.Get, func(p *pendingChord) {
+		if p == nil {
+			return
 		}
-		rec.pending = nil
-		rec.refocus = true // the choice's buttons go with it
-	}
-	box := ui.Row(c.Key("choice")).FillWidth().Margin(8, 0, 0, 0).Padding(8, 12).Gap(16).AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).Radius(theme.Current().Radius["md"]).Background(theme.C("hover")).
-		Role(ui.RoleStatus).Label(spoken)
-	kit.AnnounceMounted(c, box, spoken)
-	if box.Shortcut(0, ui.KeyEscape) {
-		settle(false)
-	}
-	box.Children(func() {
-		before, after, _ := strings.Cut(sentence, "<0/>")
-		ui.Row(c.Key("sentence")).Grow(1).Shrink(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
-			if before = strings.TrimSpace(before); before != "" {
-				theme.Text(c.Key("before"), before, "secondary").TextColor(theme.C("ink"))
+		sentence := i18n.T("<0/> is used by {pendingNames}.", "pendingNames", quoted(p.with))
+		spoken := strings.Replace(sentence, "<0/>", kit.ChordText(p.chord), 1)
+		settle := func(steal bool) {
+			if steal {
+				s.bindShortcut(sh.ID, []string{p.chord}, true)
 			}
-			kit.Keycaps(c.Key("chord"), p.chord)
-			theme.Text(c.Key("after"), strings.TrimSpace(after), "secondary").TextColor(theme.C("ink"))
-		})
-		ui.Row(c.Key("buttons")).Shrink(0).Gap(8).Children(func() {
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).Clicked() {
-				settle(false)
-			}
-			if kit.Button(c.Key("use"), i18n.T("Use it here"), kit.ButtonOpts{Size: kit.SizeSM}).AutoFocus().Clicked() {
-				settle(true)
-			}
+			rec.pending.Set(nil)
+			// The choice's buttons go with it.
+			s.env.Post(func() {
+				ui.Flush()
+				focusRecorder()
+			})
+		}
+		kit.AnnounceMounted(spoken)
+		ui.Row().Key("choice").Style(style.Width(style.Fill), style.Margin(8, 0, 0, 0), style.Padding(8, 12), style.Gap(16), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Radius(theme.Current().Radius["md"]), style.Background(theme.C("hover"))).
+			Role(ui.RoleStatus).Label(spoken).OnShortcut(0, ui.KeyEscape, func() { settle(false) }).Children(func() {
+			before, after, _ := strings.Cut(sentence, "<0/>")
+			ui.Row().Key("sentence").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(4)).Children(func() {
+				if before = strings.TrimSpace(before); before != "" {
+					theme.Text(before, "secondary").Style(style.TextColor(theme.C("ink")))
+				}
+				kit.Keycaps(p.chord)
+				theme.Text(strings.TrimSpace(after), "secondary").Style(style.TextColor(theme.C("ink")))
+			})
+			ui.Row().Key("buttons").Style(style.NoShrink(true), style.Gap(8)).Children(func() {
+				kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).OnClick(func() { settle(false) })
+				kit.Button(i18n.T("Use it here"), kit.ButtonOpts{Size: kit.SizeSM}).AutoFocus().OnClick(func() { settle(true) })
+			})
 		})
 	})
 }
@@ -566,16 +609,20 @@ func (s *settings) shortcutChoice(c *ui.Context, sh module.Shortcut, rec *record
 // shortcutStatus is the line under the groups when the filter finds
 // nothing: a status, read as it changes (the section opening on a filter
 // that finds nothing says it as it builds).
-func (s *settings) shortcutStatus(c *ui.Context, none bool, query string) {
-	msg := ""
-	if none {
-		msg = i18n.T("No shortcut matches “{query}”.", "query", query)
-	}
-	col := ui.Column(c.Key("status")).FillWidth().AlignItems(ui.Center).Role(ui.RoleStatus)
-	kit.AnnounceMounted(c, col, msg)
-	col.Children(func() {
-		if msg != "" {
-			theme.Text(c, msg, "secondary").TextColor(theme.C("ink-muted")).Padding(24, 0)
+func (s *settings) shortcutStatus(none func() bool, query func() string) {
+	msg := func() string {
+		if none() {
+			return i18n.T("No shortcut matches “{query}”.", "query", query())
 		}
+		return ""
+	}
+	// The status reads what changes; the section says what it opens on.
+	if m := ui.Untrack(msg); m != "" {
+		kit.AnnounceMounted(m)
+	}
+	ui.Column().Key("status").Style(style.Width(style.Fill), style.Align(style.Center)).Role(ui.RoleStatus).Children(func() {
+		ui.Show(func() bool { return msg() != "" }, func() {
+			theme.Text(msg, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Padding(24, 0))
+		})
 	})
 }

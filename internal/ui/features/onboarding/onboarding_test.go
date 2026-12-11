@@ -5,11 +5,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/account"
+	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -130,13 +132,18 @@ type rig struct {
 	tr  *fakeTranslations
 	cdm *fakeCDM
 
-	behind func(*ui.Context) // more of the app behind the setup, when a test wants it
-
 	saved  int               // settings:changed events seen: every save makes one
 	events []config.Settings // the settings those events carried
 }
 
 func newRig(t *testing.T, w, h int, opts ...uitest.Option) *rig {
+	t.Helper()
+	return newRigBehind(t, w, h, nil, opts...)
+}
+
+// newRigBehind is newRig with more of the app behind the setup: behind makes
+// it, given the rig it is in.
+func newRigBehind(t *testing.T, w, h int, behind func(r *rig), opts ...uitest.Option) *rig {
 	t.Helper()
 	hn := uitest.New(t, opts...)
 	r := &rig{t: t, w: float32(w), h: hn, sc: &fakeScrobbler{}, in: &fakeIntegrations{}, tr: &fakeTranslations{}, cdm: &fakeCDM{}}
@@ -150,15 +157,15 @@ func newRig(t *testing.T, w, h int, opts ...uitest.Option) *rig {
 	store.Set(q, store.KeyCDM, cdmStatus(nil))
 	store.Set(q, store.KeyPrivate, services.PrivateState{Source: "setting"})
 	store.Set(q, store.KeyAuth, services.AuthStatus{State: "signed_out"})
-	r.tt = hn.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Background(theme.C("ground")).Children(func() {
-			ui.Text(c, "The app behind the setup")
-			if r.behind != nil {
-				r.behind(c)
+	r.tt = hn.Tester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground"))).Children(func() {
+			ui.Text("The app behind the setup")
+			if behind != nil {
+				behind(r)
 			}
 		})
-		r.o.layer(c)
-		kit.OverlayLayer(c)
+		r.o.layer()
+		kit.OverlayLayer()
 	}, w, h)
 	return r
 }
@@ -201,7 +208,7 @@ func (r *rig) clickSwitch(text string) {
 		r.t.Fatalf("no row %q; texts %q", text, r.tt.Texts())
 	}
 	// The switch is centred on the row's two lines (the label's 20 and the hint's 18).
-	r.tt.ClickAt(r.cardRight()-r.panePad()-16, at.Y+19)
+	r.tt.ClickAt(ui.Point{X: r.cardRight() - r.panePad() - 16, Y: at.Y + 19})
 	r.tt.Drain()
 }
 
@@ -301,11 +308,11 @@ func TestWelcomeRouteOpensTheSetupAtItsStepAndRedirects(t *testing.T) {
 	router := ui.NewRouter("/")
 	h.Env.Nav = router
 	o := newOnboarding(h.Env, account.NewDeps(h.Env), &fakeScrobbler{}, &fakeIntegrations{}, &fakeTranslations{}, &fakeCDM{})
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			router.View(c, func(rt *ui.Route) {
+	tt := h.Tester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			router.View(func(rt *ui.Route) {
 				if rt.Match(welcomePath) {
-					o.welcome(c, rt)
+					o.welcome(rt)
 				}
 			})
 		})
@@ -413,7 +420,7 @@ func TestLayerIsAModalNamedByItsStepWithItsTitleFocused(t *testing.T) {
 		t.Error("the step's title does not have the focus")
 	}
 	// A press on the scrim does nothing: the setup stays.
-	r.tt.ClickAt(5, 5)
+	r.tt.ClickAt(ui.Point{X: 5, Y: 5})
 	r.tt.Drain()
 	if !r.h.Env.Surfaces.SetupOpen() {
 		t.Error("a press outside the sheet closed the setup")
@@ -635,6 +642,10 @@ func TestWelcomeSaysWhatWholeSongsNeedAndWhereEachStands(t *testing.T) {
 	store.Set(r.h.Env.Queries, store.KeyCDM, cdmStatus(func(s *services.CDMStatus) {
 		s.State, s.Version, s.Received, s.Total = "downloading", "", 25, 100
 	}))
+	// A profile on Automatic, as the setup finds a fresh one (the harness's has English).
+	auto := r.h.Settings.Get()
+	auto.Language = config.LanguageAutomatic
+	store.Set(r.h.Env.Queries, store.KeySettings, auto)
 	r.open("welcome")
 	if !r.hasAll("What Whole Songs Need", "Next step", "Downloading, 25%", "Widevine",
 		"A subscription, signed in to Sona. Browsing works without one.") {
@@ -664,13 +675,17 @@ func TestWelcomeSaysWhatWholeSongsNeedAndWhereEachStands(t *testing.T) {
 
 func TestWelcomeOffersTheLanguageOnceThereIsAnotherOne(t *testing.T) {
 	r := newRig(t, 900, 800)
+	t.Cleanup(func() { i18n.SetLocale("") }) // choosing a language shows it
 	r.tr.apple = services.AppleLanguages{Mapped: 1, Locales: []services.AppleLanguage{{Tag: "fr-FR", Coverage: 0.95}}}
 	r.open("welcome")
 	r.tt.Until("the language", r.tt.Shows("Language", "Automatic follows your Apple Music account and your system."))
 
 	// Choosing one saves it, and once Go has it every query is fetched again.
-	r.o.setLanguage("de")
-	r.tt.Until("the language saved", func() bool { return r.h.Settings.Get().Language == "de" })
+	r.tabTo("Language")
+	r.key(0, ui.KeyEnter)
+	r.key(0, ui.KeyDown)
+	r.key(0, ui.KeyEnter)
+	r.tt.Until("the language saved", func() bool { return r.h.Settings.Get().Language == "fr-FR" })
 	r.tt.Until("the queries invalidated", func() bool { return !r.o.languageAsked })
 }
 
@@ -1105,7 +1120,7 @@ func TestDoneButtonLeavesAndMarksTheSetupDoneExactlyOnce(t *testing.T) {
 	if !ok {
 		t.Fatalf("no Back; texts %q", r.tt.Texts())
 	}
-	r.tt.ClickAt(r.cardRight()-24-24, back.Y+back.H/2)
+	r.tt.ClickAt(ui.Point{X: r.cardRight() - 24 - 24, Y: back.Y + back.H/2})
 	r.tt.Drain()
 	if r.h.Env.Surfaces.SetupOpen() {
 		t.Fatal("Done left the setup open")
@@ -1175,12 +1190,9 @@ func TestStepsShowAFailedSettingsReadWithTryAgainAndRecover(t *testing.T) {
 
 // Whatever opened the setup gets the focus back when it closes.
 func TestFocusReturnsToWhatOpenedTheSetupWhenItCloses(t *testing.T) {
-	r := newRig(t, 900, 800)
-	r.behind = func(c *ui.Context) {
-		if kit.Button(c.Key("opener"), "Set up Sona again", kit.ButtonOpts{}).Clicked() {
-			r.h.Env.Surfaces.OpenSetup("")
-		}
-	}
+	r := newRigBehind(t, 900, 800, func(r *rig) {
+		kit.Button("Set up Sona again", kit.ButtonOpts{}).Key("opener").OnClick(func() { r.h.Env.Surfaces.OpenSetup("") })
+	})
 	r.tt.Drain()
 	r.click("Set up Sona again")
 	if !r.h.Env.Surfaces.SetupOpen() || !r.tt.HasText("Skip setup") {

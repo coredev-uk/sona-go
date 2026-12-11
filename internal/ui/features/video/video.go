@@ -43,6 +43,8 @@ type videoQueue interface {
 // video is the feature's state.
 type video struct {
 	env *module.Env
+	// now stamps the seeks the mirror shows at once (the playback mirror's clock).
+	now func() time.Time
 	cat catalogAPI
 	q   videoQueue
 	// caps says what this platform plays: music videos (Video) and whether
@@ -52,17 +54,19 @@ type video struct {
 	feed *kit.VideoFeed
 	// playBtn is the page's Play button, which the video view returns the
 	// focus to.
-	playBtn ui.Handle
+	playBtn ui.Element
 
 	// The page: the header's action menu and the two shelves' state.
 	menus  *kit.ActionMenus
 	byline kit.CoverShelfState
 	more   kit.CoverShelfState
-	scroll ui.ScrollState
-	pageW  float32 // the page's width as laid out last frame
-	shown  string  // the video the page last built, whose scroll place it keeps
+	scroll *ui.ScrollState
+	shown  string // the video the page last built, whose scroll place it keeps
 
-	view viewState
+	// opened: the view was asked for while the playing item was a video
+	// (wasVideo), and the item has been one since (seen); follow keeps them.
+	wasVideo, seen bool
+	view           viewState
 	// tr is the playback commands; a failure is a toast.
 	tr kit.Transport
 	// wheel changes the volume by the scrolling over its controls.
@@ -84,9 +88,10 @@ func New(env *module.Env) module.Module {
 }
 
 func newVideo(env *module.Env, cat catalogAPI, svc kit.PlaybackService, caps func() (services.PlaybackCapabilities, bool)) *video {
-	v := &video{env: env, cat: cat, caps: caps}
+	v := &video{env: env, cat: cat, caps: caps, now: time.Now}
 	v.tr = kit.Transport{Svc: svc, Play: env.Play}
-	v.wheel.OnScroll = func(at time.Time) { v.view.wake = at } // scrolling over the volume brings the controls back
+	v.scroll = ui.NewScrollState()
+	v.wheel.OnScroll = func(time.Time) { v.view.wake() } // scrolling over the volume brings the controls back
 	if env.Video != nil && env.Video.Frames() != nil {
 		v.feed = kit.NewVideoFeed(env.Video.Frames(), env.Post)
 	}
@@ -105,6 +110,7 @@ func (v *video) module() module.Module {
 			Build:   v.page,
 		}},
 		Slots: module.Slots{Layer: v.layer, LayerOpen: v.layerOpen},
+		Init:  v.follow,
 	}
 }
 
@@ -112,12 +118,30 @@ func (v *video) module() module.Module {
 func keyVideo(id string) store.Key { return store.Key{"catalog", "music-video", id} }
 
 // videoQuery is the page's data, shared with the view's "Watch in Apple
-// Music" (the same key, so one fetch serves both).
-func (v *video) videoQuery(id string) store.Result[services.CatalogVideo] {
-	return store.Use(v.env.Queries, keyVideo(id), func(ctx context.Context) (services.CatalogVideo, error) {
+// Music" (the same key, so one fetch serves both). Make it in a component.
+func (v *video) videoQuery(id string) *ui.Memo[store.Result[services.CatalogVideo]] {
+	return store.Query(v.env.Queries, keyVideo(id), func(ctx context.Context) (services.CatalogVideo, error) {
 		return v.cat.MusicVideo(ctx, id)
 	})
 }
+
+// platform is what this platform plays, as a memo: the capabilities, and
+// whether Go has answered. Make it in a component.
+func (v *video) platform() *ui.Memo[platform] {
+	return ui.NewMemo(func() platform {
+		p, known := v.caps()
+		return platform{p, known}
+	})
+}
+
+// platform is video.caps' answer in one value.
+type platform struct {
+	caps  services.PlaybackCapabilities
+	known bool
+}
+
+// plays reports whether this platform plays music videos.
+func (p platform) plays() bool { return p.known && p.caps.Video }
 
 // openInAppleMusic opens a music video's page on music.apple.com in the
 // browser; its failure is a toast.
@@ -137,8 +161,8 @@ func (v *video) seekBy(delta time.Duration, now time.Time) {
 }
 
 // playVideos plays music videos from start as the queue and opens the video
-// view once playback started, from the control bound to opener (nil: none),
-// which gets the focus back when the view closes.
-func (v *video) playVideos(videos []services.MusicVideo, start int, opener *ui.Handle) {
+// view once playback started, from the control opener (the zero Element:
+// none), which gets the focus back when the view closes.
+func (v *video) playVideos(videos []services.MusicVideo, start int, opener ui.Element) {
 	v.q.PlayVideos(videos, start, func() { v.env.Video.OpenFrom(opener) })
 }

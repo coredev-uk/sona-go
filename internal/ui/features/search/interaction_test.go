@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -190,7 +191,7 @@ func ixRegisterPlayers(env *module.Env, rec *ixRec) {
 	for _, kind := range []string{services.ItemSong, services.ItemAlbum, services.ItemPlaylist, services.ItemStation} {
 		env.Players.Register(kind, func(it services.Item) { rec.add("item " + it.Kind + ":" + it.ID) })
 	}
-	env.Players.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { rec.add("video " + v.ID) })
+	env.Players.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { rec.add("video " + v.ID) })
 	env.Players.Capabilities = func() *services.Capabilities {
 		return &services.Capabilities{Playback: services.PlaybackCapabilities{Available: true, Video: true}}
 	}
@@ -238,13 +239,14 @@ func newIxField(t *testing.T, start string, api *ixAPI) *ixField {
 	useQueue(x.h.Env, x.play)
 	ixRegisterPlayers(x.h.Env, x.rec)
 	x.s = newSearch(x.h.Env, api)
-	x.tt = x.h.Tester(t, func(c *ui.Context) {
+	x.tt = x.h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Height(48).FillWidth().Padding(0, 16).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).MinWidth(240).Basis(520).Shrink(1).Grow(0).Children(func() { x.s.field.build(c) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Row().Style(style.Height(48), style.Width(style.Fill), style.Padding(0, 16), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.MinWidth(240), style.Basis(520), style.Shrink(1), style.Grow(0)).Children(func() { x.s.field.build() })
 			})
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
 		})
 	}, 900, 1200)
 	return x
@@ -308,7 +310,7 @@ func (x *ixField) settled(want string) string {
 func (x *ixField) activate(name string) {
 	x.t.Helper()
 	for range 20 {
-		if info, ok := x.tt.Access(name); ok && info.Selected {
+		if info, ok := x.tt.AccessNamed(name); ok && info.Selected {
 			return
 		}
 		x.tt.Key(0, ui.KeyDown)
@@ -511,7 +513,7 @@ func TestInteractionFieldLibraryScopeKinds(t *testing.T) {
 // alike.
 func (x *ixField) ixGlyph(name string) [20]byte {
 	x.t.Helper()
-	info, ok := x.tt.Access(name)
+	info, ok := x.tt.AccessNamed(name)
 	if !ok {
 		x.t.Fatalf("no row %q; texts %q", name, x.tt.Texts())
 	}
@@ -906,7 +908,7 @@ func (x *ixPage) roleExact(label string) string {
 
 // hasControl reports whether a control is named label.
 func (x *ixPage) hasControl(label string) bool {
-	_, ok := x.r.tt.Access(label)
+	_, ok := x.r.tt.AccessNamed(label)
 	return ok
 }
 
@@ -1272,7 +1274,7 @@ func ixTileRun(t *testing.T, x *ixPage) {
 // groups (the shared tiles), by the same gestures and their Play control.
 func TestInteractionResultsShelfTilesPerKind(t *testing.T) {
 	x := newIxPage(t, "/search?q=blue", &ixAPI{cat: ixShelfCatalog()}, nil)
-	x.r.tt.SetSize(1132, 2600) // every shelf in view
+	x.r.tt.Resize(1132, 2600) // every shelf in view
 	ixTileRun(t, x)
 }
 
@@ -1294,6 +1296,7 @@ func ixSongs() []services.Item {
 // its title cell (the row's own rectangle is what Find gives for its label).
 func (x *ixPage) ixRowPoint(row string) (float32, float32) {
 	x.t.Helper()
+	x.r.tt.Frame() // the layout settles a frame after the texts show
 	rect, ok := x.r.tt.Find(row)
 	if !ok {
 		x.t.Fatalf("%q is not shown; texts %q", row, x.r.tt.Texts())
@@ -1305,15 +1308,14 @@ func (x *ixPage) ixRowPoint(row string) (float32, float32) {
 func (x *ixPage) ixDouble(row string) {
 	x.t.Helper()
 	px, py := x.ixRowPoint(row)
-	x.r.tt.ClickAt(px, py)
-	x.r.tt.ClickAt(px, py)
+	x.r.tt.ClickCount(ui.Point{X: px, Y: py}, 2)
 }
 
 // ixClickRow clicks the row's title cell.
 func (x *ixPage) ixClickRow(row string) {
 	x.t.Helper()
 	px, py := x.ixRowPoint(row)
-	x.r.tt.ClickAt(px, py)
+	x.r.tt.ClickAt(ui.Point{X: px, Y: py})
 }
 
 // ixRowGestures runs the gestures on a row of a track list in a page the
@@ -1389,7 +1391,7 @@ func TestInteractionResultsSeeAllItems(t *testing.T) {
 		items = append(items, it[k])
 	}
 	x := newIxPage(t, "/search/mixed?q=blue", &ixAPI{cat: ixCatalog(services.SearchSection{Group: "mixed", Items: items})}, nil)
-	x.r.tt.SetSize(1132, 2600) // the whole grid in view
+	x.r.tt.Resize(1132, 2600) // the whole grid in view
 	ixTileRun(t, x)
 }
 
@@ -1532,6 +1534,7 @@ func TestInteractionResultsRecentShelf(t *testing.T) {
 			do("Shift+Enter", func() { x.focus(name); x.r.tt.Key(ui.Shift, ui.KeyEnter) })
 			do("Space", func() { x.focus(name); x.r.tt.Key(0, ui.KeySpace) })
 			do("X", func() {
+				x.r.tt.Frame() // the layout settles a frame after the texts show
 				rect, _ := x.r.tt.Find(name)
 				x.r.tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 				x.r.tt.Frame()

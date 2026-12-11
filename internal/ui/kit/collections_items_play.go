@@ -25,7 +25,7 @@ type ItemPlayers struct {
 
 	kinds map[string]func(services.Item)
 	songs func(songs []services.Song, start int, label string)
-	video func(services.MusicVideo, *ui.Handle)
+	video func(services.MusicVideo, ui.Element)
 }
 
 // Register sets how items of kind play; a later registration replaces it.
@@ -42,9 +42,9 @@ func (p *ItemPlayers) RegisterSongs(play func(songs []services.Song, start int, 
 }
 
 // RegisterVideo sets how a music video (a MusicVideo, not an Item) plays.
-// opener is the control that asked (nil when none did): the video view opened
+// opener is the control that asked (the zero Element when none did): the video view opened
 // from it gives the focus back to it when it closes.
-func (p *ItemPlayers) RegisterVideo(play func(v services.MusicVideo, opener *ui.Handle)) {
+func (p *ItemPlayers) RegisterVideo(play func(v services.MusicVideo, opener ui.Element)) {
 	p.video = play
 }
 
@@ -60,10 +60,10 @@ func (p *ItemPlayers) CanPlayVideo() bool {
 }
 
 // PlayVideo plays a music video alone, as the queue.
-func (p *ItemPlayers) PlayVideo(v services.MusicVideo) { p.PlayVideoFrom(v, nil) }
+func (p *ItemPlayers) PlayVideo(v services.MusicVideo) { p.PlayVideoFrom(v, ui.Element{}) }
 
 // PlayVideoFrom is PlayVideo asked for by the control bound to opener.
-func (p *ItemPlayers) PlayVideoFrom(v services.MusicVideo, opener *ui.Handle) {
+func (p *ItemPlayers) PlayVideoFrom(v services.MusicVideo, opener ui.Element) {
 	if p != nil && p.video != nil {
 		p.video(v, opener)
 	}
@@ -95,11 +95,11 @@ func (p *ItemPlayers) CanPlay(item services.Item) bool {
 
 // PlayItem plays an item through its kind's player; a music video plays
 // alone through the video player.
-func (p *ItemPlayers) PlayItem(item services.Item) { p.PlayItemFrom(item, nil) }
+func (p *ItemPlayers) PlayItem(item services.Item) { p.PlayItemFrom(item, ui.Element{}) }
 
 // PlayItemFrom is PlayItem asked for by the control bound to opener, which a
 // music video's view returns the focus to when it closes.
-func (p *ItemPlayers) PlayItemFrom(item services.Item, opener *ui.Handle) {
+func (p *ItemPlayers) PlayItemFrom(item services.Item, opener ui.Element) {
 	if p == nil {
 		return
 	}
@@ -161,5 +161,5 @@ func (p *ItemPlayers) CoverPlayOf(item services.Item) *CoverPlay {
 	if !p.CanPlay(item) {
 		return nil
 	}
-	return &CoverPlay{Label: item.Name, Run: func() { p.PlayItem(item) }, RunFrom: func(h *ui.Handle) { p.PlayItemFrom(item, h) }}
+	return &CoverPlay{Label: item.Name, Run: func() { p.PlayItem(item) }, RunFrom: func(h ui.Element) { p.PlayItemFrom(item, h) }}
 }

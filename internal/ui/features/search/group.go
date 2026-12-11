@@ -1,6 +1,7 @@
 package search
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -22,135 +23,165 @@ type groupView struct {
 	menus *kit.ActionMenus
 	// listMenus is the song list's own menu: its selection is its scope.
 	listMenus *kit.ActionMenus
-	// want is how many pages the list asks for: more as its end comes
-	// within a screen (v0.2.0's fetchNextPage on the IntersectionObserver).
-	want int
-	// key is the group and term showing: another one starts at one page.
-	key string
-	// built is how many items the last frame built: the end's place is
-	// only known (Bounds is the last frame's) once two frames agree.
-	built int
 }
 
 // groupTitle is the page's title: the group's name.
 func (s *search) groupTitle(r *ui.Route) string { return groupTitle(r.Param("group")) }
 
+// groupData is the pages of a group loaded so far, in order: each is asked for
+// at the offset the one before named.
+type groupData struct {
+	items []services.Item
+	// failed is the first page that has no data (an error, or loading), at
+	// failedAt; loaded how many pages have.
+	failed   store.Result[services.SearchGroupPage]
+	failedAt int
+	loaded   int
+	more     bool
+	loading  bool
+}
+
 // groupPage is v0.2.0's GroupPage: "see all" for one result group, every
 // page Apple has, loaded as it scrolls.
-func (s *search) groupPage(c *ui.Context, r *ui.Route) {
-	group, q := r.Param("group"), cleanTerm(r.Query("q"))
+func (s *search) groupPage(r *ui.Route) {
+	group := r.Param("group")
 	v := &s.pages.group
-	v.wantFocus, v.claimed = false, false
-	if key := group + "\x00" + q; v.key != key {
-		v.key, v.want = key, 1
-	}
-	s.framePage(c, &v.pageView, v.key, nil, func(pane *kit.Pane) {
-		s.groupHeader(c, group, q)
+	*v = groupView{pageView: pageView{Pos: v.Pos}}
+	q := ui.NewMemo(func() string { return cleanTerm(r.Query("q")) })
+	s.framePage(&v.pageView, func() string { return group + "\x00" + q.Get() }, nil, nil, func(pane *kit.Pane) {
+		s.groupHeader(group, q)
+		// Another term starts at one page.
+		ui.DynamicOn(q.Get, func(q string) { s.groupBody(pane, group, q) })
+	})
+}
 
-		// The pages loaded so far, in order: each is asked for at the
-		// offset the one before named.
-		var items []services.Item
-		var failedRes store.Result[services.SearchGroupPage]
-		var failedAt, loaded int
-		more, loading, offset := false, false, 0
-		for range v.want {
+// groupBody is the pages of group for the term q: more as the list's end
+// comes within a screen (v0.2.0's fetchNextPage on the IntersectionObserver).
+func (s *search) groupBody(pane *kit.Pane, group, q string) {
+	v := &s.pages.group
+	want := ui.NewSignal(1)
+	data := ui.NewMemoFunc(func() groupData {
+		var d groupData
+		offset := 0
+		for range want.Get() {
 			res := s.groupPageAt(q, group, offset)
 			if !res.HasData {
-				failedRes, failedAt = res, offset
-				loading = res.Err == nil
+				d.failed, d.failedAt = res, offset
+				d.loading = res.Err == nil
 				break
 			}
-			loaded++
-			items = append(items, res.Data.Items...)
-			more = res.Data.Next > 0
+			d.loaded++
+			d.items = append(d.items, res.Data.Items...)
+			d.more = res.Data.Next > 0
 			offset = res.Data.Next
-			if !more {
+			if !d.more {
 				break
 			}
 		}
-		title := groupTitle(group)
-
+		return d
+	}, nil)
+	kind := func() string {
+		d := data.Get()
 		switch {
-		case failedRes.Err != nil && len(items) == 0:
-			kit.QueryError(c, s.env.Queries, groupLoadError(group), failedRes, keyGroup(q, group, failedAt))
+		case d.failed.Err != nil && len(d.items) == 0:
+			return "failed"
+		case d.loaded > 0 && len(d.items) == 0 && !d.more:
+			return "empty"
+		case group == "song":
+			return "songs"
+		}
+		return "grid"
+	}
+	// The end of the list: when the rows made reach it, ask for the next page.
+	onRange := func(_, end int) {
+		d := data.Peek()
+		if d.more && d.failed.Err == nil && !d.loading && d.loaded == want.Peek() && end >= len(d.items)-1 {
+			want.Set(want.Peek() + 1)
+		}
+	}
+	pending := func() int {
+		if data.Get().loading {
+			return pageSkeleton
+		}
+		return 0
+	}
+	title := groupTitle(group)
+	label := i18n.T("{title} matching {q}", "title", title, "q", q)
+	ui.DynamicOn(kind, func(kind string) {
+		switch kind {
+		case "failed":
+			kit.QueryError(s.env.Queries, groupLoadError(group), func() store.Result[services.SearchGroupPage] { return data.Get().failed }, keyGroup(q, group, data.Peek().failedAt))
 			return
-		case loaded > 0 && len(items) == 0 && !more:
-			kit.EmptyState(c, groupEmpty(group, q), i18n.T("Apple Music has nothing more of this kind for the search."), kit.EmptyOpts{})
+		case "empty":
+			kit.EmptyState(groupEmpty(group, q), i18n.T("Apple Music has nothing more of this kind for the search."), kit.EmptyOpts{})
 			return
 		}
-
 		ctx := s.env.ItemsCtx(s.itemMenus(&v.menus, nil))
 		ctx.OnOpen = s.opened(q, scopeCatalog)
-		pending := 0
-		if loading {
-			pending = pageSkeleton
-		}
-		label := i18n.T("{title} matching {q}", "title", title, "q", q)
-		if group == "song" {
-			var songs []services.Song
-			var from []services.Item
-			for _, it := range items {
-				if it.Song != nil {
-					songs = append(songs, *it.Song)
-					from = append(from, it)
+		if kind == "songs" {
+			songs := ui.NewMemoFunc(func() []services.Song {
+				var out []services.Song
+				for _, it := range data.Get().items {
+					if it.Song != nil {
+						out = append(out, *it.Song)
+					}
 				}
+				return out
+			}, nil)
+			from := func(i int) services.Item {
+				n := 0
+				for _, it := range data.Peek().items {
+					if it.Song != nil {
+						if n == i {
+							return it
+						}
+						n++
+					}
+				}
+				return services.Item{}
 			}
-			s.songList(c, &v.songs, &v.listMenus, pane, ctx, songs, pending, true, label, func(i int) {
-				ctx.OnOpen(from[i])
-				s.env.Queue.PlaySongs(songs, i, searchFrom)
-			})
+			s.songList(&v.pageView, &v.songs, &v.listMenus, pane, ctx, songs.Get, pending, func() bool { return true }, label, func(i int) {
+				ctx.OnOpen(from(i))
+				s.env.Queue.PlaySongs(songs.Peek(), i, searchFrom)
+			}, onRange)
 		} else {
-			count := len(items) + pending
-			kit.ItemGrid(c, &v.grid, count, func(i int) *services.Item {
-				if i < len(items) {
+			kit.ItemGrid(&v.grid, func() int { return len(data.Get().items) + pending() }, func(i int) *services.Item {
+				if items := data.Get().items; i < len(items) {
 					return &items[i]
 				}
 				return nil
-			}, ctx, kit.ItemGridOpts{Label: label, Pane: pane})
+			}, ctx, kit.ItemGridOpts{Label: label, Pane: pane, OnRange: onRange})
 		}
-		if failedRes.Err != nil {
-			ui.Box(c).Height(24)
-			kit.QueryFailed(c, s.env.Queries, i18n.T("Couldn't load more"), failedRes.Err, keyGroup(q, group, failedAt))
-		}
-
-		// The end of the list: when it comes within a screen of the view,
-		// ask for the next page.
-		end := ui.Box(c.Key("end")).FillWidth().Height(1).Role(ui.RoleNone)
-		settled := v.built == len(items)+pending
-		if !settled {
-			v.built = len(items) + pending
-			c.Invalidate()
-		}
-		if settled && more && failedRes.Err == nil && !loading && loaded == v.want {
-			if b, p := end.Bounds(), pane.Bounds(); b.H > 0 && p.H > 0 && b.Y < p.Y+2*p.H {
-				v.want++
-				c.Invalidate()
-			}
-		}
+		ui.Show(func() bool { return data.Get().failed.Err != nil }, func() {
+			ui.Box().Style(style.Height(24))
+			ui.DynamicOn(func() int { return data.Get().failedAt }, func(at int) {
+				kit.QueryFailed(s.env.Queries, i18n.T("Couldn't load more"), func() error { return data.Get().failed.Err }, keyGroup(q, group, at))
+			})
+		})
 	})
 }
 
 // groupHeader is the page's title and the line under it, "Apple Music
 // results for “q”", with the term linking back to the search.
-func (s *search) groupHeader(c *ui.Context, group, q string) {
-	ui.Column(c.Key("header")).FillWidth().Margin(0, 0, 24, 0).Children(func() {
-		theme.Text(c, groupTitle(group), "display").TextColor(theme.C("ink")).SingleLine().Role(ui.RoleHeading).Level(1)
-		msg := i18n.T("Apple Music results for <0>“{q}”</0>", "q", q)
-		before, link, after, _ := i18n.SplitLink(msg)
-		ui.Row(c.Key("subline")).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-			theme.Text(c, before, "secondary").TextColor(theme.C("ink-muted")).SingleLine()
-			if link != "" { // a translation that lost its tags has no link
-				l := ui.ButtonBase(c.Key("q")).Role(ui.RoleLink).Radius(2)
-				l.Children(func() {
-					theme.Text(c, link, "secondary").TextColor(theme.C("ink")).SingleLine().Underline()
-				})
-				if l.Clicked() {
-					s.env.Nav.Push(searchLocation(q, scopeCatalog))
+func (s *search) groupHeader(group string, q *ui.Memo[string]) {
+	ui.Column().Key("header").Style(style.Width(style.Fill), style.Margin(0, 0, 24, 0)).Children(func() {
+		theme.Text(groupTitle(group), "display").Style(style.TextColor(theme.C("ink")), style.SingleLine(true)).Role(ui.RoleHeading).Level(1)
+		ui.Row().Key("subline").Style(style.Align(style.Center), style.Margin(4, 0, 0, 0)).Children(func() {
+			ui.DynamicOn(q.Get, func(q string) {
+				msg := i18n.T("Apple Music results for <0>“{q}”</0>", "q", q)
+				before, link, after, _ := i18n.SplitLink(msg)
+				theme.Text(before, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
+				if link != "" { // a translation that lost its tags has no link
+					ui.ButtonBase().Key("q").Role(ui.RoleLink).Style(style.Radius(2)).Children(func() {
+						theme.Text(link, "secondary").Style(style.TextColor(theme.C("ink")), style.SingleLine(true), style.Underline(true))
+					}).OnClick(func() {
+						s.env.Nav.Push(searchLocation(q, scopeCatalog))
+					})
 				}
-			}
-			if after != "" {
-				theme.Text(c, after, "secondary").TextColor(theme.C("ink-muted")).SingleLine()
-			}
+				if after != "" {
+					theme.Text(after, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
+				}
+			})
 		})
 	})
 }

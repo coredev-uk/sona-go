@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +21,7 @@ func reset(t *testing.T) {
 func TestSetThemeChangesTheColours(t *testing.T) {
 	reset(t)
 	SetMode(ModeDark)
-	if got := C("ground"); got != ui.Hex("#141414") {
+	if got := C("ground"); got != s.Hex("#141414") {
 		t.Fatalf("Sona's dark ground = %v", got)
 	}
 	rev := Revision()
@@ -28,7 +29,7 @@ func TestSetThemeChangesTheColours(t *testing.T) {
 		t.Fatal("graphite is not a theme")
 	}
 	g := Lookup("graphite").Tokens(true)
-	if got := C("ground"); got != g.Color["ground"] || got == ui.Hex("#141414") {
+	if got := C("ground"); got != g.Color["ground"] || got == s.Hex("#141414") {
 		t.Errorf("ground after graphite = %v", got)
 	}
 	if C("amber") != g.Color["amber"] || C("play") != g.Color["amber"] {
@@ -54,7 +55,7 @@ func TestAOneVariantThemePinsTheAppearance(t *testing.T) {
 			t.Errorf("mode %d: a dark-only theme drew light", m)
 		}
 	}
-	if got := C("ground"); got != ui.RGB(0, 0, 0) {
+	if got := C("ground"); got != s.RGB(0, 0, 0) {
 		t.Errorf("oled's ground = %v", got)
 	}
 	SetTheme("sona")
@@ -70,12 +71,12 @@ func TestAnUnknownThemeShowsSonaAndIsKept(t *testing.T) {
 	if SetTheme("no-such-theme") {
 		t.Error("an unknown theme was found")
 	}
-	if Active().ID != DefaultThemeID || Requested() != "no-such-theme" || C("ground") != ui.Hex("#f5f5f5") {
+	if Active().ID != DefaultThemeID || Requested() != "no-such-theme" || C("ground") != s.Hex("#f5f5f5") {
 		t.Errorf("active %q requested %q ground %v", Active().ID, Requested(), C("ground"))
 	}
 	// Its file turns up: the theme is there without choosing it again.
 	LoadUser([]UserFile{{Name: "x.json", Data: user("no-such-theme", "Later", "#f7f7f7")}})
-	if Active().ID != "no-such-theme" || C("ground") != ui.Hex("#f7f7f7") {
+	if Active().ID != "no-such-theme" || C("ground") != s.Hex("#f7f7f7") {
 		t.Errorf("after its file arrived: active %q ground %v", Active().ID, C("ground"))
 	}
 	if SetTheme("") && Active().ID != DefaultThemeID {
@@ -106,17 +107,17 @@ func TestUserThemesReloadKeepTheLastGoodAndSayWhy(t *testing.T) {
 	SetMode(ModeLight)
 	SetTheme("mine")
 	LoadUser([]UserFile{{Name: "mine.json", Data: user("mine", "Mine", "#f7f7f7")}})
-	if C("ground") != ui.Hex("#f7f7f7") {
+	if C("ground") != s.Hex("#f7f7f7") {
 		t.Fatalf("ground = %v", C("ground"))
 	}
 	// An edit shows at once.
 	es := LoadUser([]UserFile{{Name: "mine.json", Data: user("mine", "Mine", "#f9f9f9")}})
-	if C("ground") != ui.Hex("#f9f9f9") || len(es) != 1 || es[0].Problems != nil || es[0].Kept {
+	if C("ground") != s.Hex("#f9f9f9") || len(es) != 1 || es[0].Problems != nil || es[0].Kept {
 		t.Errorf("after an edit: ground %v, %+v", C("ground"), es)
 	}
 	// A broken edit keeps the last good theme and lists the problems.
 	es = LoadUser([]UserFile{{Name: "mine.json", Data: []byte(`{"format":1,"id":"mine","name":"Mine","light":{"color":{"ink-muted":"#eeeeee"}}}`)}})
-	if C("ground") != ui.Hex("#f9f9f9") || len(es) != 1 || !es[0].Kept || es[0].Theme == nil || len(es[0].Problems) == 0 {
+	if C("ground") != s.Hex("#f9f9f9") || len(es) != 1 || !es[0].Kept || es[0].Theme == nil || len(es[0].Problems) == 0 {
 		t.Errorf("after a broken edit: ground %v, %+v", C("ground"), es)
 	}
 	if got := UserEntries(); len(got) != 1 || !got[0].Kept {
@@ -128,7 +129,7 @@ func TestUserThemesReloadKeepTheLastGoodAndSayWhy(t *testing.T) {
 		t.Errorf("a broken new file: %+v", es)
 	}
 	// Deleting the file drops its theme, and the choice falls back to Sona.
-	if Active().ID != DefaultThemeID || C("ground") != ui.Hex("#f5f5f5") {
+	if Active().ID != DefaultThemeID || C("ground") != s.Hex("#f5f5f5") {
 		t.Errorf("after the file went: active %q ground %v", Active().ID, C("ground"))
 	}
 }
@@ -173,17 +174,50 @@ func TestThemeTokensAreCachedUntilTheTokensChange(t *testing.T) {
 
 func TestApplyKeepsOneUITheme(t *testing.T) {
 	reset(t)
-	var seen *ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) { Apply(c); seen = c.Theme() }, 200, 100)
+	var c *ui.Context
+	tt := ui.NewTester(func() { c = ui.Current(); Apply() }, 200, 100)
 	SetMode(ModeDark)
 	SetTheme("graphite")
 	tt.Frame()
+	seen := c.Theme()
 	if seen.Background != Lookup("graphite").Tokens(true).Color["ground"] || seen.Accent != Lookup("graphite").Tokens(true).Color["amber"] {
 		t.Errorf("graphite: background %v accent %v", seen.Background, seen.Accent)
 	}
 	first := seen
 	tt.Frame()
-	if seen != first {
+	if c.Theme() != first {
 		t.Error("Apply built a new ui theme with nothing changed")
 	}
+}
+
+// What follows CurrentLook runs again when the theme, the accent or the mode
+// changes, and not when SetMode changes nothing.
+func TestCurrentLookChangesWithTheThemeTheAccentAndTheMode(t *testing.T) {
+	reset(t)
+	var looks []Look
+	tt := ui.NewTester(func() {
+		Apply()
+		ui.Effect(func() { looks = append(looks, CurrentLook()) })
+	}, 200, 100)
+	step := func(what string, change func(), wantNew bool) {
+		t.Helper()
+		before := len(looks)
+		change()
+		tt.Frame()
+		if got := len(looks) > before; got != wantNew {
+			t.Fatalf("%s: what follows the look ran again = %v, want %v", what, got, wantNew)
+		}
+	}
+	step("a new theme", func() { SetTheme("graphite") }, true)
+	if looks[len(looks)-1].Rev == looks[0].Rev {
+		t.Error("the look's revision did not move with the theme")
+	}
+	step("a mode", func() { SetMode(ModeDark) }, true)
+	if !looks[len(looks)-1].Dark {
+		t.Error("the look is not dark under ModeDark")
+	}
+	step("the same mode", func() { SetMode(ModeDark) }, false)
+	step("an accent", func() { SetAccent(Active().Accents()[0]) }, true)
+	step("reduced effects", func() { SetReduceEffects(true) }, true)
+	t.Cleanup(func() { SetReduceEffects(false); SetAccent("") })
 }

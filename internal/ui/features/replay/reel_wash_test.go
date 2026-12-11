@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -186,16 +187,12 @@ func newWashRig(t *testing.T, w, hgt int, pages func(reelInput) []reelPage) *was
 	wr := &washRig{h: h, in: fullInput()}
 	wr.r = newReplay(h.Env, newFake())
 	wr.r.reel.pages = pages(wr.in)
-	wr.tt = h.Tester(t, func(c *ui.Context) {
+	wr.r.reel.in = &wr.in
+	wr.tt = h.Tester(t, func() {
+		g := ui.NewMemo(func() reelGeom { return newReelGeom(float32(w), float32(hgt), ui.TitleBar{}, false) })
 		theme.Scope(theme.TokensFor(true).Color, func() {
-			ui.Box(c.Key("stage")).Fill().Background(theme.C("ground")).Children(func() {
-				d := &wr.r.reel
-				var pg *reelPage
-				if len(d.pages) > 0 {
-					pg = &d.pages[d.at]
-				}
-				g := newReelGeom(float32(w), float32(hgt), ui.TitleBar{}, false)
-				wr.r.reelWash(c, &wr.in, pg, g, c.Now(), false)
+			ui.Box().Key("stage").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground"))).Children(func() {
+				wr.r.reelWash(g)
 			})
 		})
 	}, w, hgt)
@@ -209,6 +206,7 @@ func (wr *washRig) show(t *testing.T, k pageKind) {
 	for i, p := range wr.r.reel.pages {
 		if p.Kind == k {
 			wr.r.reel.at = i
+			wr.r.reel.ver.Bump()
 			wr.tt.Frame()
 			return
 		}

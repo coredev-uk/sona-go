@@ -38,3 +38,8 @@ func openPlayer(path string) (Motion, error) {
 	}
 	return p.SetLoop(true).SetMuted(true), nil
 }
+
+// MainThreadOpen is whether OpenMotionFile makes its player on the main thread
+// (a system's video player, which MyGo's signals belong to) and not off it (a
+// clip, which blocks as it decodes its first frame).
+const MainThreadOpen = true

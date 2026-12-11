@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -54,187 +55,203 @@ type hintData struct {
 	items []services.Item
 }
 
+// popRow is one row of the suggestion list as shown: a group heading or an
+// option (index is its place among the options, which the keys move over).
+type popRow struct {
+	heading    bool
+	id         string // heading: its key
+	icon, text string // heading
+	o          option
+	index      int
+}
+
+// listData is what the open field lists: its options and the rows they make.
+type listData struct {
+	opts []option
+	rows []popRow
+}
+
 // field is the top bar's search field (v0.2.0's SearchField.tsx): suggestions
 // as you type (completions and top results that open directly), recent
 // searches when empty, Enter to search. The search.focus shortcut focuses it
 // from anywhere; Up and Down move through the list, Escape closes it, and
 // Down with the list closed moves into the results.
+//
+// Its state is signals made once with the feature, so a draft, the active row
+// and the focus survive the shell making the top bar again (a theme change).
 type field struct {
 	s *search
 
 	// text is the draft; it belongs to the location and scope it was typed
 	// at (at): any navigation hands the field back to the route's query.
-	text   string
-	at     string
-	routeQ string // the route's q at the last build
+	text *ui.Signal[string]
+	at   string
 
-	open   bool
-	active int // the option the keys or the pointer are on; -1: the field
+	open   *ui.Signal[bool]
+	active *ui.Signal[int] // the option the keys or the pointer are on; -1: the field
 	// focus is FocusBind's field: 1 wants the input focused, 0 not (Escape
 	// and picking a result blur it).
-	focus      int
-	wasFocused bool
-	// selectReq selects the field's text once the focus the shortcut asked
-	// for has arrived.
-	selectReq bool
-	// blur counts the builds until the field gives up the focus: picking a
-	// result blurs it, but the list's overlay hands the focus back to the
-	// field as it goes, so the blur waits for the overlay to be gone (a
-	// frame later when the pick was a press: MyGo ends the press first).
-	blur int
-
-	// rest follows the typed text and settles on it after the pause.
-	rest kit.Debounce
+	focus *ui.Signal[int]
+	// toResults counts the times Down was pressed with the field's list
+	// closed on /search: the page moves the focus into its first result.
+	toResults *ui.Signal[int]
+	// in is the text input of the top bar built last.
+	in *ui.TextInputElement
 
 	// last are the suggestions of the last answer, kept while the next load
 	// (v0.2.0's placeholderData: (prev) => prev).
 	last      hintData
 	lastScope string
 
-	// moved: the pointer moved over the list since the last frame (a
-	// pointer resting under a list that appears must not take the choice
-	// from the keys). reveal scrolls the active row into view, once, after
-	// the keys moved it.
-	moved, reveal bool
-	// resultsReq: Down was pressed with the list closed on /search, this
-	// frame: the page moves the focus into its first result.
-	resultsReq bool
+	// reveal scrolls the active row into view, once, after the keys moved it.
+	reveal bool
 }
 
-func newField(s *search) *field { return &field{s: s, active: -1} }
+func newField(s *search) *field {
+	return &field{
+		s: s, text: ui.NewSignal(""), open: ui.NewSignal(false), active: ui.NewSignal(-1),
+		focus: ui.NewSignal(0), toResults: ui.NewSignal(0),
+	}
+}
 
 // focusAndSelect is the search.focus shortcut: focus the field and select
-// its text (field.ts's focusSearchField).
+// its text (field.ts's focusSearchField). The selection is made even when
+// the field has the focus already, so typing replaces the query.
 func (f *field) focusAndSelect() {
-	f.focus = 1
-	f.selectReq = true
+	if f.in == nil {
+		f.focus.Set(1)
+		return
+	}
+	f.in.Focus()
+	f.in.SetTextSelection(0, utf8.RuneCountInString(f.text.Peek()))
 }
 
-// takeResultsFocus reports, in the frame Down was pressed with the field's
-// list closed on /search, that the focus should move into the page's first
-// result (a result row, tile or list item); the page calls it while
-// building, after its first result, and focuses that element on true.
-func (f *field) takeResultsFocus() bool {
-	r := f.resultsReq
-	f.resultsReq = false
-	return r
+func (f *field) close() {
+	f.open.Set(false)
+	f.active.Set(-1)
 }
 
-func (f *field) close() { f.open, f.active = false, -1 }
+// scope is the scope the route names (followed).
+func (f *field) scope() string {
+	_, scope := searchParams(f.s.env.Nav.Location())
+	return scope
+}
+
+// place is where the field's draft belongs.
+type place struct{ path, q, scope string }
 
 // build is the TopBarSearch slot.
-func (f *field) build(c *ui.Context) {
+func (f *field) build() {
+	c := ui.Current()
 	env := f.s.env
-	f.resultsReq = false
-	if f.blur > 0 {
-		if f.blur--; f.blur == 0 {
-			f.focus = 0
-		}
-		c.AnimationFrame()
-	}
-	path := env.Nav.Path()
-	q, scope := searchParams(env.Nav.Location())
-	f.routeQ = q
-	if at := path + "\n" + q + "\n" + scope; at != f.at {
-		f.at, f.text, f.active = at, q, -1
-	}
 
-	placeholder := fieldPlaceholder(scope)
-	var in ui.Element
-	box := ui.Row(c.Key("search")).Role(ui.RoleSearch).FillWidth().MaxWidth(fieldMaxWidth).Height(32).
-		Padding(0, 6, 0, 12).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorText)
+	// A draft belongs to its location: any navigation hands the field back to
+	// the route's query.
+	ui.Watch(func() place {
+		q, scope := searchParams(env.Nav.Location())
+		return place{env.Nav.Path(), q, scope}
+	}, func(p place, _ place) {
+		if at := p.path + "\n" + p.q + "\n" + p.scope; at != f.at {
+			f.at = at
+			f.text.Set(p.q)
+			f.active.Set(-1)
+		}
+	})
+
+	typed := ui.NewMemo(func() string { return strings.TrimSpace(f.text.Get()) })
+	rest := kit.NewDebounce(typed.Get, nil)
+	hints := ui.NewMemoFunc(func() hintData { return f.hints(rest.Text(), f.scope(), f.open.Get()) }, nil)
+	list := ui.NewMemoFunc(func() listData {
+		typed, scope, h := typed.Get(), f.scope(), hints.Get()
+		opts := f.options(typed, scope, h, f.s.recent().Data)
+		return listData{opts: opts, rows: popRows(opts, typed, scope, len(h.terms) > 0)}
+	}, nil)
+	shown := ui.NewMemo(func() bool { return f.open.Get() && len(list.Get().opts) > 0 })
+
+	var in *ui.TextInputElement
+	box := ui.Row().Role(ui.RoleSearch).Key("search")
 	box.Children(func() {
-		theme.Glyph(c.Key("icon"), "search", 16, theme.GlyphOpts{Color: theme.C("ink-faint")}).Shrink(0)
+		theme.Glyph("search", 16, theme.GlyphOpts{Color: theme.C("ink-faint")}).Style(style.NoShrink(true))
 		t := theme.Current().Type["body"]
-		in = ui.TextInputBase(c.Key("input"), &f.text).Role(ui.RoleComboBox).Grow(1).MinWidth(0).
-			FontSize(t.Size).FixedLineHeight(t.LineHeight).
-			Placeholder(placeholder).PlaceholderColor(theme.C("ink-faint")).TextColor(theme.C("ink")).
-			Label(i18n.T("Search")).FocusRing(false).FocusBind(&f.focus, 1).
+		in = ui.TextInputBase(f.text).Placeholder(func() string { return fieldPlaceholder(f.scope()) }).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyTab {
 					f.close() // Tab closes the list and the focus moves on
 				}
 				return false
+			}).
+			OnChange(func() {
+				f.open.Set(true)
+				f.active.Set(-1)
+			}).
+			OnSubmit(func() {
+				scope, opts := f.scope(), list.Peek().opts
+				if i := f.active.Peek(); i >= 0 && i < len(opts) {
+					f.pick(opts[i], scope)
+				} else {
+					f.search(f.text.Peek(), scope)
+				}
 			})
-		if in.Changed() {
-			f.open, f.active = true, -1
-		}
-		f.trailing(c, in)
+		in.Key("input")
+		in.Role(ui.RoleComboBox)
+		in.Label(i18n.T("Search"))
+		in.FocusRing(false)
+		in.FocusBind(f.focus, 1)
+		in.Expanded(shown)
+		in.Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Size), style.FixedLineHeight(t.LineHeight),
+			style.PlaceholderColor(theme.C("ink-faint")), style.TextColor(theme.C("ink")))
+		in.OnFocus(func(on bool) {
+			if on {
+				f.open.Set(true)
+			} else {
+				f.close() // blur out of the form closes the list
+			}
+		})
+		in.OnClick(func() { f.open.Set(true) })
+		in.OnShortcut(0, ui.KeyDown, func() {
+			if !shown.Peek() && env.Nav.Path() == searchPath {
+				f.toResults.Update(func(n int) int { return n + 1 }) // the list is closed: Down moves into the results
+				return
+			}
+			f.move(1, len(list.Peek().opts))
+		})
+		in.OnShortcut(0, ui.KeyUp, func() { f.move(-1, len(list.Peek().opts)) })
+		in.OnShortcut(0, ui.KeyEscape, func() {
+			if shown.Peek() {
+				f.close()
+			} else {
+				f.focus.Set(0)
+			}
+		})
+		f.in = in
+		f.trailing(in)
 	})
+	box.OnClick(func() { in.Focus() })
+	raised, hover, controlLine := theme.C("raised"), theme.C("hover"), theme.C("control-line")
+	box.Style(style.Width(style.Fill), style.MaxWidth(fieldMaxWidth), style.Height(32), style.Padding(0, 6, 0, 12), style.Gap(8), style.Align(style.Center),
+		style.Cursor(style.CursorText), style.Radius(theme.Current().Radius["md"]), style.BorderWidth(1),
+		style.Background(func() style.Color {
+			if in.Focused() {
+				return raised
+			}
+			return hover
+		}),
+		style.BorderColor(func() style.Color {
+			if in.Focused() {
+				return controlLine
+			}
+			return style.Transparent
+		}),
+		theme.FadeStyle("feedback"))
 
-	focused := in.Focused()
-	if focused && !f.wasFocused {
-		f.open = true
-	}
-	if !focused && f.wasFocused {
-		f.close() // blur out of the form closes the list
-	}
-	f.wasFocused = focused
-	if in.Clicked() {
-		f.open = true
-	}
-	if f.selectReq && focused {
-		in.SetTextSelection(0, utf8.RuneCountInString(f.text))
-		f.selectReq = false
-	}
+	ui.Show(shown.Get, func() { f.popup(c, box, in, list, typed) })
+}
 
-	typed := strings.TrimSpace(f.text)
-	term, _ := f.rest.Follow(c, typed)
-	hints := f.hints(term, scope, f.open)
-	recent := f.s.recent()
-	opts := f.options(typed, scope, hints, recent.Data)
-	if f.active >= len(opts) {
-		f.active = -1
-	}
-
-	down := in.Shortcut(0, ui.KeyDown)
-	up := !down && in.Shortcut(0, ui.KeyUp)
-	shown := f.open && len(opts) > 0
-	switch {
-	case down && !shown && path == searchPath:
-		f.resultsReq = true // the list is closed: Down moves into the results
-	case down || up:
-		delta := 1
-		if up {
-			delta = -1
-		}
-		f.open = true
-		f.active = moveActive(f.active, delta, len(opts))
-		f.reveal = true
-	}
-	if in.Shortcut(0, ui.KeyEscape) {
-		if shown {
-			f.close()
-		} else {
-			f.focus = 0
-		}
-	}
-	if in.Submitted() {
-		if f.active >= 0 && f.active < len(opts) {
-			f.pick(opts[f.active], scope)
-		} else {
-			f.search(f.text, scope)
-		}
-	}
-	if box.Clicked() {
-		in.Focus()
-	}
-
-	focusedFace := focused
-	border, bg := ui.Transparent, theme.C("hover")
-	if focusedFace {
-		border, bg = theme.C("control-line"), theme.C("raised")
-	}
-	box.Radius(theme.Current().Radius["md"]).Background(bg).Border(1, border)
-	theme.Fade(box, "feedback")
-
-	shown = f.open && len(opts) > 0
-	in.Expanded(shown)
-	if shown {
-		if row := f.popup(c, box, opts, typed, scope, hints); row.Valid() && f.active >= 0 {
-			in.ActiveDescendant(row)
-		}
-	}
+// move moves the active row by delta over count options and opens the list.
+func (f *field) move(delta, count int) {
+	f.open.Set(true)
+	f.reveal = true
+	f.active.Set(moveActive(f.active.Peek(), delta, count))
 }
 
 // fieldPlaceholder says where the field searches.
@@ -247,45 +264,48 @@ func fieldPlaceholder(scope string) string {
 
 // trailing is the field's right edge: the Clear button while it holds
 // text, else the search.focus chord's hint.
-func (f *field) trailing(c *ui.Context, in ui.Element) {
-	if f.text != "" {
-		clear := ui.ButtonBase(c.Key("clear")).Size(24, 24).Shrink(0).Radius(theme.Current().Radius["sm"]).
-			Center().KeepFocus().Cursor(ui.CursorPointer).Label(i18n.T("Clear search"))
-		ink := theme.C("ink-faint")
-		if clear.Hovered() {
-			clear.Background(theme.C("active"))
-			ink = theme.C("ink")
-		}
-		clear.Children(func() {
-			theme.Glyph(c.Key("x"), "x", 14, theme.GlyphOpts{Color: ink})
-		})
-		if clear.Clicked() {
-			f.text, f.active = "", -1
-			in.Focus()
-		}
-		return
-	}
-	// The first key search.focus answers to now; none (the user unbound it)
-	// hints at nothing.
-	keys := f.s.env.KeysOf("search.focus")
-	if len(keys) == 0 {
-		return
-	}
-	// The chord is for the eye only: it takes no pointer and no focus.
-	ui.Row(c.Key("chord")).Shrink(0).Gap(2).AlignItems(ui.Center).Role(ui.RoleNone).IgnoreInput(true).Margin(0, 2, 0, 0).Children(func() {
-		for i, part := range kit.ChordParts(keys[0]) {
-			ui.Row(c.Key("cap:"+string(rune('0'+i)))).Height(20).MinWidth(20).PaddingX(4).Center().Role(ui.RoleNone).
-				Radius(theme.Current().Radius["sm"]).Border(1, theme.C("control-line")).Children(func() {
-				theme.Text(c, part, "meta").FontWeight(500).TextColor(theme.C("ink-muted")).Role(ui.RoleNone)
+func (f *field) trailing(in *ui.TextInputElement) {
+	ui.Show(func() bool { return f.text.Get() != "" }, func() {
+		ui.ButtonBase().Key("clear").Style(style.NoShrink(true), style.Width(24), style.Height(24), style.Radius(theme.Current().Radius["sm"]),
+			style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(theme.C("active")))).
+			KeepFocus().Label(i18n.T("Clear search")).
+			Children(func() {
+				ink := theme.C("ink-faint")
+				theme.Glyph("x", 14, theme.GlyphOpts{Color: ink})
+			}).
+			OnClick(func() {
+				f.text.Set("")
+				f.active.Set(-1)
+				in.Focus()
 			})
-		}
+	}, func() {
+		// The first key search.focus answers to now; none (the user unbound it)
+		// hints at nothing.
+		ui.Dynamic(func() {
+			keys := f.s.env.KeysOf("search.focus")
+			if len(keys) == 0 {
+				return
+			}
+			// The chord is for the eye only: it takes no pointer and no focus.
+			ui.Row().Key("chord").Style(style.NoShrink(true), style.Gap(2), style.Align(style.Center), style.Margin(0, 2, 0, 0)).Role(ui.RoleNone).IgnoreInput(true).Children(func() {
+				for i, part := range kit.ChordParts(keys[0]) {
+					ui.Row().Key("cap:"+string(rune('0'+i))).Style(style.Height(20), style.MinWidth(20), style.Padding(0, 4, 0, 4), style.Align(style.Center), style.Justify(style.Center),
+						style.Radius(theme.Current().Radius["sm"]), style.BorderWidth(1), style.BorderColor(theme.C("control-line"))).Role(ui.RoleNone).
+						Children(func() {
+							theme.Text(part, "meta").Style(style.FontWeight(500), style.TextColor(theme.C("ink-muted"))).Role(ui.RoleNone)
+						})
+				}
+			})
+		})
 	})
 }
 
 // hints are the suggestions for term (v0.2.0's useHints): the catalog's
 // completions and top results, or the library's matches (up to six, artists,
 // albums, playlists, songs), cached five minutes, the previous answer kept
-// while the next loads, no retry. enabled is whether the list is open.
+// while the next loads, no retry. enabled is whether the list is open. It
+// reads the store: call it in a memo.
 func (f *field) hints(term, scope string, enabled bool) hintData {
 	if scope != f.lastScope {
 		f.last, f.lastScope = hintData{}, scope
@@ -342,6 +362,43 @@ func (f *field) options(typed, scope string, h hintData, recent []services.Recen
 	return out
 }
 
+// popRows are the rows of the list as shown: the options with the heading of
+// each run before its first row.
+func popRows(opts []option, typed, scope string, hasTerms bool) []popRow {
+	title := i18n.T("Recently Searched")
+	if typed != "" {
+		title = i18n.T("Suggestions")
+	}
+	firstItem := -1
+	for i, o := range opts {
+		if o.kind == optItem {
+			firstItem = i
+			break
+		}
+	}
+	var rows []popRow
+	if typed == "" && len(opts) > 0 {
+		rows = append(rows, popRow{heading: true, id: "recent", icon: "clock", text: title})
+	}
+	for i, o := range opts {
+		if i == 0 && o.kind == optTerm {
+			rows = append(rows, popRow{heading: true, id: "terms", icon: "search", text: title})
+		}
+		if i == firstItem {
+			label, icon := i18n.T("Results"), "star"
+			switch {
+			case scope == scopeLibrary:
+				label, icon = i18n.T("In Your Library"), "folder-closed"
+			case hasTerms:
+				label = i18n.T("Top Results")
+			}
+			rows = append(rows, popRow{heading: true, id: "items", icon: icon, text: label})
+		}
+		rows = append(rows, popRow{o: o, index: i})
+	}
+	return rows
+}
+
 // search runs a search for q in scope (v0.2.0's search): the term is
 // remembered (best effort, none when blank) and /search?q= opens, replacing
 // the history entry when already on /search without a query.
@@ -349,9 +406,9 @@ func (f *field) search(q, scope string) {
 	f.close()
 	t := cleanTerm(q)
 	f.s.rememberTerm(t, scope)
-	f.text = t
+	f.text.Set(t)
 	nav := f.s.env.Nav
-	if nav.Path() == searchPath && f.routeQ == "" {
+	if routeQ, _ := searchParams(nav.Location()); nav.Path() == searchPath && routeQ == "" {
 		nav.Replace(searchLocation(t, scope))
 		return
 	}
@@ -371,7 +428,7 @@ func (f *field) visit(path string) {
 // plays, and anything else without a page opens as it does elsewhere.
 func (f *field) openItem(it services.Item) {
 	f.close()
-	f.blur = 3
+	f.focus.Set(0)
 	f.s.rememberItem(it, itemSource(it))
 	switch p := itemPath(it); {
 	case it.Kind == services.ItemSong && (!f.opensPage(it)):
@@ -398,6 +455,7 @@ func (f *field) pick(o option, scope string) {
 			return
 		}
 		f.close()
+		f.focus.Set(0)
 		it := recentItem(r)
 		f.s.rememberItem(it, r.Source)
 		if path := recentPath(r); path != "" {
@@ -408,97 +466,69 @@ func (f *field) pick(o option, scope string) {
 	}
 }
 
-// popup draws the suggestion list below the field and returns the active
-// row (the field keeps the focus, so the row carries it for assistive
-// technology).
-func (f *field) popup(c *ui.Context, box ui.Element, opts []option, typed, scope string, h hintData) ui.Element {
-	title := i18n.T("Recently Searched")
-	if typed != "" {
-		title = i18n.T("Suggestions")
-	}
-	hasTerms := len(h.terms) > 0
-	firstItem := -1
-	for i, o := range opts {
-		if o.kind == optItem {
-			firstItem = i
-			break
+// popup draws the suggestion list below the field (the field keeps the
+// focus, so the active row carries it for assistive technology). It is made
+// while the list shows.
+func (f *field) popup(c *ui.Context, box ui.Element, in *ui.TextInputElement, list *ui.Memo[listData], typed *ui.Memo[string]) {
+	title := func() string {
+		if typed.Get() != "" {
+			return i18n.T("Suggestions")
 		}
+		return i18n.T("Recently Searched")
 	}
-	var activeRow ui.Element
-	hovered := -1
-	pick := -1
-	w := box.Bounds().W
-	_, wh := c.Size()
-	ui.Overlay(c, func() {
+	rows := map[int]ui.Element{}
+	ui.Watch(f.active.Get, func(i, _ int) {
+		row, ok := rows[i]
+		if !ok || i < 0 {
+			in.ActiveDescendant(ui.Element{})
+			return
+		}
+		in.ActiveDescendant(row)
+		if f.reveal {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+		f.reveal = false
+	})
+	ui.OnCleanup(func() { in.ActiveDescendant(ui.Element{}) })
+	ui.AttachTo(box, ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 1, MatchWidth: true}, func(panel ui.Element) {
 		sh := theme.Current().Shadow["float"]
-		panel := ui.Column(c.Key("suggestions")).AttachTo(box, ui.AnchorBottomStart, ui.AnchorTopStart).
-			Margin(6, 0, 6, 0).Padding(6).Radius(theme.Current().Radius["lg"]).
-			Background(theme.C("raised")).Border(1, theme.C("line")).
-			Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color).KeepFocus()
-		if w > 0 {
-			panel.Width(w)
-		}
+		panel.Key("suggestions")
+		panel.Style(style.Padding(6), style.Radius(theme.Current().Radius["lg"]), style.Background(theme.C("raised")), style.BorderWidth(1), style.BorderColor(theme.C("line")),
+			style.Shadow(style.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
+		panel.KeepFocus()
 		panel.Children(func() {
-			list := ui.Scroll(c.Key("list")).Role(ui.RoleListBox).Label(title).FillWidth().MaxHeight(min(wh*0.7, 520) - 14)
-			list.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputPointerMove {
-					f.moved = true
-					return true // a frame follows, which reads the row under the pointer
-				}
-				return false
-			})
-			list.Children(func() {
-				if typed == "" {
-					f.groupLabel(c, "recent", "clock", title)
-				}
-				for i, o := range opts {
-					if i == 0 && o.kind == optTerm {
-						f.groupLabel(c, "terms", "search", title)
-					}
-					if i == firstItem {
-						label, icon := i18n.T("Results"), "star"
-						switch {
-						case scope == scopeLibrary:
-							label, icon = i18n.T("In Your Library"), "folder-closed"
-						case hasTerms:
-							label = i18n.T("Top Results")
+			ui.ScrollView().Key("list").Role(ui.RoleListBox).Label(title).
+				Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return min(c.Size().Get().Height*0.7, 520) - 14 })).
+				Children(func() {
+					ui.For(func() []popRow { return list.Get().rows }, func(r popRow) string {
+						if r.heading {
+							return "label:" + r.id
 						}
-						f.groupLabel(c, "items", icon, label)
-					}
-					row := f.row(c, o, i == f.active)
-					if row.Hovered() {
-						hovered = i
-					}
-					if row.Clicked() {
-						pick = i
-					}
-					if i == f.active {
-						activeRow = row
-						if f.reveal {
-							row.ScrollIntoView()
+						return "opt:" + r.o.key
+					}, func(r popRow) {
+						if r.heading {
+							f.groupLabel(r.id, r.icon, r.text)
+							return
 						}
-					}
-				}
-			})
+						row := f.row(r.o, r.index, typed)
+						rows[r.index] = row
+						ui.OnCleanup(func() {
+							if rows[r.index] == row {
+								delete(rows, r.index)
+							}
+						})
+					})
+				})
 		})
 	})
-	f.reveal = false
-	if f.moved && hovered >= 0 {
-		f.active = hovered // the pointer moving over a row makes it active
-	}
-	f.moved = false
-	if pick >= 0 {
-		f.pick(opts[pick], scope)
-	}
-	return activeRow
 }
 
 // groupLabel is the heading of a run of rows: its icon and its name, muted,
 // with room above to part it from the run before.
-func (f *field) groupLabel(c *ui.Context, id, icon, text string) {
-	ui.Row(c.Key("label:"+id)).AlignItems(ui.Center).Gap(6).Padding(10, 8, 4).Role(ui.RoleNone).Children(func() {
-		theme.Glyph(c.Key("icon"), icon, 14, theme.GlyphOpts{Color: theme.C("ink-faint")}).Shrink(0)
-		theme.Text(c.Key("text"), text, "meta").FontWeight(600).TextColor(theme.C("ink-muted")).SingleLine().Role(ui.RoleNone)
+func (f *field) groupLabel(id, icon, text string) {
+	ui.Row().Key("label:"+id).Style(style.Align(style.Center), style.Gap(6), style.Padding(10, 8, 4)).AccessHidden(true).Children(func() {
+		theme.Glyph(icon, 14, theme.GlyphOpts{Color: theme.C("ink-faint")}).Style(style.NoShrink(true))
+		theme.Text(text, "meta").Style(style.FontWeight(600), style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
 	})
 }
 
@@ -523,7 +553,8 @@ func kindIcon(it services.Item) string {
 
 // row draws one option: min 36 tall, radius 6, the active one on the active
 // tone (with the ring the palette's rows carry).
-func (f *field) row(c *ui.Context, o option, active bool) ui.Element {
+func (f *field) row(o option, index int, typed *ui.Memo[string]) ui.Element {
+	active := func() bool { return f.active.Get() == index }
 	var label, detail string
 	switch {
 	case o.kind == optTerm:
@@ -536,48 +567,63 @@ func (f *field) row(c *ui.Context, o option, active bool) ui.Element {
 	default:
 		label, detail = accessibleName(o.item), itemMeta(o.item)
 	}
-	row := ui.Row(c.Key("opt:"+o.key)).MinHeight(36).FillWidth().Padding(4, 8).Gap(12).AlignItems(ui.Center).
-		Radius(theme.Current().Radius["md"]).Role(ui.RoleOption).Label(label).Selected(active).Cursor(ui.CursorPointer)
+	tk := theme.Current()
+	row := ui.Row().Key("opt:" + o.key).Role(ui.RoleOption).Label(label).Checked(active)
 	if detail != "" {
 		row.Description(detail)
 	}
-	ring := ui.Transparent
-	if active {
-		row.Background(theme.C("active"))
-		ring = theme.C("ring")
-	}
-	row.Border(2, ring)
+	activeBg, ring := theme.C("active"), theme.C("ring")
+	row.Style(style.MinHeight(36), style.Width(style.Fill), style.Padding(4, 8), style.Gap(12), style.Align(style.Center), style.Radius(tk.Radius["md"]), style.Cursor(style.CursorPointer),
+		style.BorderWidth(2),
+		style.Background(func() style.Color {
+			if active() {
+				return activeBg
+			}
+			return style.Transparent
+		}),
+		style.BorderColor(func() style.Color {
+			if active() {
+				return ring
+			}
+			return style.Transparent
+		}))
+	row.OnPointerMove(func(_, _ float32) {
+		if f.active.Peek() != index {
+			f.active.Set(index) // the pointer moving over a row makes it active
+		}
+	})
+	row.OnClick(func() { f.pick(o, f.scope()) })
 	row.Children(func() {
 		switch {
 		case o.kind == optTerm:
-			f.icon(c, "search")
-			f.termText(c, o.display)
+			f.icon("search")
+			f.termText(o.display, typed)
 		case o.kind == optRecent && o.entry.Kind == services.RecentTerm:
-			f.icon(c, "clock")
-			theme.Text(c.Key("txt"), o.entry.Term, "body").TextColor(theme.C("ink")).SingleLine().Grow(1).MinWidth(0)
+			f.icon("clock")
+			theme.Text(o.entry.Term, "body").Style(style.TextColor(theme.C("ink")), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		default:
 			it := o.item
 			if o.kind == optRecent {
 				it = recentItem(o.entry)
 			}
-			kit.Artwork(c.Key("art"), f.s.env.Art, it.Art.Small, 32, kit.ArtOpts{Round: kit.ItemRound(it)})
-			ui.Column(c.Key("txt")).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c.Key("title")).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					theme.Text(c.Key("name"), it.Name, "body").TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
+			kit.Artwork(f.s.env.Art, it.Art.Small, 32, kit.ArtOpts{Round: kit.ItemRound(it)})
+			ui.Column().Key("txt").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Key("title").Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+					theme.Text(it.Name, "body").Style(style.TextColor(theme.C("ink")), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 					if it.IsUpload() {
-						kit.UploadedBadge(c.Key("uploaded"))
+						kit.UploadedBadge()
 					}
 				})
-				theme.Text(c.Key("meta"), itemMeta(it), "secondary").TextColor(theme.C("ink-muted")).SingleLine()
+				theme.Text(itemMeta(it), "secondary").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
 			})
 			enter := "chevron-right"
 			if o.kind != optTerm {
 				enter = f.enterGlyph(it)
 			}
-			f.kindMark(c, kindIcon(it), enter, active)
+			f.kindMark(kindIcon(it), enter, active)
 		}
-		if active && (o.kind == optTerm || (o.kind == optRecent && o.entry.Kind == services.RecentTerm)) {
-			f.kindMark(c, "", "chevron-right", true)
+		if o.kind == optTerm || (o.kind == optRecent && o.entry.Kind == services.RecentTerm) {
+			f.kindMark("", "chevron-right", active)
 		}
 	})
 	return row
@@ -588,13 +634,14 @@ func (f *field) row(c *ui.Context, o option, active bool) ui.Element {
 // opens a page, the play triangle where it plays, the arrow out where it
 // leaves Sona (see enterGlyph).
 // An empty icon with the row not active builds nothing.
-func (f *field) kindMark(c *ui.Context, icon, enter string, active bool) {
-	switch {
-	case active:
-		theme.Glyph(c.Key("go"), enter, 16, theme.GlyphOpts{Color: theme.C("ink-muted")}).Shrink(0).Margin(0, 4, 0, 0)
-	case icon != "":
-		theme.Glyph(c.Key("kind"), icon, 14, theme.GlyphOpts{Color: theme.C("ink-faint")}).Shrink(0).Margin(0, 4, 0, 0)
-	}
+func (f *field) kindMark(icon, enter string, active func() bool) {
+	ui.Show(active, func() {
+		theme.Glyph(enter, 16, theme.GlyphOpts{Color: theme.C("ink-muted")}).Style(style.NoShrink(true), style.Margin(0, 4, 0, 0))
+	}, func() {
+		if icon != "" {
+			theme.Glyph(icon, 14, theme.GlyphOpts{Color: theme.C("ink-faint")}).Style(style.NoShrink(true), style.Margin(0, 4, 0, 0))
+		}
+	})
 }
 
 // enterGlyph is the glyph that says what Enter does on a result: the play
@@ -619,20 +666,23 @@ func (f *field) opensPage(it services.Item) bool {
 	return it.Kind != services.ItemSong || (p != "" && f.s.env.Routed(p))
 }
 
-func (f *field) icon(c *ui.Context, name string) {
-	theme.Glyph(c.Key("icon"), name, 16, theme.GlyphOpts{Color: theme.C("ink-faint")}).Shrink(0)
+func (f *field) icon(name string) {
+	theme.Glyph(name, 16, theme.GlyphOpts{Color: theme.C("ink-faint")}).Style(style.NoShrink(true))
 }
 
 // termText is a completion with what was typed muted and the rest of it
-// bold (splitMatch).
-func (f *field) termText(c *ui.Context, display string) {
-	before, match, after := splitMatch(display, strings.TrimSpace(f.text))
-	ui.Row(c.Key("txt")).Grow(1).MinWidth(0).Clip().Children(func() {
+// bold (splitMatch); it follows the text typed.
+func (f *field) termText(display string, typed *ui.Memo[string]) {
+	muted, strong := style.Of(style.TextColor(theme.C("ink-muted"))), style.Of(style.FontWeight(600), style.TextColor(theme.C("ink")))
+	ui.Spans(func() []ui.Span {
+		before, match, after := splitMatch(display, typed.Get())
+		var out []ui.Span
 		if before+match != "" {
-			theme.Text(c.Key("typed"), before+match, "body").TextColor(theme.C("ink-muted")).SingleLine().Shrink(0)
+			out = append(out, ui.Span{Text: before + match, Style: muted})
 		}
 		if after != "" {
-			theme.Text(c.Key("rest"), after, "body").FontWeight(600).TextColor(theme.C("ink")).SingleLine()
+			out = append(out, ui.Span{Text: after, Style: strong})
 		}
-	})
+		return out
+	}).Style(theme.Type("body"), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Overflow(style.Clip), style.TextColor(theme.C("ink")))
 }

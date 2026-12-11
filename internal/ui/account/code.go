@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -44,8 +45,9 @@ func phoneLabel(f *services.SecondFactor, phoneID int) string {
 func (s *Section) sendCode(f *flow, phoneID int, mode DeliveryMode) {
 	f.apply(SignInAction{Type: ActSendToPhone, PhoneID: phoneID, Mode: mode})
 	api := s.d.API
+	gen := f.gen
 	s.call(func() error { return api.SendCodeToPhone(context.Background(), phoneID, string(mode)) }, func(err error) {
-		if s.flow != f {
+		if f.gen != gen {
 			return
 		}
 		if err != nil {
@@ -59,21 +61,23 @@ func (s *Section) sendCode(f *flow, phoneID int, mode DeliveryMode) {
 // submitCode verifies a full-length code; a wrong one clears the field and
 // shows the error, a right one moves to done.
 func (s *Section) submitCode(f *flow, value string) {
-	step := f.step
+	step := f.step.Peek()
 	if step.Kind != StepCode || step.Busy || len(value) != codeLength(step.Factor) {
 		return
 	}
 	target := step.Target
 	f.apply(SignInAction{Type: ActSubmit})
 	api := s.d.API
+	gen := f.gen
 	s.call(func() error {
 		return api.SubmitSecurityCode(context.Background(), value, target.PhoneID, string(target.Mode))
 	}, func(err error) {
-		if s.flow != f {
+		if f.gen != gen {
 			return
 		}
 		if err != nil {
-			f.code = ""
+			f.code.Set("")
+			renew(f.codeGen)
 			f.apply(SignInAction{Type: ActFailed, Error: classifySignInError(err, "", "")})
 			return
 		}
@@ -83,16 +87,17 @@ func (s *Section) submitCode(f *flow, value string) {
 
 // resend sends a new code the way the current one was sent.
 func (s *Section) resend(f *flow) {
-	target := f.step.Target
+	target := f.step.Peek().Target
 	f.apply(SignInAction{Type: ActResend})
 	api := s.d.API
+	gen := f.gen
 	s.call(func() error {
 		if target.PhoneID == 0 {
 			return api.ResendSecurityCode(context.Background())
 		}
 		return api.SendCodeToPhone(context.Background(), target.PhoneID, string(target.Mode))
 	}, func(err error) {
-		if s.flow != f {
+		if f.gen != gen {
 			return
 		}
 		if err != nil {
@@ -113,7 +118,7 @@ func (s *Section) cancelSignIn(f *flow) {
 // pickMethod is the method switcher's choice in the code step: the device
 // code, a text or call to the only number now, or the choice of number.
 func (s *Section) pickMethod(f *flow, m CodeMethod) {
-	phones := f.step.Factor.Phones
+	phones := f.step.Peek().Factor.Phones
 	switch {
 	case m == MethodDevice:
 		f.apply(SignInAction{Type: ActUseDevice})
@@ -124,163 +129,197 @@ func (s *Section) pickMethod(f *flow, m CodeMethod) {
 	}
 }
 
-// codeForm is CodeForm: where the code went, the method switcher, the code
-// field (submitting at its last digit) and the resend / cancel buttons.
-func (s *Section) codeForm(c *ui.Context, f *flow) {
-	step := f.step
-	n := codeLength(step.Factor)
-	phoneID, mode := step.Target.PhoneID, step.Target.Mode
-	phones := step.Factor.Phones
+// stepError is the failure the step shows; stepBusy whether it is busy.
+func stepError(f *flow) func() *SignInError { return func() *SignInError { return f.step.Get().Error } }
+func stepBusy(f *flow) func() bool          { return func() bool { return f.step.Get().Busy } }
 
-	phone := phoneLabel(step.Factor, phoneID)
-	var where string
-	switch {
-	case phoneID == 0:
-		where = i18n.T("Apple sent a {len}-digit code to the devices signed in to this Apple Account. Enter it here to finish signing in.", "len", n)
-	case mode == ModeVoice:
-		where = i18n.T("Apple is calling {phone} with a {len}-digit code.", "phone", phone, "len", n)
-	default:
-		where = i18n.T("Apple sent a {len}-digit code to {phone} by text message.", "phone", phone, "len", n)
+// codeForm is CodeForm: where the code went, the method switcher, the code
+// field (submitting at its last digit) and the resend / cancel buttons. The
+// challenge is fixed for as long as the view lasts; where the code went, the
+// notice and the error follow the step.
+func (s *Section) codeForm(f *flow) {
+	factor := f.step.Peek().Factor
+	n := codeLength(factor)
+	phones := factor.Phones
+	busy := stepBusy(f)
+	target := func() CodeTarget { return f.step.Get().Target }
+
+	where := func() string {
+		phoneID, mode := target().PhoneID, target().Mode
+		phone := phoneLabel(factor, phoneID)
+		switch {
+		case phoneID == 0:
+			return i18n.T("Apple sent a {len}-digit code to the devices signed in to this Apple Account. Enter it here to finish signing in.", "len", n)
+		case mode == ModeVoice:
+			return i18n.T("Apple is calling {phone} with a {len}-digit code.", "phone", phone, "len", n)
+		}
+		return i18n.T("Apple sent a {len}-digit code to {phone} by text message.", "phone", phone, "len", n)
 	}
 
-	var picked CodeMethod
-	submitted := false
-	ui.Column(c).FillWidth().Gap(16).Children(func() {
-		ui.Column(c.Key("head")).FillWidth().Children(func() {
-			flowTitle(c, i18n.T("Enter the Verification Code"))
-			text(c, where, "body", "ink-muted").Margin(4, 0, 0, 0)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(16)).Children(func() {
+		ui.Column().Key("head").Style(style.Width(style.Fill)).Children(func() {
+			flowTitle(i18n.T("Enter the Verification Code"))
+			text(where, "body", "ink-muted").Style(style.Margin(4, 0, 0, 0))
 		})
-		picked = s.methodSwitcher(c.Key("methods"), step.Factor, currentMethod(step), step.Busy)
-		if step.Error != nil {
-			s.errorNotice(c.Key("error"), *step.Error, nil)
-		}
-		if step.Notice != "" && step.Error == nil {
-			n := text(c.Key("notice"), step.Notice, "secondary", "ink").Role(ui.RoleStatus)
+		s.methodSwitcher(factor, func() CodeMethod { return currentMethod(f.step.Get()) }, busy, func(m CodeMethod) { s.pickMethod(f, m) })
+		ui.DynamicOn(stepError(f), func(e *SignInError) {
+			if e != nil {
+				s.errorNotice(*e, nil)
+			}
+		})
+		ui.DynamicOn(func() string {
+			if st := f.step.Get(); st.Error == nil {
+				return st.Notice
+			}
+			return ""
+		}, func(msg string) {
+			if msg == "" {
+				return
+			}
+			text(msg, "secondary", "ink").Role(ui.RoleStatus)
 			// A status is read when its text changes, not when it first
 			// appears: the notice turning up is announced here.
-			kit.AnnounceMounted(c, n, step.Notice)
-		}
-		field(c.Key("code-field"), i18n.T("Code"), i18n.T("{len, plural, one {# digit} other {# digits}}", "len", n), func() {
-			t := theme.Current().Type["heading"]
-			wrong := step.Error != nil && step.Error.Code == services.CodeIncorrectCode
-			wrongText := ""
-			if wrong {
-				wrongText = errorCopy(*step.Error, s.d.OS).Title
-			}
-			in := kit.Input(c.Key("code"), &f.code, kit.InputOpts{Invalid: wrong, Error: wrongText, Disabled: step.Busy})
-			kit.FocusWhenShown(c, in, &f.codeFocus)
-			in.TextAlign(ui.Center).FontSize(t.Size).FixedLineHeight(t.LineHeight).
-				LetterSpacing(0.4 * t.Size).FontFeatures("tnum").Width((float32(n)*1.6 + 2) * t.Size).Shrink(0)
-			if in.Changed() {
-				v := digits(f.code, n)
-				f.code = v
-				if len(v) == n {
-					s.submitCode(f, v)
-				}
-			}
-			if in.Submitted() {
-				submitted = true
-			}
+			kit.AnnounceMounted(msg)
 		})
-		ui.Row(c.Key("buttons")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			label, icon := i18n.T("Verify"), ""
-			if step.Busy {
-				label, icon = i18n.T("Checking…"), "loader-circle"
-			}
-			if kit.Button(c.Key("verify"), label, kit.ButtonOpts{Icon: icon, Spin: step.Busy, Disabled: step.Busy || len(f.code) != n}).Clicked() {
-				submitted = true
-			}
-			again := i18n.T("Send a new code")
-			if phoneID != 0 {
-				again = i18n.T("Text again")
-				if mode == ModeVoice {
-					again = i18n.T("Call again")
+		// The code field is made anew each time it is cleared (see flow.codeGen).
+		ui.DynamicOn(f.codeGen.Get, func(int) {
+			field(i18n.T("Code"), i18n.T("{len, plural, one {# digit} other {# digits}}", "len", n), func() {
+				t := theme.Current().Type["heading"]
+				wrong := func() bool {
+					e := f.step.Get().Error
+					return e != nil && e.Code == services.CodeIncorrectCode
 				}
-			}
-			if kit.Button(c.Key("resend"), again, kit.ButtonOpts{Variant: kit.Ghost, Disabled: step.Busy}).Clicked() {
-				s.resend(f)
-			}
-			if phoneID != 0 && len(phones) > 1 {
-				if kit.Button(c.Key("another"), i18n.T("Use another number"), kit.ButtonOpts{Variant: kit.Ghost, Disabled: step.Busy}).Clicked() {
-					f.apply(SignInAction{Type: ActChoosePhone})
+				in := kit.Input(f.code, kit.InputOpts{Disabled: busy})
+				in.Invalid(wrong)
+				in.Key("code").AutoFocus()
+				in.Style(style.TextAlign(style.Center), style.FontSize(t.Size), style.FixedLineHeight(t.LineHeight),
+					style.LetterSpacing(0.4*t.Size), style.FontFeatures("tnum"), style.Width((float32(n)*1.6+2)*t.Size), style.NoShrink(true))
+				in.OnChange(func() {
+					v := digits(f.code.Peek(), n)
+					if v != f.code.Peek() {
+						f.code.Set(v)
+					}
+					if len(v) == n {
+						s.submitCode(f, v)
+					}
+				})
+				in.OnSubmit(func() { s.submitCode(f, f.code.Peek()) })
+			})
+		})
+		ui.Row().Key("buttons").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
+			label := func() string {
+				if busy() {
+					return i18n.T("Checking…")
 				}
+				return i18n.T("Verify")
 			}
-			ui.Box(c.Key("spacer")).Grow(1)
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost}).Clicked() {
-				s.cancelSignIn(f)
+			icon := func() string {
+				if busy() {
+					return "loader-circle"
+				}
+				return ""
 			}
+			kit.Button(label, kit.ButtonOpts{Icon: icon, Spin: busy, Disabled: func() bool { return busy() || len(f.code.Get()) != n }}).Key("verify").OnClick(func() {
+				s.submitCode(f, f.code.Peek())
+			})
+			again := func() string {
+				switch tg := target(); {
+				case tg.PhoneID == 0:
+					return i18n.T("Send a new code")
+				case tg.Mode == ModeVoice:
+					return i18n.T("Call again")
+				}
+				return i18n.T("Text again")
+			}
+			kit.Button(again, kit.ButtonOpts{Variant: kit.Ghost, Disabled: busy}).Key("resend").OnClick(func() { s.resend(f) })
+			if len(phones) > 1 {
+				ui.Show(func() bool { return target().PhoneID != 0 }, func() {
+					kit.Button(i18n.T("Use another number"), kit.ButtonOpts{Variant: kit.Ghost, Disabled: busy}).Key("another").OnClick(func() {
+						f.apply(SignInAction{Type: ActChoosePhone})
+					})
+				})
+			}
+			ui.Box().Key("spacer").Style(style.Grow(1))
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost}).Key("cancel").OnClick(func() { s.cancelSignIn(f) })
 		})
 	})
-	if picked != "" {
-		s.pickMethod(f, picked)
-	}
-	if submitted {
-		s.submitCode(f, f.code)
-	}
 }
 
 // phoneChoice is PhoneChoice: which trusted number Apple texts or calls.
-func (s *Section) phoneChoice(c *ui.Context, f *flow) {
-	step := f.step
-	phones := step.Factor.Phones
-	mode := step.Mode
-	var picked CodeMethod
-	ui.Column(c).FillWidth().Gap(16).Children(func() {
-		ui.Column(c.Key("head")).FillWidth().Children(func() {
-			title := i18n.T("Which Number Should Apple Text?")
-			if mode == ModeVoice {
-				title = i18n.T("Which Number Should Apple Call?")
-			}
-			flowTitle(c, title)
-			text(c, i18n.T("Choose one of the trusted phone numbers on this Apple Account."), "body", "ink-muted").Margin(4, 0, 0, 0)
-		})
-		picked = s.methodSwitcher(c.Key("methods"), step.Factor, CodeMethod(mode), step.Busy)
-		if step.Error != nil {
-			s.errorNotice(c.Key("error"), *step.Error, nil)
-		}
-		ui.RadioGroup(c.Key("numbers"), func() {
-			for _, p := range phones {
-				on := f.phoneID == p.ID
-				r := ui.Radio(c.Key(p.ID), &f.phoneID, p.ID, p.Number)
-				r.Height(40).PaddingX(12).Radius(theme.Current().Radius["md"]).TextColor(theme.C("ink"))
-				switch {
-				case on:
-					r.Background(theme.C("active"))
-				case r.Hovered():
-					r.Background(theme.C("hover"))
+func (s *Section) phoneChoice(f *flow) {
+	factor := f.step.Peek().Factor
+	phones := factor.Phones
+	busy := stepBusy(f)
+	mode := func() DeliveryMode { return f.step.Get().Mode }
+	ui.Column().Style(style.Width(style.Fill), style.Gap(16)).Children(func() {
+		ui.Column().Key("head").Style(style.Width(style.Fill)).Children(func() {
+			flowTitle(func() string {
+				if mode() == ModeVoice {
+					return i18n.T("Which Number Should Apple Call?")
 				}
+				return i18n.T("Which Number Should Apple Text?")
+			})
+			text(i18n.T("Choose one of the trusted phone numbers on this Apple Account."), "body", "ink-muted").Style(style.Margin(4, 0, 0, 0))
+		})
+		s.methodSwitcher(factor, func() CodeMethod { return CodeMethod(mode()) }, busy, func(m CodeMethod) {
+			switch m {
+			case MethodDevice:
+				f.apply(SignInAction{Type: ActUseDevice})
+			default:
+				f.apply(SignInAction{Type: ActChoosePhone, Mode: DeliveryMode(m)})
 			}
-		}).Label(i18n.T("Trusted phone number"))
-		ui.Row(c.Key("buttons")).Gap(8).AlignItems(ui.Center).Children(func() {
-			label, icon := i18n.T("Text me"), ""
-			if mode == ModeVoice {
-				label = i18n.T("Call me")
+		})
+		ui.DynamicOn(stepError(f), func(e *SignInError) {
+			if e != nil {
+				s.errorNotice(*e, nil)
 			}
-			if step.Busy {
-				label, icon = i18n.T("Sending…"), "loader-circle"
+		})
+		ui.RadioGroup(func() {
+			for _, p := range phones {
+				hovered := ui.NewSignal(false)
+				r := ui.Radio(f.phoneID, p.ID, p.Number).Key(p.ID)
+				r.Style(style.Height(40), style.PaddingX(12), style.Radius(theme.Current().Radius["md"]), style.TextColor(theme.C("ink")),
+					style.Dynamic(func() style.Attr {
+						switch {
+						case f.phoneID.Get() == p.ID:
+							return style.Background(theme.C("active"))
+						case hovered.Get():
+							return style.Background(theme.C("hover"))
+						}
+						return style.Of()
+					}))
+				r.OnHover(func(in bool) { hovered.Set(in) })
 			}
-			if kit.Button(c.Key("send"), label, kit.ButtonOpts{Icon: icon, Spin: step.Busy, Disabled: step.Busy || f.phoneID == 0}).Clicked() {
-				s.sendCode(f, f.phoneID, mode)
+		}).Key("numbers").Label(i18n.T("Trusted phone number"))
+		ui.Row().Key("buttons").Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			label := func() string {
+				switch {
+				case busy():
+					return i18n.T("Sending…")
+				case mode() == ModeVoice:
+					return i18n.T("Call me")
+				}
+				return i18n.T("Text me")
 			}
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost}).Clicked() {
-				s.cancelSignIn(f)
+			icon := func() string {
+				if busy() {
+					return "loader-circle"
+				}
+				return ""
 			}
+			kit.Button(label, kit.ButtonOpts{Icon: icon, Spin: busy, Disabled: func() bool { return busy() || f.phoneID.Get() == 0 }}).Key("send").OnClick(func() {
+				s.sendCode(f, f.phoneID.Peek(), f.step.Peek().Mode)
+			})
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost}).Key("cancel").OnClick(func() { s.cancelSignIn(f) })
 		})
 	})
-	switch picked {
-	case "":
-	case MethodDevice:
-		f.apply(SignInAction{Type: ActUseDevice})
-	default:
-		f.apply(SignInAction{Type: ActChoosePhone, Mode: DeliveryMode(picked)})
-	}
 }
 
 // methodSwitcher is every way to get the code, always shown: the Apple
 // device option is disabled for accounts without a trusted device, text and
-// call for accounts without a trusted number, all of them while busy. It
-// returns the method the user picked this frame, "" for none.
-func (s *Section) methodSwitcher(c *ui.Context, f *services.SecondFactor, current CodeMethod, busy bool) CodeMethod {
+// call for accounts without a trusted number, all of them while busy. pick
+// is told the method the user chose; the selection follows current.
+func (s *Section) methodSwitcher(f *services.SecondFactor, current func() CodeMethod, busy func() bool, pick func(CodeMethod)) {
 	options := []struct {
 		method      CodeMethod
 		label, icon string
@@ -289,34 +328,35 @@ func (s *Section) methodSwitcher(c *ui.Context, f *services.SecondFactor, curren
 		{MethodSMS, i18n.T("Text message"), "message-square-text"},
 		{MethodVoice, i18n.T("Phone call"), "phone"},
 	}
-	var picked CodeMethod
-	ui.Column(c).AlignItems(ui.Start).Gap(6).Children(func() {
-		sel := current
-		ui.RadioGroup(c.Key("group"), func() {
+	sel := ui.NewSignal(CodeMethod(""))
+	ui.Watch(current, func(m, _ CodeMethod) { sel.Set(m) })
+	ui.Column().Style(style.Align(style.Start), style.Gap(6)).Children(func() {
+		ui.RadioGroup(func() {
 			for _, o := range options {
-				disabled := busy || (o.method == MethodDevice && !f.TrustedDevices) || (o.method != MethodDevice && len(f.Phones) == 0)
-				r := ui.RadioBase(c.Key(string(o.method)), &sel, o.method)
-				fg := theme.C("ink-muted")
-				switch {
-				case current == o.method:
-					r.Background(theme.C("raised"))
-					fg = theme.C("ink")
-				case r.Hovered() && !disabled:
-					fg = theme.C("ink")
+				disabled := func() bool {
+					return busy() || (o.method == MethodDevice && !f.TrustedDevices) || (o.method != MethodDevice && len(f.Phones) == 0)
 				}
-				r.Height(28).PaddingX(12).Gap(6).AlignItems(ui.Center).Radius(5).TextColor(fg).Label(o.label).Disabled(disabled)
+				r := ui.RadioBase(sel, o.method).Key(string(o.method))
+				r.Style(style.Height(28), style.PaddingX(12), style.Gap(6), style.Align(style.Center), style.Radius(5),
+					style.Dynamic(func() style.Attr {
+						if current() == o.method {
+							return style.Of(style.Background(theme.C("raised")), style.TextColor(theme.C("ink")))
+						}
+						return style.TextColor(theme.C("ink-muted"))
+					}),
+					style.Hover(style.TextColor(theme.C("ink"))))
+				r.Label(o.label)
+				r.Disabled(disabled)
+				r.OnChange(func() { pick(sel.Peek()) })
 				r.Children(func() {
-					theme.Glyph(c, o.icon, 14, theme.GlyphOpts{Color: fg, Inherit: true})
-					text(c, o.label, "secondary", "ink").TextColor(fg).SingleLine()
+					theme.Glyph(o.icon, 14, theme.GlyphOpts{Color: theme.C("ink-muted"), Inherit: true})
+					theme.Text(o.label, "secondary").Style(style.SingleLine(true))
 				})
-				if r.Changed() {
-					picked = o.method
-				}
 			}
-		}).Row().Gap(4).Padding(4).Radius(theme.Current().Radius["md"]).Background(theme.C("hover")).Label(i18n.T("How to get the code"))
+		}).Key("group").
+			Style(style.Direction(style.Horizontal), style.Gap(4), style.Padding(4), style.Radius(theme.Current().Radius["md"]), style.Background(theme.C("hover"))).Label(i18n.T("How to get the code"))
 		if !f.TrustedDevices {
-			text(c.Key("note"), i18n.T("No Apple device is signed in to this account, so Apple sends codes by text or call."), "meta", "ink-muted")
+			text(i18n.T("No Apple device is signed in to this account, so Apple sends codes by text or call."), "meta", "ink-muted")
 		}
 	})
-	return picked
 }

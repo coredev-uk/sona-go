@@ -13,6 +13,11 @@ import (
 // mediaRefresh is a 60 Hz display's frame, the step of the clock below.
 const mediaRefresh = 16700 * time.Microsecond
 
+// frame60 moves a tester on by one 60 Hz frame. Advance ends with a frame that
+// moves the clock on by the tester's own refresh (16 ms) more, so a step of d
+// takes d + 16 ms: 16.7 ms is the next frame of a 60 Hz rate (Painter.AnimationFrameRate).
+func frame60(tt *ui.Tester) { tt.Advance(700 * time.Microsecond) }
+
 // mediaPlay runs d of the window's time in steps of one refresh, giving the
 // decoder goroutine a moment of real time in each (the Tester's clock does not
 // wait for it), and returns the colours the cover's centre showed and how many
@@ -21,7 +26,8 @@ func mediaPlay(tt *ui.Tester, a *mediaCoverApp, at func() color.RGBA, d time.Dur
 	seen = map[color.RGBA]int{}
 	before := a.builds
 	for range int(d / mediaRefresh) {
-		tt.Advance(mediaRefresh)
+		frame60(tt)
+		a.e.pump()
 		time.Sleep(time.Millisecond)
 		seen[at()]++
 	}
@@ -72,6 +78,7 @@ func TestMotionCoverStandsStillWhilePausedAndPlaysOnAgain(t *testing.T) {
 	}
 
 	release := e.p.Cover()
+	e.pump()
 	tt.Frame() // the view says the page is covered
 	seen, builds := mediaPlay(tt, a, centre, time.Second)
 	if len(seen) != 1 || builds != 0 {
@@ -79,12 +86,14 @@ func TestMotionCoverStandsStillWhilePausedAndPlaysOnAgain(t *testing.T) {
 	}
 
 	release()
+	e.pump()
 	tt.Frame()
 	if seen, builds := mediaPlay(tt, a, centre, time.Second); len(seen) < 2 || builds > 2 {
 		t.Errorf("uncovered: %d pictures and %d builds in a second, want the video to move again with at most 2 builds: %v", len(seen), builds, seen)
 	}
 
 	e.p.SetVisible(false)
+	e.pump()
 	tt.Frame()
 	if seen, builds := mediaPlay(tt, a, centre, time.Second); len(seen) != 1 || builds != 0 {
 		t.Errorf("hidden: %d pictures and %d builds in a second, want one picture and no builds: %v", len(seen), builds, seen)
@@ -105,6 +114,7 @@ func TestMotionCoverStopsAtReducedMotion(t *testing.T) {
 
 	theme.SetReducedMotion(true)
 	tt.Frame()
+	e.pump() // the decoder goes, and the video's layer with it
 	tt.Frame()
 	seen, builds := mediaPlay(tt, a, centre, time.Second)
 	if builds != 0 {
@@ -115,4 +125,30 @@ func TestMotionCoverStopsAtReducedMotion(t *testing.T) {
 			t.Errorf("the video still shows under reduced motion: %v", c)
 		}
 	}
+}
+
+// shotTester is a Tester that paints the element it shows again on every
+// frame: a Draw does not follow what it reads, and these tests move the clock
+// it paints from (a variable) between frames.
+type shotTester struct {
+	*ui.Tester
+	box *ui.Element
+}
+
+// newShot is ui.NewTester of view, whose element *box is the one painted from
+// the test's clock (the view gives it with Ref).
+func newShot(box *ui.Element, view func(), w, h float32) *shotTester {
+	return &shotTester{Tester: ui.NewTester(view, w, h), box: box}
+}
+
+// Frame paints the box again, and runs a frame.
+func (s *shotTester) Frame() {
+	s.box.Repaint()
+	s.Tester.Frame()
+}
+
+// Advance paints the box again, and moves the clock on.
+func (s *shotTester) Advance(d time.Duration) {
+	s.box.Repaint()
+	s.Tester.Advance(d)
 }

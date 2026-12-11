@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -64,9 +65,10 @@ type placeOpts struct {
 	// wide sets the lead as a column, its words under its art; else they
 	// sit beside it.
 	wide bool
-	// col and row place it in its list's grid, from 1; span is the rows the
-	// lead covers. Zero leaves it to the grid's flow.
-	col, row, span int
+	// col and row place it in its list's grid, from 1; span says the lead
+	// covers the rows beside it. Zero leaves it to the grid's flow.
+	col, row int
+	span     bool
 	// rule draws a hairline under a row: the running order beside the lead.
 	rule bool
 }
@@ -93,60 +95,34 @@ func (o placeOpts) artSize() float32 {
 	return o.art
 }
 
+// placeItem is one place of a list as its row is made: the entry, its
+// position, how it is set, and what selection and menus know of it. A row is
+// made anew when any of it changes.
+type placeItem struct {
+	i int
+	e services.ReplayEntry
+	// id names the row; key is its selection key ("" for a place that
+	// cannot be selected) and target its item's action target.
+	id, key string
+	target  kit.Item
+	o       placeOpts
+}
+
 // rowsState is a list of places' selection, keyboard navigation and item
-// menu, its width, and what its last frame showed.
+// menu, its width, and the tile columns of its last layout.
 type rowsState struct {
 	sel   kit.Selection
 	nav   kit.GridNav
 	menus *kit.ActionMenus
 	width kit.WidthTracker
 	// cols is how many tiles a row of a grid of cover tiles held last.
-	cols int
-
-	// The places shown: an ID per place, and the item's action target where
-	// it has one (keys is "" for a place that cannot be selected).
-	first   *services.ReplayEntry
-	count   int
-	ids     []string
-	keys    kit.RowKeys
-	targets []kit.Item
+	cols *ui.Signal[int]
 }
 
-// sync brings the IDs, keys and targets up to date with the places shown;
-// they are rebuilt only when the places are another slice.
-func (st *rowsState) sync(entries []services.ReplayEntry, p *kit.ItemPlayers) {
-	if st.ids != nil && len(entries) == st.count && (len(entries) == 0 || &entries[0] == st.first) {
-		return
-	}
-	st.count, st.first = len(entries), nil
-	if len(entries) > 0 {
-		st.first = &entries[0]
-	}
-	st.ids = make([]string, len(entries))
-	st.keys = make(kit.RowKeys, len(entries))
-	st.targets = make([]kit.Item, len(entries))
-	for i := range entries {
-		it := &entries[i].Item
-		id := it.ID
-		if id == "" {
-			id = it.URL
-		}
-		if id == "" {
-			id = entries[i].Genre
-		}
-		st.ids[i] = strconv.Itoa(i) + ":" + it.Kind + ":" + id
-		if t, ok := kit.ActionItemOf(*it, p); ok {
-			st.targets[i], st.keys[i] = t, st.ids[i]
-		}
-	}
-}
+func newRowsState() rowsState { return rowsState{cols: ui.NewSignal(0)} }
 
-func (st *rowsState) itemAt(i int) (kit.Item, bool) {
-	if i < 0 || i >= len(st.keys) || st.keys[i] == "" {
-		return kit.Item{}, false
-	}
-	return st.targets[i], true
-}
+// oneCol is the columns of a list read place by place.
+func oneCol() int { return 1 }
 
 // list is a chart's places as one list in rank order, whatever its shape on
 // screen: one Tab stop; the arrow keys, Home and End move between places
@@ -154,25 +130,58 @@ func (st *rowsState) itemAt(i int) (kit.Item, bool) {
 // Left and Right by one place); Enter opens, Space plays, Shift+F10 or the
 // Menu key opens a place's menu. Places select, open their menu on a
 // right-click and drag like Home's rows. root is the list's element (a grid
-// set up by the chart), kind the chart's; cols is how many tiles a row of the grid holds, 1 for
-// a list read place by place; set says how place i is set.
-func (r *replay) list(c *ui.Context, rs *rowsState, root ui.Element, kind, title string, shown []services.ReplayEntry, cols int, ctx kit.ItemsCtx, set func(i int) placeOpts) {
-	kit.MenusIn(&rs.menus, r.env.Actions, &rs.sel)
+// set up by the chart), kind the chart's; shown is the places (followed),
+// cols how many tiles a row of the grid holds, 1 for a list read place by
+// place; set says how place i of n is set.
+func (r *replay) list(rs *rowsState, root ui.Element, kind, title string, shown func() []services.ReplayEntry, cols func() int, ctx kit.ItemsCtx, set func(i, n int) placeOpts) {
+	menus := kit.MenusIn(&rs.menus, r.env.Actions, &rs.sel)
 	root.Role(ui.RoleList).Label(title).Description(i18n.T("Enter opens, Space plays, Shift+F10 shows more actions."))
+	items := ui.NewMemoFunc(func() []placeItem {
+		list := shown()
+		out := make([]placeItem, len(list))
+		for i := range list {
+			it := &list[i].Item
+			id := it.ID
+			if id == "" {
+				id = it.URL
+			}
+			if id == "" {
+				id = list[i].Genre
+			}
+			p := placeItem{i: i, e: list[i], id: strconv.Itoa(i) + ":" + it.Kind + ":" + id, o: set(i, len(list))}
+			if t, ok := kit.ActionItemOf(*it, ctx.Players); ok {
+				p.target, p.key = t, p.id
+			}
+			out[i] = p
+		}
+		return out
+	}, nil)
+	// What the selection and the keys see of the places.
+	ui.WatchFunc(func() []placeItem { return items.Get() }, func(list, _ []placeItem) {
+		keys := make(kit.RowKeys, len(list))
+		for i, p := range list {
+			keys[i] = p.key
+		}
+		rs.sel.Hold = func() bool { return menus.IsOpen() || kit.ConfirmPending() }
+		rs.sel.Rows(keys, func(i int) (kit.Item, bool) {
+			if i < 0 || i >= len(list) || list[i].key == "" {
+				return kit.Item{}, false
+			}
+			return list[i].target, true
+		})
+		rs.nav.Count, rs.nav.Columns, rs.nav.Page, rs.nav.Ends, rs.nav.ScrollTo = len(list), max(1, ui.Untrack(cols)), 0, true, nil
+		if f := rs.nav.Focus(); f >= len(list) {
+			rs.nav.SetFocus(max(0, len(list)-1)) // the roving stop stays on a place
+		}
+	}, nil)
+	ui.Effect(func() { rs.nav.Columns = max(1, cols()) })
+	count := func() int { return len(items.Get()) }
 	root.Children(func() {
-		rs.sync(shown, ctx.Players)
-		rs.sel.Hold = func() bool { return rs.menus.IsOpen() || kit.ConfirmPending() }
-		rs.sel.Rows(rs.keys, rs.itemAt)
-		rs.nav.Count, rs.nav.Columns, rs.nav.Page, rs.nav.Ends, rs.nav.ScrollTo = len(shown), cols, 0, true, nil
-		if f := rs.nav.Focus(); f >= len(shown) {
-			rs.nav.SetFocus(max(0, len(shown)-1)) // the roving stop stays on a place
-		}
-		for i := range shown {
-			r.place(c, rs, kind, shown[i], i, ctx, set(i))
-		}
-		rs.nav.Tick(c)
+		ui.For(items, func(p placeItem) string { return p.id }, func(p placeItem) {
+			r.place(rs, kind, p, ctx, count)
+		})
 		rs.sel.OutsidePress(root)
-		rs.menus.Popup(c)
+		menus.Popup()
 	})
 }
 
@@ -206,21 +215,23 @@ func withLine(kind string) bool { return kind == services.ReplaySongs || kind ==
 
 // place is one place of a chart, in its shape: the rank, the movement, the
 // art, the name with its artist for a song or an album, the value, and the
-// play and more controls over the art and at the end.
-func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.ReplayEntry, i int, ctx kit.ItemsCtx, o placeOpts) {
+// play and more controls over the art and at the end. count is how many
+// places the list holds now.
+func (r *replay) place(st *rowsState, kind string, p placeItem, ctx kit.ItemsCtx, count func() int) {
+	c := ui.Current()
 	tk := theme.Current()
+	e, i, o, key := p.e, p.i, p.o, p.key
 	it := e.Item
-	key := st.keys[i]
 	selectable := key != ""
-	selected := selectable && st.sel.Selected(key)
+	selected := func() bool { return selectable && st.sel.Selected(key) }
 	withheld := ctx.Restricted && it.Explicit
 	link := kit.ItemLink(it)
 	canOpen := r.opens(link)
-	playable := ctx.Players.CanPlay(it) && !withheld
+	playable := ui.Untrack(func() bool { return ctx.Players.CanPlay(it) }) && !withheld
 	// A station with no page plays when it is opened: the name is that
 	// button, and the cover's play mark is not a second control.
-	direct := playable && kit.PlaysWhenOpened(it, ctx.Players)
-	web := kit.OpensInBrowser(it, ctx.Players)
+	direct := playable && ui.Untrack(func() bool { return kit.PlaysWhenOpened(it, ctx.Players) })
+	web := ui.Untrack(func() bool { return kit.OpensInBrowser(it, ctx.Players) })
 	round := kit.ItemRound(it)
 	subtitle := ""
 	if withLine(kind) {
@@ -236,8 +247,8 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 		art = it.Art.Large
 	}
 	spoken := i18n.Meta(i18n.T("Number {rank}", "rank", i18n.FormatNumber(float64(e.Rank))), subtitle, moveSpoken(e.Move), valueSpoken(e))
-	target := kit.ActionTarget{Item: st.targets[i], Name: name, Key: key}
-	menu := selectable && st.menus.HasMenu(st.targets[i])
+	target := kit.ActionTarget{Item: p.target, Name: name, Key: key}
+	menu := selectable && ui.Untrack(func() bool { return st.menus.HasMenu(p.target) })
 	hoverBg := theme.C("hover")
 	radius := tk.Radius["sm"]
 	if round {
@@ -257,9 +268,11 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 		artX, artY = rowPadX+rankW+rowGap+moveW+rowGap, (h-size)/2
 	}
 	rule := kit.Hairline()
+	at := func() int { return i }
 
-	_, src := kit.DragItem(c, kit.DragOpts{
-		Key: st.ids[i], Scope: st, Index: i, Art: r.env.Art, Row: !stacked,
+	var hovered func() bool
+	_, src := kit.DragItem(kit.DragOpts{
+		Key: p.id, Scope: st, Art: r.env.Art, Row: !stacked,
 		Payload: func() *kit.DragPayload {
 			if !selectable || withheld {
 				return nil
@@ -274,73 +287,66 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 			return &kit.DragPayload{Items: items, Label: label, Art: it.Art.Small}
 		},
 		Outer: func(w ui.Element) {
-			w.Shrink(0).MinWidth(0).Role(ui.RoleListItem)
+			hov := ui.NewSignal(false)
+			w.OnHover(hov.Set)
+			hovered = hov.Get
+			w.Style(s.NoShrink(true), s.MinWidth(0), s.Radius(tk.Radius["md"]))
+			w.Role(ui.RoleListItem)
 			if isRow {
-				w.Height(h)
+				w.Style(s.Height(h))
 			}
 			if o.col > 0 {
-				w.ColumnStart(o.col)
+				w.Style(s.ColumnStart(o.col))
 			}
 			if o.row > 0 {
-				w.RowStart(o.row)
+				w.Style(s.RowStart(o.row))
 			}
-			if o.span > 1 {
-				w.RowSpan(o.span).AlignSelf(ui.Start)
+			if o.span {
+				w.Style(s.RowSpan(func() int { return max(1, count()-1) }), s.AlignSelf(s.Start))
 			}
 			if selectable {
 				w.Checked(selected)
 			}
 			if withheld {
-				w.Opacity(0.5).Tooltip(i18n.T("Explicit content is restricted on this account"))
+				w.Style(s.Opacity(0.5)).Tooltip(i18n.T("Explicit content is restricted on this account"))
 			}
-			bg := hoverBg.Alpha(0)
-			switch {
-			case selected:
-				bg = theme.C("ink").Alpha(0.12)
-			case w.Hovered():
-				bg = hoverBg
-			}
-			if !selected && !theme.ReducedMotion() {
-				m := tk.Motion["press"]
-				bg = w.AnimateColor("replay.bg", bg, ui.Animation{Duration: m.Duration, Ease: m.Ease})
-			}
-			rad := tk.Radius["md"]
-			w.Draw(func(p *ui.Painter, rc ui.Rect) {
-				if bg.A > 0 {
-					p.Fill(rc, bg, rad)
+			selectedBg := theme.C("ink").Alpha(0.12)
+			w.Style(s.Dynamic(func() s.Attr {
+				if selected() {
+					return s.Background(selectedBg)
 				}
-				if o.rule {
-					p.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, rule, 0)
-				}
-			})
+				return s.Of(s.Background(hoverBg.Alpha(0)), s.Hover(s.Background(hoverBg)))
+			}), theme.FadeStyle("press"))
+			if o.rule {
+				w.Draw(func(pt *ui.Painter, rc ui.Rect) {
+					pt.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, rule, 0)
+				})
+			}
 		},
-		Source: func(s ui.Element) {
+		Source: func(src ui.Element) {
 			switch {
 			case isRow:
-				s.PaddingX(rowPadX).Gap(rowGap)
+				src.Style(s.Padding(0, rowPadX), s.Gap(rowGap))
 			case stacked:
-				s.Padding(pad).Gap(8)
+				src.Style(s.Padding(pad), s.Gap(8))
 			default: // the lead beside its words
-				s.Padding(pad).Gap(20).AlignItems(ui.End)
+				src.Style(s.Padding(pad), s.Gap(20), s.Align(s.End))
 			}
-			s.Radius(tk.Radius["md"]).Label(name)
+			src.Style(s.Radius(tk.Radius["md"])).Label(name)
 			// A button or a link is read as one piece: the rank, the line
 			// under the name, the movement and the value are its description.
-			s.Description(spoken)
+			src.Description(spoken)
 			switch {
 			case direct:
-				s.Role(ui.RoleButton).Label(kit.StationLabel(it, ctx))
+				src.Role(ui.RoleButton).Label(kit.StationLabel(it, ctx))
 			case web:
-				s.Role(ui.RoleLink).Label(kit.WebCueLabel(name))
+				src.Role(ui.RoleLink).Label(kit.WebCueLabel(name))
 			case link != "" && canOpen:
-				s.Role(ui.RoleLink)
+				src.Role(ui.RoleLink)
 			case link != "":
-				s.Role(ui.RoleGroup) // its page is not served: nothing to press
+				src.Role(ui.RoleGroup) // its page is not served: nothing to press
 			default:
-				s.Role(ui.RoleButton)
-			}
-			if i == st.nav.Focus() {
-				s.Focusable()
+				src.Role(ui.RoleButton)
 			}
 		},
 		After: func(w, src ui.Element) {
@@ -349,19 +355,18 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 			// technology): both are built at rest, hidden. The pointer and
 			// Tab ignore them (the list is one stop; Space plays, Shift+F10
 			// opens the menu), assistive technology finds and presses them.
-			hover := w.Hovered()
-			hot := hover || src.FocusWithin()
+			hot := func() bool { return hovered() || src.FocusWithin() }
 			if playable && !direct {
 				label := i18n.T("Play {name}", "name", name)
 				var play ui.Element
 				if isRow {
 					// A row's cover takes the wash and the triangle.
-					play = ui.ButtonBase(c.Key("play")).Absolute().Left(artX).Top(artY).Size(size, size).Center().Radius(radius).
-						Background(kit.ArtworkWash(false)).Label(label)
+					play = ui.ButtonBase().Key("play").Style(s.Position(s.Absolute), s.Left(artX), s.Top(artY), s.Width(size), s.Height(size),
+						s.Align(s.Center), s.Justify(s.Center), s.Radius(radius), s.Background(kit.ArtworkWash(false))).Label(label)
 					play.Children(func() {
-						kit.PlayGlyph(c, 16, theme.GlyphOpts{Color: theme.C("ink")})
+						kit.PlayGlyph(16, theme.GlyphOpts{Color: theme.C("ink")})
 					})
-					kit.Fade(play, hover)
+					kit.Fade(play, hovered)
 				} else {
 					// A tile's and the lead's is the play disc on the cover,
 					// as a cover shelf's tile has it.
@@ -374,100 +379,100 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 						}
 						x, y = artX+(size-disc)/2, artY+(size-disc)/2 // the middle of the round art
 					}
-					play = kit.PlayButton(c.Key("play"), label, disc).Absolute().Left(x).Top(y)
+					play = kit.PlayButton(label, disc).Key("play")
+					play.Style(s.Position(s.Absolute), s.Left(x), s.Top(y))
 					kit.Fade(play, hot)
 				}
-				play.IgnoreInput(!hover)
-				if play.Clicked() {
-					ctx.Players.PlayItem(it)
-				}
+				play.IgnoreInput(func() bool { return !hovered() })
+				play.OnClick(func() { ctx.Players.PlayItem(it) })
 			}
 			if menu {
-				more := st.menus.Trigger(c.Key("more"), src, target, kit.TriggerOpts{Visible: hot, Select: &st.sel, Index: i}).Absolute()
+				more := st.menus.Trigger(src, target, kit.TriggerOpts{Visible: hot, Select: &st.sel, Index: at})
 				switch {
 				case isRow:
-					more.Right(rowPadX).Top((h - moreBtn) / 2)
+					more.Style(s.Position(s.Absolute), s.Right(rowPadX), s.Top((h-moreBtn)/2))
 				case o.shape == shapeTile:
-					more.Left(artX + size - moreBtn - 6).Top(artY + 6)
+					more.Style(s.Position(s.Absolute), s.Left(artX+size-moreBtn-6), s.Top(artY+6))
 				default:
-					more.Right(pad).Top(pad)
+					more.Style(s.Position(s.Absolute), s.Right(pad), s.Top(pad))
 				}
 			}
 		},
 	}, func(w, src ui.Element) {
-		hot := w.Hovered() || src.FocusWithin()
-		underline := w.Hovered() && canOpen
+		hot := func() bool { return hovered() || src.FocusWithin() }
+		underline := func() bool { return hovered() && canOpen }
 		if isRow {
-			rankCell(c, e.Rank)
-			moveCell(c, e.Move, true)
+			rankCell(e.Rank)
+			moveCell(e.Move, true)
 		}
-		ui.Box(c.Key("art")).Size(size, size).Shrink(0).Children(func() {
-			kit.Artwork(c, r.env.Art, art, size, kit.ArtOpts{Round: round, Edge: !isRow && !round})
+		ui.Box().Key("art").Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
+			kit.Artwork(r.env.Art, art, size, kit.ArtOpts{Round: round, Edge: !isRow && !round})
 			if direct {
 				disc := size
 				if !isRow {
 					disc = tileDisc
 				}
-				mark := ui.Row(c.Key("mark")).Absolute().Left((size-disc)/2).Top((size-disc)/2).Size(disc, disc).Center().
-					Background(kit.ArtworkWash(false)).IgnoreInput(true)
-				if isRow {
-					mark.Radius(radius)
-				} else {
-					mark.Radius(tk.Radius["full"])
+				mr := radius
+				if !isRow {
+					mr = tk.Radius["full"]
 				}
+				mark := ui.Row().Key("mark").Style(s.Position(s.Absolute), s.Left((size-disc)/2), s.Top((size-disc)/2), s.Width(disc), s.Height(disc),
+					s.Align(s.Center), s.Justify(s.Center), s.Radius(mr), s.Background(kit.ArtworkWash(false))).IgnoreInput(true)
 				kit.Fade(mark, hot)
 				mark.Children(func() {
-					icon := "play"
-					if kit.StationPlaying(it, ctx) {
-						icon = "pause"
-					}
-					theme.Glyph(c, icon, 16, theme.GlyphOpts{Color: theme.C("ink"), Filled: true})
+					ui.Dynamic(func() {
+						icon := "play"
+						if kit.StationPlaying(it, ctx) {
+							icon = "pause"
+						}
+						theme.Glyph(icon, 16, theme.GlyphOpts{Color: theme.C("ink"), Filled: true})
+					})
 				})
 			}
 		})
 		switch o.shape {
 		case shapeRow, shapeCompact:
-			ui.Column(c.Key("text")).Grow(1).MinWidth(0).Children(func() {
-				nameLine(c, it, name, "label", web, underline, 1)
+			ui.Column().Key("text").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				nameLine(it, name, "label", web, underline, 1)
 				if subtitle != "" {
-					theme.Text(c, subtitle, "sub").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start).Tooltip(subtitle)
+					theme.Text(subtitle, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start)).Tooltip(subtitle)
 				}
 			})
-			valueCell(c, valueText(e))
+			valueCell(valueText(e))
 			if menu {
-				ui.Box(c.Key("more-room")).Size(moreBtn, moreBtn).Shrink(0).IgnoreInput(true) // where the more button sits
+				ui.Box().Key("more-room").Style(s.Width(moreBtn), s.Height(moreBtn), s.NoShrink(true)).IgnoreInput(true) // where the more button sits
 			}
 		case shapeTile:
-			ui.Column(c.Key("text")).Width(size).MinWidth(0).Children(func() {
-				rankLine(c, e, "meta")
-				nameLine(c, it, name, "label", web, underline, 1).Margin(2, 0, 0, 0)
+			ui.Column().Key("text").Style(s.Width(size), s.MinWidth(0)).Children(func() {
+				rankLine(e, "meta")
+				nameLine(it, name, "label", web, underline, 1).Style(s.Margin(2, 0, 0, 0))
 				if subtitle != "" {
-					theme.Text(c, subtitle, "sub").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start).Tooltip(subtitle)
+					theme.Text(subtitle, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start)).Tooltip(subtitle)
 				}
 				if v := valueText(e); v != "" {
-					theme.Figures(c, v, "meta").TextColor(theme.C("ink-muted")).SingleLine().Margin(2, 0, 0, 0)
+					theme.Figures(v, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Margin(2, 0, 0, 0))
 				}
 			})
 		case shapeLead:
-			words := ui.Column(c.Key("text")).MinWidth(0)
+			words := ui.Column().Key("text").Style(s.MinWidth(0))
 			if o.wide {
-				words.Width(size).Margin(4, 0, 0, 0)
+				words.Style(s.Width(size), s.Margin(4, 0, 0, 0))
 			} else {
-				words.Grow(1).Basis(0).Padding(0, 0, 4, 0)
+				words.Style(s.Grow(1), s.Basis(0), s.Padding(0, 0, 4, 0))
 			}
 			words.Children(func() {
-				rankLine(c, e, "sub")
-				nameLine(c, it, name, "title", web, underline, 2).Margin(4, 0, 0, 0)
+				rankLine(e, "sub")
+				nameLine(it, name, "title", web, underline, 2).Style(s.Margin(4, 0, 0, 0))
 				if v := valueSpoken(e); v != "" {
-					theme.Text(c, v, "heading").FontWeight(500).TextColor(theme.C("ink-muted")).SingleLine().Margin(4, 0, 0, 0)
+					theme.Text(v, "heading").Style(s.FontWeight(500), s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Margin(4, 0, 0, 0))
 				}
 			})
 		}
 	})
 
-	st.nav.Claim(src, i)
-	if clicked, again := kit.ClickRun(src); clicked {
-		mods := kit.ModsOf(src.ClickModifiers())
+	st.nav.Claim(src, at)
+	kit.ClickRun(src, func(again bool) {
+		mods := kit.ModsOf(c.Modifiers())
 		st.nav.SetFocus(i)
 		if !src.Focused() {
 			st.nav.Want(i) // the clicked place takes the keyboard focus
@@ -480,42 +485,48 @@ func (r *replay) place(c *ui.Context, st *rowsState, kind string, e services.Rep
 		case !again:
 			r.openItem(it, ctx)
 		}
-	}
-	if src.Focused() {
+	})
+	st.nav.Keys(src, at, &st.sel)
+	src.OnKey(func(ev ui.KeyEvent) bool {
+		if !src.Focused() {
+			return false
+		}
 		switch {
-		case st.nav.Keys(src, i, &st.sel):
-		case st.nav.Columns == 1 && st.sideways(src, i):
-		case st.sel.Keys(src, i):
-		case src.Shortcut(0, ui.KeySpace):
+		case st.nav.Columns == 1 && st.sideways(ev, i):
+			return true
+		case ev.Mods != 0:
+			return false
+		case ev.Key == ui.KeySpace:
 			if playable {
 				ctx.Players.PlayItem(it)
 			}
-		case src.Shortcut(0, ui.KeyEnter):
+			return true
+		case ev.Key == ui.KeyEnter:
 			r.openItem(it, ctx)
+			return true
 		}
-	}
+		return false
+	})
+	st.sel.Keys(src, at)
 }
 
 // nameLine is a place's name in style, with the explicit mark and the web
 // cue after it: clipped to lines, with the full name as its tooltip, and
 // underlined while the pointer is on a place that opens.
-func nameLine(c *ui.Context, it services.Item, name, style string, web, underline bool, lines int) ui.Element {
-	row := ui.Row(c.Key("name")).Gap(4).AlignItems(ui.Center).MinWidth(0)
+func nameLine(it services.Item, name, style string, web bool, underline func() bool, lines int) ui.Element {
+	row := ui.Row().Key("name").Style(s.Gap(4), s.Align(s.Center), s.MinWidth(0))
 	row.Children(func() {
-		t := theme.Text(c, name, style).TextColor(theme.C("ink")).Shrink(1).MinWidth(0).TextAlign(ui.Start).Tooltip(name)
+		t := theme.Text(name, style).Style(s.TextColor(theme.C("ink")), s.Shrink(1), s.MinWidth(0), s.TextAlign(s.Start), s.Underline(underline)).Tooltip(name)
 		if lines > 1 {
-			t.MaxLines(lines)
+			t.Style(s.MaxLines(lines))
 		} else {
-			t.SingleLine()
-		}
-		if underline {
-			t.Underline()
+			t.Style(s.SingleLine(true))
 		}
 		if it.Explicit {
-			kit.ExplicitMark(c.Key("explicit"))
+			kit.ExplicitMark()
 		}
 		if web {
-			kit.WebCue(c)
+			kit.WebCue()
 		}
 	})
 	return row
@@ -523,56 +534,70 @@ func nameLine(c *ui.Context, it services.Item, name, style string, web, underlin
 
 // rankLine is the rank and the movement on one line, over a tile's or the
 // lead's name: the rank in the ink tier, tabular.
-func rankLine(c *ui.Context, e services.ReplayEntry, style string) {
-	ui.Row(c.Key("rank")).Gap(8).AlignItems(ui.Center).Role(ui.RoleNone).Children(func() {
-		theme.Figures(c, i18n.FormatNumber(float64(e.Rank)), style).FontWeight(600).TextColor(theme.C("ink")).SingleLine()
-		moveCell(c, e.Move, false)
+func rankLine(e services.ReplayEntry, style string) {
+	ui.Row().Key("rank").Style(s.Gap(8), s.Align(s.Center)).Role(ui.RoleNone).Children(func() {
+		theme.Figures(i18n.FormatNumber(float64(e.Rank)), style).Style(s.FontWeight(600), s.TextColor(theme.C("ink")), s.SingleLine(true))
+		moveCell(e.Move, false)
 	})
 }
 
 // sideways moves the focus with Left and Right in a list read place by place,
 // as Up and Down do (the kit's grid navigation leaves them to the columns).
-func (st *rowsState) sideways(src ui.Element, i int) bool {
-	for _, shift := range [...]bool{false, true} {
-		mods := ui.Modifiers(0)
-		if shift {
-			mods = ui.Shift
-		}
-		d := 0
-		switch {
-		case src.Shortcut(mods, ui.KeyLeft):
-			d = -1
-		case src.Shortcut(mods, ui.KeyRight):
-			d = 1
-		default:
-			continue
-		}
-		if to := i + d; to >= 0 && to < st.nav.Count {
-			st.nav.Want(to)
-			st.sel.ArrowTo(to, shift)
-		}
-		return true
+func (st *rowsState) sideways(ev ui.KeyEvent, i int) bool {
+	d := 0
+	switch ev.Key {
+	case ui.KeyLeft:
+		d = -1
+	case ui.KeyRight:
+		d = 1
+	default:
+		return false
 	}
-	return false
+	shift := false
+	switch ev.Mods {
+	case 0:
+	case ui.Shift:
+		shift = true
+	default:
+		return false
+	}
+	if to := i + d; to >= 0 && to < st.nav.Count {
+		st.nav.Want(to)
+		st.sel.ArrowTo(to, shift)
+	}
+	return true
 }
 
 // genreRun is the genre chart: a genre has no art, no page and no menu, so
 // its places are a run of text in rank order ("1 ▲3 Pop 6,400 min"),
 // wrapping, and the list is not a Tab stop.
-func (r *replay) genreRun(c *ui.Context, shown []services.ReplayEntry, title string) {
-	ui.Row(c.Key("genres")).Wrap().GapX(genreGapX).GapY(genreGapY).AlignItems(ui.Center).Role(ui.RoleList).Label(title).Children(func() {
-		for i, e := range shown {
+func (r *replay) genreRun(shown func() []services.ReplayEntry, title string) {
+	type genre struct {
+		i int
+		e services.ReplayEntry
+	}
+	items := ui.NewMemoFunc(func() []genre {
+		list := shown()
+		out := make([]genre, len(list))
+		for i, e := range list {
+			out[i] = genre{i, e}
+		}
+		return out
+	}, nil)
+	ui.Row().Key("genres").Style(s.Wrap(true), s.GapX(genreGapX), s.GapY(genreGapY), s.Align(s.Center)).Role(ui.RoleList).Label(title).Children(func() {
+		ui.For(items, func(g genre) int { return g.i }, func(g genre) {
+			e := g.e
 			spoken := i18n.Meta(i18n.T("Number {rank}", "rank", i18n.FormatNumber(float64(e.Rank))), moveSpoken(e.Move), valueSpoken(e))
-			ui.Row(c.Key("genre." + strconv.Itoa(i))).Shrink(0).Gap(8).AlignItems(ui.Center).
+			ui.Row().Key("genre."+strconv.Itoa(g.i)).Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).
 				Role(ui.RoleListItem).Label(e.Genre).Description(spoken).Children(func() {
-				theme.Figures(c, i18n.FormatNumber(float64(e.Rank)), "sub").FontWeight(600).TextColor(theme.C("ink")).SingleLine().Role(ui.RoleNone)
-				moveCell(c, e.Move, false)
-				theme.Text(c, e.Genre, "label").TextColor(theme.C("ink")).SingleLine().Role(ui.RoleNone)
+				theme.Figures(i18n.FormatNumber(float64(e.Rank)), "sub").Style(s.FontWeight(600), s.TextColor(theme.C("ink")), s.SingleLine(true)).AccessHidden(true)
+				moveCell(e.Move, false)
+				theme.Text(e.Genre, "label").Style(s.TextColor(theme.C("ink")), s.SingleLine(true)).AccessHidden(true)
 				if v := valueText(e); v != "" {
-					theme.Figures(c, v, "sub").TextColor(theme.C("ink-muted")).SingleLine().Role(ui.RoleNone)
+					theme.Figures(v, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true)).AccessHidden(true)
 				}
 			})
-		}
+		})
 	})
 }
 
@@ -584,19 +609,19 @@ const (
 )
 
 // rankCell is the place, in tabular figures, right-aligned.
-func rankCell(c *ui.Context, rank int) {
-	theme.Figures(c, i18n.FormatNumber(float64(rank)), "sub").TextColor(theme.C("ink-muted")).
-		Width(rankW).TextAlign(ui.End).SingleLine().Shrink(0)
+func rankCell(rank int) {
+	theme.Figures(i18n.FormatNumber(float64(rank)), "sub").Style(s.TextColor(theme.C("ink-muted")),
+		s.Width(rankW), s.TextAlign(s.End), s.SingleLine(true), s.NoShrink(true))
 }
 
 // valueCell is what the place was played for, at the row's end.
-func valueCell(c *ui.Context, value string) {
+func valueCell(value string) {
 	if value == "" {
-		ui.Box(c.Key("value")).Size(valueW, 1).Shrink(0)
+		ui.Box().Key("value").Style(s.Width(valueW), s.Height(1), s.NoShrink(true))
 		return
 	}
-	theme.Figures(c, value, "sub").TextColor(theme.C("ink-muted")).
-		Width(valueW).TextAlign(ui.End).SingleLine().Shrink(0)
+	theme.Figures(value, "sub").Style(s.TextColor(theme.C("ink-muted")),
+		s.Width(valueW), s.TextAlign(s.End), s.SingleLine(true), s.NoShrink(true))
 }
 
 // valueText is the value of a place: its minutes ("4,120 min") or, on the
@@ -645,30 +670,30 @@ func moveSpoken(m services.ReplayMove) string {
 // never amber, which means what is playing. In a row (column) it is as wide
 // for every row, so the art lines up; on a tile's or the lead's rank line and
 // in the genre run it is as wide as it is.
-func moveCell(c *ui.Context, m services.ReplayMove, column bool) {
-	box := ui.Row(c.Key("move")).Shrink(0).AlignItems(ui.Center).Gap(4).AccessHidden(true)
+func moveCell(m services.ReplayMove, column bool) {
+	box := ui.Row().Key("move").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).AccessHidden(true)
 	if column {
-		box.Width(moveW)
+		box.Style(s.Width(moveW))
 	}
 	box.Children(func() {
 		muted := theme.C("ink-muted")
 		switch m.Kind {
 		case services.ReplayMoveUp, services.ReplayMoveDown:
-			triangle(c, m.Kind == services.ReplayMoveUp, muted)
-			theme.Figures(c, i18n.FormatNumber(float64(m.By)), "meta").TextColor(muted).SingleLine()
+			triangle(m.Kind == services.ReplayMoveUp, muted)
+			theme.Figures(i18n.FormatNumber(float64(m.By)), "meta").Style(s.TextColor(muted), s.SingleLine(true))
 		case services.ReplayMoveSame:
-			theme.Text(c, "–", "meta").TextColor(muted).SingleLine()
+			theme.Text("–", "meta").Style(s.TextColor(muted), s.SingleLine(true))
 		case services.ReplayMoveNew:
-			theme.Text(c, i18n.TC("movement", "NEW"), "meta").FontWeight(600).TextColor(theme.C("ink")).SingleLine()
+			theme.Text(i18n.TC("movement", "NEW"), "meta").Style(s.FontWeight(600), s.TextColor(theme.C("ink")), s.SingleLine(true))
 		}
 	})
 }
 
 // triangle is the movement's arrow: drawn, since the grotesque has no ▲ or ▼
 // and a fallback face would differ from one system to the next.
-func triangle(c *ui.Context, up bool, col ui.Color) {
+func triangle(up bool, col s.Color) {
 	const w, h = 8, 7
-	ui.Box(c.Key("arrow")).Size(w, h).Shrink(0).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Key("arrow").Style(s.Width(w), s.Height(h), s.NoShrink(true)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
 		var path ui.Path
 		if up {
 			path.MoveTo(r.X, r.Y+r.H).LineTo(r.X+r.W, r.Y+r.H).LineTo(r.X+r.W/2, r.Y).Close()

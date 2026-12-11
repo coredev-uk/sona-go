@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/auth"
@@ -199,12 +200,12 @@ func newE2E(t *testing.T, cfg appleidtest.Config, mem *memStore) *e2e {
 	t.Cleanup(off)
 	kit.SetToastPoster(h.Main.Post)
 	t.Cleanup(func() { kit.CancelConfirm(); kit.CloseToast("") })
-	e.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c.Key("page")).FillWidth().Padding(24).Children(func() {
-			e.sec.Build(c, false)
+	e.tt = h.Tester(t, func() {
+		ui.Column().Key("page").Style(style.Width(style.Fill), style.Padding(24)).Children(func() {
+			e.sec.Build(false)
 		})
-		kit.ConfirmHost(c)
-		kit.Toaster(c)
+		kit.ConfirmHost()
+		kit.Toaster()
 	}, 720, 1100)
 	return e
 }
@@ -253,8 +254,8 @@ func TestEndToEndPasswordSignInAndSignOut(t *testing.T) {
 	if !slices.Contains(e.seen, "signed_in") {
 		t.Errorf("auth:changed states %q", e.seen)
 	}
-	if f := e.sec.flow; f != nil {
-		t.Errorf("the sign-in form outlived the sign-in: %+v", f)
+	if v := e.sec.flow.view.Peek(); v != viewNone {
+		t.Errorf("the sign-in form outlived the sign-in: view %d", v)
 	}
 
 	// Sign out: the question, then the form again, the keyring empty.
@@ -278,8 +279,8 @@ func TestEndToEndWrongPasswordThenRight(t *testing.T) {
 	e.typeInto("Password", "not-the-password")
 	e.click("Sign in")
 	e.tt.Until("the error", e.tt.Shows("That Apple Account or password isn't right"))
-	if e.sec.flow.password != "" || mem.token() != "" {
-		t.Errorf("password %q kept, token %q stored", e.sec.flow.password, mem.token())
+	if e.sec.flow.password.Peek() != "" || mem.token() != "" {
+		t.Errorf("password %q kept, token %q stored", e.sec.flow.password.Peek(), mem.token())
 	}
 	e.typeInto("Password", "pw-secret-2")
 	e.click("Sign in")
@@ -301,8 +302,8 @@ func TestEndToEndTwoFactorWrongCodeThenRightCode(t *testing.T) {
 	e.typeInto("Code", "999999")
 	e.tt.Until("the wrong code", e.tt.Shows("That code isn't right"))
 	e.shows("Enter the Verification Code")
-	if e.sec.flow.code != "" || e.mem.token() != "" {
-		t.Errorf("code %q kept, token %q stored", e.sec.flow.code, e.mem.token())
+	if e.sec.flow.code.Peek() != "" || e.mem.token() != "" {
+		t.Errorf("code %q kept, token %q stored", e.sec.flow.code.Peek(), e.mem.token())
 	}
 
 	e.typeInto("Code", appleidtest.Code)
@@ -455,7 +456,7 @@ func TestEndToEndTokenPasteRejectedThenValid(t *testing.T) {
 	e.hides("Signed in to Apple Music")
 
 	// Pasting the good one (the field is replaced as a paste would).
-	e.sec.flow.token = "  " + goodMUT + "\n"
+	e.sec.flow.token.Set("  " + goodMUT + "\n")
 	e.tt.Drain()
 	e.click("Use this token")
 	e.signedIn()

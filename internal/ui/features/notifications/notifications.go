@@ -11,8 +11,10 @@ package notifications
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -40,7 +42,8 @@ type feature struct {
 	api api
 	now func() time.Time
 
-	open bool
+	// open is whether the panel is open.
+	open *ui.Signal[bool]
 	// at is the page the panel opened on: a row's action that opens another
 	// (Review, an entry) closes it.
 	at string
@@ -59,7 +62,7 @@ func New(env *module.Env) module.Module {
 }
 
 func newFeature(env *module.Env, a api) *feature {
-	return &feature{env: env, api: a, now: time.Now}
+	return &feature{env: env, api: a, now: time.Now, open: ui.NewSignal(false)}
 }
 
 func (f *feature) module() module.Module {
@@ -85,8 +88,9 @@ func (f *feature) entries() store.Result[services.Notifications] {
 // bellState is what the bell shows, from the entries and every Activity.
 type bellState struct {
 	unread int
-	// busy is the first Activity with work under way.
-	busy        *module.ActivityStatus
+	// busy is the first Activity with work under way (hasBusy tells).
+	busy        module.ActivityStatus
+	hasBusy     bool
 	news, alert bool
 }
 
@@ -94,8 +98,8 @@ func readBell(list services.Notifications, statuses []module.ActivityStatus) bel
 	b := bellState{unread: list.Unread, news: list.Unread > 0}
 	for i := range statuses {
 		st := &statuses[i]
-		if st.Busy && b.busy == nil {
-			b.busy = st
+		if st.Busy && !b.hasBusy {
+			b.busy, b.hasBusy = *st, true
 		}
 		b.news = b.news || st.News
 		b.alert = b.alert || st.Alert
@@ -111,7 +115,7 @@ func (b bellState) name() string {
 		// translators: The notification bell's name with how many entries are unread.
 		name = i18n.T("Notifications, {n} new", "n", i18n.FormatNumber(float64(b.unread)))
 	}
-	if b.busy != nil && b.busy.Label != "" {
+	if b.hasBusy && b.busy.Label != "" {
 		// translators: The notification bell's name while something runs: "Notifications, 2 new" then "Syncing songs, 812 of 2,040".
 		name = i18n.T("{notifications}; {activity}", "notifications", name, "activity", b.busy.Label)
 	}
@@ -122,80 +126,102 @@ func (b bellState) name() string {
 // dot at its top end says there is something to see: --ink for news
 // (unread entries, an update), --danger when something failed. Work under
 // way draws a short bar at its foot that moves only when the work reports
-// progress (nothing loops). The panel hangs from it, end-aligned.
-func (f *feature) bell(c *ui.Context, acts []module.Activity) {
-	list := f.entries().Data
-	statuses := make([]module.ActivityStatus, len(acts))
-	for i, a := range acts {
-		if a.Status != nil {
-			statuses[i] = a.Status(c)
-		}
-	}
-	b := readBell(list, statuses)
-	if f.open && f.location() != f.at {
-		f.open = false
-	}
-	tk := theme.Current()
-
-	btn := ui.ButtonBase(c.Key("notices:bell")).Label(b.name()).HasPopup(ui.PopupDialog).Expanded(f.open).
-		Size(32, 32).Radius(tk.Radius["md"]).Center()
-	fg := theme.C("ink-muted")
-	switch {
-	case f.open:
-		btn.Background(theme.C("active"))
-		fg = theme.C("ink")
-	case btn.Hovered():
-		btn.Background(theme.C("hover"))
-		fg = theme.C("ink")
-	}
-	theme.Fade(btn, "feedback")
-	btn.Children(func() {
-		theme.Glyph(c.Key("notices:glyph"), "bell", 16, theme.GlyphOpts{Color: fg})
-		if b.alert || b.news {
-			dot := theme.C("ink")
-			if b.alert {
-				dot = theme.C("danger")
+// progress (nothing loops). The panel hangs from it, end-aligned. It is made
+// once: the entries, each Activity's status and the bell's marks follow in
+// memos.
+func (f *feature) bell(acts []module.Activity) {
+	list := ui.NewMemoFunc(func() services.Notifications { return f.entries().Data }, nil)
+	statuses := ui.NewMemoFunc(func() []module.ActivityStatus {
+		out := make([]module.ActivityStatus, len(acts))
+		for i, a := range acts {
+			if a.Status != nil {
+				out[i] = a.Status()
 			}
-			ui.Box(c.Key("notices:dot")).Absolute().Top(5).Right(5).Size(8, 8).Radius(tk.Radius["full"]).
-				Background(dot).Border(2, theme.C("surface"))
 		}
-		if b.busy != nil {
-			// The work's bar: 14 wide under the glyph, on a faint track.
-			p := b.busy.Progress
-			track := ui.Box(c.Key("notices:track")).Absolute().Bottom(5).Left(9).Size(14, 2).Radius(1).
-				Background(theme.C("ink-faint").Alpha(0.4)).Clip()
-			track.Children(func() {
-				if p >= 0 {
-					ui.Box(c.Key("notices:fill")).Height(2).Width(14 * float32(min(1, p))).Background(fg)
-				}
-			})
+		return out
+	}, slices.Equal[[]module.ActivityStatus])
+	bell := ui.NewMemo(func() bellState { return readBell(list.Get(), statuses.Get()) })
+	// A page change closes the panel (Location follows the router).
+	ui.Watch(f.location, func(loc, _ string) {
+		if f.open.Get() && loc != f.at {
+			f.open.Set(false)
 		}
 	})
-	if btn.Clicked() {
-		if f.open {
-			f.open = false
-		} else {
-			f.show(list)
+	tk := theme.Current()
+	hot := ui.NewSignal(false)
+	lit := func() bool { return f.open.Get() || hot.Get() }
+	fg := func() s.Color {
+		if lit() {
+			return theme.C("ink")
 		}
+		return theme.C("ink-muted")
 	}
-	if !f.open {
-		// The bell's name starts with the tip, so the tip describes nothing.
-		kit.TooltipDescribed(c, btn, i18n.T("Notifications"), "")
-	}
-	kit.Popover(c, btn, &f.open, kit.PopoverOpts{Width: 360, Padding: 8, End: true}, func() {
-		f.panel(c, acts, statuses, list)
+	ink, active, hover := theme.C("ink"), theme.C("active"), theme.C("hover")
+
+	btn := ui.ButtonBase().Key("notices:bell").Label(func() string { return bell.Get().name() }).HasPopup(ui.PopupDialog).Expanded(f.open).
+		OnHover(func(in bool) { hot.Set(in) }).
+		Style(s.Width(32), s.Height(32), s.Radius(tk.Radius["md"]), s.Align(s.Center), s.Justify(s.Center),
+			s.TextColor(fg), theme.FadeStyle("feedback"),
+			s.Background(func() s.Color {
+				switch {
+				case f.open.Get():
+					return active
+				case hot.Get():
+					return hover
+				}
+				return s.Transparent
+			}))
+	btn.Children(func() {
+		theme.Glyph("bell", 16, theme.GlyphOpts{Color: ink, Inherit: true}).Key("notices:glyph")
+		ui.Show(func() bool { b := bell.Get(); return b.alert || b.news }, func() {
+			ui.Box().Key("notices:dot").Style(s.Width(8), s.Height(8), s.Position(s.Absolute), s.Top(5), s.Right(5), s.Radius(tk.Radius["full"]),
+				s.Background(func() s.Color {
+					if bell.Get().alert {
+						return theme.C("danger")
+					}
+					return ink
+				}), s.BorderWidth(2), s.BorderColor(theme.C("surface")))
+		})
+		ui.Show(func() bool { return bell.Get().hasBusy }, func() {
+			// The work's bar: 14 wide under the glyph, on a faint track.
+			progress := func() float64 { return bell.Get().busy.Progress }
+			ui.Box().Key("notices:track").Style(s.Width(14), s.Height(2), s.Position(s.Absolute), s.Bottom(5), s.Left(9), s.Radius(1), s.Background(theme.C("ink-faint").Alpha(0.4)), s.Overflow(s.Clip)).Children(func() {
+				ui.Show(func() bool { return progress() >= 0 }, func() {
+					ui.Box().Key("notices:fill").Style(s.Height(2), s.Background(fg), s.Width(func() float32 { return 14 * float32(min(1, progress())) }))
+				})
+			})
+		})
+	})
+	btn.OnClick(func() {
+		if f.open.Get() {
+			f.open.Set(false)
+		} else {
+			f.show(list.Get())
+		}
+	})
+	// The bell's name starts with the tip, so the tip describes nothing; an
+	// open panel has no tip.
+	kit.TooltipDescribed(btn, func() string {
+		if f.open.Get() {
+			return ""
+		}
+		return i18n.T("Notifications")
+	}, "")
+	kit.Popover(btn, f.open, kit.PopoverOpts{Width: 360, Padding: 8, End: true}, func() {
+		f.panel(acts, statuses, list)
 	})
 }
 
 // show opens the panel and marks the entries read, keeping which were new.
 func (f *feature) show(list services.Notifications) {
-	f.open, f.at = true, f.location()
+	f.at = f.location()
 	f.fresh = map[int64]bool{}
 	for _, n := range list.Items {
 		if !n.Read {
 			f.fresh[n.ID] = true
 		}
 	}
+	f.open.Set(true)
 	if list.Unread > 0 && f.api != nil {
 		go func() {
 			if err := f.api.MarkRead(context.Background()); err != nil {
@@ -240,7 +266,7 @@ func (f *feature) clear() {
 // follow opens an entry's page and closes the panel. The shell opens it as
 // it opens a link ("app:open").
 func (f *feature) follow(t services.OpenTarget) {
-	f.open = false
+	f.open.Set(false)
 	if t.Kind == "" {
 		return
 	}

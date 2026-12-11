@@ -17,22 +17,22 @@ func TestRemindButtonStatesAndClicks(t *testing.T) {
 		CatalogID: "1700", Name: "Out Soon", Artist: "An Artist", Prerelease: true,
 		ReleaseAt: time.Date(2026, time.November, 19, 0, 0, 0, 0, time.Local).UnixMilli(),
 	}
-	var res store.Result[[]services.Reminder]
+	res := ui.NewSignalFunc(store.Result[[]services.Reminder]{}, nil)
 	var sets []bool
-	tt := controlsTester(t, 400, 200, func(c *ui.Context) {
-		remindButton(c, res, album, false, func(on bool) { sets = append(sets, on) })
+	tt := controlsTester(t, 400, 200, func() {
+		remindButton(res.Get, album, false, func(on bool) { sets = append(sets, on) })
 	})
 	tip := func(name, want string) {
 		t.Helper()
-		tt.Move(390, 190)
+		tt.MoveTo(ui.Point{X: 390, Y: 190})
 		tt.Advance(time.Second)
 		r := controlsFind(t, tt, name)
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(r.Center())
 		tt.Advance(time.Second)
 		if !tt.HasText(want) {
 			t.Errorf("no tip %q: %q", want, tt.Texts())
 		}
-		tt.Move(390, 190)
+		tt.MoveTo(ui.Point{X: 390, Y: 190})
 		tt.Advance(time.Second)
 	}
 
@@ -43,7 +43,7 @@ func TestRemindButtonStatesAndClicks(t *testing.T) {
 	}
 
 	// Loaded, no reminder: "Get a notification when it's out", a click sets one.
-	res = store.Result[[]services.Reminder]{HasData: true, Data: []services.Reminder{{AlbumID: "other"}}}
+	res.Set(store.Result[[]services.Reminder]{HasData: true, Data: []services.Reminder{{AlbumID: "other"}}})
 	tt.Frame()
 	tip("Remind me", "Get a notification when it's out")
 	if err := tt.Click("Remind me"); err != nil {
@@ -54,7 +54,7 @@ func TestRemindButtonStatesAndClicks(t *testing.T) {
 	}
 
 	// A reminder is set: pressed, the tip names the day, a click removes it.
-	res.Data = []services.Reminder{{AlbumID: "1700"}}
+	res.Set(store.Result[[]services.Reminder]{HasData: true, Data: []services.Reminder{{AlbumID: "1700"}}})
 	tt.Frame()
 	tip("Remind me", "You'll get a notification on Thursday, November 19, 2026")
 	_ = tt.Click("Remind me")
@@ -63,7 +63,7 @@ func TestRemindButtonStatesAndClicks(t *testing.T) {
 	}
 
 	// A failed load is not "loading": the button works (and finds no reminder).
-	res = store.Result[[]services.Reminder]{Err: errors.New("down")}
+	res.Set(store.Result[[]services.Reminder]{Err: errors.New("down")})
 	tt.Frame()
 	_ = tt.Click("Remind me")
 	if len(sets) != 3 || !sets[2] {
@@ -82,13 +82,13 @@ func TestRemindButtonLeadsUntilARemindersSet(t *testing.T) {
 		CatalogID: "1700", Name: "Out Soon", Prerelease: true,
 		ReleaseAt: time.Date(2026, time.November, 19, 0, 0, 0, 0, time.Local).UnixMilli(),
 	}
-	res := store.Result[[]services.Reminder]{HasData: true}
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) { remindButton(c, res, album, true, func(bool) {}) })
+	res := ui.NewSignalFunc(store.Result[[]services.Reminder]{HasData: true}, nil)
+	tt := controlsTester(t, 400, 100, func() { remindButton(res.Get, album, true, func(bool) {}) })
 	tt.Advance(time.Second)
 	if got, want := face(tt, "Remind me"), rgb(theme.C("ink")); got != want {
 		t.Errorf("a lead Remind me is %v, want the primary ink fill %v", got, want)
 	}
-	res.Data = []services.Reminder{{AlbumID: "1700"}}
+	res.Set(store.Result[[]services.Reminder]{HasData: true, Data: []services.Reminder{{AlbumID: "1700"}}})
 	tt.Frame()
 	tt.Advance(time.Second)
 	if got, want := face(tt, "Remind me"), rgb(theme.C("ink")); got == want {

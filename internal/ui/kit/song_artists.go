@@ -31,12 +31,18 @@ const (
 // other one drawn in the same frames, in one batched CatalogService.SongArtists
 // call; the answer is kept for the session (the catalogue cache keeps the
 // songs a week), so a song is asked about once. Nothing is stored in the
-// library. Of, and the builds around it, run on the main thread; the lookup
-// runs on a goroutine and hands its answer back through the Poster.
+// library. Of runs on the main thread and is followed: read in a binding, a
+// memo or a For row, what shows the artists runs again when an answer
+// arrives. The lookup runs on a goroutine and hands its answer back through
+// the Poster, which stores it and wakes the readers.
 type SongArtists struct {
 	api  SongArtistsService
 	post store.Poster
 	wait time.Duration // the gathering window: tests set it
+
+	// ver is what the readers of Of follow: an answer bumps it, on the main
+	// thread.
+	ver store.Version
 
 	mu    sync.Mutex
 	known map[string]knownArtists // by catalogue ID
@@ -55,7 +61,7 @@ type knownArtists struct {
 }
 
 // NewSongArtists is the resolver over CatalogService. post is Env.Post: the
-// answer is stored on the main thread and the windows redrawn.
+// answer is stored on the main thread and the readers of Of woken.
 func NewSongArtists(api SongArtistsService, post store.Poster) *SongArtists {
 	return &SongArtists{api: api, post: post, wait: songArtistsWait, known: map[string]knownArtists{}, asked: map[string]bool{}}
 }
@@ -63,9 +69,10 @@ func NewSongArtists(api SongArtistsService, post store.Poster) *SongArtists {
 // Of is the artists to offer for a song, a queue slot or a station seed: own
 // when it has several; else, for a catalogue ID whose artist string may name
 // several, the catalogue copy's once looked up (the lookup starts here, and the
-// frame it ends in is a later one: until then the song reads as the one artist
-// it knows). That holds for a song that knows one artist (an answer cut to the
-// first) or none, even with no first ID. Else own, or its first artist, firstID
+// answer comes later: until then the song reads as the one artist it knows,
+// and what read Of runs again when the answer is in). That holds for a song
+// that knows one artist (an answer cut to the first) or none, even with no
+// first ID. Else own, or its first artist, firstID
 // under the string (nil when it has none). A lookup that finds a single artist
 // leaves what was known as it was: a library song keeps its library artist's
 // page. A nil SongArtists looks nothing up.
@@ -74,6 +81,7 @@ func (s *SongArtists) Of(catalogID, artist, firstID string, own []services.Artis
 		return own
 	}
 	if s != nil && catalogID != "" && applemusic.MayNameSeveral(artist) {
+		s.ver.Track() // only what waits for a lookup follows its answers
 		if got := s.lookup(catalogID); len(got) > 1 {
 			return got
 		}
@@ -139,7 +147,6 @@ func (s *SongArtists) flush() {
 	got, err := s.api.SongArtists(ctx, ids)
 	s.post(func() {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		for _, id := range ids {
 			delete(s.asked, id)
 			if err != nil {
@@ -148,5 +155,7 @@ func (s *SongArtists) flush() {
 			}
 			s.known[id] = knownArtists{artists: got[id]}
 		}
+		s.mu.Unlock()
+		s.ver.Bump()
 	})
 }

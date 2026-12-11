@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -84,12 +85,12 @@ func TestIconIsCachedAndUnknownPanicsInTests(t *testing.T) {
 // The names kit and the pages will ask for are the ones v0.2.0 imported from
 // lucide-react; spot-check what the Button and the nav use.
 func TestIconsDrawInAView(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Apply(c)
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Icon(c, Icon("play")).FontSize(16)
-			ui.Icon(c, Icon("list-music")).FontSize(16)
-			ui.Text(c, "Songs")
+	tt := ui.NewTester(func() {
+		Apply()
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Icon(Icon("play")).Style(style.FontSize(16))
+			ui.Icon(Icon("list-music")).Style(style.FontSize(16))
+			ui.Text("Songs")
 		})
 	}, 200, 40)
 	tt.Frame()

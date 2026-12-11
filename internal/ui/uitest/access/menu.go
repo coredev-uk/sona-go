@@ -97,7 +97,7 @@ func CheckMenuWays(t testing.TB, tt *ui.Tester, w MenuWays) {
 
 	for _, at := range append([]func() (float32, float32){w.Point}, w.AlsoPoints...) {
 		x, y := at()
-		tt.RightClickAt(x, y)
+		tt.RightClickAt(ui.Point{X: x, Y: y})
 		got := read("a right-click")
 		if got.Label != want.Label || !slices.Equal(got.Entries, want.Entries) {
 			t.Errorf("a right-click at (%.0f, %.0f) opened %q %q, the More button %q %q", x, y, got.Label, got.Entries, want.Label, want.Entries)

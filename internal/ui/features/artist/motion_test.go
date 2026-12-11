@@ -125,6 +125,8 @@ func TestHeadMotionCoverStaysStillWhileMotionIsReduced(t *testing.T) {
 				// The same page asks as soon as nothing argues against motion.
 				tc.set(false)
 				r.tt.Until("the portrait to ask once motion is allowed", func() bool { return len(f.asked()) > 0 })
+				r.idle() // the open that failed has posted its outcome before the bubble ends
+				r.idle()
 				if got := f.asked(); got[0].url != headMotion {
 					t.Errorf("the portrait asked for %+v", got)
 				}

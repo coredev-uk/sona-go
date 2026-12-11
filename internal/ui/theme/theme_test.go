@@ -5,10 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func hex(s string) ui.Color { return ui.Hex(s) }
+func hex(s string) style.Color { return style.Hex(s) }
 
 // The custom properties of v0.2.0's shared/styles/index.css, light and dark.
 var cssColors = map[string][2]string{
@@ -64,13 +65,13 @@ func TestEmbeddedTokensHoldEveryCSSColourInBothModes(t *testing.T) {
 		}
 		// Derived: ring is ink at 60%, edge ink at 6% (docs/design.md).
 		ink := tk.Color["ink"]
-		if got := tk.Color["ring"]; got != ui.RGBA(ink.R, ink.G, ink.B, 0.6) {
+		if got := tk.Color["ring"]; got != style.RGBA(ink.R, ink.G, ink.B, 0.6) {
 			t.Errorf("%s ring = %v", modeName(dark), got)
 		}
-		if got := tk.Color["edge"]; got.R != ink.R || got.A != ui.RGBA(0, 0, 0, 0.06).A {
+		if got := tk.Color["edge"]; got.R != ink.R || got.A != style.RGBA(0, 0, 0, 0.06).A {
 			t.Errorf("%s edge = %v", modeName(dark), got)
 		}
-		if got := tk.Color["selection"]; got.A != ui.RGBA(0, 0, 0, 0.15).A || got.R != tk.Color["amber"].R {
+		if got := tk.Color["selection"]; got.A != style.RGBA(0, 0, 0, 0.15).A || got.R != tk.Color["amber"].R {
 			t.Errorf("%s selection = %v", modeName(dark), got)
 		}
 	}
@@ -181,14 +182,14 @@ func TestLoadFileAndReload(t *testing.T) {
 	if err := Reload(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := C("ground"); got != ui.RGB(1, 2, 3) {
+	if got := C("ground"); got != style.RGB(1, 2, 3) {
 		t.Errorf("reloaded ground = %v", got)
 	}
 	writeFile(t, path, "{")
 	if err := Reload(path); err == nil {
 		t.Error("a broken file was accepted")
 	}
-	if got := C("ground"); got != ui.RGB(1, 2, 3) {
+	if got := C("ground"); got != style.RGB(1, 2, 3) {
 		t.Errorf("a failed reload changed the tokens: %v", got)
 	}
 	ReloadEmbedded()
@@ -208,21 +209,26 @@ func TestCPanicsOnAnUnknownNameInTests(t *testing.T) {
 
 func TestApplyFollowsModeAndDesktop(t *testing.T) {
 	defer SetMode(ModeSystem)
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		Apply()
+	}, 200, 100)
 	var seen *ui.Theme
 	var dark bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		Apply(c)
+	frame := func() {
+		tt.Frame()
 		seen, dark = c.Theme(), Dark()
-	}, 200, 100)
+	}
 
 	SetMode(ModeSystem)
 	tt.SetDark(false)
-	tt.Frame()
+	frame()
 	if dark || seen.Background != hex("#f5f5f5") || seen.Text != hex("#181818") || seen.Font != FontFamily {
 		t.Errorf("light system: dark %v, theme %+v", dark, seen)
 	}
 	tt.SetDark(true)
-	tt.Frame()
+	frame()
 	if !dark || seen.Background != hex("#141414") || seen.Text != hex("#f0f0f0") || !seen.Dark {
 		t.Errorf("dark system: dark %v, bg %v", dark, seen.Background)
 	}
@@ -231,20 +237,20 @@ func TestApplyFollowsModeAndDesktop(t *testing.T) {
 	}
 
 	SetMode(ModeLight)
-	tt.Frame()
+	frame()
 	if dark || seen.Background != hex("#f5f5f5") {
 		t.Errorf("forced light on a dark desktop: dark %v bg %v", dark, seen.Background)
 	}
 	SetMode(ModeDark)
 	tt.SetDark(false)
-	tt.Frame()
+	frame()
 	if !dark || seen.Background != hex("#141414") {
 		t.Errorf("forced dark on a light desktop: dark %v bg %v", dark, seen.Background)
 	}
 
 	// The same theme object is reused while nothing changes.
 	first := seen
-	tt.Frame()
+	frame()
 	if seen != first {
 		t.Error("Apply built a new theme with nothing changed")
 	}
@@ -255,18 +261,18 @@ func TestApplyFollowsModeAndDesktop(t *testing.T) {
 		t.Fatal(err)
 	}
 	SetDocument(d)
-	tt.Frame()
+	frame()
 	if seen.Background != hex("#0a0b0c") {
 		t.Errorf("after reload bg = %v", seen.Background)
 	}
 }
 
 func TestApplyScalesTextWithThePreference(t *testing.T) {
-	var fs float32
-	tt := ui.NewTester(func(c *ui.Context) { Apply(c); fs = c.Theme().FontSize }, 100, 100)
+	var c *ui.Context
+	tt := ui.NewTester(func() { c = ui.Current(); Apply() }, 100, 100)
 	tt.SetPreferences(ui.Preferences{TextScale: 1.25})
 	tt.Frame()
-	if fs != 17.5 {
+	if fs := c.Theme().FontSize; fs != 17.5 {
 		t.Errorf("font size %v at a text scale of 1.25", fs)
 	}
 }
@@ -274,11 +280,11 @@ func TestApplyScalesTextWithThePreference(t *testing.T) {
 // themeUnder is the ui.Theme Apply sets for a frame under the desktop's prefs.
 func themeUnder(t *testing.T, prefs ui.Preferences) *ui.Theme {
 	t.Helper()
-	var th *ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) { Apply(c); th = c.Theme() }, 100, 100)
+	var c *ui.Context
+	tt := ui.NewTester(func() { c = ui.Current(); Apply() }, 100, 100)
 	tt.SetPreferences(prefs)
 	tt.Frame()
-	return th
+	return c.Theme()
 }
 
 // MyGo's high contrast (stronger borders and muted text, an opaque focus ring,
@@ -329,7 +335,7 @@ func TestApplyColoursTheHoveredScrollbarThumb(t *testing.T) {
 
 func TestReducedMotionAndEffects(t *testing.T) {
 	defer func() { SetReduceEffects(false); SetReducedMotion(false) }()
-	tt := ui.NewTester(func(c *ui.Context) { Apply(c) }, 100, 100)
+	tt := ui.NewTester(func() { Apply() }, 100, 100)
 	tt.Frame()
 	if ReduceEffects() || ReducedMotion() {
 		t.Fatal("reduced by default")
@@ -352,9 +358,38 @@ func TestReducedMotionAndEffects(t *testing.T) {
 	}
 }
 
+func TestSettingsReduceMyGosMotion(t *testing.T) {
+	defer func() { SetReduceEffects(false); SetReducedMotion(false) }()
+	var c *ui.Context
+	tt := ui.NewTester(func() { c = ui.Current(); Apply() }, 100, 100)
+	tt.Frame()
+	reduced := func() bool { return c.Preferences().ReduceMotion }
+	if reduced() {
+		t.Fatal("MyGo reduces motion by default")
+	}
+	for _, set := range []func(bool){SetReduceEffects, SetReducedMotion} {
+		set(true)
+		tt.Frame()
+		if !reduced() {
+			t.Error("a setting that stops motion left MyGo's on")
+		}
+		set(false)
+		tt.Frame()
+		if reduced() {
+			t.Error("MyGo's motion stayed reduced after the setting went off")
+		}
+	}
+	// Off, the settings leave the desktop's preference to MyGo.
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if !reduced() || !ReducedMotion() {
+		t.Errorf("desktop's reduced motion: MyGo %v, Sona %v", reduced(), ReducedMotion())
+	}
+}
+
 func TestScopeReplacesTokensOnlyWhileItsChildrenBuild(t *testing.T) {
-	outer := map[string]ui.Color{"ink": ui.RGB(1, 2, 3), "amber": ui.RGB(4, 5, 6)}
-	inner := map[string]ui.Color{"ink": ui.RGB(7, 8, 9)}
+	outer := map[string]style.Color{"ink": style.RGB(1, 2, 3), "amber": style.RGB(4, 5, 6)}
+	inner := map[string]style.Color{"ink": style.RGB(7, 8, 9)}
 	base, ground := C("ink"), C("ground")
 	Scope(outer, func() {
 		if got := C("ink"); got != outer["ink"] {

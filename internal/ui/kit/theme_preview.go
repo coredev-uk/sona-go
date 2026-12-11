@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -9,14 +10,14 @@ import (
 // ThemePreview is a picture of Sona's window in miniature drawn from tk, at
 // 1.6:1 and as wide as its parent: what the first-run setup's theme cards and
 // Settings → Appearance's theme gallery show. Decorative, so it has no name.
-func ThemePreview(c *ui.Context, tk *theme.Tokens) ui.Element {
+func ThemePreview(tk *theme.Tokens) ui.Element {
 	radius := theme.Current().Radius["md"]
-	e := ui.Box(c).FillWidth().AspectRatio(1.6).Radius(radius).Clip()
+	e := ui.Box().Style(s.Width(s.Fill), s.AspectRatio(1.6), s.Radius(radius), s.Overflow(s.Clip))
 	ink := theme.C("ink")
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		MiniWindow(p, r, tk)
 		// The edge, over the picture so a dark window still shows on a dark card.
-		p.Stroke(r, ink.Alpha(0.2), radius, 1)
+		p.Border(r, ink.Alpha(0.2), 1, radius)
 	})
 	return e
 }
@@ -26,11 +27,11 @@ func ThemePreview(c *ui.Context, tk *theme.Tokens) ui.Element {
 // control in the theme's spot colour. Drawn from the tokens, so it follows any
 // change to them.
 func MiniWindow(p *ui.Painter, r ui.Rect, tk *theme.Tokens) {
-	col := func(name string) ui.Color { return tk.Color[name] }
+	col := func(name string) s.Color { return tk.Color[name] }
 	at := func(fx, fy, fw, fh float32) ui.Rect {
 		return ui.Rect{X: r.X + fx*r.W, Y: r.Y + fy*r.H, W: fw * r.W, H: fh * r.H}
 	}
-	pill := func(rc ui.Rect, c ui.Color) { p.Fill(rc, c, rc.H/2) }
+	pill := func(rc ui.Rect, c s.Color) { p.Fill(rc, c, rc.H/2) }
 
 	p.Fill(r, col("ground"), 0)
 

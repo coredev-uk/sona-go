@@ -16,7 +16,7 @@ func goldenNew(t *testing.T, name string, opts ...rigOption) {
 	}
 	r := newRig(t, "/new", append([]rigOption{withApple(&fakeApple{t: t}), withSize(1132, 1253)}, opts...)...)
 	r.tt.Until("the page", r.tt.Shows("On this page", "Best New Songs", "New This Week"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.settle()
 	uitest.Golden(t, r.tt.Image(), name)
 }

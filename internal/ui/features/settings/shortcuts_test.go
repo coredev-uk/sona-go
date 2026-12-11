@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
 
@@ -31,9 +33,6 @@ type scRig struct {
 	list   []module.Shortcut
 	// runs counts the runs of each shortcut by ID.
 	runs map[string]int
-	// slash is the shell's "?" with no Key (GTK, AppKit), which the view
-	// observes as the shell's root does.
-	slash kit.ShiftSlash
 }
 
 // scShortcuts are the shortcuts of the rig's fake modules: a few of every
@@ -85,17 +84,24 @@ func newScRig(t *testing.T, w, h int, before func(*scRig), opts ...uitest.Option
 	if before != nil {
 		before(r)
 	}
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		r.dispatch(c)
-		ui.Column(c).Fill().ObserveInput(r.slash.Observe).Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		r.dispatch()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).OnKey(func(ev ui.KeyEvent) bool {
+			// The shell's "?" with no Key (GTK, AppKit): no window shortcut can ask for it.
+			if ev.Key == ui.KeyUnknown && ev.Code == ui.CodeSlash && ev.Mods == ui.Shift && !ev.Repeat {
+				return r.run("?")
+			}
+			return false
+		}).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
 		})
-		kit.ConfirmHost(c)
+		kit.ConfirmHost()
 	}, w, h)
 	return r
 }
@@ -131,15 +137,36 @@ func (r *scRig) bound() []module.BoundShortcut {
 
 // dispatch is the shell's key handler: a key pressed that no focused
 // element took, for a chord some shortcut answers to, runs that shortcut.
-func (r *scRig) dispatch(c *ui.Context) {
-	slash := r.slash.Take(c)
-	for _, b := range r.bound() {
-		for _, k := range b.Keys {
-			if mods, key, ok := splitChord(k); ok && (c.Shortcut(mods, key) || slash && kit.IsShiftSlashChord(k)) {
-				b.Run()
+// It asks MyGo for each chord a shortcut answers to now (the keys of the
+// saved settings over the defaults), again as they change.
+func (r *scRig) dispatch() {
+	chords := func() string {
+		store.UseSettings(r.h.Env.Queries, r.h.Env.Core) // follows the saved bindings
+		var all []string
+		for _, b := range r.bound() {
+			all = append(all, b.Keys...)
+		}
+		slices.Sort(all)
+		return strings.Join(slices.Compact(all), " ")
+	}
+	ui.DynamicOn(chords, func(list string) {
+		for _, chord := range strings.Fields(list) {
+			if mods, key, ok := splitChord(chord); ok {
+				ui.Shortcut(mods, key, func() { r.run(chord) })
 			}
 		}
+	})
+}
+
+// run runs the first shortcut bound to chord.
+func (r *scRig) run(chord string) bool {
+	for _, b := range r.bound() {
+		if slices.Contains(b.Keys, chord) {
+			b.Run()
+			return true
+		}
 	}
+	return false
 }
 
 func (r *scRig) show(texts ...string) {
@@ -465,11 +492,11 @@ func TestShortcutsRecordFromTheKeyboardAndOnAnotherLayout(t *testing.T) {
 	}
 	r.press(0, ui.KeyEnter)
 	r.show("test.free Press keys…")
-	r.tt.KeyAt(ui.Ctrl, ui.KeyJ) // the key at J's place; the layout types no US key
+	r.tt.Key(ui.Ctrl, ui.KeyJ) // mygo 1.0: the Tester cannot press a key by its place alone (another layout), so J has its Key too
 	r.awaitSaved(config.Shortcuts{"test.free": "Ctrl+J"})
 	r.press(0, ui.KeySpace)
 	r.show("test.free Press keys…")
-	r.tt.KeyAt(0, ui.KeyK) // plain: it types text, not a chord
+	r.tt.CodeDown(0, ui.CodeShiftLeft) // a lone modifier is no chord
 	if !r.tt.HasText("Press keys…") || len(r.saved()) != 1 {
 		t.Errorf("a key with no chord changed the recording: saved %v", r.saved())
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -33,23 +34,44 @@ const trafficLightsHeight = 14
 // rememberRoute hands the main window's route to DesktopService.SetLastRoute
 // once it has stayed routeSaveDelay, while Settings → General → Open on is
 // "The page you were last on" (the service keeps nothing otherwise). The
-// first-run setup's route is never remembered. It runs every frame, cheaply:
-// a string comparison, and a frame asked for when the delay ends.
-func (a *App) rememberRoute(c *ui.Context) {
-	loc := a.router.Location()
-	now := c.Now()
-	if loc != a.routeSeen {
-		a.routeSeen, a.routeAt = loc, now
+// first-run setup's route is never remembered. It follows the route and the
+// setting, and asks the window's clock for the end of the delay.
+func (a *App) rememberRoute() {
+	c := ui.Current()
+	type seen struct {
+		loc    string
+		resume bool
 	}
-	if loc == a.lastRoute {
-		return
-	}
-	if wait := routeSaveDelay - now.Sub(a.routeAt); wait > 0 {
-		c.After(wait)
-		return
-	}
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Watch(func() seen { return seen{a.router.Location(), a.resume.Get()} }, func(v, _ seen) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		now := c.Now()
+		if v.loc != a.routeSeen {
+			a.routeSeen, a.routeAt = v.loc, now
+		}
+		if v.loc == a.lastRoute {
+			return
+		}
+		if wait := routeSaveDelay - now.Sub(a.routeAt); wait > 0 {
+			cancel = c.After(wait, func() { cancel = nil; a.saveRoute(v.loc) })
+			return
+		}
+		a.saveRoute(v.loc)
+	})
+}
+
+// saveRoute remembers loc as the route to open on, when the setting is on.
+func (a *App) saveRoute(loc string) {
 	a.lastRoute = loc
-	if a.opts.Core == nil || !a.resume {
+	if a.opts.Core == nil || !a.resume.Peek() {
 		return
 	}
 	if u, err := url.Parse(loc); err == nil && u.Path == services.OnboardingRoute {
@@ -173,7 +195,7 @@ func (a *App) newMiniWindow() native {
 		CornerRadius:    miniCornerRadius,
 		AlwaysOnTop:     true,
 		Hidden:          true,
-		Content:         ui.View(a.miniView),
+		Content:         ui.View(func() { theme.Apply(); a.miniView() }),
 	})
 	if len(a.opts.Icon) > 0 {
 		if err := m.SetIcon(a.opts.Icon); err != nil {
@@ -187,18 +209,16 @@ func (a *App) newMiniWindow() native {
 	return m
 }
 
-// miniView is the mini player window's content: the theme and the module's
-// view.
-func (a *App) miniView(c *ui.Context) {
-	c.Root().Direction(a.direction())
-	theme.Apply(c)
-	root := ui.Column(c).Fill().Background(theme.C("surface"))
-	endPass := a.env.Art.Pass(c)
-	root.Draw(func(p *ui.Painter, _ ui.Rect) { endPass(p) })
-	root.Children(func() {
-		if a.mini != nil {
-			a.mini(c)
-		}
+// miniView is the mini player window's content: the module's view, made
+// again with the look and the language like the main window's.
+func (a *App) miniView() {
+	a.remade(func() {
+		ui.Current().Root().Direction(a.direction())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.C("surface"))).Children(func() {
+			if a.mini != nil {
+				a.mini()
+			}
+		})
 	})
 }
 

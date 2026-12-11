@@ -15,12 +15,8 @@ func goldenPanel(t *testing.T, dark bool) *uitest.Session {
 	if err := theme.RegisterFonts(); err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, entries())
-	if dark {
-		theme.SetMode(theme.ModeDark)
-		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	}
-	r.live = module.ActivityStatus{Shown: true, Busy: true, Progress: 0.4, Label: "Syncing songs, 812 of 2,040"}
+	r := newRig(t, entries(), dark)
+	r.live.Set(module.ActivityStatus{Shown: true, Busy: true, Progress: 0.4, Label: "Syncing songs, 812 of 2,040"})
 	r.tt.Drain()
 	r.tt.MustClick("Notifications, 2 new; Syncing songs, 812 of 2,040")
 	r.tt.Until("the panel", r.tt.Shows("In Rainbows is out", "Webhook was switched off"))

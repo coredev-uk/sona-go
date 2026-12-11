@@ -57,44 +57,76 @@ func (p *player) setSleep(mode string, minutes int) {
 // sleepButton is the moon in the bar and its menu: pauses playback after a
 // while, or at the end of the song or the queue, fading out over the last
 // 10 seconds. While it runs the moon is solid, and shows the minutes left.
-func (p *player) sleepButton(c *ui.Context) {
-	s := p.env.Play.State()
-	sleep := s.Sleep
-	now := p.now()
-	after := sleep != nil && sleep.Mode == "after"
-	minutes := 0
-	until := ""
-	if after {
-		minutes = minutesLeft(sleep.EndsAt, now)
-		until = i18n.FormatClock(time.UnixMilli(sleep.EndsAt))
-		if left := sleep.EndsAt - now.UnixMilli(); left > 0 {
-			// Tick on the minute boundary of the countdown, not every second.
-			c.After(time.Duration(left%60_000+50) * time.Millisecond)
+func (p *player) sleepButton() {
+	c := ui.Current()
+	sleep := func() *services.SleepTimer { return p.state().Sleep }
+	// minute counts the minute boundaries of a countdown: the minutes left
+	// and the status are worked out again as each passes, not every second.
+	minute := ui.NewSignal(0)
+	var cancel func()
+	type countdown struct {
+		ends   int64
+		minute int
+	}
+	ui.Watch(func() countdown {
+		n := minute.Get()
+		if sl := sleep(); sl != nil && sl.Mode == "after" {
+			return countdown{sl.EndsAt, n}
 		}
-	}
-	status := i18n.T("Sleep timer")
-	switch {
-	case sleep == nil:
-	case after:
-		status = i18n.T("Sleep timer: {minutes}m left, pauses at {until}", "minutes", minutes, "until", until)
-	case sleep.Mode == "track":
-		status = i18n.T("Sleep timer: pauses after this song")
-	default:
-		status = i18n.T("Sleep timer: pauses after the queue")
-	}
-	text := ""
-	if after {
-		text = i18n.T("{minutes}m", "minutes", minutes)
-	}
-	btn := kit.Button(c.Key("sleep"), text, kit.ButtonOpts{
-		Variant: kit.Ghost, Size: kit.SizeSM, Icon: "moon", Filled: sleep != nil, Muted: sleep == nil,
-		Disabled: s.Current == nil && sleep == nil, A11yLabel: status, Tip: status,
+		return countdown{0, n}
+	}, func(cd, _ countdown) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		if left := cd.ends - p.now().UnixMilli(); cd.ends > 0 && left > 0 {
+			// Tick on the minute boundary of the countdown, not every second.
+			cancel = c.After(time.Duration(left%60_000+50)*time.Millisecond, func() { minute.Set(minute.Peek() + 1) })
+		}
 	})
-	btn.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu).Expanded(p.sleep.menu.IsOpen()) // it opens a menu
-	if btn.Clicked() {
-		p.sleep.menu.OpenFrom(btn.FocusVisible())
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	// left is the minutes (rounded up) of a running countdown; until its end.
+	left := func() (minutes int, until string, ok bool) {
+		minute.Get()
+		sl := sleep()
+		if sl == nil || sl.Mode != "after" {
+			return 0, "", false
+		}
+		return minutesLeft(sl.EndsAt, p.now()), i18n.FormatClock(time.UnixMilli(sl.EndsAt)), true
 	}
-	p.sleep.menu.Show(c, kit.MenuOpts{ID: "sleep-menu", Label: i18n.T("Stop playing"), Width: 240}, btn, p.sleepItems(sleep, until))
+	status := func() string {
+		sl := sleep()
+		switch {
+		case sl == nil:
+			return i18n.T("Sleep timer")
+		case sl.Mode == "after":
+			minutes, until, _ := left()
+			return i18n.T("Sleep timer: {minutes}m left, pauses at {until}", "minutes", minutes, "until", until)
+		case sl.Mode == "track":
+			return i18n.T("Sleep timer: pauses after this song")
+		}
+		return i18n.T("Sleep timer: pauses after the queue")
+	}
+	text := func() string {
+		if minutes, _, ok := left(); ok {
+			return i18n.T("{minutes}m", "minutes", minutes)
+		}
+		return ""
+	}
+	btn := kit.Button(text, kit.ButtonOpts{
+		Variant: kit.Ghost, Size: kit.SizeSM, Icon: "moon", Filled: func() bool { return sleep() != nil }, Muted: func() bool { return sleep() == nil },
+		Disabled: func() bool { return p.idle() && sleep() == nil }, A11yLabel: status, Tip: status,
+	}).Key("sleep")
+	p.sleep.menu.Show(kit.MenuOpts{ID: "sleep-menu", Label: i18n.T("Stop playing"), Width: 240}, btn, func() []kit.MenuItem {
+		_, until, _ := left()
+		return p.sleepItems(sleep(), until)
+	})
+	btn.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu).Expanded(p.sleep.menu.IsOpen) // it opens a menu
+	btn.OnClick(func() { p.sleep.menu.OpenFrom(btn.FocusVisible()) })
 }
 
 // sleepItems are the menu's rows.

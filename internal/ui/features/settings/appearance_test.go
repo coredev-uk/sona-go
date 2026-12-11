@@ -4,16 +4,22 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/power"
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/keepfocus"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
+
+// shellRemakes makes sectionRigSized make the content again as the look
+// changes, as the shell does.
+var shellRemakes bool
 
 // sectionRig is the page over the full Env opened on one section, with the
 // toaster of the shell so a toast shows.
@@ -46,16 +52,39 @@ func sectionRigSized(t *testing.T, section string, height int, setup func(*setti
 	if setup != nil {
 		setup(r.s)
 	}
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
-				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
-				}
+		content := func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				r.router.View(func(rt *ui.Route) {
+					if rt.Match(settingsPath) {
+						r.s.page(rt)
+					}
+				})
 			})
-		})
-		kit.Toaster(c)
+		}
+		if shellRemakes {
+			// As the shell does (App.remade): the content goes and comes again
+			// as the look changes, the focus asked for under its key.
+			live, first := ui.NewSignal(true), true
+			ui.Watch(theme.CurrentLook, func(theme.Look, theme.Look) {
+				if first {
+					first = false
+					return
+				}
+				keepfocus.Capture()
+				live.Set(false)
+				c.Post(func() {
+					live.Set(true)
+					c.Post(keepfocus.Release)
+				})
+			})
+			ui.Show(live, content)
+		} else {
+			content()
+		}
+		kit.Toaster()
 	}, 1132, height)
 	r.tt.Drain()
 	r.router.Replace(settingsPath + "?section=" + section)
@@ -100,12 +129,13 @@ func TestThemeChoiceTakesEffectAndSaves(t *testing.T) {
 	}
 	r.saved("light saved", func(s config.Settings) bool { return s.Theme == config.ThemeLight })
 
-	// System follows the desktop.
-	r.tt.SetDark(true)
+	// System follows the desktop. (Under Light the window is Sona's, not the
+	// desktop's: the desktop's appearance is only seen once System is chosen.)
 	if err := r.tt.Click("System"); err != nil {
 		t.Fatal(err)
 	}
 	r.saved("system saved", func(s config.Settings) bool { return s.Theme == config.ThemeSystem })
+	r.tt.SetDark(true)
 	r.tt.Drain()
 	if !theme.Dark() {
 		t.Error("System did not follow a dark desktop")
@@ -127,7 +157,9 @@ func TestReduceEffectsTakesEffectAndTurnsMotionArtworkOff(t *testing.T) {
 	r.saved("reduce effects saved", func(s config.Settings) bool { return s.ReduceEffects })
 	r.tt.Until("the motion row's note", r.tt.Shows("Off while Reduce effects is on."))
 	before := r.h.Settings.Get().MotionArtwork.Enabled
-	r.toggle("motion-artwork") // disabled: nothing happens
+	// Disabled: nothing happens (mygo 1.0 does not focus a disabled control,
+	// so the click stands for the keyboard's Space).
+	_ = r.tt.Click("Motion artwork")
 	r.tt.Drain()
 	if got := r.h.Settings.Get().MotionArtwork.Enabled; got != before {
 		t.Error("the disabled Motion artwork switch changed")

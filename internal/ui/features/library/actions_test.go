@@ -767,6 +767,9 @@ func TestBulkAddOnlyAddsWhatIsNotInTheLibrary(t *testing.T) {
 }
 
 func TestBulkDeleteAsksOnceThenRemovesEachOne(t *testing.T) {
+	// The toasts go to the window made last: the rig that only answers
+	// "is Delete offered" is made first.
+	rn, fn := newActRig(t)
 	r, f := newActRig(t)
 	items := actSongs(3, services.SourceLibrary)
 	del := actBulk(t, r, items, "library.remove.many")
@@ -777,7 +780,6 @@ func TestBulkDeleteAsksOnceThenRemovesEachOne(t *testing.T) {
 	if del.Available(r.h.Env.Actions.Context(items, nil, nil)) {
 		t.Error("Delete offered for songs before their states load")
 	}
-	rn, fn := newActRig(t)
 	fn.setState("songs", services.ItemState{Kind: "songs", ID: "i.b", InLibrary: false, LibraryID: "i.b"})
 	if del.Available(actContext(rn, items...)) {
 		t.Error("Delete offered for a selection with a song that is not in the library")
@@ -793,7 +795,9 @@ func TestBulkDeleteAsksOnceThenRemovesEachOne(t *testing.T) {
 	if len(f.removals()) != 0 {
 		t.Fatal("removed before the answer")
 	}
-	_ = r.tt.Click("Delete")
+	if err := r.tt.Click("Delete"); err != nil {
+		t.Fatal(err)
+	}
 	r.tt.Until("the toast", r.tt.Shows("Deleted 3 songs from your library"))
 	var ids []string
 	for _, c := range f.removals() {

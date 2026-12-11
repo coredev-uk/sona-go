@@ -1,93 +1,105 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+)
 
-// virtualRows is what a list that builds only the rows showing (TrackList,
-// CoverGrid, in a pane) keeps of where it sits in the pane: top is the list's
-// offset in the pane's content; drawTop is that offset as the last paint saw
-// it (one frame's position and scroll offset together, never of two), drawn
-// says there was a paint.
-type virtualRows struct {
-	top, drawTop float32
-	drawn        bool
+// Pane is the scroll container a long collection sits in, when the page
+// scrolls as a whole: its scroll state (bound with TrackScroll) and its box in
+// the window. A collection in a pane is as tall as all its rows and makes only
+// those that show (ui.List's MadeWhileShown); the pane is how it scrolls the
+// page to a row that is not made, as for a highlighted song or the focus
+// moving far. A collection that scrolls itself in the room its parent leaves
+// needs none.
+type Pane struct {
+	Pos    *ui.ScrollState
+	Bounds func() ui.Rect
 }
 
-// paint records the offset a paint saw, from the list's Draw callback, and
-// reports whether it changed (the caller then invalidates: the rows built
-// followed the old one).
-func (v *virtualRows) paint(top float32) bool {
-	if v.drawn && top == v.drawTop {
-		return false
+// reveal scrolls the pane as little as shows the span top…bottom, in DIPs from
+// the top of its content, margin clear of its edges.
+func (p *Pane) reveal(top, bottom, margin float32) {
+	pane := p.Bounds()
+	y := p.Pos.Y()
+	switch {
+	case top-margin < y:
+		p.Pos.ScrollTo(0, max(0, top-margin))
+	case pane.H > 0 && bottom+margin > y+pane.H:
+		p.Pos.ScrollTo(0, bottom+margin-pane.H)
 	}
-	v.drawTop, v.drawn = top, true
-	return true
 }
 
-// origin sets top: the offset the last paint saw, and before the first paint
-// the one worked out from the list's box (extra: what lies above the rows
-// inside it, a header).
-func (v *virtualRows) origin(root ui.Rect, p *Pane, extra float32) {
-	if v.drawn {
-		v.top = v.drawTop
+// center scrolls the pane to put the span top…bottom in the middle of its view.
+func (p *Pane) center(top, bottom float32) {
+	if pane := p.Bounds(); pane.H > 0 {
+		p.Pos.ScrollTo(0, max(0, (top+bottom)/2-pane.H/2))
+	}
+}
+
+// top is where an element whose box is box starts in the pane's content, as
+// of the last frame.
+func (p *Pane) top(box ui.Rect) float32 {
+	return box.Y - p.Bounds().Y + p.Pos.Y()
+}
+
+// builtRange keeps which rows of a virtual collection are made and tells a
+// listener the first and last of them (inclusive) once the frame's rows are
+// in.
+type builtRange struct {
+	rows     map[int]int // row → made count (a row made anew counts twice for a moment)
+	reported [2]int
+	pending  bool
+	// ctx is the window's context, taken when a row is made: a row dropped
+	// as its window's views are disposed has no current context to post with.
+	ctx *ui.Context
+}
+
+// made notes row r made (on) or dropped (off), and schedules the report.
+func (b *builtRange) made(r int, on bool, report func()) {
+	if b.rows == nil {
+		b.rows = map[int]int{}
+	}
+	if on {
+		b.rows[r]++
+		b.ctx = ui.Current()
+	} else if b.rows[r]--; b.rows[r] <= 0 {
+		delete(b.rows, r)
+	}
+	if b.pending {
 		return
 	}
-	v.top = root.Y - p.Bounds().Y + p.Pos.Y + extra
+	b.pending = true
+	b.ctx.Post(func() {
+		b.pending = false
+		report()
+	})
 }
 
-// window is the rows to build, from through to: those in view and overscan
-// beyond them. rowH is a row's height, and noLayout the height the pane is
-// taken to have before its first layout. from is past to when the pane is
-// scrolled beyond the rows.
-func (v *virtualRows) window(p *Pane, count int, rowH float32, overscan int, noLayout float32) (from, to int) {
-	y := p.Pos.Y - v.top
-	h := p.Bounds().H
-	if h <= 0 {
-		h = noLayout
+// span is the first and last row made, and whether any is. Rows skip says are
+// left out: the row of a drag in progress, which MyGo keeps made wherever the
+// list scrolls to.
+func (b *builtRange) span(skip func(row int) bool) (first, last int, ok bool) {
+	for r := range b.rows {
+		if skip != nil && skip(r) {
+			continue
+		}
+		if !ok || r < first {
+			first = r
+		}
+		if !ok || r > last {
+			last = r
+		}
+		ok = true
 	}
-	first := max(0, int(y/rowH))
-	last := min(count-1, int((y+h)/rowH))
-	return max(0, first-overscan), min(count-1, last+overscan)
+	return first, last, ok
 }
 
-// scrollIntoView scrolls the pane as little as shows the span top…bottom of
-// its content, margin clear of its edges, so the rows there get built.
-func (v *virtualRows) scrollIntoView(p *Pane, top, bottom, margin float32) {
-	pane := p.Bounds()
-	switch {
-	case top-margin < p.Pos.Y:
-		p.Pos.Y = max(0, top-margin)
-	case pane.H > 0 && bottom+margin > p.Pos.Y+pane.H:
-		p.Pos.Y = bottom + margin - pane.H
+// changed reports whether the span differs from the one last told, and notes
+// it as told.
+func (b *builtRange) changed(first, last int) bool {
+	if b.reported == [2]int{first + 1, last + 1} {
+		return false
 	}
-}
-
-// rowSpan is the rows a virtual list builds, in order: from through to, and
-// pin, a row outside them that a drag in progress keeps built (-1: none).
-type rowSpan struct{ from, to, pin int }
-
-// spanOf is the span of rows from…to of count, with the dragged row pinned
-// (pinned, ok: DragPinned) when it falls outside them.
-func spanOf(from, to, count, pinned int, ok bool) rowSpan {
-	s := rowSpan{from, to, -1}
-	if ok && pinned < count && (pinned < from || pinned > to) {
-		s.pin = pinned
-	}
-	return s
-}
-
-// empty reports that no row is built.
-func (s rowSpan) empty() bool { return s.from > s.to && s.pin < 0 }
-
-// each calls fn with the span's rows in ascending order.
-func (s rowSpan) each(fn func(i int)) {
-	before := s.pin >= 0 && s.pin < s.from
-	if before {
-		fn(s.pin)
-	}
-	for i := s.from; i <= s.to; i++ {
-		fn(i)
-	}
-	if s.pin >= 0 && !before {
-		fn(s.pin)
-	}
+	b.reported = [2]int{first + 1, last + 1}
+	return true
 }

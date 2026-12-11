@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,7 +31,7 @@ type Tokens struct {
 	// "play-ink", "on-play", "primary", "ring"…) and a few more the
 	// components need ("edge": the artwork's 1px line, "selection",
 	// "scrollbar"…).
-	Color map[string]ui.Color
+	Color map[string]style.Color
 	// Type is the type scale: "display", "title", "heading", "body",
 	// "label", "secondary", "meta", and the CSS names "page", "ui", "sub"
 	// and "caption" as aliases.
@@ -67,7 +68,7 @@ type Motion struct {
 // Shadow is a box shadow (ui.Element.Shadow's arguments).
 type Shadow struct {
 	X, Y, Blur, Spread float32
-	Color              ui.Color
+	Color              style.Color
 }
 
 // Document is a parsed tokens.json: both modes, not yet resolved.
@@ -138,7 +139,7 @@ func (d *Document) Tokens(dark bool) (*Tokens, error) {
 	mode := modeName(dark)
 	t := &Tokens{
 		Dark:   dark,
-		Color:  map[string]ui.Color{},
+		Color:  map[string]style.Color{},
 		Type:   map[string]TypeStyle{},
 		Radius: d.raw.Radius,
 		Space:  d.raw.Space,
@@ -235,64 +236,64 @@ func (d *Document) typeStyle(name string, depth int) (TypeStyle, error) {
 // another token, or "name/N" (that token at N percent of its opacity).
 type resolver struct {
 	src      map[string]string
-	done     map[string]ui.Color
+	done     map[string]style.Color
 	visiting map[string]bool
 }
 
-func (r *resolver) color(name string) (ui.Color, error) {
+func (r *resolver) color(name string) (style.Color, error) {
 	if c, ok := r.done[name]; ok {
 		return c, nil
 	}
 	s, ok := r.src[name]
 	if !ok {
-		return ui.Color{}, fmt.Errorf("no such token")
+		return style.Color{}, fmt.Errorf("no such token")
 	}
 	if r.visiting[name] {
-		return ui.Color{}, fmt.Errorf("refers to itself")
+		return style.Color{}, fmt.Errorf("refers to itself")
 	}
 	r.visiting[name] = true
 	defer delete(r.visiting, name)
 	c, err := r.value(s)
 	if err != nil {
-		return ui.Color{}, err
+		return style.Color{}, err
 	}
 	r.done[name] = c
 	return c, nil
 }
 
-func (r *resolver) value(s string) (ui.Color, error) {
+func (r *resolver) value(s string) (style.Color, error) {
 	if strings.HasPrefix(s, "#") {
 		return parseLiteral(s)
 	}
 	ref, pct, hasPct := strings.Cut(s, "/")
 	c, err := r.color(ref)
 	if err != nil {
-		return ui.Color{}, fmt.Errorf("%q: %w", ref, err)
+		return style.Color{}, fmt.Errorf("%q: %w", ref, err)
 	}
 	if !hasPct {
 		return c, nil
 	}
 	p, err := strconv.ParseFloat(pct, 32)
 	if err != nil || p < 0 || p > 100 {
-		return ui.Color{}, fmt.Errorf("%q: opacity is a percentage", s)
+		return style.Color{}, fmt.Errorf("%q: opacity is a percentage", s)
 	}
-	return ui.RGBA(c.R, c.G, c.B, float32(c.A)/255*float32(p)/100), nil
+	return style.RGBA(c.R, c.G, c.B, float32(c.A)/255*float32(p)/100), nil
 }
 
 // parseLiteral reads "#rgb", "#rrggbb" or "#rrggbbaa", any of them
 // followed by "/N" percent opacity.
-func parseLiteral(s string) (ui.Color, error) {
+func parseLiteral(s string) (style.Color, error) {
 	hex, pct, hasPct := strings.Cut(s, "/")
 	h := strings.TrimPrefix(hex, "#")
 	if len(h) == 3 {
 		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
 	}
 	if len(h) != 6 && len(h) != 8 {
-		return ui.Color{}, fmt.Errorf("%q is not a colour", s)
+		return style.Color{}, fmt.Errorf("%q is not a colour", s)
 	}
 	v, err := strconv.ParseUint(h, 16, 32)
 	if err != nil {
-		return ui.Color{}, fmt.Errorf("%q is not a colour", s)
+		return style.Color{}, fmt.Errorf("%q is not a colour", s)
 	}
 	alpha := float32(1)
 	if len(h) == 8 {
@@ -302,9 +303,9 @@ func parseLiteral(s string) (ui.Color, error) {
 	if hasPct {
 		p, err := strconv.ParseFloat(pct, 32)
 		if err != nil || p < 0 || p > 100 {
-			return ui.Color{}, fmt.Errorf("%q: opacity is a percentage", s)
+			return style.Color{}, fmt.Errorf("%q: opacity is a percentage", s)
 		}
 		alpha *= float32(p) / 100
 	}
-	return ui.RGBA(uint8(v>>16), uint8(v>>8), uint8(v), alpha), nil
+	return style.RGBA(uint8(v>>16), uint8(v>>8), uint8(v), alpha), nil
 }

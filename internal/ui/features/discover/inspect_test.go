@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/features/inspect"
 )
@@ -21,9 +23,11 @@ func TestFrontCardMenuOffersInspectInADevelopmentBuild(t *testing.T) {
 	inspect.New(r.env).Init()
 	newPageWith(api, r.h.Clock.Now(), heroSection(cards))
 	r.tt.Until("the front page", r.tt.Shows("Featured"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
+	r.tt.Drain() // the first frame measures; the next lays out
+	r.tt.Drain()
 	x, y := r.tileCentre("List 2")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Drain()
 	if !r.d.front.menus.IsOpen() || !r.tt.HasText("Inspect") {
 		t.Fatalf("a right-click on a hero card offered no Inspect: %q", r.tt.Texts())

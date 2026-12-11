@@ -69,13 +69,13 @@ func (k libraryKind) copy() gateCopy {
 	}
 }
 
-// gateOpts are what useLibraryGate took.
+// gateOpts are what useLibraryGate took. The functions are followed.
 type gateOpts struct {
-	total    int
-	pending  bool
-	err      error
+	total    func() int
+	pending  func() bool
+	err      func() error
 	retry    func()
-	retrying bool
+	retrying func() bool
 	kind     libraryKind
 	// empty is the hint of a synced, empty list.
 	empty string
@@ -91,42 +91,72 @@ func (l *library) signIn() *kit.EmptyAction {
 	return &kit.EmptyAction{Label: i18n.T("Sign in"), Run: l.openAccount}
 }
 
+// signedOut: the account is known and not signed in. Followed.
+func (l *library) signedOut() bool {
+	auth := l.authStatus()
+	return auth.HasData && account.IsSignedOut(auth.Data.State)
+}
+
 // gated reports whether gate takes the place of the list: an error, or an
-// empty list of a known account that is not restoring.
+// empty list of a known account that is not restoring. Followed.
 func (l *library) gated(o gateOpts) bool {
-	if o.err != nil {
+	if o.err() != nil {
 		return true
 	}
 	auth := l.authStatus()
-	return !o.pending && o.total == 0 && auth.HasData && auth.Data.State != "restoring"
+	return !o.pending() && o.total() == 0 && auth.HasData && auth.Data.State != "restoring"
 }
 
 // gate is what a library page shows instead of its list: an error, a
-// sign-in prompt, a first sync in progress, or an empty library. It builds
-// that and reports true; false means show the list (or its skeleton while
-// the first page loads). Nothing shows while the first page is pending,
-// when there is data, when the account is not known yet or is restoring.
-func (l *library) gate(c *ui.Context, o gateOpts) bool {
-	if !l.gated(o) {
-		return false
-	}
+// sign-in prompt, a first sync in progress, or an empty library; else it
+// makes list (the list's skeleton while the first page loads). Nothing is
+// gated while the first page is pending, when there is data, when the
+// account is not known yet or is restoring.
+func (l *library) gate(o gateOpts, list func()) {
+	ui.Show(func() bool { return l.gated(o) }, func() { l.gateBody(o) }, list)
+}
+
+// gateBody is what gate shows in place of the list.
+func (l *library) gateBody(o gateOpts) {
 	words := o.kind.copy()
-	auth := l.authStatus()
-	status := l.syncStatus()
-	if o.err != nil {
-		kit.ErrorBlock(c, words.err, o.err, kit.ErrorBlockOpts{OnRetry: o.retry, Retrying: o.retrying})
-		return true
+	ui.Show(func() bool { return o.err() != nil }, func() {
+		kit.ErrorBlock(words.err, o.err, kit.ErrorBlockOpts{OnRetry: o.retry, Retrying: o.retrying})
+	}, func() {
+		ui.Show(l.signedOut, func() {
+			kit.EmptyState(words.signIn,
+				i18n.T("Sona copies your Apple Music library to this computer after you sign in, so it opens instantly and works offline."),
+				kit.EmptyOpts{Frame: o.frame, Action: l.signIn()})
+		}, func() {
+			syncing := func() bool {
+				running, _, _, _ := l.sync.state()
+				return running || l.syncStatus().Data.LastSuccess == 0
+			}
+			ui.Show(syncing, func() {
+				kit.EmptyState(i18n.T("Your library is syncing"), words.syncing, kit.EmptyOpts{Frame: o.frame})
+			}, func() {
+				kit.EmptyState(words.none, o.empty, kit.EmptyOpts{Frame: o.frame})
+			})
+		})
+	})
+}
+
+// branch is one case of choose.
+type branch struct {
+	when func() bool // nil: the case that always holds
+	then func()
+}
+
+// choose makes the first of the cases whose condition holds (a case with no
+// condition always does), and makes the case that holds anew as the
+// conditions change: the retained form of a switch over state.
+func choose(cases ...branch) {
+	if len(cases) == 0 {
+		return
 	}
-	running, _, _, _ := l.sync.state()
-	switch {
-	case account.IsSignedOut(auth.Data.State):
-		kit.EmptyState(c, words.signIn,
-			i18n.T("Sona copies your Apple Music library to this computer after you sign in, so it opens instantly and works offline."),
-			kit.EmptyOpts{Frame: o.frame, Action: l.signIn()})
-	case running || status.Data.LastSuccess == 0:
-		kit.EmptyState(c, i18n.T("Your library is syncing"), words.syncing, kit.EmptyOpts{Frame: o.frame})
-	default:
-		kit.EmptyState(c, words.none, o.empty, kit.EmptyOpts{Frame: o.frame})
+	c := cases[0]
+	if c.when == nil {
+		c.then()
+		return
 	}
-	return true
+	ui.Show(c.when, c.then, func() { choose(cases[1:]...) })
 }

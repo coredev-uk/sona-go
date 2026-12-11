@@ -3,6 +3,7 @@ package album
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -61,7 +62,7 @@ func (d *dissolve) build() []ui.GradientStop {
 // colour known keeps the wash of the backdrop under the ground scrim. The
 // band's tokens are redeclared (theme.Scope) so everything on it follows it:
 // text 4.5:1 on it, whatever the cover.
-func (a *album) band(c *ui.Context, m *model, k *colours, lay layout, now time.Time, account bool) {
+func (a *album) band(m *model, k *colours, lay layout, now time.Time, account bool) {
 	fade := lay.fade
 	foot := float32(24)
 	if lay.stack {
@@ -82,53 +83,53 @@ func (a *album) band(c *ui.Context, m *model, k *colours, lay layout, now time.T
 	}
 	content := func() {
 		a.onBand(k, func() {
-			body := ui.Column(c.Key("band-body")).FillWidth()
+			body := ui.Column().Key("band-body").Style(s.Width(s.Fill))
 			body.Children(func() {
-				row := ui.Row(c.Key("band-row")).FillWidth().Padding(top, a.gr, 0, a.gl).Gap(gap).AlignItems(ui.Start)
+				align := s.Start
 				if lay.wide {
-					row.AlignItems(ui.Stretch)
+					align = s.Stretch
 				}
+				row := ui.Row().Key("band-row").Style(s.Width(s.Fill), s.Padding(top, a.gr, 0, a.gl), s.Gap(gap), s.Align(align))
 				row.Children(func() {
-					a.cover(c, m, lay.cover)
+					a.cover(m, lay.cover)
 					// Wide, the whole head sits on the cover's bottom edge, as a
 					// record's header does; a head taller than the cover starts
 					// at the top.
-					head := ui.Column(c.Key("head")).Grow(1).Basis(0).MinWidth(0)
+					head := ui.Column().Key("head").Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
 					if lay.wide {
-						head.Justify(ui.End)
+						head.Style(s.Justify(s.End))
 					}
-					head.Children(func() { a.head(c, m, k, now, account, !lay.stack, lay, body) })
+					head.Children(func() { a.head(m, k, now, account, !lay.stack, lay, body) })
 				})
 				if lay.stack {
-					ui.Row(c.Key("band-actions")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Padding(20, a.gr, 0, a.gl).Children(func() {
-						a.actions(c, m, account, body)
+					ui.Row().Key("band-actions").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Padding(20, a.gr, 0, a.gl)).Children(func() {
+						a.actions(m, account, body)
 					})
 				}
 				// The room under the head, and the dissolve's: nothing sits in it.
-				ui.Box(c.Key("room")).FillWidth().Height(foot + fade)
+				ui.Box().Key("room").Style(s.Width(s.Fill), s.Height(foot+fade))
 			})
 		})
 		if fade > 0 {
 			if lay.wide && k != nil {
-				ui.Box(c.Key("side")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
-					LinearGradient(ui.LinearGradient{Angle: 90, Stops: k.side})
+				ui.Box().Key("side").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: k.side})).PassThrough(true)
 			}
-			ui.Box(c.Key("dissolve")).Absolute().Left(0).Right(0).Bottom(0).Height(fade).PassThrough().
-				LinearGradient(ui.LinearGradient{Angle: 180, Stops: a.dissolve.build()})
+			ui.Box().Key("dissolve").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(fade), ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: a.dissolve.build()})).PassThrough(true)
+
 		}
 	}
 	if k != nil {
-		ui.Box(c.Key("band")).FillWidth().Background(k.surface).Children(content)
+		ui.Box().Key("band").Style(s.Width(s.Fill), s.Background(k.surface)).Children(content)
 		return
 	}
 	colour := ""
 	if len(m.header.Colors) > 0 {
 		colour = m.header.Colors[0]
 	}
-	kit.Backdrop(c.Key("band"), a.env.Art, kit.BackdropOpts{Src: m.header.Backdrop, Color: colour, Tone: kit.ToneGround}, func() {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Background(theme.C("ink").Alpha(0.04))
+	kit.Backdrop(a.env.Art, kit.BackdropOpts{Src: m.header.Backdrop, Color: colour, Tone: kit.ToneGround}, func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Background(theme.C("ink").Alpha(0.04))).PassThrough(true)
 		content()
-	}).FillWidth()
+	}).Style(s.Width(s.Fill))
 }
 
 // onBand builds children with the band's tokens, when the cover gives colours.
@@ -145,36 +146,35 @@ func (a *album) onBand(k *colours, children func()) {
 // songs (the margin first in the tree, so Tab meets the disc index before the
 // songs), held at the pane's top while the songs scroll when the pane shows
 // all of it; narrower, the fine print follows the songs.
-func (a *album) listing(c *ui.Context, m *model, lay layout, tracks func()) {
+func (a *album) listing(m *model, lay layout, tracks func()) {
 	notes := m.notes != "" && m.notes != m.lede
 	fine := len(m.facts) > 0 || m.rights != ""
 	if !lay.wide {
-		ui.Column(c.Key("listing")).FillWidth().Padding(0, a.gr, 0, a.gl).Children(func() {
-			ui.Column(c.Key("songs")).FillWidth().Children(tracks)
+		ui.Column().Key("listing").Style(s.Width(s.Fill), s.Padding(0, a.gr, 0, a.gl)).Children(func() {
+			ui.Column().Key("songs").Style(s.Width(s.Fill)).Children(tracks)
 			if fine {
-				ui.Column(c.Key("fine")).Margin(24, 0, 0, 0).Children(func() { a.finePrint(c, m) })
+				ui.Column().Key("fine").Style(s.Margin(24, 0, 0, 0)).Children(func() { a.finePrint(m) })
 			}
 			if notes {
-				ui.Column(c.Key("notes")).Children(func() { a.notesShelf(c, m, false) })
+				ui.Column().Key("notes").Children(func() { a.notesShelf(m, false) })
 			}
 		})
 		return
 	}
 	aside := len(m.discs) > 0 || fine
-	grid := ui.Grid(c.Key("listing")).FillWidth().Padding(0, a.gr, 0, a.gl).AlignItems(ui.Start).RowTracks(ui.Fr(1))
+	cols := s.Columns(s.Tracks(s.Fr(1)))
 	if aside {
-		grid.ColumnTracks(ui.Fr(1), ui.Fixed(bandGap), ui.Fixed(bandAside))
-	} else {
-		grid.ColumnTracks(ui.Fr(1))
+		cols = s.Columns(s.Tracks(s.Fr(1), s.Fixed(bandGap), s.Fixed(bandAside)))
 	}
+	grid := ui.Box().Key("listing").Style(s.Width(s.Fill), s.Padding(0, a.gr, 0, a.gl), s.Align(s.Start), s.Rows(s.Tracks(s.Fr(1))), cols)
 	grid.Children(func() {
 		if aside {
-			a.margin(c, m, fine)
+			a.margin(m, fine)
 		}
-		ui.Column(c.Key("songs-col")).ColumnStart(1).RowStart(1).AlignSelf(ui.Start).MinWidth(0).Children(func() {
-			ui.Column(c.Key("songs")).MinWidth(0).FillWidth().Children(tracks)
+		ui.Column().Key("songs-col").Style(s.ColumnStart(1), s.RowStart(1), s.AlignSelf(s.Start), s.MinWidth(0)).Children(func() {
+			ui.Column().Key("songs").Style(s.MinWidth(0), s.Width(s.Fill)).Children(tracks)
 			if notes {
-				ui.Column(c.Key("notes")).Margin(40, 0, 0, 0).MinWidth(0).Children(func() { a.notesShelf(c, m, true) })
+				ui.Column().Key("notes").Style(s.Margin(40, 0, 0, 0), s.MinWidth(0)).Children(func() { a.notesShelf(m, true) })
 			}
 		})
 	})
@@ -185,28 +185,26 @@ const marginTop = 16
 
 // margin is the disc index and the fine print, one left edge, beside the
 // songs.
-func (a *album) margin(c *ui.Context, m *model, fine bool) {
-	e := ui.Column(c.Key("margin")).ColumnStart(3).RowStart(1).AlignSelf(ui.Start)
+func (a *album) margin(m *model, fine bool) {
+	e := ui.Column().Key("margin").Style(s.ColumnStart(3), s.RowStart(1), s.AlignSelf(s.Start))
 	e.Children(func() {
 		if len(m.discs) > 0 {
-			ui.Column(c.Key("discs")).Margin(8, 0, 0, 0).Children(func() { a.discIndex(c, m) })
+			ui.Column().Key("discs").Style(s.Margin(8, 0, 0, 0)).Children(func() { a.discIndex(m) })
 		}
 		if fine {
 			if len(m.discs) > 0 {
-				ui.Box(c.Key("rule")).Margin(20, 0, 0, 0).FillWidth().Height(1).Background(theme.C("line"))
+				ui.Box().Key("rule").Style(s.Margin(20, 0, 0, 0), s.Width(s.Fill), s.Height(1), s.Background(theme.C("line")))
 			}
-			ui.Column(c.Key("fine")).Margin(20, 0, 0, 0).Children(func() { a.finePrint(c, m) })
+			ui.Column().Key("fine").Style(s.Margin(20, 0, 0, 0)).Children(func() { a.finePrint(m) })
 		}
 	})
 	// It holds beside the songs while they scroll when the pane shows all of
-	// it (measured from its height in the frame before).
-	if b := e.LayoutBounds(); b.H > 0 {
-		a.marginH = b.H
-	}
-	if a.pane == nil {
-		return
-	}
-	if pane := a.pane.Bounds(); pane.H > 0 && a.marginH+marginTop <= pane.H {
-		e.Sticky().Top(marginTop)
-	}
+	// it.
+	size := e.Size()
+	e.Style(s.Dynamic(func() s.Attr {
+		if h := a.Height(); h > 0 && size.Get().Height+marginTop <= h {
+			return s.Of(s.Position(s.Sticky), s.Top(marginTop))
+		}
+		return s.Of()
+	}))
 }

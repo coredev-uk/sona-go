@@ -137,7 +137,7 @@ func (p iaPage) reset() {
 	p.clear()
 	if left || *p.scrolled {
 		p.r.tt.Until("the page", func() bool { return p.r.router.Path() == p.path && p.r.tt.HasText(p.name) })
-		p.r.tt.Scroll(600, 400, 0, -10000)
+		p.r.tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -10000)
 		p.r.tt.Settle()
 		*p.scrolled = false
 	}
@@ -162,9 +162,17 @@ func (p iaPage) tab(label string) {
 // a click first, at its own area).
 func (p iaPage) gestures(label string, how int) iaGest {
 	p.r.t.Helper()
+	return p.gesturesOn(label, label, how)
+}
+
+// gesturesOn is gestures for a control named label whose area is where the
+// text named on is (the name finds the control's box first when the box
+// carries it too).
+func (p iaPage) gesturesOn(label, on string, how int) iaGest {
+	p.r.t.Helper()
 	// at is where the control is now: the page lays out again after it was left.
 	at := func() (float32, float32) {
-		r, ok := p.r.tt.Find(label)
+		r, ok := p.r.tt.Find(on)
 		if !ok {
 			p.r.t.Fatalf("%q is not on screen: %q", label, p.r.tt.Texts())
 		}
@@ -177,18 +185,23 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	var g iaGest
 	p.reset()
 	x, y := at()
-	p.r.tt.ClickAt(x, y)
+	p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = p.fx()
 	p.reset()
 	x, y = at()
-	p.r.tt.ClickAt(x, y)
-	p.r.tt.ClickAt(x, y)
+	if how == iaRow {
+		// A row counts the clicks of one double-click press.
+		p.r.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
+	} else {
+		p.r.tt.ClickAt(ui.Point{X: x, Y: y})
+		p.r.tt.ClickAt(ui.Point{X: x, Y: y})
+	}
 	g.dbl = p.fx()
 	// The keys, on one focus: Enter goes last, for it may open a page.
 	p.reset()
 	if how == iaRow {
 		x, y = at()
-		p.r.tt.ClickAt(x, y)
+		p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 		p.r.tt.Frame()
 		p.r.tt.Frame()
 	} else {
@@ -205,7 +218,7 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	}
 	p.reset()
 	x, y = at()
-	p.r.tt.RightClickAt(x, y)
+	p.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = p.fx()
 	p.reset()
 	return g
@@ -240,7 +253,7 @@ func TestInteractionArtistLatestRelease(t *testing.T) {
 	pg := iaPageOf(r)
 	r.shows("Latest release · May 3, 2016", "Play "+title)
 	r.tt.Drain()
-	if info, ok := r.tt.Access(title); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed(title); !ok || info.Role != ui.RoleLink {
 		t.Errorf("the slip: role %v (found %v), want a link", info.Role, ok)
 	}
 	const open = "nav /album/latest"
@@ -257,15 +270,15 @@ func TestInteractionArtistLatestRelease(t *testing.T) {
 // tab stop and no underline under the pointer (the disc plays all the same).
 func TestInteractionArtistLatestReleaseWithoutItsAlbumPage(t *testing.T) {
 	const title = "Hail to the Thief (Live Recordings 2003-2009)"
-	r := catalogRig(t, nil)
+	// The slip is built from the route table: no page, no control.
+	r := newRig(t, "/artist/657515", 1132, 1500, func(r *rig) {
+		r.cat.page = radiohead()
+		r.routes = func(path string) bool { return !strings.HasPrefix(path, "/album/") && hasPage(path) }
+	})
 	pg := iaPageOf(r)
 	r.shows("Latest release · May 3, 2016")
 	r.tt.Drain()
-	// The slip is built from the route table: no page, no control.
-	hasPage := r.h.Env.HasRoute
-	r.h.Env.HasRoute = func(path string) bool { return !strings.HasPrefix(path, "/album/") && hasPage(path) }
-	r.tt.Frame()
-	if info, ok := r.tt.Access(title); ok && (info.Role == ui.RoleButton || info.Role == ui.RoleLink) {
+	if info, ok := r.tt.AccessNamed(title); ok && (info.Role == ui.RoleButton || info.Role == ui.RoleLink) {
 		t.Errorf("the slip: role %v, want no control", info.Role)
 	}
 	for range 160 {
@@ -274,7 +287,7 @@ func TestInteractionArtistLatestReleaseWithoutItsAlbumPage(t *testing.T) {
 		}
 		r.tt.Key(0, ui.KeyTab)
 	}
-	iaWant(t, "the slip", pg.gestures(title, iaRow), iaGest{
+	iaWant(t, "the slip", pg.gesturesOn(title, "Latest release · May 3, 2016", iaRow), iaGest{
 		click: "nothing", dbl: "nothing", enter: "nothing", shiftEnter: "nothing", space: "nothing", right: "nothing",
 	})
 }
@@ -307,7 +320,7 @@ func TestInteractionArtistReleaseRows(t *testing.T) {
 	}
 	r.shows("Essential albums by Radiohead", "Kid A", "Play Radiohead Essentials")
 	r.tt.Drain()
-	if info, ok := r.tt.Access("Kid A"); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed("Kid A"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("a release row: role %v (found %v), want a link", info.Role, ok)
 	}
 	const open = "nav /album/kida"
@@ -342,7 +355,7 @@ func TestInteractionArtistDiscographyReleases(t *testing.T) {
 	pg.list = "year:2007"
 	r.shows("Discography", "In Rainbows")
 	r.tt.Drain()
-	if info, ok := r.tt.Access("In Rainbows"); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed("In Rainbows"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("a discography release: role %v (found %v), want a link", info.Role, ok)
 	}
 	const open = "nav /album/ir"

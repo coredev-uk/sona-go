@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -118,59 +119,70 @@ type fileAPI interface {
 }
 
 // fileState is the row's calls in flight.
-type fileState struct{ exporting, importing bool }
+type fileState struct{ exporting, importing *ui.Signal[bool] }
 
 // settingsFile is the Settings file row (SettingsFileRows.tsx): save the
 // settings to a file and load one, through the desktop's file chooser. Go
 // leaves out what belongs to this computer and applies an import like any
 // other change, so settings:changed refreshes every row. Without a file
 // chooser the row says so.
-func (s *settings) settingsFile(c *ui.Context) {
-	caps := s.caps()
-	if !caps.HasData {
-		return
-	}
+func (s *settings) settingsFile() {
 	title := i18n.T("Settings file")
-	api, ok := s.sys.(fileAPI)
-	if !caps.Data.FileChooser || !ok {
-		s.unavailableRow(c, "settings-file", title, "")
-		return
+	api := func() (fileAPI, bool) { a, ok := s.sys.(fileAPI); return a, ok }
+	supported := func() bool {
+		caps := s.caps()
+		_, ok := api()
+		return caps.HasData && caps.Data.FileChooser && ok
 	}
+	ui.Show(func() bool { return s.caps().HasData && !supported() }, func() { s.unavailableRow("settings-file", title, "") })
+	ui.Show(supported, func() { s.settingsFileRow(title) })
+}
+
+func (s *settings) settingsFileRow(title string) {
 	st := stateOf[fileState](s, "settings-file")
-	busy := st.exporting || st.importing
-	s.row(c, rowOpts{
+	if st.exporting == nil {
+		st.exporting, st.importing = ui.NewSignal(false), ui.NewSignal(false)
+	}
+	busy := func() bool { return st.exporting.Get() || st.importing.Get() }
+	s.row(rowOpts{
 		ID: "settings-file", Title: title,
 		Desc: i18n.T("Save your settings to a file, or load one exported from Sona on another computer. The window size, audio output, rendering fixes and connected accounts stay with this computer."),
 	}, func() ui.Element {
 		var first ui.Element
-		ui.Row(c.Key("files")).Gap(8).Role(ui.RoleGroup).Label(title).Description("").Children(func() {
-			label := i18n.T("Export…")
-			if st.exporting {
-				label = i18n.T("Exporting…")
+		ui.Row().Key("files").Style(style.Gap(8)).Role(ui.RoleGroup).Label(title).Description("").Children(func() {
+			label := func() string {
+				if st.exporting.Get() {
+					return i18n.T("Exporting…")
+				}
+				return i18n.T("Export…")
 			}
-			b := kit.Button(c.Key("export"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: busy})
-			first = b
-			if b.Clicked() {
-				s.exportSettings(api, st)
+			first = kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: busy}).OnClick(func() {
+				if api, ok := s.sys.(fileAPI); ok {
+					s.exportSettings(api, st)
+				}
+			})
+			label = func() string {
+				if st.importing.Get() {
+					return i18n.T("Importing…")
+				}
+				return i18n.T("Import…")
 			}
-			label = i18n.T("Import…")
-			if st.importing {
-				label = i18n.T("Importing…")
-			}
-			if kit.Button(c.Key("import"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: busy}).Clicked() {
-				s.importSettings(api, st)
-			}
+			kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: busy}).OnClick(func() {
+				if api, ok := s.sys.(fileAPI); ok {
+					s.importSettings(api, st)
+				}
+			})
 		})
 		return first
 	})
 }
 
 func (s *settings) exportSettings(api fileAPI, st *fileState) {
-	st.exporting = true
+	st.exporting.Set(true)
 	go func() {
 		p, err := api.ExportSettings(context.Background())
 		s.env.Post(func() {
-			st.exporting = false
+			st.exporting.Set(false)
 			switch {
 			case err != nil:
 				kit.ToastErrorf(i18n.T("Couldn't export your settings"), i18n.ErrorMessage(err))
@@ -184,11 +196,11 @@ func (s *settings) exportSettings(api fileAPI, st *fileState) {
 }
 
 func (s *settings) importSettings(api fileAPI, st *fileState) {
-	st.importing = true
+	st.importing.Set(true)
 	go func() {
 		r, err := api.ImportSettings(context.Background())
 		s.env.Post(func() {
-			st.importing = false
+			st.importing.Set(false)
 			switch {
 			case err != nil:
 				kit.ToastErrorf(i18n.T("Couldn't import the settings"), i18n.ErrorMessage(err))

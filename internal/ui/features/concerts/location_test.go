@@ -24,7 +24,7 @@ func TestLocationDialogListsSuggestedCities(t *testing.T) {
 	r.tt.MustClick("Set location")
 	r.shows("Location",
 		"Concerts are listed near the city you choose. Sona keeps your choice on this computer and tells Apple Music only the area it covers.",
-		"Search cities", "London", "United Kingdom", "Manchester")
+		"London", "United Kingdom", "Manchester")
 	// The storefront's own city is the chosen one; none is a custom city yet.
 	r.tt.Lacks("Use my storefront’s main city")
 	if !r.tt.Focused("Search cities") {
@@ -33,7 +33,7 @@ func TestLocationDialogListsSuggestedCities(t *testing.T) {
 	// Escape closes it, with the field's text forgotten.
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Drain()
-	r.tt.Lacks("Search cities")
+	r.tt.Lacks("Concerts are listed near the city")
 }
 
 func TestLocationDialogSearchesAndPicksTheFirstMatchOnEnter(t *testing.T) {
@@ -41,7 +41,7 @@ func TestLocationDialogSearchesAndPicksTheFirstMatchOnEnter(t *testing.T) {
 	r.shows("Example Band with Opener Duo")
 	before := r.amp.last().Get("geoHashLocation")
 	r.tt.MustClick("Set location")
-	r.shows("Search cities")
+	r.shows("Location")
 	r.tt.Type("manch")
 	r.shows("Manchester")
 	// The list shows the last answer while a new search loads, so Enter picks
@@ -54,7 +54,7 @@ func TestLocationDialogSearchesAndPicksTheFirstMatchOnEnter(t *testing.T) {
 	})
 	r.tt.Drain()
 	r.tt.Key(0, ui.KeyEnter)
-	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Search cities") })
+	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Concerts are listed near the city") })
 	if got := r.h.Settings.Get().Concerts.City; got == "" {
 		t.Error("the city was not saved")
 	}
@@ -88,13 +88,13 @@ func TestLocationDialogEnterWaitsForTheWholeTermsAnswer(t *testing.T) {
 	})
 	r.shows("Example Band with Opener Duo")
 	r.tt.MustClick("Set location")
-	r.shows("Search cities")
+	r.shows("Location")
 	r.tt.Type("manch")
 	r.shows("Manchester") // the suggestions, shown while "manch" loads
 	r.tt.Drain()
 	r.tt.Key(0, ui.KeyEnter)
 	r.tt.Drain()
-	if !r.tt.HasText("Search cities") {
+	if !r.tt.HasText("Concerts are listed near the city") {
 		t.Fatal("Enter picked a city from an earlier term's answer")
 	}
 	if got := r.h.Settings.Get().Concerts.City; got != "" {
@@ -107,7 +107,7 @@ func TestLocationDialogEnterWaitsForTheWholeTermsAnswer(t *testing.T) {
 	})
 	r.tt.Drain()
 	r.tt.Key(0, ui.KeyEnter)
-	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Search cities") })
+	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Concerts are listed near the city") })
 	if got := r.h.Settings.Get().Concerts.City; got == "" {
 		t.Error("the city was not saved once the answer was in")
 	}
@@ -117,7 +117,7 @@ func TestLocationDialogSaysWhenNoCityMatches(t *testing.T) {
 	r := newRig(t, "/concerts", 1132, 800, exampleBand)
 	r.shows("Set location")
 	r.tt.MustClick("Set location")
-	r.shows("Search cities")
+	r.shows("Location")
 	r.tt.Type("zzqqx")
 	r.shows("No cities found. Try the name of a bigger city nearby.")
 	r.tt.Until("the announcement", func() bool {
@@ -182,7 +182,7 @@ func TestLocationDialogPickingSavesAndResetGoesBack(t *testing.T) {
 	r.tt.MustClick("Set location")
 	r.shows("Manchester")
 	r.tt.MustClick("Manchester, United Kingdom")
-	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Search cities") })
+	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Concerts are listed near the city") })
 	if got := r.h.Settings.Get().Concerts.City; got == "" {
 		t.Fatal("the city was not saved")
 	}
@@ -191,9 +191,9 @@ func TestLocationDialogPickingSavesAndResetGoesBack(t *testing.T) {
 
 	// With a city of its own the dialog offers the way back, and marks the chosen one.
 	r.tt.MustClick("Manchester")
-	r.shows("Search cities", "Use my storefront’s main city")
+	r.shows("Location", "Use my storefront’s main city")
 	r.tt.MustClick("Use my storefront’s main city")
-	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Search cities") })
+	r.tt.Until("the dialog to close", func() bool { return !r.tt.HasText("Concerts are listed near the city") })
 	if got := r.h.Settings.Get().Concerts.City; got != "" {
 		t.Errorf("the city is %q after the reset", got)
 	}
@@ -210,7 +210,7 @@ func TestLocationDialogToastsWhenTheCityCannotBeSaved(t *testing.T) {
 	r.tt.MustClick("Manchester, United Kingdom")
 	r.tt.Until("the toast", r.tt.Shows("Couldn't save your city"))
 	// The dialog stays, with the cities still pickable.
-	r.shows("Search cities", "Manchester")
+	r.shows("Location", "Manchester")
 	if r.h.Settings.Get().Concerts.City != "" {
 		t.Error("a refused city was kept")
 	}

@@ -35,13 +35,13 @@ func TestMenuKeyboardWalk(t *testing.T) {
 			r.tt.Frame()
 			access.NoNestedControls(t, r.tt.Tester)
 			stops := access.TabWalk(t, r.tt.Tester, 6)
-			if len(stops) != 1 || stops[0].Node.Role != ui.RoleButton || stops[0].Node.Label != "Account" {
+			if len(stops) != 1 || stops[0].Node.Role != ui.RoleMenuButton || stops[0].Node.Label != "Account" {
 				t.Fatalf("the closed top bar's stops: %v", stops)
 			}
 			r.openMenu()
 			r.tt.Frame()
 			tr := access.Read(t, r.tt.Tester)
-			avatar, ok := tr.Find(ui.RoleButton, "Account")
+			avatar, ok := tr.Find(ui.RoleMenuButton, "Account")
 			if !ok || !avatar.Has(access.Expanded) || avatar.HasPopup != ui.PopupMenu {
 				t.Fatalf("the avatar does not say it opens a menu, open: %+v", avatar)
 			}
@@ -70,7 +70,7 @@ func TestAvatarSaysWhereTheAccountStands(t *testing.T) {
 	r := newRig(t, signedIn)
 	r.tt.Frame()
 	tr := access.Read(t, r.tt.Tester)
-	n, ok := tr.Find(ui.RoleButton, "Account")
+	n, ok := tr.Find(ui.RoleMenuButton, "Account")
 	if !ok {
 		t.Fatalf("no avatar button:\n%s", tr.Dump())
 	}
@@ -80,7 +80,7 @@ func TestAvatarSaysWhereTheAccountStands(t *testing.T) {
 	r.openMenu()
 	r.tt.Frame()
 	tr = access.Read(t, r.tt.Tester)
-	n, _ = tr.Find(ui.RoleButton, "Account")
+	n, _ = tr.Find(ui.RoleMenuButton, "Account")
 	if n.Description != "Signed in · United Kingdom" {
 		t.Errorf("the open avatar's description %q", n.Description)
 	}
@@ -92,7 +92,7 @@ func TestAttentionDotIsOnTheTreeThroughTheDescription(t *testing.T) {
 	r := newRig(t, services.AuthStatus{State: "needs_reauth"})
 	r.tt.Frame()
 	tr := access.Read(t, r.tt.Tester)
-	n, ok := tr.Find(ui.RoleButton, "Account")
+	n, ok := tr.Find(ui.RoleMenuButton, "Account")
 	if !ok || !strings.Contains(n.Description, "Apple stopped accepting Sona's sign-in") {
 		t.Errorf("the avatar does not say the account needs attention: %+v", n)
 	}
@@ -196,10 +196,10 @@ func TestMenuEscapeReturnsFocusToTheAvatar(t *testing.T) {
 	r.settle()
 	r.tt.Frame()
 	tr := access.Read(t, r.tt.Tester)
-	if tr.Focus == nil || tr.Focus.Role != ui.RoleButton || tr.Focus.Label != "Account" {
+	if tr.Focus == nil || tr.Focus.Role != ui.RoleMenuButton || tr.Focus.Label != "Account" {
 		t.Errorf("focus %+v", tr.Focus)
 	}
-	if n, _ := tr.Find(ui.RoleButton, "Account"); n.Has(access.Expanded) {
+	if n, _ := tr.Find(ui.RoleMenuButton, "Account"); n.Has(access.Expanded) {
 		t.Error("the avatar still says the menu is open")
 	}
 }
@@ -220,7 +220,7 @@ func TestDialogHasATitleSignedInAndStacksWhenNarrow(t *testing.T) {
 	r.settle()
 
 	n := newRig(t, signedOut)
-	n.tt.SetSize(600, 700)
+	n.tt.Resize(600, 700)
 	n.h.Env.Surfaces.OpenAccount()
 	n.settle()
 	lead, ok := n.tt.Find("Your Apple Music, on your desktop")

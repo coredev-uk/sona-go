@@ -72,6 +72,7 @@ func lookupLocked(id string) *Theme {
 // false; the ID is kept, so the theme is back when its file is. A theme that
 // gives one variant only pins the appearance to it (Dark).
 func SetTheme(id string) bool {
+	defer changed() // after the unlock below
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if id == "" {
@@ -90,6 +91,7 @@ func SetTheme(id string) bool {
 // not offer shows the theme's own colour, and stays chosen: it applies when
 // a theme that offers it is.
 func SetAccent(id string) {
+	defer changed()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.accentID == id {
@@ -151,6 +153,7 @@ func UserEntries() []UserEntry {
 func LoadUser(files []UserFile) []UserEntry {
 	files = slices.Clone(files)
 	slices.SortFunc(files, func(a, b UserFile) int { return strings.Compare(a.Name, b.Name) })
+	defer changed()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 

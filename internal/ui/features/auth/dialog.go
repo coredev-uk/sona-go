@@ -1,6 +1,7 @@
 package auth
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/account"
@@ -46,71 +47,83 @@ func leadLines() []struct{ icon, text string } {
 // signed-in view); a narrow window stacks them. The whole panel scrolls
 // inside the window, so the lead's tone runs as long as the form; when it
 // opens, the sign-in form's Apple Account field takes the focus.
-func (f *feature) dialog(c *ui.Context) {
-	open := f.env.Surfaces.AccountOpen()
-	if open && !f.shown {
-		f.section.FocusAccount()
-	}
-	f.shown = open
-	w, h := c.Size()
-	stacked := min(dialogWidth, w-windowMargin) < stackBelow
-	kit.Dialog(c, &open, kit.DialogOpts{Title: i18n.T("Account"), HideHeader: true, Bare: true, MaxWidth: dialogWidth}, func() {
-		ui.Scroll(c.Key("auth:body")).FillWidth().MaxHeight(max(h-windowMargin, minBody)).Children(func() {
-			var layout ui.Element
-			if stacked {
-				layout = ui.Column(c.Key("auth:panels"))
-			} else {
-				layout = ui.Row(c.Key("auth:panels")).AlignItems(ui.Stretch)
-			}
-			layout.FillWidth().Children(func() {
-				f.lead(c.Key("auth:lead"), stacked)
-				edge := ui.Box(c.Key("auth:edge")).Shrink(0).Background(theme.C("line")).Role(ui.RoleNone)
+func (f *feature) dialog() {
+	surf := f.env.Surfaces
+	size := ui.Current().Size()
+	open := ui.NewSignal(false)
+	// Surfaces says when it opens; the user closing it (Escape, the X, the
+	// scrim) says when it is shut, and the dialog's own state is dropped.
+	ui.Watch(surf.AccountOpen, func(on, _ bool) {
+		if on && !open.Peek() {
+			f.section.FocusAccount()
+		}
+		open.Set(on)
+	})
+	ui.Watch(open.Get, func(on, was bool) {
+		if on || !was {
+			return
+		}
+		f.section.Reset()
+		if surf.AccountOpen() {
+			surf.CloseAccount()
+		}
+	})
+	stackedNow := func() bool { return min(dialogWidth, size.Get().Width-windowMargin) < stackBelow }
+	kit.Dialog(open, kit.DialogOpts{Title: i18n.T("Account"), HideHeader: true, Bare: true, MaxWidth: dialogWidth}, func() {
+		maxHeight := func() float32 { return max(size.Get().Height-windowMargin, minBody) }
+		ui.ScrollView().Key("auth:body").Style(s.Width(s.Fill), s.MaxHeight(maxHeight)).Children(func() {
+			ui.DynamicOn(stackedNow, func(stacked bool) {
+				var layout ui.Element
 				if stacked {
-					edge.Height(1).FillWidth()
+					layout = ui.Column().Key("auth:panels")
 				} else {
-					edge.Width(1)
+					layout = ui.Row().Key("auth:panels").Style(s.Align(s.Stretch))
 				}
-				f.account(c.Key("auth:account"), stacked)
+				layout.Style(s.Width(s.Fill)).Children(func() {
+					f.lead(stacked)
+					edge := ui.Box().Key("auth:edge").Style(s.NoShrink(true), s.Background(theme.C("line"))).Role(ui.RoleNone)
+					if stacked {
+						edge.Style(s.Height(1), s.Width(s.Fill))
+					} else {
+						edge.Style(s.Width(1))
+					}
+					f.account(stacked)
+				})
 			})
 		})
 	})
-	if !open && f.shown {
-		f.shown = false
-		f.section.Reset()
-		f.env.Surfaces.CloseAccount()
-	}
 }
 
 // lead is the dialog's leading panel: the Sona mark, and under it the one
 // heading and the three lines on what signing in adds. Beside the account it
 // is as tall as the account's panel, the mark at the top and the words at the
 // bottom; stacked it is a short band above it.
-func (f *feature) lead(c *ui.Context, stacked bool) {
-	col := ui.Column(c).Background(theme.C("surface")).Gap(24)
+func (f *feature) lead(stacked bool) {
+	col := ui.Column().Style(s.Background(theme.C("surface")), s.Gap(24))
 	if stacked {
-		col.FillWidth().Padding(36)
+		col.Style(s.Width(s.Fill), s.Padding(36))
 	} else {
-		col.Width(leadWidth).Shrink(0).Padding(36)
+		col.Style(s.Width(leadWidth), s.NoShrink(true), s.Padding(36))
 	}
 	col.Children(func() {
-		ui.Row(c.Key("brand")).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row().Key("brand").Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			// The Sona mark: a record label seen from above, amber with a
 			// spindle hole, as the sidebar draws it.
-			ui.Row(c.Key("mark")).Size(22, 22).Shrink(0).Radius(11).Background(theme.C("amber")).Center().Children(func() {
-				ui.Box(c.Key("hole")).Size(5, 5).Radius(2.5).Background(theme.C("surface"))
+			ui.Row().Key("mark").Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Radius(11), s.Background(theme.C("amber")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Box().Key("hole").Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(theme.C("surface")))
 			})
-			leadText(c.Key("name"), i18n.T("Sona"), "heading", "ink").FontWeight(700).LetterSpacing(-0.4)
+			leadText(i18n.T("Sona"), "heading", "ink").Style(s.FontWeight(700), s.LetterSpacing(-0.4))
 		})
 		if !stacked {
-			ui.Box(c.Key("space")).Grow(1).MinHeight(0)
+			ui.Box().Key("space").Style(s.Grow(1), s.MinHeight(0))
 		}
-		ui.Column(c.Key("words")).FillWidth().Gap(20).Children(func() {
-			leadText(c.Key("heading"), i18n.T("Your Apple Music, on your desktop"), "title", "ink").Role(ui.RoleHeading).Level(2)
-			ui.Column(c.Key("lines")).FillWidth().Gap(12).Children(func() {
+		ui.Column().Key("words").Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
+			leadText(i18n.T("Your Apple Music, on your desktop"), "title", "ink").Role(ui.RoleHeading).Level(2)
+			ui.Column().Key("lines").Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				for _, l := range leadLines() {
-					ui.Row(c.Key("line:" + l.icon)).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
-						theme.Glyph(c.Key("icon"), l.icon, 16, theme.GlyphOpts{Color: theme.C("ink-muted")}).Margin(2, 0, 0, 0)
-						leadText(c.Key("text"), l.text, "body", "ink").Grow(1).MinWidth(0)
+					ui.Row().Key("line:"+l.icon).Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(12)).Children(func() {
+						theme.Glyph(l.icon, 16, theme.GlyphOpts{Color: theme.C("ink-muted")}).Key("icon").Style(s.Margin(2, 0, 0, 0))
+						leadText(l.text, "body", "ink").Style(s.Grow(1), s.MinWidth(0))
 					})
 				}
 			})
@@ -121,27 +134,28 @@ func (f *feature) lead(c *ui.Context, stacked bool) {
 // account is the trailing panel: the account section. Signed in it has no
 // title of its own, so the panel gives it one; the sign-in flow titles
 // itself.
-func (f *feature) account(c *ui.Context, stacked bool) {
-	res := account.UseStatus(f.d)
-	col := ui.Column(c).MinWidth(0).Padding(36)
+func (f *feature) account(stacked bool) {
+	res := account.QueryStatus(f.d)
+	col := ui.Column().Style(s.MinWidth(0), s.Padding(36))
 	if stacked {
-		col.FillWidth()
+		col.Style(s.Width(s.Fill))
 	} else {
-		col.Grow(1).Basis(0)
+		col.Style(s.Grow(1), s.Basis(0))
 	}
 	col.Children(func() {
-		if res.HasData && res.Err == nil && account.HasAccount(res.Data.State) {
-			leadText(c.Key("title"), i18n.T("Account"), "heading", "ink").Role(ui.RoleHeading).Level(3).Margin(0, 0, 20, 0)
-		}
-		ui.Column(c.Key("section")).FillWidth().Children(func() {
-			f.section.Build(c, false)
+		ui.Show(func() bool {
+			r := res.Get()
+			return r.HasData && r.Err == nil && account.HasAccount(r.Data.State)
+		}, func() {
+			leadText(i18n.T("Account"), "heading", "ink").Role(ui.RoleHeading).Level(3).Style(s.Margin(0, 0, 20, 0))
+		})
+		ui.Column().Key("section").Style(s.Width(s.Fill)).Children(func() {
+			f.section.Build(false)
 		})
 	})
 }
 
 // leadText is a Text in one of the theme's type styles and colour tokens.
-func leadText(c *ui.Context, s, style, color string) ui.Element {
-	t := theme.Current().Type[style]
-	return ui.Text(c, s).FontSize(t.Size).FixedLineHeight(t.LineHeight).FontWeight(int(t.Weight)).
-		LetterSpacing(t.Tracking).TextColor(theme.C(color))
+func leadText[V ui.StringValue](v V, style, color string) ui.Element {
+	return theme.Text(v, style).Style(s.TextColor(theme.C(color)))
 }

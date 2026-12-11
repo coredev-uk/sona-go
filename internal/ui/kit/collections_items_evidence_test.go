@@ -91,7 +91,7 @@ func (a *itemsApp) settle(t *testing.T, tt *ui.Tester) {
 }
 
 // shoot builds a page in both modes and writes its pictures (KIT_EVIDENCE_DIR).
-func shoot(t *testing.T, name string, w, h int, build func(c *ui.Context, ctx ItemsCtx), tweak func(*itemsApp, *ui.Tester)) {
+func shoot(t *testing.T, name string, w, h int, build func(ctx ItemsCtx), tweak func(*itemsApp, *ui.Tester)) {
 	t.Helper()
 	collectionsFonts(t)
 	for _, mode := range []struct {
@@ -129,11 +129,11 @@ func TestItemsEvidence(t *testing.T) {
 		coloured(wideNamed("3", "Field Recordings", "Out Now", services.ItemAlbum), "#2a5c3f"),
 	}
 	hero := &WideRowState{}
-	shoot(t, "widerow", 1000, 470, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, hero, heroes, ctx, WideRowOpts{Title: "Featured Releases", Min: 420, Ratio: heroRatio, First: true})
+	shoot(t, "widerow", 1000, 470, func(ctx ItemsCtx) {
+		WideRow(hero, heroes, ctx, WideRowOpts{Title: "Featured Releases", Min: 420, Ratio: heroRatio, First: true})
 	}, func(a *itemsApp, tt *ui.Tester) {
 		r, _ := tt.Find("Midnight Drive") // the card
-		tt.Move(r.X+r.W/2, r.Y+r.H/3)
+		tt.MoveTo(pt(r.X+r.W/2, r.Y+r.H/3))
 	})
 
 	// LinkList: Apple's genre wall, in even columns read down.
@@ -146,8 +146,8 @@ func TestItemsEvidence(t *testing.T) {
 		links = append(links, linkItem(services.ItemCharts, strconv.Itoa(i+10), g, ""))
 	}
 	links[20] = linkItem(services.ItemLink, "", "Concerts near you", "https://music.apple.com/concerts")
-	shoot(t, "linklist", 1000, 400, func(c *ui.Context, ctx ItemsCtx) {
-		LinkList(c, &LinkListState{}, links, ctx, LinkListOpts{Title: "Browse by Genre", First: true})
+	shoot(t, "linklist", 1000, 400, func(ctx ItemsCtx) {
+		LinkList(&LinkListState{}, links, ctx, LinkListOpts{Title: "Browse by Genre", First: true})
 	}, nil)
 
 	// StationList: stations with and without pages, one playing with its song on air.
@@ -160,11 +160,11 @@ func TestItemsEvidence(t *testing.T) {
 		stationFull("ra.6", "Chill Hits", "Apple Music", "Easy listening", true, true),
 	}
 	stations[4].Unavailable = services.StationNoWidevine
-	shoot(t, "stationlist", 1000, 330, func(c *ui.Context, ctx ItemsCtx) {
-		ctx.Current = &services.QueueItem{ID: "ra.3"}
-		ctx.Playing = true
-		ctx.OnAir = &services.OnAir{Artist: "Dua Lipa", Title: "Houdini"}
-		StationList(c, &StationListState{}, stations, ctx, StationListOpts{Label: "Live now", OnPlay: func(services.Station) {}})
+	shoot(t, "stationlist", 1000, 330, func(ctx ItemsCtx) {
+		ctx.Current = queueCurrent(&services.QueueItem{ID: "ra.3"})
+		ctx.Playing = is(true)
+		ctx.OnAir = func() *services.OnAir { return &services.OnAir{Artist: "Dua Lipa", Title: "Houdini"} }
+		StationList(&StationListState{}, stations, ctx, StationListOpts{Label: "Live now", OnPlay: func(services.Station) {}})
 	}, nil)
 
 	// TrackShelf: three columns of four, the third song playing, one explicit.
@@ -174,13 +174,13 @@ func TestItemsEvidence(t *testing.T) {
 		songs[i].Song.Artist = []string{"Dua Lipa", "Kiasmos", "Hollow Coves", "Nils Frahm", "Mount Kimbie", "Bonobo"}[i%6]
 	}
 	songs[1].Song.Explicit = true
-	shoot(t, "trackshelf", 1000, 330, func(c *ui.Context, ctx ItemsCtx) {
-		ctx.Current = &services.QueueItem{ID: "3"}
-		ctx.Playing = true
-		TrackShelf(c, &TrackShelfState{}, songs, ctx, TrackShelfOpts{Title: "Top Songs", First: true, More: "/room/1"})
+	shoot(t, "trackshelf", 1000, 330, func(ctx ItemsCtx) {
+		ctx.Current = queueCurrent(&services.QueueItem{ID: "3"})
+		ctx.Playing = is(true)
+		TrackShelf(&TrackShelfState{}, songs, ctx, TrackShelfOpts{Title: "Top Songs", First: true, More: "/room/1"})
 	}, func(a *itemsApp, tt *ui.Tester) {
 		r, _ := tt.Find("Low Tide")
-		tt.Move(r.X+80, r.Y)
+		tt.MoveTo(pt(r.X+80, r.Y))
 	})
 
 	// ItemShelf: albums, an artist, a playlist, a station and an album not out yet.
@@ -196,11 +196,11 @@ func TestItemsEvidence(t *testing.T) {
 		namedItem(albumItem(9), "Afterglow", "Nils Frahm"),
 	}
 	shelf := &CoverShelfState{}
-	shoot(t, "itemshelf", 1000, 360, func(c *ui.Context, ctx ItemsCtx) {
-		ItemShelf(c, shelf, "New for You", mixed, ctx, ItemShelfOpts{First: true})
+	shoot(t, "itemshelf", 1000, 360, func(ctx ItemsCtx) {
+		ItemShelf(shelf, "New for You", mixed, ctx, ItemShelfOpts{First: true})
 	}, func(a *itemsApp, tt *ui.Tester) {
 		r, _ := tt.Find("Soft Machines") // the tile
-		tt.Move(r.X+r.W/2, r.Y+r.H/3)
+		tt.MoveTo(pt(r.X+r.W/2, r.Y+r.H/3))
 	})
 }
 

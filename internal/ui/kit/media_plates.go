@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -113,10 +114,15 @@ func plateScrim(s, f float32) float32 {
 	return s * f / (1 - s + s*f)
 }
 
+// platesState is what the layer's paint draws, and what its bookkeeping keeps
+// between the changes of its options and the arrival of its pictures.
 type platesState struct {
-	built bool
-	// known: the plate's picture was ready in a build; ready: when it
-	// arrived, if after the layer showed (it fades in from then), else zero.
+	opts   PlatesOpts
+	covers []*cover // one per plate: nil for none
+	built  bool
+	// known: the plate's picture was ready when the layer was made or its
+	// options changed; ready: when it arrived, if after the layer showed (it
+	// fades in from then), else zero.
 	known []bool
 	ready []time.Time
 }
@@ -127,6 +133,10 @@ type platesState struct {
 // place the returned element as any box, and mask it (MaskLinearGradient,
 // Masks) to dissolve it where words will stand.
 //
+// opts gives the layer's options and is followed: what it reads (the plates,
+// when the layer fades) changes the layer in place, which asks the loader for
+// the pictures of new plates and lets go of those that went.
+//
 // Pictures are decoded once, at the size they show, off the main thread by
 // the loader, and kept; nothing is blurred, scaled or composed while
 // painting. A picture that has not arrived shows nothing (never a
@@ -136,77 +146,119 @@ type platesState struct {
 // paint only when a picture has moved by a device pixel (kit.AmbientFrames
 // at the most), never a build. Reduce effects draws nothing. It takes no
 // input and is hidden from assistive technology.
-func Plates(c *ui.Context, l *ArtLoader, o PlatesOpts) ui.Element {
-	box := ui.Box(c).IgnoreInput(true).AccessHidden(true)
-	if theme.ReduceEffects() || l == nil {
+func Plates(l *ArtLoader, opts func() PlatesOpts) ui.Element {
+	c := ui.Current()
+	box := ui.Box().IgnoreInput(true).AccessHidden(true)
+	if l == nil {
 		return box
 	}
-	v := l.view(c)
-	st := ui.Local(box, "plates", func() platesState { return platesState{} })
-	n := len(o.Plates)
-	if len(st.known) != n {
-		// Other plates (the window's size changed): what is ready shows
-		// whole, as on a first build.
-		st.known, st.ready, st.built = make([]bool, n), make([]time.Time, n), false
-	}
-	rank := rankBuilt
-	if box.InView() {
-		rank = rankView
-	}
-	now := c.Now()
-	covers := make([]*cover, n)
-	for i, pl := range o.Plates {
-		var cv *cover
-		switch {
-		case pl.Src == "":
-		case pl.Blur:
-			cv = l.backdrop(c, BackdropURL(pl.Src))
-		default:
-			cv = l.cover(v, rank, pl.Src, pl.Rect.W, pl.Rect.W)
+	v := l.view()
+	var st platesState
+	inView := box.InView(ui.InViewOptions{})
+	changed := ui.NewSignal(0) // the plates were asked for anew
+	ui.WatchFunc(func() PlatesOpts {
+		l.scaleVer.Track()
+		o := opts()
+		if theme.CurrentLook().ReduceEffects {
+			o = PlatesOpts{Hold: true} // nothing is drawn, and nothing asked for
 		}
-		covers[i] = cv
-		if !st.known[i] && cv.bitmap() != nil {
-			st.known[i] = true
-			if st.built && !o.Hold && !theme.ReducedMotion() {
-				st.ready[i] = now
+		return o
+	}, func(o, _ PlatesOpts) {
+		n := len(o.Plates)
+		if len(st.known) != n {
+			// Other plates (the window's size changed): what is ready shows
+			// whole, as on a first build.
+			st.known, st.ready, st.built = make([]bool, n), make([]time.Time, n), false
+		}
+		st.opts, st.covers = o, make([]*cover, n)
+		rank := rankBuilt
+		if inView.Peek() {
+			rank = rankView
+		}
+		for i, pl := range o.Plates {
+			switch {
+			case pl.Src == "":
+			case pl.Blur:
+				st.covers[i] = l.backdrop(BackdropURL(pl.Src))
+			default:
+				st.covers[i] = l.cover(v, rank, pl.Src, pl.Rect.W, pl.Rect.W)
 			}
 		}
-	}
-	if !o.Hold {
-		st.built = true
-	}
-	plates, known, ready := o.Plates, slices.Clone(st.known), slices.Clone(st.ready)
-	in, out, hold, drift, scrim := o.In, o.Out, o.Hold, o.Drift, o.Scrim
+		held := slices.Clone(st.covers)
+		for _, cv := range held {
+			l.hold(cv, c)
+		}
+		ui.OnCleanup(func() {
+			for _, cv := range held {
+				l.release(cv, c)
+			}
+		})
+		changed.Update(func(n int) int { return n + 1 })
+	}, nil)
+	// A picture that arrives is known from then, and fades in if the layer
+	// has shown already.
+	ui.Effect(func() {
+		changed.Get()
+		for _, cv := range st.covers {
+			if cv != nil {
+				cv.ver.Track()
+			}
+		}
+		now := c.Now()
+		for i, cv := range st.covers {
+			if !st.known[i] && cv.bitmap() != nil {
+				st.known[i] = true
+				if st.built && !st.opts.Hold && !theme.ReducedMotion() {
+					st.ready[i] = now
+				}
+			}
+		}
+		if !st.opts.Hold {
+			st.built = true
+		}
+		box.Repaint()
+	})
+	// What the screen shows is wanted before the rest of the page.
+	ui.Watch(inView.Get, func(in, _ bool) {
+		if !in {
+			return
+		}
+		for i, cv := range st.covers {
+			if cv != nil && !st.opts.Plates[i].Blur {
+				l.want(cv, rankView)
+			}
+		}
+	})
 	ease := theme.Current().Motion["backdrop"].Ease
 	ground := theme.C("ground")
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		l.painted(v, p.Scale())
-		if hold {
+		l.noteScale(v, p.Scale())
+		if st.opts.Hold {
 			return
 		}
 		at := p.Now()
-		f, fading := plateFade(at, in, out, ease)
+		f, fading := plateFade(at, st.opts.In, st.opts.Out, ease)
 		if f <= 0 && !fading {
 			return
 		}
 		var dx, dy float32
-		if drift != nil {
+		if drift := st.opts.Drift; drift != nil {
 			var next time.Duration
 			dx, dy, next = drift.at(at, p.Scale())
 			if next <= time.Second/framesSoftware {
 				AmbientFrames(p)
 			} else {
-				p.After(next)
+				p.RepaintAfter(next)
 			}
 		}
 		p.Clip(r, 0, func() {
-			for i, pl := range plates {
-				cv := covers[i]
-				if !known[i] || cv.bitmap() == nil {
+			for i, pl := range st.opts.Plates {
+				cv := st.covers[i]
+				if !st.known[i] || cv.bitmap() == nil {
 					continue
 				}
 				a := pl.Alpha * f
-				if t := ready[i]; !t.IsZero() {
+				if t := st.ready[i]; !t.IsZero() {
 					k, moving := plateFade(at, t, time.Time{}, ease)
 					a *= k
 					fading = fading || moving
@@ -223,7 +275,7 @@ func Plates(c *ui.Context, l *ArtLoader, o PlatesOpts) ui.Element {
 				drawPlate(p, dst, cv, a)
 			}
 		})
-		if s := plateScrim(scrim, f); s > 0 {
+		if s := plateScrim(st.opts.Scrim, f); s > 0 {
 			p.Fill(r, ground.Alpha(s), 0)
 		}
 		if fading {
@@ -241,32 +293,41 @@ func drawPlate(p *ui.Painter, dst ui.Rect, cv *cover, a float32) {
 		return
 	}
 	cv.drawn()
-	var tint ui.Color
+	var tint style.Color
 	if a < 1 {
-		tint = ui.Color{R: 255, G: 255, B: 255, A: max(1, uint8(a*255+0.5))}
+		tint = style.RGBA(255, 255, 255, a)
 	}
 	p.ImageRegion(bmp, ui.Rect{}, dst, ui.ImageOptions{Tint: tint})
 }
 
 // PrefetchPlates has the loader fetch and decode the pictures of plates
 // before a Plates shows them, as PrefetchArtwork does for Artwork: the same
-// sizes, so showing them asks for nothing more. Call it in every build
-// while they are worth having.
-func PrefetchPlates(c *ui.Context, l *ArtLoader, plates []Plate) {
+// sizes, so showing them asks for nothing more. Call it in a component's body,
+// or in a ui.Watch's apply for plates that change, for as long as they are
+// worth having: they are let go of with it.
+func PrefetchPlates(l *ArtLoader, plates []Plate) {
 	if l == nil || theme.ReduceEffects() {
 		return
 	}
-	v := l.view(c)
-	l.begin(v)
-	for _, pl := range plates {
-		switch {
-		case pl.Src == "":
-		case pl.Blur:
-			if src := BackdropURL(pl.Src); src != "" {
-				l.ask(v, artKey{src: src}, rankAhead)
+	c := ui.Current()
+	v := l.view()
+	ui.Watch(func() float32 {
+		l.scaleVer.Track()
+		return l.scaleOf(v)
+	}, func(float32, float32) {
+		for _, pl := range plates {
+			var cv *cover
+			switch {
+			case pl.Src == "":
+			case pl.Blur:
+				if src := BackdropURL(pl.Src); src != "" {
+					cv = l.ask(artKey{src: src}, rankAhead)
+				}
+			default:
+				cv = l.cover(v, rankAhead, pl.Src, pl.Rect.W, pl.Rect.W)
 			}
-		default:
-			l.cover(v, rankAhead, pl.Src, pl.Rect.W, pl.Rect.W)
+			l.hold(cv, c)
+			ui.OnCleanup(func() { l.release(cv, c) })
 		}
-	}
+	})
 }

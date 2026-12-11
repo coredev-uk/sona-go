@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 )
 
@@ -20,20 +22,20 @@ func TestWheelOverTheViewsVolumeChangesItAndWakesTheControls(t *testing.T) {
 			t.Fatalf("no %q: %q", over, r.tt.Texts())
 		}
 		x, y := b.X+b.W/2, b.Y+b.H/2
-		r.tt.Move(x, y)
+		r.tt.MoveTo(ui.Point{X: x, Y: y})
 		r.pictures(500 * time.Millisecond)
 		r.pictures(4 * time.Second)
-		if r.v.view.alpha != 0 {
-			t.Fatalf("over %s: the controls did not fade: %v", over, r.v.view.alpha)
+		if r.v.view.alpha() != 0 {
+			t.Fatalf("over %s: the controls did not fade: %v", over, r.v.view.alpha())
 		}
 		before := r.env.Play.State().Volume
-		r.tt.Wheel(x, y, 0, -40)
+		r.tt.Wheel(ui.Point{X: x, Y: y}, 0, -40, false, 0)
 		r.tt.Advance(400 * time.Millisecond)
 		if v := r.env.Play.State().Volume; math.Abs(v-(before+kit.WheelNotch)) > 1e-9 {
 			t.Errorf("over %s: volume %v, want %v", over, v, before+kit.WheelNotch)
 		}
-		if r.v.view.alpha != 1 {
-			t.Errorf("over %s: the controls stayed faded: %v", over, r.v.view.alpha)
+		if r.v.view.alpha() != 1 {
+			t.Errorf("over %s: the controls stayed faded: %v", over, r.v.view.alpha())
 		}
 		r.svc.Wait(t, 1)
 	}

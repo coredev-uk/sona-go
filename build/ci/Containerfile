@@ -28,16 +28,24 @@ ENV DEBIAN_FRONTEND=noninteractive
 # what a container job's actions need (git for checkout, tar and zstd for
 # actions/cache, node for JavaScript actions on Forgejo, jq for the scripts,
 # curl for the Go download).
+#
+# MyGo loads GTK 4 (>= 4.14) and the Vulkan loader by soname (purego), so the
+# build needs no GTK headers: libgtk-4-1 and libvulkan1 are the libraries the
+# e2e job's app opens. The image has no Vulkan driver: with no device MyGo
+# draws on GSK's Cairo renderer (it never uses lavapipe unless MYGO_GPU=1),
+# and the UI tests run with MYGO_GPU=0. libepoxy and libEGL/libGL stay for the
+# GL fallbacks MyGo still dlopens. AT-SPI is the bus launcher and registry
+# only: GTK 4 bridges accessibility over D-Bus, with no libatk-bridge.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git jq tar zstd xz-utils nodejs \
       build-essential pkg-config \
-      libgtk-3-dev libayatana-appindicator3-dev libepoxy-dev libgl-dev \
+      libgtk-4-1 libvulkan1 libepoxy-dev libgl-dev \
       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
       gstreamer1.0-libav gstreamer1.0-tools gstreamer1.0-pipewire \
       pipewire pipewire-bin wireplumber \
       sway wtype \
-      dbus dbus-daemon dbus-bin at-spi2-core libatk-bridge2.0-0t64 \
+      dbus dbus-daemon dbus-bin at-spi2-core \
       libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core \
       zsh \
     && rm -rf /var/lib/apt/lists/*

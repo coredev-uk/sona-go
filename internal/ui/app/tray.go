@@ -91,7 +91,7 @@ func (s trayState) view() trayView {
 }
 
 // tray is Sona's icon in the menu bar (macOS) or the notification area
-// (libayatana-appindicator3 on Linux): transport, private listening, the
+// (a StatusNotifierItem on Linux): transport, private listening, the
 // windows and Quit. A primary click shows Sona where the desktop has one
 // (KDE, GNOME's double click), else opens the menu. It follows the
 // playback mirror, private listening, the mini player and the language.

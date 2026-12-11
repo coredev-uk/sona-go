@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -76,23 +77,24 @@ func sbSetupWith(t *testing.T, tree services.PlaylistTree, pins []services.Pin, 
 	return e
 }
 
-func (e *sbEnv) view(c *ui.Context) {
+func (e *sbEnv) view() {
+	c := ui.Current()
 	c.DisableAnimations()
-	ui.Row(c).Children(func() {
-		ui.Column(c.Key("sidebar")).Width(232).Children(func() { e.p.sidebarSection(c) })
-		ui.Column(c.Key("tools")).Width(260).Padding(12).Children(func() {
-			kit.DragItem(c, kit.DragOpts{
+	ui.Row().Children(func() {
+		ui.Column().Key("sidebar").Style(style.Width(232)).Children(func() { e.p.sidebarSection() })
+		ui.Column().Key("tools").Style(style.Width(260), style.Padding(12)).Children(func() {
+			kit.DragItem(kit.DragOpts{
 				Key:     "src",
 				Row:     true,
 				Payload: func() *kit.DragPayload { return e.payload },
-				Outer:   func(w ui.Element) { w.Size(160, 40) },
-				Source:  func(s ui.Element) { s.Padding(8) },
-			}, func(w, s ui.Element) { ui.Text(c, "Dragged") })
+				Outer:   func(w ui.Element) { w.Style(style.Width(160), style.Height(40)) },
+				Source:  func(s ui.Element) { s.Style(style.Padding(8)) },
+			}, func(w, s ui.Element) { ui.Text("Dragged") })
 		})
 	})
-	e.p.dialogHost(c)
-	kit.Toaster(c)
-	kit.ConfirmHost(c)
+	e.p.dialogHost()
+	kit.Toaster()
+	kit.ConfirmHost()
 }
 
 // sbLibrary is v0.2.0's test tree: a folder Running holding Tempo, two
@@ -127,7 +129,7 @@ func sbPlaylistPins(ids ...string) []services.Pin {
 // shows draws until every text is on screen.
 func (e *sbEnv) shows(texts ...string) {
 	e.t.Helper()
-	e.tt.Until("texts "+strings.Join(texts, ", "), e.tt.Shows(texts...))
+	e.tt.Until("texts "+strings.Join(texts, ", "), named(e.tt, texts...))
 }
 
 // settle runs what is posted and draws, so a menu's chosen row has run.
@@ -223,7 +225,7 @@ func (e *sbEnv) grab(payload *kit.DragPayload) {
 	// The drag engine is the process's: a test that ends with a drag still
 	// going must not leave it to the next.
 	e.t.Cleanup(func() {
-		e.tt.Release(e.atX, e.atY)
+		e.tt.Release(ui.Point{X: e.atX, Y: e.atY})
 		e.tt.Frame()
 		e.tt.Frame()
 		if kit.DragActive(nil) {
@@ -231,7 +233,7 @@ func (e *sbEnv) grab(payload *kit.DragPayload) {
 		}
 	})
 	x, y := e.center("Dragged")
-	e.tt.Press(x, y)
+	e.tt.Press(ui.Point{X: x, Y: y}, 0)
 	e.tt.Move(x+4, y)
 	e.tt.Move(x+10, y)
 	e.tt.Move(x+14, y)
@@ -255,7 +257,7 @@ func (e *sbEnv) over(s string) {
 // drop lets go where the pointer is.
 func (e *sbEnv) drop() {
 	e.t.Helper()
-	e.tt.Release(e.atX, e.atY)
+	e.tt.Release(ui.Point{X: e.atX, Y: e.atY})
 	e.tt.Frame()
 	e.tt.Frame()
 }
@@ -274,7 +276,7 @@ func (e *sbEnv) closeDialog() {
 	e.t.Helper()
 	e.tt.Key(0, ui.KeyEscape)
 	e.settle()
-	if e.p.dialogs.open {
+	if e.p.dialogs.isOpen() {
 		e.t.Fatal("Escape did not close the dialog")
 	}
 }

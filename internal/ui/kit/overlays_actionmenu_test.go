@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -43,24 +44,30 @@ type listApp struct {
 	am       *ActionMenus
 	scope    *fakeScope
 	rows     []Item
+	rowsSig  *ui.Signal[[]Item]
+	selSig   *ui.Signal[[]int] // the rows selected, drawn on the active tone
+	ctx      *ui.Context
 	ran      []string
 	bulkRuns [][]string
 	bulkIdx  [][]int
 	loads    atomic.Int32
-	dialog   bool
+	dialog   *ui.Signal[bool]
 	posted   chan func()
 	rated    int
-	// order, when set, is the container's Order: where each row is in it.
-	order []int
+	// conts are the rows' containers; setOrder gives them an Order: where each
+	// row is in the collection.
+	conts []*ActionContainer
 	gate  chan struct{} // when set, the rating loads wait for it
 }
 
 func newListApp(t *testing.T) (*listApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	a := &listApp{posted: make(chan func(), 16)}
+	a := &listApp{posted: make(chan func(), 16), dialog: ui.NewSignal(false)}
 	a.rows = []Item{song("Airbag"), song("Paranoid Android"), song("Karma Police")}
+	a.rowsSig = ui.NewSignalFunc(a.rows, nil)
+	a.selSig = ui.NewSignalFunc([]int(nil), slices.Equal)
 	rd := MenuData{ID: "rating", Load: func(ctx context.Context, items []Item) any {
 		a.loads.Add(1)
 		if g := a.gate; g != nil {
@@ -86,7 +93,7 @@ func newListApp(t *testing.T) (*listApp, *ui.Tester) {
 		ActionDef{
 			ID: "playlists.rename", Target: KindSong, Group: GroupItem, Order: 40, Icon: "pencil",
 			Label: func(*ActionContext) string { return "Rename…" },
-			Run:   func(x *ActionContext) { a.dialog = true },
+			Run:   func(x *ActionContext) { a.dialog.Set(true) },
 		},
 		ActionDef{
 			ID: "library.favorite.song", Target: KindSong, Group: GroupRating, Order: 10, Icon: "star",
@@ -126,26 +133,43 @@ func newListApp(t *testing.T) (*listApp, *ui.Tester) {
 	return a, ui.NewTester(a.view, 560, 420)
 }
 
-func (a *listApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(4).Children(func() {
-		for i, it := range a.rows {
-			tgt := ActionTarget{
-				Item: it, Name: it.Name(), Key: it.ID(),
-				Container: &ActionContainer{Kind: "album", ID: "al-1", Index: i, Editable: true, Order: a.order},
-			}
-			row := ui.Row(c.Key("row:"+it.ID())).Focusable().Height(40).Width(480).Padding(0, 8).AlignItems(ui.Center).Label(it.Name())
-			if slices.Contains(a.scope.sel, i) {
-				row.Background(theme.C("active"))
-			}
+func (a *listApp) view() {
+	theme.Apply()
+	a.ctx = ui.Current()
+	ui.Column().Style(style.Padding(20), style.Gap(4)).Children(func() {
+		ui.For(a.rowsSig, func(it Item) string { return it.ID() }, func(it Item) {
+			index := func() int { return slices.IndexFunc(a.rows, func(r Item) bool { return r.ID() == it.ID() }) }
+			cont := &ActionContainer{Kind: "album", ID: "al-1", Index: index(), Editable: true}
+			a.conts = append(a.conts, cont)
+			tgt := ActionTarget{Item: it, Name: it.Name(), Key: it.ID(), Container: cont}
+			row := ui.Row().Key("row:"+it.ID()).Focusable().Style(style.Height(40), style.Width(480), style.Padding(0, 8), style.Align(style.Center),
+				style.Background(func() style.Color {
+					if slices.Contains(a.selSig.Get(), index()) {
+						return theme.C("active")
+					}
+					return style.Transparent
+				})).Label(it.Name())
 			row.Children(func() {
-				ui.Text(c, it.Name()).Grow(1)
-				a.am.Trigger(c, row, tgt, TriggerOpts{Visible: row.Hovered() || row.FocusWithin()})
+				ui.Text(it.Name()).Style(style.Grow(1))
+				a.am.Trigger(row, tgt, TriggerOpts{Visible: RowHover(row)})
 			})
-		}
+		})
 	})
-	a.am.Popup(c)
-	Dialog(c, &a.dialog, DialogOpts{Title: "Rename song"}, func() {})
+	a.am.Popup()
+	Dialog(a.dialog, DialogOpts{Title: "Rename song"}, func() {})
+}
+
+// selectRows selects the rows i, as the list's selection does.
+func (a *listApp) selectRows(i ...int) {
+	a.scope.sel = i
+	a.selSig.Set(i)
+}
+
+// setOrder tells every row's container where its rows are in the collection.
+func (a *listApp) setOrder(order []int) {
+	for _, c := range a.conts {
+		c.Order = order
+	}
 }
 
 // drain runs what the registry's poster queued (menu data loaded off the
@@ -285,15 +309,15 @@ func TestShiftF10OpensFromKeyboardOnFirstRowAndEscapeReturnsFocusToRow(t *testin
 
 // headerView is one item's always-visible header trigger, the way a
 // collection page draws its "More for <name>" button.
-func (a *listApp) headerView(c *ui.Context) {
-	theme.Apply(c)
+func (a *listApp) headerView() {
+	theme.Apply()
 	it := a.rows[0]
 	tgt := ActionTarget{Item: it, Name: it.Name(), Key: it.ID()}
-	head := ui.Column(c).Padding(20).Gap(4)
+	head := ui.Column().Style(style.Padding(20), style.Gap(4))
 	head.Children(func() {
-		a.am.Trigger(c, head, tgt, TriggerOpts{Header: true})
+		a.am.Trigger(head, tgt, TriggerOpts{Header: true})
 	})
-	a.am.Popup(c)
+	a.am.Popup()
 }
 
 // The header trigger is a tab stop: the keyboard reaches it, Enter or Space
@@ -364,12 +388,12 @@ func TestChosenActionThatOpensADialogReturnsFocusToTheRow(t *testing.T) {
 	_ = tt.Click("Rename…")
 	tt.Frame()
 	tt.Frame()
-	if !a.dialog || !tt.HasText("Rename song") {
-		t.Fatalf("the action did not open its dialog (dialog %v)", a.dialog)
+	if !a.dialog.Peek() || !tt.HasText("Rename song") {
+		t.Fatalf("the action did not open its dialog (dialog %v)", a.dialog.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if a.dialog {
+	if a.dialog.Peek() {
 		t.Fatal("Escape did not close the dialog")
 	}
 	if !tt.Focused("Karma Police") {
@@ -379,7 +403,7 @@ func TestChosenActionThatOpensADialogReturnsFocusToTheRow(t *testing.T) {
 
 func TestMultiSelectionMenuListsBulkActionsAndRunsOnce(t *testing.T) {
 	a, tt := newListApp(t)
-	a.scope.sel = []int{0, 2}
+	a.selectRows(0, 2)
 	tt.Frame()
 	if err := tt.RightClick("Karma Police"); err != nil {
 		t.Fatal(err)
@@ -410,8 +434,8 @@ func TestMultiSelectionMenuListsBulkActionsAndRunsOnce(t *testing.T) {
 // order, and a bulk action is handed the places in the collection.
 func TestBulkActionGetsTheContainersPlacesNotTheRows(t *testing.T) {
 	a, tt := newListApp(t)
-	a.order = []int{7, 3, 5} // the rows are items 7, 3 and 5 of the collection
-	a.scope.sel = []int{0, 2}
+	a.setOrder([]int{7, 3, 5}) // the rows are items 7, 3 and 5 of the collection
+	a.selectRows(0, 2)
 	tt.Frame()
 	if err := tt.RightClick("Karma Police"); err != nil {
 		t.Fatal(err)
@@ -428,7 +452,7 @@ func TestBulkActionGetsTheContainersPlacesNotTheRows(t *testing.T) {
 
 func TestRowOutsideTheSelectionActsOnItself(t *testing.T) {
 	a, tt := newListApp(t)
-	a.scope.sel = []int{0, 2}
+	a.selectRows(0, 2)
 	tt.Frame()
 	if err := tt.RightClick("Paranoid Android"); err != nil {
 		t.Fatal(err)
@@ -461,15 +485,52 @@ func TestKindsWithoutActionsGetNoTrigger(t *testing.T) {
 	a, tt := newListApp(t)
 	a.rows = append(a.rows, StationItem(services.Station{ID: "st", Name: "Live"}))
 	a.scope.rows = a.rows
+	a.rowsSig.Set(a.rows)
 	tt.Frame()
 	if _, ok := tt.Find("More for Live"); ok {
 		t.Error("a trigger for a kind with no registered actions")
 	}
 }
 
+// A row made before an action is registered for its kind (an add-on starting,
+// the developer tools turning on) gets its button as it is, and loses it when
+// the action goes.
+func TestTriggerFollowsTheRegistry(t *testing.T) {
+	a, tt := newListApp(t)
+	a.rows = append(a.rows, StationItem(services.Station{ID: "st", Name: "Live"}))
+	a.scope.rows = a.rows
+	a.rowsSig.Set(a.rows)
+	tt.Frame()
+	if _, ok := tt.Find("More for Live"); ok {
+		t.Fatal("a trigger for a kind with no registered actions")
+	}
+	def := ActionDef{
+		ID: "addon.station", Target: KindStation, Group: GroupAddon, Icon: "radio",
+		Label: func(*ActionContext) string { return "From an add-on" },
+		Run:   func(*ActionContext) {},
+	}
+	a.reg.Register(def)
+	a.drain(t, tt, 1)
+	if _, ok := tt.Find("More for Live"); !ok {
+		t.Fatal("the row did not get its button once an action was registered")
+	}
+	if err := tt.RightClick("Live"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.am.IsOpen() || !tt.HasText("From an add-on") {
+		t.Errorf("the registered action is not in the menu: %q", tt.Texts())
+	}
+	a.am.Close()
+	a.reg.ReplacePrefix("addon.")
+	a.drain(t, tt, 1)
+	if _, ok := tt.Find("More for Live"); ok {
+		t.Error("the button stayed after its action was removed")
+	}
+}
+
 func TestMenuDataWithASynchronousPosterDoesNotRace(t *testing.T) {
 	a, tt := newListApp(t)
-	a.reg.SetPoster(func(fn func()) { fn() }) // as a test Poster does: on the load goroutine
+	a.reg.SetPoster(func(fn func()) { a.ctx.Post(fn) }) // as the shell's Poster does: from the load goroutine to the main thread
 	_ = tt.Click("More for Airbag")
 	deadline := time.Now().Add(hangGuard)
 	for !tt.HasText("Undo favourite") {

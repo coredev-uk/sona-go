@@ -356,3 +356,8 @@ func (d *gstDecoder) Close() error {
 	C.motion_close(d.m)
 	return nil
 }
+
+// MainThreadOpen is whether OpenMotionFile makes its player on the main thread
+// (a system's video player, which MyGo's signals belong to) and not off it (a
+// clip, which blocks as it decodes its first frame).
+const MainThreadOpen = false

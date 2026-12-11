@@ -3,6 +3,7 @@ package kit
 import (
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -45,8 +46,10 @@ type TrackShelfOpts struct {
 // click, Enter or the cover's play button plays from that song with the shelf's
 // songs as the queue, labelled by the title. A song that cannot play (or is
 // withheld from a restricted account) is dimmed and does nothing. The song
-// playing (ctx.Current) shows the equaliser over its cover.
-func TrackShelf(c *ui.Context, st *TrackShelfState, items []services.Item, ctx ItemsCtx, o TrackShelfOpts) {
+// playing (ctx.Current) shows the equaliser over its cover. items is a slice,
+// or a function, signal or memo of one, which the shelf follows.
+func TrackShelf[V ui.ListValue[services.Item]](st *TrackShelfState, items V, ctx ItemsCtx, o TrackShelfOpts) {
+	get := listOf[services.Item](items)
 	rows := o.Rows
 	if rows <= 0 {
 		rows = 4
@@ -55,53 +58,78 @@ func TrackShelf(c *ui.Context, st *TrackShelfState, items []services.Item, ctx I
 	if o.More != "" {
 		so.More = func() { ctx.nav(o.More) }
 	}
-	Shelf(c, so, func() {
-		grid := ui.Grid(c.Key("kit.tracks")).GapX(trackGapX).Role(ui.RoleList).Label(o.Title)
-		width := st.width.Track(c, grid)
-		cols := 1
-		if width > 0 {
-			cols, _ = CoverColumns(width, trackMin)
-			grid.Columns(cols)
-		}
-		grid.Children(func() {
-			if width <= 0 {
-				ui.Box(c).Height(1) // the first frame measures; the next builds the rows
-				return
+	Shelf(so, func() {
+		grid := ui.Box().Style(style.GapX(trackGapX)).Role(ui.RoleList).Label(o.Title)
+		width := st.width.Track(grid)
+		cols := ui.NewMemo(func() int {
+			if w := width(); w > 0 {
+				c, _ := CoverColumns(w, trackMin)
+				return c
 			}
-			songs := make([]*services.Song, 0, len(items))
-			for i := range items {
-				if items[i].Song != nil {
-					songs = append(songs, items[i].Song)
+			return 1
+		})
+		// The songs the shelf plays, and those it shows: as many as its columns hold.
+		songs := ui.NewMemoFunc(func() []*services.Song {
+			list := get()
+			out := make([]*services.Song, 0, len(list))
+			for i := range list {
+				if list[i].Song != nil {
+					out = append(out, list[i].Song)
 				}
 			}
-			shown := songs[:min(len(songs), cols*rows)]
-			down := min(rows, len(shown))
+			return out
+		}, nil)
+		shown := ui.NewMemoFunc(func() []trackShelfSong {
+			all := songs.Get()
+			n := min(len(all), cols.Get()*rows)
+			out := make([]trackShelfSong, n)
+			for i := range n {
+				out[i] = trackShelfSong{i, all[i]}
+			}
 			st.Sel.Hold = collectionsHold(ctx.Menus, nil)
-			st.Sel.Rows(KeysOf(len(shown), func(i int) string { return shown[i].ID }), nil)
-			for i, song := range shown {
-				// Filled down each column, so Tab follows the eye.
-				play := func() {
-					all := make([]services.Song, len(songs))
-					for j, s := range songs {
-						all[j] = *s
+			st.Sel.Rows(KeysOf(n, func(i int) string { return all[i].ID }), nil)
+			return out
+		}, nil)
+		down := ui.NewMemo(func() int { return max(1, min(rows, len(shown.Get()))) })
+		grid.Style(style.Columns(func() style.TrackList { return style.Repeat(cols.Get(), style.Fr(1)) }))
+		grid.Children(func() {
+			// The first frame measures; the next makes the rows.
+			keptShow(func() bool { return width() > 0 }, func() {
+				keptFor(shown, func(x trackShelfSong) string { return strconv.Itoa(x.i) + ":" + x.song.ID }, func(x trackShelfSong) {
+					// Filled down each column, so Tab follows the eye.
+					play := func() {
+						all := songs.Peek()
+						list := make([]services.Song, len(all))
+						for j, s := range all {
+							list[j] = *s
+						}
+						ctx.Players.PlaySongList(list, x.i, o.Title)
 					}
-					ctx.Players.PlaySongList(all, i, o.Title)
+					trackRow(&st.Sel, *x.song, x.i, play, ctx,
+						func() int { return x.i/down.Get() + 1 }, func() int { return x.i%down.Get() + 1 })
+				})
+				if ctx.Menus != nil && !ctx.NoPopup {
+					ctx.Menus.Popup()
 				}
-				trackRow(c, &st.Sel, *song, i, play, ctx, i/down, i%down)
-			}
-			if ctx.Menus != nil && !ctx.NoPopup {
-				ctx.Menus.Popup(c)
-			}
+			})
 		})
 		st.Sel.OutsidePress(grid)
 	})
 }
 
+// trackShelfSong is a song shown and its place among those.
+type trackShelfSong struct {
+	i    int
+	song *services.Song
+}
+
 // trackRow is one song: a 40 DIP cover, the title with its explicit mark, the
-// artist and the song's menu. play starts the queue from it.
-func trackRow(c *ui.Context, sel *Selection, song services.Song, i int, play func(), ctx ItemsCtx, col, rowAt int) {
+// artist and the song's menu. play starts the queue from it; col and rowAt say
+// its column and row of the grid, from 1.
+func trackRow(sel *Selection, song services.Song, i int, play func(), ctx ItemsCtx, col, rowAt func() int) {
+	c := ui.Current()
 	tk := theme.Current()
-	current := SongIsCurrent(&song, ctx.Current)
+	current := ui.NewMemo(func() bool { return SongIsCurrent(&song, ctx.current()) })
 	withheld := ctx.Restricted && song.Explicit
 	disabled := !song.Playable || withheld
 
@@ -109,74 +137,94 @@ func trackRow(c *ui.Context, sel *Selection, song services.Song, i int, play fun
 	if song.IsUpload() {
 		name = UploadedLabel(name)
 	}
-	row := ui.Row(c.Key(strconv.Itoa(i) + ":" + song.ID)).Height(trackRowH).MinWidth(0).Gap(12).PaddingX(8).
-		Radius(tk.Radius["md"]).Focusable().Role(ui.RoleListItem).Label(name).ColumnStart(col + 1).RowStart(rowAt + 1)
+	row := ui.Row().Style(style.Height(trackRowH), style.MinWidth(0), style.Gap(12), style.Padding(0, 8, 0, 8), style.Radius(tk.Radius["md"]),
+		style.ColumnStart(col), style.RowStart(rowAt)).Focusable().Role(ui.RoleListItem).Label(name)
 	hot := HoverRow(row)
-	if run := sel.Run(i); run != RunNone {
-		row.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(r, theme.C("ink").Alpha(0.12), tk.Radius["md"]) })
-		row.Checked(true)
-	}
+	key := song.ID
+	row.Checked(func() bool { return sel.Selected(key) })
+	plate := theme.C("ink").Alpha(0.12)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if sel.Set().PeekHas(key) {
+			p.Fill(r, plate, tk.Radius["md"])
+		}
+	})
+	ui.Effect(func() {
+		sel.Selected(key)
+		row.Repaint()
+	})
 	if disabled {
-		row.Opacity(0.5)
+		row.Style(style.Opacity(0.5))
 	}
 	if withheld {
-		row.Tooltip(i18n.T("Explicit content is restricted on this account"))
+		row.Tooltip(i18n.T("Explicit content is restricted on this account")) // also its description
 	}
 	// Only the row itself takes the keys: the cover's play button and the
 	// artist link are not tab stops.
-	if row.Clicked() {
-		sel.Click(i, ModsOf(row.ClickModifiers()))
-	}
-	sel.Keys(row, i)
-	if !disabled && (row.DoubleClicked() || row.Shortcut(0, ui.KeyEnter)) {
-		play()
-	}
+	row.OnClick(func() { sel.Click(i, ModsOf(c.Modifiers())) })
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 && !disabled {
+			play()
+		}
+	})
+	row.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyEnter && ev.Mods == 0 && row.Focused() {
+			if !disabled {
+				play()
+			}
+			return true
+		}
+		return false
+	})
+	sel.Keys(row, func() int { return i })
 
 	var links []ui.Element
 	row.Children(func() {
-		ui.Box(c.Key("art")).Size(trackArt, trackArt).Shrink(0).Children(func() {
-			itemsArtwork(c, ctx.Art, song.Art.Small, trackArt, ArtOpts{Edge: true})
+		ui.Box().Style(style.Width(trackArt), style.Height(trackArt), style.NoShrink(true)).Children(func() {
+			itemsArtwork(ctx.Art, song.Art.Small, trackArt, ArtOpts{Edge: true})
 			wash := ArtworkWash(false)
-			switch {
-			case current:
-				ui.Row(c.Key("now")).Absolute().Left(0).Top(0).Size(trackArt, trackArt).Center().Radius(tk.Radius["sm"]).
-					Background(wash).IgnoreInput(true).Children(func() { EqualiserBars(c, ctx.Playing, ctx.Motion) })
-			case !disabled:
-				btn := ui.Row(c.Key("play")).Absolute().Left(0).Top(0).Size(trackArt, trackArt).Center().Radius(tk.Radius["sm"]).
-					Background(wash).TextColor(theme.C("ink")).Role(ui.RoleButton).Label(i18n.T("Play {name}", "name", name)).
-					Cursor(ui.CursorPointer)
+			keptShow(current, func() {
+				ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(trackArt), style.Height(trackArt),
+					style.Align(style.Center), style.Justify(style.Center), style.Radius(tk.Radius["sm"]), style.Background(wash)).
+					IgnoreInput(true).Children(func() { EqualiserBars(ctx.playingFn(), ctx.Motion) })
+			}, func() {
+				if disabled {
+					return
+				}
+				btn := ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(trackArt), style.Height(trackArt),
+					style.Align(style.Center), style.Justify(style.Center), style.Radius(tk.Radius["sm"]), style.Background(wash),
+					style.TextColor(theme.C("ink")), style.Cursor(style.CursorPointer)).
+					Role(ui.RoleButton).Label(i18n.T("Play {name}", "name", name))
 				// Hover or keyboard focus shows it, over the press duration:
 				// the button stays in the tree at rest.
-				Fade(btn, row.Hovered() || row.FocusWithin())
-				btn.Children(func() { PlayGlyph(c, 16, theme.GlyphOpts{Color: theme.C("ink"), Inherit: true}) })
-				if btn.Clicked() {
-					play()
-				}
-			}
+				Fade(btn, hot)
+				btn.Children(func() { PlayGlyph(16, theme.GlyphOpts{Color: theme.C("ink"), Inherit: true}) })
+				btn.OnClick(play)
+			})
 		})
 
-		ui.Column(c.Key("text")).Grow(1).MinWidth(0).Children(func() {
-			sub := tk.Type["sub"]
+		ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 			ink := theme.C("ink")
-			if current {
-				ink = theme.C("play-ink")
-			}
-			ui.Row(c.Key("name")).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				theme.StyleText(ui.Text(c, song.Name), "label").
-					TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				theme.StyleText(ui.Text(song.Name), "label").
+					Style(style.TextColor(ink), style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
+						style.Dynamic(theme.Within(func() style.Attr {
+							if current.Get() {
+								return style.TextColor(theme.C("play-ink"))
+							}
+							return style.Attr{}
+						})))
 				if song.Explicit {
-					ExplicitMark(c.Key("explicit"))
+					ExplicitMark()
 				}
 				if song.IsUpload() {
-					UploadedBadge(c.Key("uploaded"))
+					UploadedBadge()
 				}
 			})
 			var open func(id string)
-			artists := ctx.Artists.OfSong(song)
 			if ctx.HasRoute == nil || ctx.HasRoute("/artist/x") {
 				open = func(id string) {
 					name := song.Artist
-					for _, a := range artists {
+					for _, a := range ctx.Artists.OfSong(song) {
 						if a.ID == id {
 							name = a.Name
 						}
@@ -185,7 +233,7 @@ func trackRow(c *ui.Context, sel *Selection, song services.Song, i int, play fun
 					ctx.nav(itemsPage("/artist/", id))
 				}
 			}
-			ArtistLinks(c, artists, song.Artist, theme.C("ink-muted"), ArtistLinksOpts{
+			ArtistLinks(func() []services.Artist { return ctx.Artists.OfSong(song) }, song.Artist, theme.C("ink-muted"), ArtistLinksOpts{
 				Open: open, Static: true, Hover: theme.C("ink"),
 				// A link takes the pointer, so the row's menu is wired to it too.
 				Wire: func(e ui.Element) { links = append(links, e) },
@@ -198,13 +246,13 @@ func trackRow(c *ui.Context, sel *Selection, song services.Song, i int, play fun
 					return false
 				},
 				Style: func(e ui.Element) {
-					e.FontSize(sub.Size).FixedLineHeight(sub.LineHeight).SingleLine().TextAlign(ui.Start)
+					e.Style(theme.Type("sub"), style.SingleLine(true), style.TextAlign(style.Start))
 				},
 			})
 		})
 
 		if ctx.Menus != nil {
-			ctx.Menus.Trigger(c.Key("more"), row, ActionTarget{Item: SongItem(song), Name: song.Name}, TriggerOpts{Visible: hot}, links...)
+			ctx.Menus.Trigger(row, ActionTarget{Item: SongItem(song), Name: song.Name}, TriggerOpts{Visible: hot}, links...)
 		}
 	})
 }

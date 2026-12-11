@@ -87,7 +87,7 @@ type Env struct {
 	// ConcertsShelf builds Home's concerts shelf (the next shows near the
 	// chosen city); the concerts module sets it in its factory, so it is nil
 	// until then and a page that wants it builds nothing without it.
-	ConcertsShelf func(c *ui.Context, first bool)
+	ConcertsShelf func(first bool)
 	// NewReleasesShelf builds Home's "New from Artists You Love" shelf (the
 	// artist tracker's unread and upcoming releases; owned by
 	// features/newreleases, which sets it in its factory; nil until then and
@@ -95,7 +95,7 @@ type Env struct {
 	// itself while there is nothing to show; otherwise it calls frame with the
 	// shelf's title, its "See all" and its body, so Home sets the shelf in its
 	// own ruled head.
-	NewReleasesShelf func(c *ui.Context, frame func(title string, more func(), body func()))
+	NewReleasesShelf func(frame func(title string, more func(), body func()))
 	// Post runs fn on the main thread and redraws the windows: how a
 	// goroutine (a service call) hands its outcome to the view.
 	Post store.Poster
@@ -114,7 +114,7 @@ type Env struct {
 	// ArtistConcerts builds an artist page's "Upcoming concerts" (owned by
 	// features/concerts, which sets it in its factory; nil while that feature
 	// is not registered: build nothing). first marks the page's first shelf.
-	ArtistConcerts func(c *ui.Context, artistID string, first bool)
+	ArtistConcerts func(artistID string, first bool)
 	Log            *slog.Logger
 	Version        string
 	Dev            bool // a -tags dev build
@@ -137,13 +137,13 @@ type Point struct {
 
 type pointItem struct {
 	order int
-	build func(c *ui.Context)
+	build func()
 }
 
 // Add puts build in the point, after the pieces of a lower or equal order
 // (equal ones keep the order they were added in). Call it from a Factory,
 // on the main thread: nothing locks.
-func (p *Point) Add(order int, build func(c *ui.Context)) {
+func (p *Point) Add(order int, build func()) {
 	i := len(p.items)
 	for i > 0 && p.items[i-1].order > order {
 		i--
@@ -153,17 +153,18 @@ func (p *Point) Add(order int, build func(c *ui.Context)) {
 	p.items[i] = pointItem{order, build}
 }
 
-// Build builds every piece, in order, each one building nothing when it has
-// nothing to show.
-func (p *Point) Build(c *ui.Context) { p.BuildRange(c, 0, 1<<30) }
+// Build makes every piece, in order, where it is called. A piece runs once,
+// as a component: what comes and goes with state it makes with ui.Show,
+// ui.For or ui.Dynamic.
+func (p *Point) Build() { p.BuildRange(0, 1<<30) }
 
 // BuildRange builds the pieces whose order is from or more, and below to: a
 // feature that builds its own controls among the added ones (the player
 // bar's queue button, which Mini player and Equaliser follow).
-func (p *Point) BuildRange(c *ui.Context, from, to int) {
+func (p *Point) BuildRange(from, to int) {
 	for _, it := range p.items {
 		if it.order >= from && it.order < to {
-			it.build(c)
+			it.build()
 		}
 	}
 }
@@ -206,11 +207,12 @@ type NavItem struct {
 	Keys    []string      // default chords of its go-to shortcut; nil: Ctrl+1…9 / Alt+1…9 by position
 }
 
-// Route is a page.
+// Route is a page. Build runs once each time the router shows the page,
+// as a component; Title is followed (a binding).
 type Route struct {
 	Pattern string // MyGo router pattern: "/album/{id}", "/settings/{section...}"
 	Title   func(r *ui.Route) string
-	Build   func(c *ui.Context, r *ui.Route)
+	Build   func(r *ui.Route)
 }
 
 // ShortcutGroup orders shortcuts in the help: "playback", "view", "pages",
@@ -230,9 +232,12 @@ type Shortcut struct {
 	// Unavailable, when it returns text, says why the key does nothing:
 	// the key is taken, a toast shows the reason and the palette hides it.
 	Unavailable func() string
-	Repeat      bool
-	NoPalette   bool
-	Run         func()
+	// Repeat lets the key step while it is held down (seek, volume): the
+	// dispatcher runs the shortcut for each auto-repeat. Without it only
+	// the press runs it, as for a toggle.
+	Repeat    bool
+	NoPalette bool
+	Run       func()
 }
 
 // BoundShortcut is a registered shortcut with the keys it answers to now
@@ -257,21 +262,24 @@ func (e *Env) KeysOf(id string) []string {
 	return nil
 }
 
-// Slots are places in the shell a module builds into. Every func builds
-// nothing when it has nothing to show.
+// Slots are places in the shell a module builds into. Each func is a
+// component the shell calls once where the place is: what shows only at
+// times it makes with ui.Show, ui.For or ui.Dynamic. The funcs returning
+// a bool (LayerOpen, Overlay.Open) are followed in bindings: they read
+// signals, stores and store.Versions.
 type Slots struct {
-	Aside          func(c *ui.Context) // right of the page (the queue)
-	Overlay        *Overlay            // covers the page column
-	Bottom         func(c *ui.Context) // across the bottom (the player bar)
-	Layer          func(c *ui.Context) // over the whole window (first-run setup); the window behind is inert while LayerOpen
+	Aside          func()   // right of the page (the queue)
+	Overlay        *Overlay // covers the page column
+	Bottom         func()   // across the bottom (the player bar)
+	Layer          func()   // over the whole window (first-run setup); the window behind is inert while LayerOpen
 	LayerOpen      func() bool
-	SidebarSection func(c *ui.Context) // stacks in module order
-	TopBarSearch   func(c *ui.Context) // the first one wins
-	TopBarAccount  func(c *ui.Context) // the top bar's trailing end (the account menu); the first one wins
+	SidebarSection func() // stacks in module order
+	TopBarSearch   func() // the first one wins
+	TopBarAccount  func() // the top bar's trailing end (the account menu); the first one wins
 	// TopBarNotices is the notification centre's bell, before the account
 	// menu (the first one wins). The shell hands it every module's Activity,
 	// in module order, for the panel's live rows and the bell's marks.
-	TopBarNotices func(c *ui.Context, acts []Activity)
+	TopBarNotices func(acts []Activity)
 	// Activity is the module's live part of the notification centre.
 	Activity *Activity
 	// Mini is the mini player window's whole content (the first one wins).
@@ -281,13 +289,13 @@ type Slots struct {
 	// through services.DesktopService (ShowMainWindow, CloseMiniPlayer).
 	// The module that sets Mini offers the controls that open it; without
 	// one, DesktopService.ToggleMiniPlayer keeps the main window.
-	Mini func(c *ui.Context)
+	Mini func()
 }
 
 // Overlay covers the page column while Open.
 type Overlay struct {
 	Open  func() bool
-	Build func(c *ui.Context)
+	Build func()
 	// Close, when set, closes the overlay. The shell calls it when the page
 	// changes while the overlay is open (the history's buttons and keys, a
 	// swipe, a link): the page that came is behind the overlay, where
@@ -298,15 +306,15 @@ type Overlay struct {
 // Activity is a module's live part of the notification centre: work under
 // way or a state that needs the person right now, which the module reads
 // from its own state (nothing of it is stored as an entry). Status is
-// called every time the bell is built, so it only reads stores; it may
-// announce a change of phase (c.Announce), as the bell is always built.
-// Build draws the module's rows at the top of the panel while Status is
-// Shown, and Foot, when set, a quiet line at the panel's foot whatever
-// Status says (the library's "Synced 2 minutes ago").
+// followed in a memo, so it reads signals, stores and store.Versions and
+// makes nothing. Build makes the module's rows at the top of the panel,
+// which the bell shows while Status is Shown, and Foot, when set, a quiet
+// line at the panel's foot whatever Status says (the library's "Synced 2
+// minutes ago"); both are components, made once.
 type Activity struct {
-	Status func(c *ui.Context) ActivityStatus
-	Build  func(c *ui.Context)
-	Foot   func(c *ui.Context)
+	Status func() ActivityStatus
+	Build  func()
+	Foot   func()
 }
 
 // ActivityStatus is what an Activity shows now.

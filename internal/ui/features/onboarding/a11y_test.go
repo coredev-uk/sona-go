@@ -278,7 +278,11 @@ func TestSwitchesAndChoicesCarryTheirState(t *testing.T) {
 func TestAStepWaitingForTheSettingsIsABusyLoadingStatus(t *testing.T) {
 	r := newRig(t, 900, 800)
 	r.o.env.Queries.Invalidate(store.KeySettings)
-	r.open("desktop")
+	// The step opens without running what was posted: the settings' answer
+	// is queued behind the main thread, so the step is still waiting for it
+	// however fast the goroutine that reads them was (a drain would show it).
+	r.h.Env.Surfaces.OpenSetup("desktop")
+	r.tt.Frame()
 	tr := access.Read(t, r.tt.Tester)
 	n, ok := tr.Find(ui.RoleStatus, "Loading")
 	if !ok || !n.Has(access.Busy) {

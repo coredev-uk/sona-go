@@ -46,7 +46,7 @@ func TestCreateDialogSendsDescriptionVisibilityAndFolder(t *testing.T) {
 	if err := r.tt.Click("Show on my profile"); err != nil {
 		t.Fatal(err)
 	}
-	if !r.p.dialogs.public {
+	if !r.p.dialogs.public.Get() {
 		t.Fatal("the switch did not turn on")
 	}
 	if err := r.tt.Click("Create playlist"); err != nil {
@@ -91,7 +91,7 @@ func TestCreateDialogFailureKeepsTheFormOpen(t *testing.T) {
 	if r.closed() {
 		t.Fatal("a failed create closed the dialog")
 	}
-	if !r.tt.HasText("Create playlist") || r.p.dialogs.busy {
+	if !r.tt.HasText("Create playlist") || r.p.dialogs.busy.Get() {
 		t.Error("the form is not usable again")
 	}
 	if got := r.router.Path(); got != "/library/albums" {
@@ -126,7 +126,7 @@ func TestCreateDialogCancelAndLimitsAndReset(t *testing.T) {
 	r := newDialogsRig(t)
 	r.show(dialogState{kind: dialogCreate})
 	r.typed(strings.Repeat("a", maxNameRunes+5))
-	if got := len([]rune(r.p.dialogs.name)); got != maxNameRunes {
+	if got := len([]rune(r.p.dialogs.name.Get())); got != maxNameRunes {
 		t.Errorf("the name holds %d characters, want %d", got, maxNameRunes)
 	}
 	if err := r.tt.Click("Cancel"); err != nil {
@@ -137,8 +137,8 @@ func TestCreateDialogCancelAndLimitsAndReset(t *testing.T) {
 	}
 	r.tt.Advance(300 * time.Millisecond)
 	r.show(dialogState{kind: dialogCreate})
-	if d := r.p.dialogs; d.name != "" || d.description != "" || d.public || d.busy || d.query != "" {
-		t.Errorf("a new dialog kept the last form: %+v", d)
+	if d := r.p.dialogs; d.name.Get() != "" || d.description.Get() != "" || d.public.Get() || d.busy.Get() || d.query.Get() != "" {
+		t.Errorf("a new dialog kept the last form: %q %q", d.name.Get(), d.description.Get())
 	}
 }
 
@@ -150,8 +150,8 @@ func TestDetailsDialogSavesAndRefreshesTheDetail(t *testing.T) {
 
 	r.show(dialogState{kind: dialogDetails, id: "p.a", name: "Road Trip", description: "Songs", isPublic: true})
 	r.shows("Edit Playlist", "Changes Appear in Apple Music on All Your Devices.", "Save")
-	if d := r.p.dialogs; d.name != "Road Trip" || d.description != "Songs" || !d.public {
-		t.Fatalf("the form is not prefilled: %q %q %v", d.name, d.description, d.public)
+	if d := r.p.dialogs; d.name.Get() != "Road Trip" || d.description.Get() != "Songs" || !d.public.Get() {
+		t.Fatalf("the form is not prefilled: %q %q %v", d.name.Get(), d.description.Get(), d.public.Get())
 	}
 	r.replaced("Night Drive")
 	if err := r.tt.Click("Save"); err != nil {
@@ -173,7 +173,7 @@ func TestDetailsDialogFailureToastsAndStaysOpen(t *testing.T) {
 	if r.closed() {
 		t.Error("a failed save closed the dialog")
 	}
-	if !r.tt.HasText("Save") || r.p.dialogs.busy {
+	if !r.tt.HasText("Save") || r.p.dialogs.busy.Get() {
 		t.Error("the form is not usable again")
 	}
 }
@@ -211,8 +211,8 @@ func TestFolderDialogRenames(t *testing.T) {
 	f := folder("pf.1", "Old name", "", 0)
 	r.show(dialogState{kind: dialogFolder, folder: &f})
 	r.shows("Rename Folder", "Rename")
-	if r.p.dialogs.name != "Old name" {
-		t.Fatalf("the name is %q, want the folder's", r.p.dialogs.name)
+	if r.p.dialogs.name.Get() != "Old name" {
+		t.Fatalf("the name is %q, want the folder's", r.p.dialogs.name.Get())
 	}
 	r.replaced("New name")
 	r.tt.Key(0, ui.KeyEnter)
@@ -453,7 +453,7 @@ func TestAddPickerNewPlaylistHoldsTheItems(t *testing.T) {
 	if d := r.p.dialogs; d.s.kind != dialogCreate || len(d.s.items) != 1 || d.s.label != rigLabel || d.s.folderID != "" {
 		t.Fatalf("the create dialog is %+v", d.s)
 	}
-	if r.tt.HasText("Find a playlist") {
+	if hasNamed(r.tt, "Find a playlist") {
 		t.Error("the picker is still shown")
 	}
 	r.tt.Advance(300 * time.Millisecond)
@@ -483,19 +483,20 @@ func TestOneDialogAtATimeAndEscapeClosesAndReturnsTheFocus(t *testing.T) {
 	if !r.tt.Focused("Open picker") {
 		t.Error("the focus did not return to the opener")
 	}
-	if r.tt.HasText("Find a playlist") {
+	if hasNamed(r.tt, "Find a playlist") {
 		t.Error("the picker is still drawn")
 	}
 }
 
 func TestShowingADialogReplacesTheOpenOne(t *testing.T) {
 	r := newDialogsRig(t)
+	before := kit.DialogsOpen() // dialogs other tests left open count too
 	r.seedTree()
 	r.show(dialogState{kind: dialogAdd, items: rigItems(), label: rigLabel})
 	r.shows("Find a playlist")
 	r.show(dialogState{kind: dialogFolder})
 	r.shows("New Folder")
-	if r.tt.HasText("Find a playlist") || r.tt.HasText("Add to Playlist") {
+	if hasNamed(r.tt, "Find a playlist") || r.tt.HasText("Add to Playlist") {
 		t.Error("two dialogs are drawn")
 	}
 	r.show(dialogState{kind: dialogMove, id: "p.a", name: "Road Trip"})
@@ -503,13 +504,9 @@ func TestShowingADialogReplacesTheOpenOne(t *testing.T) {
 	if r.tt.HasText("New Folder") {
 		t.Error("two dialogs are drawn")
 	}
-	if n := kit.TakeDialogsBuilt(); n == 0 {
-		t.Error("no dialog was built")
-	}
-	kit.TakeDialogsBuilt()
 	r.tt.Frame()
-	if n := kit.TakeDialogsBuilt(); n != 1 {
-		t.Errorf("%d dialogs built in a frame, want 1", n)
+	if n := kit.DialogsOpen() - before; n != 1 {
+		t.Errorf("%d dialogs open, want 1", n)
 	}
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Advance(300 * time.Millisecond)
@@ -529,7 +526,7 @@ func TestDialogCloseButtonAndScrimClose(t *testing.T) {
 		t.Error("the X did not close the dialog")
 	}
 	r.show(dialogState{kind: dialogFolder})
-	r.tt.ClickAt(5, 5)
+	r.tt.ClickAt(ui.Point{X: 5, Y: 5})
 	r.tt.Advance(300 * time.Millisecond)
 	if !r.closed() {
 		t.Error("a click on the scrim did not close the dialog")
@@ -538,10 +535,13 @@ func TestDialogCloseButtonAndScrimClose(t *testing.T) {
 
 func TestClosedHostBuildsNothing(t *testing.T) {
 	r := newDialogsRig(t)
-	kit.TakeDialogsBuilt()
+	before := kit.DialogsOpen()
 	r.tt.Frame()
-	if n := kit.TakeDialogsBuilt(); n != 0 {
-		t.Errorf("a closed host built %d dialogs", n)
+	if n := kit.DialogsOpen() - before; n != 0 {
+		t.Errorf("a closed host opened %d dialogs", n)
+	}
+	if r.tt.HasText("New Folder") || r.tt.HasText("Add to Playlist") {
+		t.Error("a closed host drew a dialog")
 	}
 }
 

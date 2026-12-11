@@ -1,6 +1,7 @@
 package radio
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -79,70 +80,151 @@ func allLive(s services.Section) bool {
 func failed[T any](res store.Result[T]) bool  { return res.Err != nil && !res.HasData }
 func pending[T any](res store.Result[T]) bool { return res.Err == nil && !res.HasData }
 
+// placed is Apple's radio sections as the page places them: the live ones and
+// the bands. It is worked out from sections (the page's, less the live
+// stations the board already lists), told by src and board.
+type placed struct {
+	src   listKey[services.Section]
+	board bool
+	live  []services.Section
+	bands []band
+}
+
+func samePlaced(a, b placed) bool { return a.src == b.src && a.board == b.board }
+
+// radioData is what the Radio page follows: the sign-in state, the live
+// stations, Apple's page, the user's own stations and where Apple's sections
+// go.
+type radioData struct {
+	state    *ui.Memo[string]
+	signedIn *ui.Memo[bool]
+	live     *ui.Memo[store.Result[[]services.Station]]
+	grouping *ui.Memo[store.Result[services.EditorialPage]]
+	recent   *ui.Memo[store.Result[[]services.Station]]
+	placed   *ui.Memo[placed]
+}
+
+func (r *radio) radioData() *radioData {
+	d := &radioData{}
+	d.state = ui.NewMemo(r.accountState)
+	d.signedIn = ui.NewMemo(func() bool { return account.HasAccount(d.state.Get()) })
+	d.live = ui.NewMemoFunc(r.live, nil)
+	d.grouping = ui.NewMemoFunc(r.grouping, nil)
+	// The user's stations are asked only when signed in.
+	d.recent = ui.NewMemoFunc(func() store.Result[[]services.Station] {
+		if !d.signedIn.Get() {
+			return store.Result[[]services.Station]{}
+		}
+		return r.recent()
+	}, nil)
+	d.placed = ui.NewMemoFunc(func() placed {
+		// Apple's page repeats the live stations (a featured row and a shelf);
+		// the board already shows them, unless Sona couldn't list them.
+		l := d.live.Get()
+		board := l.HasData && len(l.Data) > 0
+		all := d.grouping.Get().Data.Sections
+		var sections []services.Section
+		for _, s := range all {
+			if !board || !allLive(s) {
+				sections = append(sections, s)
+			}
+		}
+		live, bands := placeSections(sections)
+		return placed{src: keyOf(all), board: board, live: live, bands: bands}
+	}, samePlaced)
+	return d
+}
+
 // radioView is RadioPage: what's on air now first (Apple's live stations as a
 // now-and-next board, then the local broadcasters), then Apple's radio page in
 // bands: stations to tune to (the user's own first), shows and episodes, and
 // the ways to browse further.
-func (r *radio) radioView(c *ui.Context, _ *ui.Route) {
+func (r *radio) radioView(_ *ui.Route) {
 	pg := &r.radioPg
-	state := r.accountState()
-	signedIn := account.HasAccount(state)
-	live := r.live()
-	grouping := r.grouping()
-	var recent store.Result[[]services.Station]
-	if signedIn {
-		recent = r.recent()
-	}
+	d := r.radioData()
 	kit.MenusIn(&pg.menus, r.env.Actions, nil)
 	kit.MenusIn(&pg.yoursMenus, r.env.Actions, &pg.yours.Row.Sel)
 	// The page's lists share one menu, whose popup is drawn once, last.
 	ctx := r.env.ItemsCtx(pg.menus)
 	ctx.NoPopup = true
-
-	// Apple's page repeats the live stations (a featured row and a shelf);
-	// the board already shows them, unless Sona couldn't list them.
-	boardShown := live.HasData && len(live.Data) > 0
-	var sections []services.Section
-	for _, s := range grouping.Data.Sections {
-		if !boardShown || !allLive(s) {
-			sections = append(sections, s)
-		}
-	}
-	liveSections, bands := placeSections(sections)
+	bothFailed := ui.NewMemo(func() bool { return failed(d.live.Get()) && failed(d.grouping.Get()) })
 	retry := func() { r.env.Queries.Invalidate(keyLive, keyGrouping) }
-	// "Your stations": the user's own, else the way to see them.
-	hasYours := (signedIn && recent.HasData && len(recent.Data) > 0) || isSignedOut(state)
-	yours := func() { r.yours(c, state, recent) }
 
-	pg.Scroll(c, "radio", func(*kit.Pane, float32) {
-		kit.PageHeader(c, i18n.T("Radio"), "", nil)
-		if failed(live) && failed(grouping) {
-			// Nothing on the page loaded: one block says so, not one per part.
-			kit.ErrorBlock(c, i18n.T("Couldn't load Apple Music's radio"), grouping.Err, kit.ErrorBlockOpts{
-				OnRetry: retry, Retrying: live.Fetching || grouping.Fetching,
-			})
-			return
-		}
-		r.liveNow(c, live, liveSections, ctx)
+	pg.Scroll(kit.Const("radio"), func(*kit.Pane, func() float32) {
+		kit.PageHeader(i18n.T("Radio"), "", nil)
+		ui.DynamicOn(bothFailed.Get, func(both bool) {
+			if both {
+				// Nothing on the page loaded: one block says so, not one per part.
+				kit.ErrorBlock(i18n.T("Couldn't load Apple Music's radio"), func() error { return d.grouping.Get().Err }, kit.ErrorBlockOpts{
+					OnRetry: retry, Retrying: func() bool { return d.live.Get().Fetching || d.grouping.Get().Fetching },
+				})
+				return
+			}
+			r.liveNow(d, ctx)
+			r.bands(d, ctx)
+			pg.menus.Popup()
+		})
+	})
+}
+
+// groupKind is how Apple's page has fared.
+type groupKind int
+
+const (
+	groupPending groupKind = iota
+	groupFailed
+	groupLoaded
+)
+
+// bandsKey is what the bands below the board are made of.
+type bandsKey struct {
+	group    groupKind
+	placed   listKey[services.Section]
+	board    bool
+	signedIn bool
+	// out: known to be signed out, which "Your stations" says with the way in.
+	out    bool
+	recent listKey[services.Station]
+}
+
+// bands is Apple's radio page in bands, or its loading frame or its error.
+func (r *radio) bands(d *radioData, ctx kit.ItemsCtx) {
+	key := ui.NewMemo(func() bandsKey {
+		g, pl, rc := d.grouping.Get(), d.placed.Get(), d.recent.Get()
+		k := bandsKey{placed: pl.src, board: pl.board, signedIn: d.signedIn.Get(), out: isSignedOut(d.state.Get()), recent: keyOf(rc.Data)}
 		switch {
-		case pending(grouping):
-			r.bandsSkeleton(c)
-		case failed(grouping):
-			ui.Column(c.Key("grouping-error")).Margin(bandGap, 0, 0, 0).Children(func() {
+		case pending(g):
+			k.group = groupPending
+		case failed(g):
+			k.group = groupFailed
+		default:
+			k.group = groupLoaded
+		}
+		return k
+	})
+	ui.DynamicOn(key.Get, func(k bandsKey) {
+		// "Your stations": the user's own, else the way to see them.
+		recent := d.recent.Peek()
+		hasYours := (k.signedIn && recent.HasData && len(recent.Data) > 0) || k.out
+		yours := func() { r.yours(k.signedIn, recent.Data) }
+		switch k.group {
+		case groupPending:
+			r.bandsSkeleton()
+		case groupFailed:
+			ui.Column().Key("grouping-error").Style(s.Margin(bandGap, 0, 0, 0)).Children(func() {
 				if hasYours {
-					ui.Column(c.Key("yours")).Margin(0, 0, 40, 0).Children(yours)
+					ui.Column().Key("yours").Style(s.Margin(0, 0, 40, 0)).Children(yours)
 				}
-				kit.QueryError(c, r.env.Queries, i18n.T("Couldn't load Apple Music's radio page"), grouping, keyGrouping)
+				kit.QueryError(r.env.Queries, i18n.T("Couldn't load Apple Music's radio page"), d.grouping.Get, keyGrouping)
 			})
 		default:
-			for _, b := range bands {
+			for _, b := range d.placed.Peek().bands {
 				lead := b.id == bandStations && hasYours
 				if !lead && len(b.sections) == 0 {
 					continue
 				}
-				r.band(c, b, lead, yours, ctx)
+				r.band(b, lead, yours, ctx)
 			}
 		}
-		pg.menus.Popup(c)
 	})
 }

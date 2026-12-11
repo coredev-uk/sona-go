@@ -16,7 +16,6 @@ import (
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/account"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
-	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -25,9 +24,9 @@ import (
 const welcomePath = "/welcome"
 
 // onboarding is the feature's state. The open setup and its step live in
-// env.Surfaces, outside the layer (a language change rebuilds the whole
-// tree and keeps the step); what is here is what one opening of the layer
-// keeps from frame to frame.
+// env.Surfaces, outside the layer (a language change makes the whole tree
+// again and keeps the step); what is here is what one opening of the layer
+// keeps while its parts are made again.
 type onboarding struct {
 	env  *module.Env
 	deps account.Deps
@@ -39,29 +38,25 @@ type onboarding struct {
 	translations translationsAPI
 	cdmSvc       cdmAPI
 
-	// shown is the step the last frame built, "" while the layer is closed:
-	// a step the frame has not seen is arrived at.
+	// shown is the step the layer has arrived at, "" while it is closed.
 	shown string
-	// titleFocus gives the step's title the focus a frame after it is shown.
-	titleFocus kit.FocusStep
-	// sec is the Apple Music step's sign-in section.
-	sec *account.Section
+	// sec is the Apple Music step's sign-in section, made for the step it is
+	// kept for (secStep).
+	sec     *account.Section
+	secStep string
 
-	// The Widevine block: Try again is running, and the focus goes back to
-	// the state once.
-	retrying, focusState bool
-
-	// Crossfade's length: the value while the thumb is held, saved on release.
-	fade     float64
-	fadeHeld bool
+	// The Widevine block: Try again is running, and the state it moves the
+	// focus to.
+	retrying *ui.Signal[bool]
+	stateEl  ui.Element
 
 	// Connections: Last.fm's approval call is in flight; the ListenBrainz
-	// token form is open, with its state, and the focus goes back to Connect
-	// once when it closes.
-	lastfmBusy   bool
-	lb           bool
-	lbForm       tokenForm
-	focusConnect bool
+	// token form is open, with its token, a check in flight and what the
+	// last attempt said, and the focus goes back to Connect once when it
+	// closes.
+	lastfmBusy, lb, lbBusy *ui.Signal[bool]
+	lbToken, lbErr         *ui.Signal[string]
+	focusConnect           bool
 
 	// The language asked for, until Go confirms it (settings:changed): then
 	// every query is fetched again in it.
@@ -89,16 +84,25 @@ func New(env *module.Env) module.Module {
 }
 
 func newOnboarding(env *module.Env, deps account.Deps, sc scrobbleAPI, in integrationsAPI, tr translationsAPI, cdm cdmAPI) *onboarding {
-	return &onboarding{env: env, deps: deps, scrobbler: sc, integrations: in, translations: tr, cdmSvc: cdm}
+	return &onboarding{
+		env: env, deps: deps, scrobbler: sc, integrations: in, translations: tr, cdmSvc: cdm,
+		retrying: ui.NewSignal(false), lastfmBusy: ui.NewSignal(false), lb: ui.NewSignal(false), lbBusy: ui.NewSignal(false),
+		lbToken: ui.NewSignal(""), lbErr: ui.NewSignal(""),
+	}
 }
 
 // welcome is /welcome?step=…: it opens the setup over the start page at that
 // step and redirects (replace) there; the route itself is never shown. A
 // missing or unknown step starts at the beginning. Go opens the main window
 // on it on a first start (services.StartRoute). "/" is Home's route.
-func (o *onboarding) welcome(c *ui.Context, r *ui.Route) {
-	o.env.Surfaces.OpenSetup(parseStep(r.Query("step")))
-	o.env.Nav.Replace("/")
+func (o *onboarding) welcome(r *ui.Route) {
+	step := parseStep(r.Query("step"))
+	// Opening the setup and the redirect are writes: made as the page is
+	// shown, not while it is made.
+	ui.Current().Post(func() {
+		o.env.Surfaces.OpenSetup(step)
+		o.env.Nav.Replace("/")
+	})
 }
 
 // init follows the saved language: once Go has it, every query is fetched

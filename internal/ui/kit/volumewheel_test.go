@@ -11,8 +11,8 @@ import (
 )
 
 // scrolled is a wheel notch (precise false) or a touchpad's scrolling.
-func scrolled(dx, dy float32, precise bool) ui.InputEvent {
-	return ui.InputEvent{Kind: ui.InputScroll, DX: dx, DY: dy, Precise: precise}
+func scrolled(dx, dy float32, precise bool) ui.ScrollEvent {
+	return ui.ScrollEvent{DX: dx, DY: dy, Precise: precise}
 }
 
 // start is the volume transportOver begins at.
@@ -58,10 +58,11 @@ func TestVolumeWheelClampsAtBothEnds(t *testing.T) {
 	if v := play.State().Volume; math.Abs(v-WheelNotch) > 1e-9 {
 		t.Errorf("up from 0: volume %v, want %v", v, WheelNotch)
 	}
-	// A notch at an end asks nothing of the service.
-	want := up + down + 1
-	if got := svc.wait(t, want); len(got) != want {
-		t.Errorf("the service was asked %d times, want %d: %v", len(got), want, got)
+	// The service ends on the last volume (changes that queue up collapse
+	// into the newest); a notch at an end asks nothing of it.
+	svc.waitLast(t, volumeCommand(WheelNotch))
+	if got := svc.count(); got > up+down+1 {
+		t.Errorf("the service was asked %d times, want at most %d", got, up+down+1)
 	}
 }
 
@@ -150,7 +151,7 @@ func TestVolumeWheelAccumulatesAndTurnsAtOnce(t *testing.T) {
 	if v := play.State().Volume; math.Abs(v-start) > 1e-9 {
 		t.Errorf("1%% down: volume %v, want %v", v, start)
 	}
-	svc.wait(t, 2)
+	svc.waitLast(t, volumeCommand(start))
 }
 
 func TestVolumeWheelDropsTravelPastAnEnd(t *testing.T) {
@@ -187,9 +188,6 @@ func TestVolumeWheelLeavesZoomAndOtherInputAlone(t *testing.T) {
 			t.Errorf("scrolling with %v held was taken", m)
 		}
 	}
-	if w.input(tr, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUp}, false) {
-		t.Error("a key was taken")
-	}
 	// Shift is a wheel turned sideways on some systems; it still counts.
 	ev := scrolled(0, -40, false)
 	ev.Mods = ui.Shift
@@ -205,10 +203,8 @@ func TestVolumeWheelTellsTheOwnerOfEachScroll(t *testing.T) {
 	tr, _ := transportOver(newRecordingSvc(), nil)
 	at := time.UnixMilli(7)
 	var got []time.Time
-	w := VolumeWheel{OnScroll: func(t time.Time) { got = append(got, t) }}
-	ev := scrolled(0, 0, true) // no travel: still a touch of the control
-	ev.Time = at
-	w.input(tr, ev, false)
+	w := VolumeWheel{OnScroll: func(t time.Time) { got = append(got, t) }, now: func() time.Time { return at }}
+	w.input(tr, scrolled(0, 0, true), false) // no travel: still a touch of the control
 	if len(got) != 1 || !got[0].Equal(at) {
 		t.Errorf("OnScroll got %v, want [%v]", got, at)
 	}

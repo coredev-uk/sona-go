@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -61,7 +62,7 @@ func albumPath(id string) string { return "/album/" + url.PathEscape(id) }
 // right-click or Shift+F10 and drag like cover tiles; Up and Down move
 // between them. A nil album is a row still loading. Covers line up with the
 // heading above; the hover fill reaches 8 DIPs past them.
-func (a *artist) releaseList(c *ui.Context, st *releaseList, albums []*services.Album, o releaseOpts) {
+func (a *artist) releaseList(st *releaseList, albums []*services.Album, o releaseOpts) {
 	kit.MenusIn(&st.menus, a.env.Actions, &st.sel)
 	o.columns = max(1, o.columns)
 	keys := kit.KeysOf(len(albums), func(i int) string {
@@ -81,19 +82,17 @@ func (a *artist) releaseList(c *ui.Context, st *releaseList, albums []*services.
 	restricted, now := a.restricted(), a.now()
 	perColumn := (len(albums) + o.columns - 1) / o.columns
 
-	root := ui.Row(c.Key("releases:"+o.label)).AlignSelf(ui.Stretch).Margin(0, -releasePadX, 0, -releasePadX).
-		Gap(releaseColGap).AlignItems(ui.Start).Role(ui.RoleTable).Label(o.label)
+	root := ui.Row().Key("releases:"+o.label).Style(style.AlignSelf(style.Stretch), style.Margin(0, -releasePadX, 0, -releasePadX), style.Gap(releaseColGap), style.Align(style.Start)).Role(ui.RoleTable).Label(o.label)
 	root.Children(func() {
 		for col := range o.columns {
-			ui.Column(c.Key(col)).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Column().Key(col).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
 				for i := col * perColumn; i < min(len(albums), (col+1)*perColumn); i++ {
-					a.releaseRow(c, st, i, albums[i], o, restricted, now)
+					a.releaseRow(st, i, albums[i], o, restricted, now)
 				}
 			})
 		}
-		st.nav.Tick(c)
 		st.sel.OutsidePress(root)
-		st.menus.Popup(c)
+		st.menus.Popup()
 	})
 }
 
@@ -126,16 +125,16 @@ func releaseLine(al services.Album, kind string, byArtist bool, now time.Time) s
 }
 
 // releaseRow builds one release at index i of the list.
-func (a *artist) releaseRow(c *ui.Context, st *releaseList, i int, al *services.Album, o releaseOpts, restricted bool, now time.Time) {
+func (a *artist) releaseRow(st *releaseList, i int, al *services.Album, o releaseOpts, restricted bool, now time.Time) {
+	c := ui.Current()
 	tk := theme.Current()
 	hover := theme.C("hover")
 	if al == nil {
-		ui.Row(c.Key("loading-" + strconv.Itoa(i))).Height(releaseRowH).Shrink(0).PaddingX(releasePadX).Gap(releaseGap).
-			AlignItems(ui.Center).Role(ui.RoleNone).Children(func() {
-			kit.Bar(c, releaseCover, releaseCover)
-			ui.Column(c).Grow(1).Gap(6).Children(func() {
-				ui.Box(c).WidthPercent(60).Height(14).Radius(tk.Radius["sm"]).Background(hover)
-				ui.Box(c).WidthPercent(25).Height(12).Radius(tk.Radius["sm"]).Background(hover)
+		ui.Row().Key("loading-"+strconv.Itoa(i)).Style(style.Height(releaseRowH), style.NoShrink(true), style.Padding(0, releasePadX, 0, releasePadX), style.Gap(releaseGap), style.Align(style.Center)).Role(ui.RoleNone).Children(func() {
+			kit.Bar(releaseCover, releaseCover)
+			ui.Column().Style(style.Grow(1), style.Gap(6)).Children(func() {
+				ui.Box().Style(style.Width(style.Percent(60)), style.Height(14), style.Radius(tk.Radius["sm"]), style.Background(hover))
+				ui.Box().Style(style.Width(style.Percent(25)), style.Height(12), style.Radius(tk.Radius["sm"]), style.Background(hover))
 			})
 		})
 		return
@@ -148,19 +147,20 @@ func (a *artist) releaseRow(c *ui.Context, st *releaseList, i int, al *services.
 		spoken = strings.Join(slices.DeleteFunc([]string{i18n.YearOf(al.ReleaseDate), line}, func(s string) bool { return s == "" }), " · ")
 	}
 	withheld := restricted && al.Explicit
-	selected := st.sel.Selected(al.ID)
+	selected := func() bool { return st.sel.Selected(al.ID) }
 	path := albumPath(al.ID)
 	opens := a.env.Routed(path)
 	target := kit.ActionTarget{Item: kit.AlbumItem(*al), Name: al.Name, Key: al.ID}
+	at := func() int { return i }
 
 	// A release is a row of one cell (v0.2.0's grid): the cell is the opener
 	// and carries the selection, the more button beside it.
 	var src ui.Element
-	ui.Column(c.Key("row:" + al.ID)).Shrink(0).Role(ui.RoleRow).Children(func() {
-		_, src = kit.DragItem(c, kit.DragOpts{
+	ui.Column().Key("row:" + al.ID).Style(style.NoShrink(true)).Role(ui.RoleRow).Children(func() {
+		var hovered func() bool
+		_, src = kit.DragItem(kit.DragOpts{
 			Key:    al.ID,
 			Scope:  st,
-			Index:  i,
 			Art:    a.env.Art,
 			Row:    true,
 			Button: true,
@@ -178,28 +178,25 @@ func (a *artist) releaseRow(c *ui.Context, st *releaseList, i int, al *services.
 				return &kit.DragPayload{Items: items, Label: label, Art: al.Art.Medium}
 			},
 			Outer: func(w ui.Element) {
-				w.Height(releaseRowH).Shrink(0).Role(ui.RoleCell).Checked(selected)
-				if withheld {
-					w.Opacity(0.5).Tooltip(i18n.T("Explicit content is restricted on this account"))
-				}
-				bg := hover.Alpha(0)
-				switch {
-				case selected:
-					bg = theme.C("ink").Alpha(0.12)
-				case w.Hovered():
-					bg = hover
-				}
-				radius := tk.Radius["md"]
-				w.Draw(func(p *ui.Painter, r ui.Rect) {
-					if bg.A > 0 {
-						p.Fill(r, bg, radius)
+				hovered = hoverOf(w)
+				w.Role(ui.RoleCell).Checked(selected)
+				w.Style(style.Height(releaseRowH), style.NoShrink(true), style.Radius(tk.Radius["md"]), style.Background(func() style.Color {
+					switch {
+					case selected():
+						return theme.C("ink").Alpha(0.12)
+					case hovered():
+						return hover
 					}
-				})
+					return hover.Alpha(0)
+				}))
+				if withheld {
+					w.Style(ui.LiveOpacity(0.5)).Tooltip(i18n.T("Explicit content is restricted on this account"))
+				}
 			},
 			Source: func(s ui.Element) {
 				// The more button is beside the source (After), not in it: its
 				// room is the padding at the end.
-				s.Padding(0, releasePadX+releaseMore+releaseGap, 0, releasePadX).Gap(releaseGap).Radius(tk.Radius["md"]).Label(title)
+				s.Style(style.Padding(0, releasePadX+releaseMore+releaseGap, 0, releasePadX), style.Gap(releaseGap), style.Radius(tk.Radius["md"])).Label(title)
 				// What the lines under the title say rides in the
 				// description: the source is one piece for assistive
 				// technology.
@@ -213,53 +210,43 @@ func (a *artist) releaseRow(c *ui.Context, st *releaseList, i int, al *services.
 				}
 			},
 			After: func(w, s ui.Element) {
-				hot := w.Hovered() || w.FocusWithin()
-				st.menus.Trigger(c.Key("more"), s, target, kit.TriggerOpts{Visible: hot, Select: &st.sel, Index: i}).
-					Absolute().Right(releasePadX).Top((releaseRowH - releaseMore) / 2)
+				st.menus.Trigger(s, target, kit.TriggerOpts{Visible: hovered, Select: &st.sel, Index: at}).
+					Style(style.Position(style.Absolute), style.Right(releasePadX), style.Top((releaseRowH-releaseMore)/2))
 				// The play disc sits on the cover, beside the opener (a button or
 				// link is a leaf on the accessibility tree), shown on hover and
 				// focus as a tile's is.
 				if item := albumItem(*al, ""); !withheld && a.env.Players.CanPlay(item) {
-					play := kit.PlayButton(c.Key("play"), i18n.T("Play {name}", "name", al.Name), releasePlay).
-						Absolute().Left(releasePadX + (releaseCover-releasePlay)/2).Top((releaseRowH - releasePlay) / 2)
-					if !hot && !play.Focused() {
-						play.Opacity(0)
-					}
-					if play.Clicked() {
-						a.env.Players.PlayItem(item)
-					}
+					play := kit.PlayButton(i18n.T("Play {name}", "name", al.Name), releasePlay).Key("play").
+						Style(style.Position(style.Absolute), style.Left(releasePadX+(releaseCover-releasePlay)/2), style.Top((releaseRowH-releasePlay)/2))
+					kit.Fade(play, func() bool { return hovered() || w.FocusWithin() })
+					play.OnClick(func() { a.env.Players.PlayItem(item) })
 				}
 			},
 		}, func(w, s ui.Element) {
-			kit.Artwork(c, a.env.Art, al.Art.Medium, releaseCover, kit.ArtOpts{Edge: true})
-			ui.Column(c.Key("text")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-				ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					t := ui.Text(c, title).FontSize(tk.Type["ui"].Size).FixedLineHeight(tk.Type["ui"].LineHeight).FontWeight(500).
-						TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
-					if w.Hovered() {
-						t.Underline()
-					}
+			kit.Artwork(a.env.Art, al.Art.Medium, releaseCover, kit.ArtOpts{Edge: true})
+			ui.Column().Key("text").Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Center)).Children(func() {
+				ui.Row().Style(style.MinWidth(0), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Text(title).Style(style.FontSize(tk.Type["ui"].Size), style.FixedLineHeight(tk.Type["ui"].LineHeight), style.FontWeight(500), style.TextColor(theme.C("ink")), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.Underline(hovered))
 					if al.Explicit {
-						kit.ExplicitMark(c.Key("explicit"))
+						kit.ExplicitMark().Key("explicit")
 					}
 				})
 				if line != "" {
-					theme.Tabular(c, line).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-						TextColor(theme.C("ink-muted")).SingleLine()
+					theme.Tabular(line, tk.Type["sub"].Size).Style(style.FontSize(tk.Type["sub"].Size), style.FixedLineHeight(tk.Type["sub"].LineHeight),
+						style.TextColor(theme.C("ink-muted")), style.SingleLine(true))
 				}
 			})
 		})
 	})
 
-	st.nav.Claim(src, i)
-	if src.Clicked() {
-		if mods := kit.ModsOf(src.ClickModifiers()); mods.Range || mods.Toggle {
+	st.nav.ClaimFocus(src, at)
+	src.OnClick(func() {
+		if mods := kit.ModsOf(c.Modifiers()); mods.Range || mods.Toggle {
 			st.sel.Click(i, mods)
 		} else if opens {
 			a.env.Nav.Push(path)
 		}
-	}
-	if !st.nav.Keys(src, i, &st.sel) {
-		st.sel.Keys(src, i)
-	}
+	})
+	st.nav.Keys(src, at, &st.sel)
+	st.sel.Keys(src, at)
 }

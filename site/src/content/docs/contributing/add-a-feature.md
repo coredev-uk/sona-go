@@ -15,7 +15,7 @@ The full contract is in `internal/services/doc.go`.
 
 ## Add the UI package
 
-1. Create `internal/ui/features/<name>`. Its factory takes a `*module.Env` and returns a `module.Module`: its routes, sidebar entries, shortcuts and event handlers. Keep state in one struct and make views methods on it.
+1. Create `internal/ui/features/<name>`. Its factory takes a `*module.Env` and returns a `module.Module`: its routes, sidebar entries, shortcuts and event handlers. Keep state in one struct, signals in it for what a handler changes, and make views methods on it. A view is a `func()` that runs once ([How a view is written](#how-a-view-is-written)).
 2. Add one line to `internal/ui/app/modules.go`. Its order decides the order of routes, handlers, shortcuts and slots.
 
 ```go
@@ -29,6 +29,17 @@ func New(env *module.Env) module.Module {
     }
 }
 ```
+
+## How a view is written
+
+A view runs once: it makes elements and binds what changes to signals, memos and followed store reads. A value read in its body is read once.
+
+- What changes is a function, signal or memo: `ui.Text(func() string { … })`, `.Disabled(func() bool { … })`. Kit options typed `any` take a value, a function, a signal or a memo.
+- State a handler changes is a `ui.Signal`, made in the component or, to outlive a visit, in the feature's struct. Write it only in handlers, a `ui.Watch`'s apply and posted functions.
+- Structure that changes is `ui.Show`, `ui.For` (keyed rows) or a small `ui.Dynamic`.
+- Events are handlers (`OnClick`, `OnHover`, `OnChange`, `OnSubmit`); an element kept for later (an opener) is kept with `.Ref(&el)`.
+
+The full model is in [docs/ui-architecture.md](https://github.com/coredev-uk/sona-go/blob/main/docs/ui-architecture.md), "The UI model".
 
 ## What a module declares
 
@@ -48,7 +59,7 @@ Shortcut IDs are stored in users' settings, so never rename one. `Keys` use the 
 
 ## Slots
 
-Each slot func builds nothing when it has nothing to show.
+Each slot func is a component, made once where the shell places it; it makes nothing when it has nothing to show.
 
 | Slot | Where it builds |
 | --- | --- |
@@ -67,7 +78,7 @@ Each slot func builds nothing when it has nothing to show.
 | --- | --- |
 | `Core` | `services.Service[services.LibraryService](env.Core)`: a typed service |
 | `Bus`, `Queries`, `Play` | Events, cached queries and the playback mirror (next section) |
-| `Post` | Hand a goroutine's result to the view: runs on the main thread and redraws |
+| `Post` | Hand a goroutine's result to the view: runs on the main thread, where signals may be written |
 | `Actions`, `Art`, `Players`, `ItemStates`, `Queue` | The shared item machinery. Play and queue through `Queue` and `Players`, and read item state through `ItemStates`; never keep your own |
 | `Surfaces`, `Video` | Open the account dialog (`OpenAccount`) or the music video view (`Open`) |
 | `Copy`, `OpenURL` | The clipboard and the system browser |
@@ -80,14 +91,16 @@ All callbacks run on the main thread. A goroutine reaches the view only through 
 // In Init: a typed subscription.
 store.On(env.Bus, services.EventPlaybackState, func(s services.PlaybackState) { … })
 
-// In the view, every frame: the cached result.
+// In the view, once: the query is held while the view lives.
 lib := services.Service[services.LibraryService](l.env.Core)
-r := store.Use(l.env.Queries, store.Key{"library", "albums", l.sort},
-    func(ctx context.Context) (services.AlbumPage, error) { return lib.Albums(ctx, l.sort, false, "", 0, 1000) },
+q := store.Query(l.env.Queries, store.Key{"library", "albums"},
+    func(ctx context.Context) (services.AlbumPage, error) { return lib.Albums(ctx, "dateAdded", false, "", 0, 1000) },
     store.Options{Stale: store.Forever})
-// r.Data, r.Err, r.HasData, r.Loading, r.Fetching
+// q.Get() is a store.Result: Data, Err, HasData, Loading, Fetching.
+ui.Show(func() bool { return q.Get().HasData }, func() { l.grid(func() services.AlbumPage { return q.Get().Data }) })
 ```
 
+- `store.Query` holds the query while the view lives and what reads `q.Get()` runs again when the result changes. For a key that follows a signal (a sort, a page) use `store.QueryFunc` with a function returning the key. A handler or a goroutine reads with `store.Peek`.
 - A key is a path and holds every input of the fetch. `Invalidate(prefixes…)` marks everything below a prefix stale.
 - Use the shared keys in `store` (`KeyLibrary…`, `CatalogAlbum`…) so prefix invalidation reaches your query.
 - `store.Options`: `Stale` (`store.Forever` never goes stale), `Keep`, `NoRetry`.

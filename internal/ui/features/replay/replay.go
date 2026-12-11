@@ -32,6 +32,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
 // path is the page's route; periodQuery its query.
@@ -89,19 +90,26 @@ type replay struct {
 	shown  string
 	month  listState
 	pairs  listState
-	// milestoneWidth is the milestones' grid, for its columns.
+	// pageWidth is the page's content column, whose width (inner, followed)
+	// the compositions follow; milestoneWidth is the milestones' grid, for
+	// its columns.
+	pageWidth      kit.WidthTracker
+	inner          func() float32
 	milestoneWidth kit.WidthTracker
 	// sectionsWidth is the sections' column, for Top Playlists and Top
 	// Stations side by side.
 	sectionsWidth kit.WidthTracker
 	// reel is the highlight reel's state (reel.go).
 	reel reelState
+	// reelOwner is the reel view that holds the deck now.
+	reelOwner *int
 	// snd is the reel's sound (nil without a core); heard its state as Go
 	// last told it (EventReelSound, or the first State), once told (main
-	// thread only).
-	snd   sound
-	heard services.ReelSoundState
-	told  bool
+	// thread only; soundVer is what follows them).
+	snd      sound
+	heard    services.ReelSoundState
+	told     bool
+	soundVer store.Version
 }
 
 // New is the Replay module.
@@ -119,6 +127,7 @@ func New(env *module.Env) module.Module {
 
 func newReplay(env *module.Env, a api) *replay {
 	r := &replay{env: env, api: a, now: time.Now}
+	r.reel.init()
 	r.tracks = func(ctx context.Context, it kit.Item) ([]services.Song, error) {
 		return kit.TracksOf(ctx, env.Core, it)
 	}
@@ -156,6 +165,7 @@ func (r *replay) init() {
 	}
 	store.On(r.env.Bus, services.EventReelSound, func(st services.ReelSoundState) {
 		r.heard, r.told = st, true
+		r.soundVer.Bump()
 	})
 	snd := r.snd
 	go func() {
@@ -163,7 +173,20 @@ func (r *replay) init() {
 		r.env.Post(func() {
 			if !r.told {
 				r.heard, r.told = st, true
+				r.soundVer.Bump()
 			}
 		})
 	}()
+}
+
+// gutter is the page's side padding at the width the page's content column
+// laid out in (kit.PageFrame's own is read from the scroll container, which
+// is not there yet as the page is made): the column is the container less
+// both gutters and the scroll bar.
+func (r *replay) gutter() float32 {
+	inner := r.inner()
+	if inner <= 0 {
+		return kit.PageGutter(0)
+	}
+	return kit.PageGutter(inner + 2*theme.Current().Metric["gutter"] + theme.Current().Metric["scrollbar"])
 }

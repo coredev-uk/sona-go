@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
 // jkind is what a JSON value is.
@@ -152,16 +154,19 @@ func (n *jnode) value() string {
 }
 
 // jtree is a payload with the state of its view: what is open, the filter,
-// the chosen row.
+// the chosen row. What the view follows changes under ver (the filter's
+// outcome and the limit) or is a signal or set of its own.
 type jtree struct {
 	root *jnode
-	// state is MyGo's outline: the rows in view and the items open.
-	state ui.OutlineState[*jnode]
-	// chosen is the row chosen, -1 for none.
-	chosen int
+	ver  store.Version
+	// open is the nodes open and chosen the row chosen (nil for none): the
+	// tree's own Expanded and Select.
+	open   *ui.Set[*jnode]
+	chosen *ui.Signal[*jnode]
 	// query is the filter field's text, and applied the text the filter
 	// last ran with: a change recomputes keep and the open items.
-	query, applied string
+	query   *ui.Signal[string]
+	applied string
 	// keep is the nodes the filter shows (matches and their ancestors); nil
 	// while no filter applies. matches is how many nodes match, shown is how
 	// many of them are kept (at most limit).
@@ -173,35 +178,38 @@ type jtree struct {
 // matchLimit is how many matches a filter shows before "Show more".
 const matchLimit = 400
 
-func newJTree(text string) *jtree {
-	root := parseJSON(text)
+// newJTree is the outline of a parsed payload, nil for none. It makes signals:
+// main thread.
+func newJTree(root *jnode) *jtree {
 	if root == nil {
 		return nil
 	}
-	t := &jtree{root: root, chosen: -1, limit: matchLimit}
-	t.state.List.Selected = &t.chosen
+	t := &jtree{root: root, open: ui.NewSet[*jnode](), chosen: ui.NewSignal[*jnode](nil), query: ui.NewSignal(""), limit: matchLimit}
 	t.openDefault()
 	return t
 }
 
 // openDefault opens the containers of the first levels and folds the rest.
 func (t *jtree) openDefault() {
-	t.state.Open = ui.Selection[*jnode]{}
+	var open []*jnode
 	var walk func(n *jnode)
 	walk = func(n *jnode) {
 		if n.container() && len(n.kids) > 0 && n.depth < openByDefault {
-			t.state.Open.Add(n)
+			open = append(open, n)
 			for _, k := range n.kids {
 				walk(k)
 			}
 		}
 	}
 	walk(t.root)
+	t.open.Replace(open...)
 }
 
 // roots are the items at the top of the outline: the root's own children, so
 // the first rows are the payload's keys (a scalar root is its own row).
+// Followed (the filter changes them).
 func (t *jtree) roots() []*jnode {
+	t.ver.Track()
 	if !t.root.container() {
 		return []*jnode{t.root}
 	}
@@ -210,6 +218,7 @@ func (t *jtree) roots() []*jnode {
 
 // children is the outline's children of n: nil for a value that holds none.
 func (t *jtree) children(n *jnode) []*jnode {
+	t.ver.Track()
 	if !n.container() || len(n.kids) == 0 {
 		return nil
 	}
@@ -230,21 +239,40 @@ func (t *jtree) visible(kids []*jnode) []*jnode {
 	return out
 }
 
+// rows are the nodes in view, in order: the roots and, under each open one,
+// its children.
+func (t *jtree) rows() []*jnode {
+	var out []*jnode
+	var walk func(ns []*jnode)
+	walk = func(ns []*jnode) {
+		for _, n := range ns {
+			out = append(out, n)
+			if t.open.PeekHas(n) {
+				walk(t.children(n))
+			}
+		}
+	}
+	walk(t.roots())
+	return out
+}
+
 // setFilter applies the filter once its text changed: nodes whose key or
 // value holds every word (folded to lower case) are matches, they and their
 // ancestors are kept and every kept container opens. No text clears it and
-// restores the first levels.
+// restores the first levels. It runs as a Watch's apply (the main thread).
 func (t *jtree) setFilter() {
-	if t.query == t.applied {
+	q := t.query.Peek()
+	if q == t.applied {
 		return
 	}
-	t.applied = t.query
+	t.applied = q
 	t.limit = matchLimit
 	t.refilter()
 }
 
 func (t *jtree) refilter() {
-	words := strings.Fields(strings.ToLower(t.query))
+	words := strings.Fields(strings.ToLower(t.query.Peek()))
+	defer t.ver.Bump()
 	if len(words) == 0 {
 		t.keep, t.matches, t.shown = nil, 0, 0
 		t.openDefault()
@@ -273,12 +301,13 @@ func (t *jtree) refilter() {
 	}
 	walk(t.root)
 	t.keep = keep
-	t.state.Open = ui.Selection[*jnode]{}
+	var open []*jnode
 	for n := range keep {
 		if n.container() {
-			t.state.Open.Add(n)
+			open = append(open, n)
 		}
 	}
+	t.open.Replace(open...)
 }
 
 // more raises the limit of matches shown.
@@ -299,18 +328,13 @@ func matchesAll(n *jnode, words []string) bool {
 }
 
 // noMatches is a filter that keeps nothing.
-func (t *jtree) noMatches() bool { return t.keep != nil && t.matches == 0 }
+func (t *jtree) noMatches() bool { t.ver.Track(); return t.keep != nil && t.matches == 0 }
 
 // hasMore is a filter with matches left out.
-func (t *jtree) hasMore() bool { return t.keep != nil && t.matches > t.shown }
+func (t *jtree) hasMore() bool { t.ver.Track(); return t.keep != nil && t.matches > t.shown }
 
 // chosenNode is the node of the chosen row, nil for none.
-func (t *jtree) chosenNode() *jnode {
-	if t.chosen < 0 || t.chosen >= t.state.Rows() {
-		return nil
-	}
-	return t.state.Item(t.chosen)
-}
+func (t *jtree) chosenNode() *jnode { return t.chosen.Get() }
 
 // copyValue is what Copy value puts on the clipboard: a scalar as written (a
 // string without its quotes), a container as JSON.

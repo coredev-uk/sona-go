@@ -4,8 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -89,7 +87,7 @@ func (a *album) episodeTile(s services.Station) kit.CoverItem {
 
 // sections are Apple's sections for the album, in its order; its radio
 // episodes after its videos.
-func (a *album) sections(c *ui.Context, m *model, now time.Time, restricted bool) {
+func (a *album) sections(m *model, now time.Time, restricted bool) {
 	page, al := m.page, m.album
 	albums := func(list []services.Album, byYear bool) []kit.CoverItem {
 		out := make([]kit.CoverItem, len(list))
@@ -130,7 +128,7 @@ func (a *album) sections(c *ui.Context, m *model, now time.Time, restricted bool
 	}
 	first := true
 	for i, s := range shelves {
-		kit.CoverShelf(c.Key(i), &a.shelves[i], s.title, s.items, kit.CoverShelfOpts{
+		kit.CoverShelf(&a.shelves[i], s.title, s.items, kit.CoverShelfOpts{
 			CoverOpts: kit.CoverOpts{
 				Label: s.title, Video: s.video, Art: a.env.Art, Motion: a.env.Motion,
 				Menus: a.menus, NoPopup: true, Restricted: restricted,

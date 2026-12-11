@@ -16,6 +16,8 @@ import (
 	"log/slog"
 	"runtime"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -65,15 +67,27 @@ func NewDeps(env *module.Env) Deps {
 
 var errNoAuth = errors.New("account: no auth service")
 
-// UseStatus is useAuth(): the cached status, fetched with API.Status and
-// kept current by the auth:changed handler (so it is never stale by age).
-func UseStatus(d Deps) store.Result[services.AuthStatus] {
-	return store.Use(d.Queries, store.KeyAuth, func(context.Context) (services.AuthStatus, error) {
+// statusFetch is the auth status query's fetch.
+func statusFetch(d Deps) func(context.Context) (services.AuthStatus, error) {
+	return func(context.Context) (services.AuthStatus, error) {
 		if d.API == nil {
 			return services.AuthStatus{}, errNoAuth
 		}
 		return d.API.Status(), nil
-	}, store.Options{Stale: store.Forever})
+	}
+}
+
+// UseStatus is useAuth(): the cached status, fetched with API.Status and
+// kept current by the auth:changed handler (so it is never stale by age).
+// It is followed: read it in a binding, a memo or a Show.
+func UseStatus(d Deps) store.Result[services.AuthStatus] {
+	return store.Use(d.Queries, store.KeyAuth, statusFetch(d), store.Options{Stale: store.Forever})
+}
+
+// QueryStatus is UseStatus in a memo: the usual form in a component, which
+// holds the query while the component lasts.
+func QueryStatus(d Deps) *ui.Memo[store.Result[services.AuthStatus]] {
+	return store.Query(d.Queries, store.KeyAuth, statusFetch(d), store.Options{Stale: store.Forever})
 }
 
 // HasAccount reports the account states in which the library and personal

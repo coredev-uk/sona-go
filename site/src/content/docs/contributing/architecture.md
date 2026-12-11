@@ -34,7 +34,7 @@ The parent fetches everything and passes bytes to the child. Decrypted audio nev
 - Go owns all Apple HTTP traffic and secrets. Secrets go to the system keyring (or the 0600 file fallback), never to the database, logs or committed files.
 - Protected playback runs only in the CDM host. Sona never bundles, redistributes or patches the CDM, and never extracts keys.
 - Cold start reads SQLite only. The network and the playback host start after the first paint.
-- MyGo draws on the GPU: no layout, text shaping or image work per frame. Decode artwork at its shown size, off the main thread. Pre-blurred backdrops come from Go.
+- MyGo draws on the GPU and runs a view once: no layout, text shaping or image work per frame, so bind what changes to signals. Decode artwork at its shown size, off the main thread. Pre-blurred backdrops come from Go.
 - OS-specific code sits behind the platform seams (`platform_*.go`, `services.Platform`). Where a platform lacks a feature, report it with `errors.ErrUnsupported` and hide or explain the control. Never write a stub that pretends.
 - Go's MPRIS name is the only Sona player on D-Bus.
 

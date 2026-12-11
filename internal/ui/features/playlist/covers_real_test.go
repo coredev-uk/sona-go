@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/app"
@@ -77,17 +78,18 @@ func newRealRigSized(t *testing.T, width, height int, opts ...uitest.Option) *re
 	h.Env.Actions = kit.NewActionRegistry(p.actions()...)
 	h.Env.Actions.SetPoster(h.Main.Post)
 	r := &realRig{p: p, svc: svc, h: h, router: router, files: files, id: id}
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	r.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			router.View(func(rt *ui.Route) {
 				if rt.Match(playlistPath) {
-					p.playlistPage(c, rt)
+					p.playlistPage(rt)
 				}
 			})
 		})
-		p.dialogHost(c)
-		kit.OverlayLayer(c)
+		p.dialogHost()
+		kit.OverlayLayer()
 	}, width, height)
 	r.tt.Art = append(r.tt.Art, h.Env.Art)
 	r.tt.Until("the page", r.tt.Shows("Road trip", "Songs in Road trip"))
@@ -139,7 +141,7 @@ func (r *realRig) cover(t *testing.T) map[string]string {
 func (r *realRig) open(t *testing.T) {
 	t.Helper()
 	r.p.changeCover(r.id, "Road trip")
-	r.tt.Until("the picker", r.tt.Shows("Playlist Cover", "Automatic", "Bars", "Choose an image…"))
+	r.tt.Until("the picker", named(r.tt, "Playlist Cover", "Automatic", "Bars", "Choose an image…"))
 }
 
 func (r *realRig) chosen(t *testing.T) string {
@@ -153,7 +155,7 @@ func (r *realRig) chosen(t *testing.T) string {
 // choice, and the picture is at rest, only after it.
 func (r *realRig) answered() {
 	r.tt.T.Helper()
-	r.tt.Until("the cover call is answered", func() bool { return !r.p.dialogs.busy })
+	r.tt.Until("the cover call is answered", func() bool { return !r.p.dialogs.busy.Get() })
 }
 
 // writeImage writes a w×h picture of one colour as a PNG file.
@@ -276,7 +278,7 @@ func TestRealCoverChoicesReachEverySurface(t *testing.T) {
 
 	// Persistence: the choice is the service's, not the dialog's.
 	_ = r.tt.Click("Done")
-	r.tt.Until("closed", func() bool { return !r.p.dialogs.open })
+	r.tt.Until("closed", func() bool { return !r.p.dialogs.isOpen() })
 	covers, err := r.svc.CoverOptions(context.Background(), r.id)
 	if err != nil || covers.Current != services.CoverUpload {
 		t.Fatalf("CoverOptions = %+v, %v", covers, err)
@@ -306,7 +308,7 @@ func TestRealCoverUploadCancelledAndRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tt.Until("the chooser was asked", func() bool { return r.files.asks.Load() == 1 })
-	r.tt.Until("the picker is usable again", func() bool { return !r.p.dialogs.busy })
+	r.tt.Until("the picker is usable again", func() bool { return !r.p.dialogs.busy.Get() })
 	if got := r.chosen(t); got != "Automatic" || r.tt.HasText("Your image") || r.tt.HasText("Sona can't use that image") {
 		t.Errorf("a cancelled chooser left %q chosen", got)
 	}
@@ -365,6 +367,12 @@ func TestCoverPickerScrollsInTheSmallestWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tt.Until("the image is offered", r.tt.Shows("Your image", "Remove my image"))
+	// Bars is on the grid's second row, half out of the room the grid has:
+	// scroll it into reach.
+	if at, ok := r.tt.Find("Automatic"); ok {
+		r.tt.Scroll(ui.Point{X: at.X + 10, Y: at.Y + 10}, 0, 100)
+		r.tt.Drain()
+	}
 	if err := r.tt.Click("Bars"); err != nil {
 		t.Fatal(err)
 	}

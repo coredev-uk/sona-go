@@ -1,6 +1,7 @@
 package account
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -27,22 +28,23 @@ func (s *Section) withLink(act func(url string)) {
 }
 
 // browserWaiting is BrowserWaiting: the browser fallback while Apple's page
-// is open in the system browser.
-func (s *Section) browserWaiting(c *ui.Context, st services.AuthStatus) {
-	ui.Column(c).FillWidth().Gap(16).Children(func() {
-		ui.Row(c.Key("head")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Size(20, 20).TextColor(theme.C("ink-muted")).Role(ui.RoleNone) // the title beside it names the wait
-			ui.Column(c.Key("text")).Grow(1).MinWidth(0).Children(func() {
-				flowTitle(c, i18n.T("Finish Signing in in Your Browser"))
-				text(c, i18n.T("Apple's sign-in page is open in your browser. Sona continues by itself when you're done."), "body", "ink-muted").Margin(2, 0, 0, 0)
+// is open in the system browser. The links are there while Go can make one
+// (st's BrowserSignIn).
+func (s *Section) browserWaiting(st func() services.AuthStatus) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(16)).Children(func() {
+		ui.Row().Key("head").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Spinner().Style(style.Width(20), style.Height(20), style.TextColor(theme.C("ink-muted"))).Role(ui.RoleNone) // the title beside it names the wait
+			ui.Column().Key("text").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				flowTitle(i18n.T("Finish Signing in in Your Browser"))
+				text(i18n.T("Apple's sign-in page is open in your browser. Sona continues by itself when you're done."), "body", "ink-muted").Style(style.Margin(2, 0, 0, 0))
 			})
 		})
-		ui.Row(c.Key("actions")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			if st.BrowserSignIn {
-				if kit.Button(c.Key("again"), i18n.T("Open the page again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "external-link"}).Clicked() {
+		ui.Row().Key("actions").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Show(func() bool { return st().BrowserSignIn }, func() {
+				kit.Button(i18n.T("Open the page again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "external-link"}).Key("again").OnClick(func() {
 					s.withLink(s.open)
-				}
-				if kit.Button(c.Key("copy"), i18n.T("Copy link"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
+				})
+				kit.Button(i18n.T("Copy link"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Key("copy").OnClick(func() {
 					s.withLink(func(url string) {
 						if s.d.Copy != nil && s.d.Copy(url) {
 							kit.ShowToast(kit.ToastSpec{Title: i18n.T("Sign-in link copied")})
@@ -50,12 +52,12 @@ func (s *Section) browserWaiting(c *ui.Context, st services.AuthStatus) {
 						}
 						kit.ToastErrorf(i18n.ErrorText(services.CodeClipboard), "")
 					})
-				}
-			}
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
+				})
+			})
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Key("cancel").OnClick(func() {
 				api := s.d.API
 				go api.CancelSignIn()
-			}
+			})
 		})
 	})
 }

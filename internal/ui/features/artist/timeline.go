@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -123,46 +124,42 @@ func buildTimeline(shelves []services.ArtistShelf, now time.Time) (years []timel
 
 // timeline builds the career line; it builds nothing, and says so, when the
 // shelves hold no release.
-func (a *artist) timeline(c *ui.Context, pg *pageState, shelves []services.ArtistShelf, art services.Artist, width float32) bool {
+func (a *artist) timeline(pg *pageState, shelves []services.ArtistShelf, art services.Artist, geo geometry) bool {
 	years, more := buildTimeline(shelves, a.now())
 	if len(years) == 0 {
 		return false
 	}
 	tk := theme.Current()
 	h := tk.Type["heading"]
-	narrowGutter := width > 0 && width < narrowUnder
 	yearW := float32(64)
-	if narrowGutter {
+	if geo.narrow {
 		yearW = 52
 	}
-	cols := 1
-	if width >= timelineTwoFrom {
-		cols = 2
-	}
-	ui.Column(c.Key("timeline")).FillWidth().Children(func() {
+	cols := geo.yearCols
+	ui.Column().Key("timeline").Style(s.Width(s.Fill)).Children(func() {
 		for i, y := range years {
 			last := i == len(years)-1 && len(more) == 0
 			label := y.label
 			if label == "" {
 				label = i18n.T("Undated")
 			}
-			ui.Row(c.Key("year:" + y.label)).FillWidth().AlignItems(ui.Stretch).Role(ui.RoleGroup).Label(label).Children(func() {
-				ui.Column(c.Key("gutter")).Width(yearW).Shrink(0).Children(func() {
-					theme.Tabular(c, label).FontSize(h.Size).FixedLineHeight(h.LineHeight).FontWeight(int(h.Weight)).
-						TextColor(theme.C("ink-faint")).SingleLine().Margin(15, 0, 0, 0)
+			ui.Row().Key("year:"+y.label).Style(s.Width(s.Fill), s.Align(s.Stretch)).Role(ui.RoleGroup).Label(label).Children(func() {
+				ui.Column().Key("gutter").Style(s.Width(yearW), s.NoShrink(true)).Children(func() {
+					theme.Tabular(label, h.Size).Style(s.FontSize(h.Size), s.FixedLineHeight(h.LineHeight), s.FontWeight(s.Weight(int(h.Weight))),
+						s.TextColor(theme.C("ink-faint")), s.SingleLine(true), s.Margin(15, 0, 0, 0))
 				})
-				ui.Column(c.Key("rail")).Width(9).Shrink(0).AlignItems(ui.Center).Children(func() {
-					ui.Box(c.Key("dot")).Size(9, 9).Shrink(0).Radius(tk.Radius["full"]).Background(theme.C("control-line")).Margin(21, 0, 0, 0)
+				ui.Column().Key("rail").Style(s.Width(9), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+					ui.Box().Key("dot").Style(s.Width(9), s.Height(9), s.NoShrink(true), s.Radius(tk.Radius["full"]), s.Background(theme.C("control-line")), s.Margin(21, 0, 0, 0))
 					if !last {
-						ui.Box(c.Key("line")).Width(1).Grow(1).Background(theme.C("line"))
+						ui.Box().Key("line").Style(s.Width(1), s.Grow(1), s.Background(theme.C("line")))
 					}
 				})
-				ui.Column(c.Key("releases")).Grow(1).Basis(0).MinWidth(0).Padding(0, 0, 0, 14).Children(func() {
-					a.releaseList(c, pg.list("year:"+y.label), y.albums, releaseOpts{
+				ui.Column().Key("releases").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, 0, 0, 14)).Children(func() {
+					a.releaseList(pg.list("year:"+y.label), y.albums, releaseOpts{
 						label: label, columns: yearCols(cols, len(y.albums)), lines: y.lines,
 					})
 					if !last {
-						ui.Box(c.Key("gap")).Height(12)
+						ui.Box().Key("gap").Style(s.Height(12))
 					}
 				})
 			})
@@ -170,17 +167,15 @@ func (a *artist) timeline(c *ui.Context, pg *pageState, shelves []services.Artis
 		if len(more) == 0 {
 			return
 		}
-		ui.Row(c.Key("more")).Wrap().Gap(4).Margin(8, 0, 0, yearW+9+14-10).Children(func() {
+		ui.Row().Key("more").Style(s.Wrap(true), s.Gap(4), s.Margin(8, 0, 0, yearW+9+14-10)).Children(func() {
 			for _, l := range more {
 				title, _ := viewTitle(l.view, art.Name)
 				path := viewPath(art.ID, l.view)
 				if !a.env.Routed(path) {
 					continue
 				}
-				b := kit.Button(c.Key("all:"+l.view), strings.TrimSpace(title), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-right", IconAfter: true})
-				if b.Clicked() {
-					a.env.Nav.Push(path)
-				}
+				kit.Button(strings.TrimSpace(title), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-right", IconAfter: true}).
+					Key("all:" + l.view).OnClick(func() { a.env.Nav.Push(path) })
 			}
 		})
 	})

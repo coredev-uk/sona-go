@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -116,12 +117,12 @@ func (f *fakeArt) requests() [][2]int {
 // runs them on the main thread.
 type mainThread struct{ q chan func() }
 
-func newMainThread() *mainThread { return &mainThread{q: make(chan func(), 256)} }
+func newMainThread() *mainThread { return &mainThread{q: make(chan func(), 1<<16)} } // roomy: windows of earlier tests, still alive, post to theirs
 
 func (m *mainThread) post(fn func()) { m.q <- fn }
 
 // run runs what has been posted, waiting for at least n funcs when n > 0.
-func (m *mainThread) run(t *testing.T, n int) {
+func (m *mainThread) run(t testing.TB, n int) {
 	t.Helper()
 	deadline := time.After(hangGuard)
 	for ran := 0; ; {
@@ -147,7 +148,7 @@ func (m *mainThread) run(t *testing.T, n int) {
 
 // settle runs what the workers post until none of l's covers is queued or in
 // flight: it waits on their answers, which are posts, not on a time.
-func (m *mainThread) settle(t *testing.T, l *ArtLoader) {
+func (m *mainThread) settle(t testing.TB, l *ArtLoader) {
 	t.Helper()
 	deadline := time.After(hangGuard)
 	for {
@@ -169,14 +170,24 @@ type artApp struct {
 	src  string
 	size float32
 	opts ArtOpts
+	// again makes the cover anew: Artwork runs once, so a test that changes
+	// its arguments bumps it, as a page does by keying the cover on them.
+	again *ui.Signal[int]
 }
 
-func (a *artApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(10).Children(func() {
-		Artwork(c.Key("a"), a.l, a.src, a.size, a.opts)
+func (a *artApp) view() {
+	theme.Apply()
+	a.again = ui.NewSignal(0)
+	ui.Column().Style(style.Padding(10)).Children(func() {
+		ui.Dynamic(func() {
+			a.again.Get()
+			Artwork(a.l, a.src, a.size, a.opts)
+		})
 	})
 }
+
+// remake shows the cover again with the app's current arguments.
+func (a *artApp) remake() { a.again.Update(func(n int) int { return n + 1 }) }
 
 func newArtApp(t *testing.T, src *fakeArt, art *artApp) (*ui.Tester, *mainThread) {
 	t.Helper()
@@ -337,12 +348,12 @@ func TestArtworkRequestsOnceForTwoViewsOfTheSameCover(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	defer l.Close()
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Row(c).Gap(4).Children(func() {
-			Artwork(c.Key(1), l, "/art/k1/64x64.jpg", 64, ArtOpts{Edge: true})
-			Artwork(c.Key(2), l, "/art/k1/64x64.jpg", 64, ArtOpts{})
-			Artwork(c.Key(3), l, "/art/k1/64x64.jpg", 32, ArtOpts{}) // another size: another decode
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Row().Style(style.Gap(4)).Children(func() {
+			Artwork(l, "/art/k1/64x64.jpg", 64, ArtOpts{Edge: true})
+			Artwork(l, "/art/k1/64x64.jpg", 64, ArtOpts{})
+			Artwork(l, "/art/k1/64x64.jpg", 32, ArtOpts{}) // another size: another decode
 		})
 	}, 300, 100)
 	tt.Frame()
@@ -386,8 +397,6 @@ func TestArtworkRetriesAFailedCoverTwiceThenLeavesIt(t *testing.T) {
 	src := &fakeArt{fail: 100}
 	a := &artApp{src: "/art/k1/300x300.jpg", size: 50}
 	tt, mt := newArtApp(t, src, a)
-	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
-	a.l.now = func() time.Time { return now }
 
 	step := func() {
 		tt.Frame()
@@ -398,22 +407,22 @@ func TestArtworkRetriesAFailedCoverTwiceThenLeavesIt(t *testing.T) {
 	if n := len(src.requests()); n != 1 {
 		t.Fatalf("first attempt: %d requests", n)
 	}
-	now = now.Add(4 * time.Second)
+	tt.Advance(4 * time.Second) // the window's clock times the retries
 	step()
 	if n := len(src.requests()); n != 1 {
 		t.Errorf("asked again after 4 s: %d requests", n)
 	}
-	now = now.Add(2 * time.Second) // 6 s after the failure
+	tt.Advance(2 * time.Second) // 6 s after the failure
 	step()
 	if n := len(src.requests()); n != 2 {
 		t.Errorf("first retry: %d requests", n)
 	}
-	now = now.Add(31 * time.Second)
+	tt.Advance(31 * time.Second)
 	step()
 	if n := len(src.requests()); n != 3 {
 		t.Errorf("second retry: %d requests", n)
 	}
-	now = now.Add(time.Hour)
+	tt.Advance(time.Hour)
 	step()
 	if n := len(src.requests()); n != 3 {
 		t.Errorf("left alone after two retries: %d requests", n)
@@ -429,11 +438,9 @@ func TestArtworkRecoversWhenARetrySucceeds(t *testing.T) {
 	src := &fakeArt{fail: 1}
 	a := &artApp{src: "/art/k1/300x300.jpg", size: 50}
 	tt, mt := newArtApp(t, src, a)
-	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
-	a.l.now = func() time.Time { return now }
 	tt.Frame()
 	mt.run(t, 1)
-	now = now.Add(6 * time.Second)
+	tt.Advance(6 * time.Second)
 	tt.Frame()
 	mt.run(t, 1)
 	tt.Frame()
@@ -452,6 +459,7 @@ func TestArtworkIsNamedOnlyWhenItMatters(t *testing.T) {
 		t.Errorf("labelled cover %v, %v", r, ok)
 	}
 	a.opts.A11yLabel = ""
+	a.remake()
 	tt.Frame()
 	if _, ok := tt.Find("Album cover"); ok {
 		t.Error("a decoration is named")
@@ -472,6 +480,7 @@ func TestArtworkAspectAndShapes(t *testing.T) {
 	}
 	a.opts = ArtOpts{Round: true, A11yLabel: "Artist"}
 	a.src = ""
+	a.remake()
 	tt.Frame() // the round placeholder (user glyph) builds
 	if r, _ := tt.Find("Artist"); r.W != 160 || r.H != 160 {
 		t.Errorf("round box %v", r)
@@ -601,10 +610,10 @@ func TestArtworkIsDecodedForEachWindowsOwnScale(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	t.Cleanup(l.Close)
-	view := func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Padding(10).Children(func() {
-			Artwork(c.Key("a"), l, "/art/k1/300x300.jpg", 100, ArtOpts{})
+	view := func() {
+		theme.Apply()
+		ui.Column().Style(style.Padding(10)).Children(func() {
+			Artwork(l, "/art/k1/300x300.jpg", 100, ArtOpts{})
 		})
 	}
 	windows := []struct {
@@ -672,16 +681,16 @@ func TestArtworkBoxIsWholePixels(t *testing.T) {
 			l := newArtLoader(src, mt.post, 2)
 			t.Cleanup(l.Close)
 			o := ArtOpts{Aspect: hero}
-			tt := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c)
-				ui.Column(c).Padding(10).AlignItems(ui.Start).Children(func() {
+			tt := ui.NewTester(func() {
+				theme.Apply()
+				ui.Column().Style(style.Padding(10), style.Align(style.Start)).Children(func() {
 					if tc.fluid {
-						ui.Column(c.Key("w")).Width(tc.size).Children(func() {
-							FluidArtwork(c.Key("a"), l, "/art/k1/1060x608.jpg", tc.size, o)
+						ui.Column().Key("w").Style(style.Width(tc.size)).Children(func() {
+							FluidArtwork(l, "/art/k1/1060x608.jpg", tc.size, o)
 						})
 						return
 					}
-					Artwork(c.Key("a"), l, "/art/k1/1060x608.jpg", tc.size, o)
+					Artwork(l, "/art/k1/1060x608.jpg", tc.size, o)
 				})
 			}, 200, 200)
 			tt.Frame()

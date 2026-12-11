@@ -117,7 +117,6 @@ type App struct {
 	keepOnBattery bool
 	uncover       func()
 	sendReport    func(services.MotionReport)
-	reportAt      time.Time
 	reported      bool
 	lastReport    services.MotionReport
 	// heardState, heardID and heardSince are the state and item the bars
@@ -147,7 +146,7 @@ type App struct {
 	platform *services.PlatformService
 	// mini is the module's mini player content (module.Slots.Mini; nil:
 	// none), tray the tray icon (nil: none). Main thread.
-	mini func(c *ui.Context)
+	mini func()
 	tray *tray
 	// drawnTitleBar: the main window has a hidden title bar, so the top
 	// bar and the sidebar's header drag it and keep room for its buttons.
@@ -159,7 +158,10 @@ type App struct {
 	routeAt   time.Time
 	// resume is Settings → General → Open on being "The page you were
 	// last on", kept current by followSettings (main thread).
-	resume bool
+	resume *ui.Signal[bool]
+	// lang counts the changes of what a message reads as (i18n.Revision): the
+	// windows' content is made again with it (lookKey). Main thread.
+	lang *ui.Signal[uint64]
 	// dirLocale and dir cache the window direction of the language shown
 	// (main thread).
 	dirLocale string
@@ -172,11 +174,12 @@ type App struct {
 	// Linux), and materialSet the one the window has now, which
 	// followMaterial switches off for Reduce effects and Reduce
 	// Transparency; appearance is the app's appearance followAppearance
-	// set; tint is the sidebar's tint over the material for tintTokens.
+	// set; tint is the sidebar's tint over tintMaterial for tintTokens.
 	// Main thread.
 	material, materialSet mygo.Vibrancy
 	appearance            mygo.ThemeSource
 	tintTokens            *theme.Tokens
+	tintMaterial          mygo.Vibrancy
 	tint                  float32
 
 	mu        sync.Mutex
@@ -190,7 +193,7 @@ type App struct {
 	locale *localizer
 
 	paintOnce sync.Once
-	sidebar   bool // shown; Ctrl+B
+	sidebar   *ui.Signal[bool] // shown; Ctrl+B
 }
 
 // New builds the UI, puts the tray icon up and opens the main window
@@ -221,7 +224,7 @@ func newApp(opts Options, factories []module.Factory) *App {
 	if opts.Bus == nil {
 		opts.Bus = store.NewBus(opts.Log)
 	}
-	a := &App{opts: opts, log: opts.Log, sidebar: true}
+	a := &App{opts: opts, log: opts.Log, sidebar: ui.NewSignal(true), resume: ui.NewSignal(false), lang: ui.NewSignal(i18n.Revision())}
 	// The interface font, before any window: text built earlier would use
 	// the system's sans.
 	if err := theme.RegisterFonts(); err != nil {
@@ -302,7 +305,7 @@ func newApp(opts Options, factories []module.Factory) *App {
 	// Every page change fades. MyGo's default slides a page that is nested in
 	// the one before (by path), and For you is "/", which every path nests in:
 	// every change from or to For you slid, while most others faded.
-	a.router.Transition = ui.TransitionFade
+	a.router.Transition = ui.PageFade
 	a.swipe = kit.NewSwipe(a.router.Back, a.router.Forward)
 	a.env.Nav = a.router
 	a.env.Actions.SetNavigator(a.router.Push)
@@ -322,7 +325,14 @@ func newApp(opts Options, factories []module.Factory) *App {
 	a.keys = newDispatcher(platformKeys(list, ui.Cmd), overrides)
 	a.env.Shortcuts = a.keys.bindings
 
-	i18n.SetPoster(post)
+	// A change of the language shows in the windows' content, which is made
+	// again with it (lookKey).
+	i18n.SetPoster(func(fn func()) {
+		post(func() {
+			fn()
+			a.lang.Set(i18n.Revision())
+		})
+	})
 	i18n.SetLogger(a.log)
 	return a
 }
@@ -378,7 +388,7 @@ func (a *App) shellShortcuts() []module.Shortcut {
 		Keys:  []string{"Ctrl+B"},
 		Scope: "global",
 		Icon:  "panel-left",
-		Run:   func() { a.sidebar = !a.sidebar },
+		Run:   func() { a.sidebar.Set(!a.sidebar.Peek()) },
 	}}
 }
 
@@ -406,7 +416,7 @@ func (a *App) openWindow() {
 		MinWidth:  config.MinWindowWidth,
 		MinHeight: config.MinWindowHeight,
 		Hidden:    hidden,
-		Content:   ui.View(a.view),
+		Content:   ui.View(func() { theme.Apply(); a.view() }),
 		Page:      mygo.PageOptions{DevTools: devtools},
 	}
 	a.material = windowMaterial()
@@ -459,8 +469,9 @@ func (a *App) openWindow() {
 }
 
 // followWindow binds Env.Window to the main window: its full screen, and its
-// keyboard focus from the focus and blur events, with a redraw on each, so
-// views that hold while the window is unfocused build again.
+// keyboard focus from the focus and blur events, each posted to the window so
+// that the views that hold while it is unfocused, or follow full screen, run
+// again.
 func (a *App) followWindow(win *mygo.Window) {
 	a.env.Window.BindScreen(func(reason string) func() {
 		return mygo.Power.KeepAwake(reason, true)
@@ -470,20 +481,24 @@ func (a *App) followWindow(win *mygo.Window) {
 	a.env.Window.Bind(win.IsFullScreen, win.SetFullScreen)
 	set := func(on bool) func() {
 		return func() {
-			a.env.Window.SetFocused(on)
-			if on {
-				a.refreshSwipe() // the system's setting may have changed
-			}
-			a.post(func() {})
+			a.post(func() {
+				a.env.Window.SetFocused(on)
+				if on {
+					a.refreshSwipe() // the system's setting may have changed
+				}
+			})
 		}
 	}
 	win.OnFocus(set(true))
 	win.OnBlur(set(false))
+	full := func() { a.post(a.env.Window.FullScreenChanged) }
+	win.OnEnterFullScreen(full)
+	win.OnLeaveFullScreen(full)
 }
 
-// connect is the shell connecting to Go: the settings the window follows,
-// the playback snapshots, then every module's Init. It runs on the main
-// thread.
+// connect is the shell connecting to Go: the settings the window follows and
+// the playback snapshots. It runs on the main thread, before the window's
+// view, which runs every module's Init (initModules).
 func (a *App) connect() {
 	a.opts.Bus.SetPoster(a.postFunc())
 	a.followSettings()
@@ -504,17 +519,24 @@ func (a *App) connect() {
 	if a.playback != nil {
 		a.env.Play.Seed(a.playback.State(), a.playback.Queue())
 	}
-	for _, m := range a.mods {
-		if m.Init != nil {
-			m.Init()
-		}
-	}
 	if a.menubar != nil {
 		// After the playback mirror followed the event: the labels and the
 		// check marks are the mirror's.
 		store.On(a.opts.Bus, services.EventPlaybackState, func(services.PlaybackState) { a.menubar.refresh() })
 		store.On(a.opts.Bus, services.EventPrivateChanged, func(services.PrivateState) { a.menubar.refresh() })
 		a.menubar.refresh()
+	}
+}
+
+// initModules runs every module's Init, once, inside the main window's
+// context: an Init may make long-lived watches and take ui.Current. The view
+// calls it outside the content that the look and the language make again, so
+// a theme switch does not run them again.
+func (a *App) initModules() {
+	for _, m := range a.mods {
+		if m.Init != nil {
+			m.Init()
+		}
 	}
 }
 
@@ -627,11 +649,11 @@ func (a *App) followSettings() {
 		kit.ApplyAppearance(s)
 		a.keys.rebind(s.Shortcuts)
 		a.motionOn, a.keepOnBattery = s.MotionArtwork.Enabled, s.MotionArtwork.KeepOnBattery
-		a.resume = s.Desktop.ResumeLastRoute
+		a.resume.Set(s.Desktop.ResumeLastRoute)
 	}
 	apply(a.opts.Settings.Get())
 	store.On(a.opts.Bus, services.EventSettingsChanged, func(s config.Settings) {
-		if s.Desktop.ResumeLastRoute && !a.resume {
+		if s.Desktop.ResumeLastRoute && !a.resume.Peek() {
 			// The page on screen when the option is chosen is the one to
 			// save, not only the pages visited after it.
 			a.lastRoute = ""

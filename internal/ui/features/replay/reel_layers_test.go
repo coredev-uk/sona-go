@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -123,11 +124,11 @@ func TestReelLayerPlanMirrorsUnderRTL(t *testing.T) {
 		}
 		ease := theme.Current().Motion["climb"].Ease
 		for _, p := range a {
-			for _, clk := range []layerClock{{First: true}, {Since: 100 * time.Millisecond}, {Since: layerClearAt}} {
-				pl, _ := p.pose(ltr, clk, ease)
-				pr, _ := p.pose(rtl, clk, ease)
+			for _, since := range []time.Duration{0, 100 * time.Millisecond, layerClearAt} {
+				pl := p.poseAt(ltr, since, ease)
+				pr := p.poseAt(rtl, since, ease)
 				if pr.X != -pl.X || pr.Y != pl.Y || pr.Fade != pl.Fade {
-					t.Fatalf("piece %d at %v: RTL pose %+v, LTR %+v", p.item, clk.Since, pr, pl)
+					t.Fatalf("piece %d at %v: RTL pose %+v, LTR %+v", p.item, since, pr, pl)
 				}
 			}
 		}
@@ -180,11 +181,14 @@ func TestReelLayerEndsBeforeTheWords(t *testing.T) {
 			if p.deal >= layerClearAt {
 				t.Fatalf("piece %d is dealt at %v, after the clearing", p.item, p.deal)
 			}
-			for since := layerClearAt; since < shiftFor; since += 50 * time.Millisecond {
-				pose, a := p.pose(layerTestStage, layerClock{Since: since}, ease)
-				if pose.Fade != 1 || since+a.Delay+a.Duration > shiftFor {
-					t.Fatalf("piece %d cleared at %v ends at %v, past %v", p.item, since, since+a.Delay+a.Duration, shiftFor)
+			x, y, fade := p.keyframes(layerTestStage, ease)
+			for _, frames := range [][]ui.Keyframe{x, y, fade} {
+				if end := frames[len(frames)-1]; end.At > shiftFor {
+					t.Fatalf("piece %d clears until %v, past %v", p.item, end.At, shiftFor)
 				}
+			}
+			if end := fade[len(fade)-1]; end.Value != 1 || p.poseAt(layerTestStage, shiftFor, ease).Fade != 1 {
+				t.Fatalf("piece %d is not gone at %v", p.item, shiftFor)
 			}
 		}
 	}
@@ -307,50 +311,43 @@ type layerRig struct {
 	h       *uitest.Harness
 	tt      *uitest.Session
 	r       *replay
+	ctx     *ui.Context
 	st      layerStage
 	spec    layerSpec
 	ahead   layerSpec
 	hero    bool
 	heroArt bool
-	on      bool
-	first   bool
+	on      *ui.Signal[bool]
+	asked   *ui.Signal[bool]
 	start   time.Time
-	// builds is when each build of the stage came, from the transition's
-	// start (all at 0 before it begins).
-	builds []time.Duration
 }
 
 // heroInk is the flat colour of the test's page picture.
-var heroInk = ui.RGB(230, 40, 120)
+var heroInk = s.RGB(230, 40, 120)
 
 func newLayerRig(t *testing.T, st layerStage, spec layerSpec) *layerRig {
 	t.Helper()
 	h := uitest.New(t, uitest.Empty())
-	lr := &layerRig{t: t, h: h, r: newReplay(h.Env, newFake()), st: st, spec: spec}
-	lr.tt = h.Tester(t, func(c *ui.Context) {
+	lr := &layerRig{t: t, h: h, r: newReplay(h.Env, newFake()), st: st, spec: spec, on: ui.NewSignal(false), asked: ui.NewSignal(false)}
+	lr.tt = h.Tester(t, func() {
+		c := ui.Current()
+		lr.ctx = c
 		theme.Scope(theme.TokensFor(true).Color, func() {
-			ui.Box(c.Key("stage")).Fill().Background(theme.C("ground")).Children(func() {
-				if lr.on {
-					lr.builds = append(lr.builds, c.Now().Sub(lr.start))
-				}
-				if len(lr.ahead.Items) > 0 {
-					lr.r.layerPrefetch(c, lr.st, lr.ahead)
-				}
-				if !lr.on {
-					return
-				}
-				clk := layerClock{Since: c.Now().Sub(lr.start), First: lr.first}
-				lr.first = false
-				if e := lr.spec.End; lr.hero && e != nil {
-					var el ui.Element
-					if lr.heroArt {
-						el = kit.Artwork(c.Key("hero"), lr.r.env.Art, e.Pic.Src, e.Rect.W, layerArtOpts(e.Pic))
-					} else {
-						el = ui.Box(c.Key("hero")).Width(e.Rect.W).Height(e.Rect.H).Background(heroInk)
+			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.C("ground"))).Children(func() {
+				ui.Show(lr.asked, theme.Keep(func() { lr.r.layerPrefetch(lr.st, lr.ahead) }))
+				ui.Show(lr.on, theme.Keep(func() {
+					clk := layerClock{Since: c.Now().Sub(lr.start)}
+					if e := lr.spec.End; lr.hero && e != nil {
+						var el ui.Element
+						if lr.heroArt {
+							el = kit.Artwork(lr.r.env.Art, e.Pic.Src, e.Rect.W, layerArtOpts(e.Pic)).Key("hero")
+						} else {
+							el = ui.Box().Key("hero").Style(s.Width(e.Rect.W), s.Height(e.Rect.H), s.Background(heroInk))
+						}
+						heroPose(el.Style(s.Position(s.Absolute), s.Left(e.Rect.X), s.Top(e.Rect.Y)), lr.st, clk)
 					}
-					heroPose(el.Absolute().Left(e.Rect.X).Top(e.Rect.Y), lr.st, clk)
-				}
-				lr.r.layers(c, lr.st, lr.spec, clk)
+					lr.r.layers(lr.st, lr.spec, clk)
+				}))
 			})
 		})
 	}, int(st.W), int(st.H))
@@ -358,15 +355,22 @@ func newLayerRig(t *testing.T, st layerStage, spec layerSpec) *layerRig {
 	return lr
 }
 
-// begin starts the transition: the next build is its first.
+// askAhead has the next page's covers asked for, as the deck does a page ahead.
+func (lr *layerRig) askAhead() {
+	lr.asked.Set(true)
+	lr.tt.Frame()
+}
+
+// begin starts the transition: it is made now.
 func (lr *layerRig) begin() {
-	lr.on, lr.first, lr.start, lr.builds = true, true, lr.tt.Now(), nil
+	lr.start = lr.ctx.Now()
+	lr.on.Set(true)
 	lr.tt.Frame()
 }
 
 // at advances the clock to d after the transition began.
 func (lr *layerRig) at(d time.Duration) {
-	lr.tt.Advance(lr.start.Add(d).Sub(lr.tt.Now()))
+	lr.tt.Advance(lr.start.Add(d).Sub(lr.ctx.Now()))
 }
 
 func sameImage(a, b *image.RGBA) bool {
@@ -381,7 +385,7 @@ func sameImage(a, b *image.RGBA) bool {
 	return true
 }
 
-func nearRGB(c color.RGBA, w ui.Color) bool {
+func nearRGB(c color.RGBA, w s.Color) bool {
 	d := func(a, b uint8) int {
 		if a > b {
 			return int(a - b)
@@ -391,50 +395,33 @@ func nearRGB(c color.RGBA, w ui.Color) bool {
 	return d(c.R, w.R) <= 3 && d(c.G, w.G) <= 3 && d(c.B, w.B) <= 3
 }
 
-// A transition builds at its phases only, never while its pieces move, and
-// leaves nothing.
-//
-// Tester.Frame runs frames at a clock that stands still until the view asks
-// for no more, up to 20, and builds the view in every one of them: while
-// anything's pose moves, that is 20 builds at one instant, which a window
-// does not do (it paints a moving pose without building, as Advance does
-// here). A lone box with a moving pose and nothing of the reel builds 20
-// times in one Frame and none in an Advance across its motion. So the
-// builds that count are when they come: the first, at 0 (begin's Frame,
-// where the next build that sets the pieces moving comes at the same
-// instant), then one at layerClearAt and one at shiftFor, and nothing while
-// the clock runs between them.
-func TestReelLayerBuildsAtPhasesAndLeavesNothing(t *testing.T) {
+// A transition is made once, whatever moves: its pieces move in frames that
+// only paint (nothing is made, laid out or shaped while they move), and it
+// leaves nothing once shiftFor has passed.
+func TestReelLayerIsMadeOnceAndLeavesNothing(t *testing.T) {
 	lr := newLayerRig(t, layerTestStage, layerSpec{Items: layerFigures(9)})
 	blank := lr.tt.Image()
 	blankPix := image.NewRGBA(blank.Rect)
 	copy(blankPix.Pix, blank.Pix)
 
 	lr.begin()
-	for _, at := range lr.builds {
-		if at != 0 {
-			t.Fatalf("the first build and the one it asked for came at %v", lr.builds)
-		}
-	}
-	if len(lr.builds) < 2 {
-		t.Fatal("the first build did not ask for the one that sets the pieces moving")
-	}
-	began := len(lr.builds)
+	lr.at(200 * time.Millisecond)
+	made := lr.tt.Stats().Made
 	lr.at(500 * time.Millisecond)
 	if sameImage(lr.tt.Image(), blankPix) {
 		t.Fatal("nothing shows mid-transition")
 	}
-	lr.at(shiftFor + 100*time.Millisecond)
-	if got, want := lr.builds[began:], []time.Duration{layerClearAt, shiftFor}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("while the clock ran the transition built at %v, want %v", got, want)
+	lr.at(layerClearAt - 50*time.Millisecond)
+	if got := lr.tt.Stats().Made; got != made {
+		t.Fatalf("pieces were made while they moved: %d nodes", got-made)
 	}
+	lr.at(shiftFor + 100*time.Millisecond)
 	if !sameImage(lr.tt.Image(), blankPix) {
 		t.Fatal("something of the transition remains after shiftFor")
 	}
-	n := len(lr.builds)
 	lr.at(3 * time.Second)
-	if len(lr.builds) != n {
-		t.Fatalf("the stage built %d times after the transition", len(lr.builds)-n)
+	if lr.tt.Animating() || lr.tt.FrameRequested() {
+		t.Fatal("the stage keeps asking for frames after the transition")
 	}
 }
 
@@ -474,6 +461,7 @@ func TestReelLayerPrefetchAsksOnce(t *testing.T) {
 	spec := layerSpec{Items: layerCovers(9, false)}
 	lr := newLayerRig(t, layerTestStage, spec)
 	lr.ahead = spec
+	lr.askAhead()
 	want := len(layerPlan(layerTestStage, spec))
 	lr.tt.Until("the prefetched covers", func() bool { return lr.h.Covers.Hits() >= want })
 	for range 5 {

@@ -445,6 +445,8 @@ func TestSettingsRowsSaveAndASecretIsNeverShown(t *testing.T) {
 	// A switch row saves at once.
 	r.tt.MustClick("Post songs")
 	r.tt.Until("the toggle", func() bool { return slices.Contains(f.seen(), "value webhook post false") })
+	// The call is done (its row takes no text while it runs).
+	r.tt.Until("the call done", func() bool { return !stateOf[addonsUI](r.s, "addons").busyOf("webhook").Peek() })
 
 	// A text row saves with Save, not on each key.
 	r.tt.MustClick("Web address")
@@ -579,7 +581,7 @@ func TestA11yAddonsSection(t *testing.T) {
 		}
 	}
 	for _, want := range []struct {
-		role  ui.Role
+		role  ui.AccessRole
 		label string
 	}{
 		{ui.RoleDisclosure, "Now playing webhook"},

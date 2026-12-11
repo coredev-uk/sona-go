@@ -2,7 +2,7 @@
 
 A map of `internal/ui`: the packages, the module contract, the store, strings, theme, kit, tests, the shell and every feature. How to add a page is in `site/src/content/docs/contributing/add-a-feature.md`; the UI rules are in `site/src/content/docs/contributing/ui-conventions.md`. `docs/architecture.md` has the process model, `docs/design.md` the visual direction and `internal/services/doc.go` the service contracts.
 
-Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`; GTK3 on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
+Sona's interface is Go all the way down: [MyGo](https://github.com/egoist/mygo)'s native UI (`github.com/egoist/mygo/ui`, v1.0.0-beta.11; GTK 4 and Vulkan on Linux, AppKit on macOS, Win32 on Windows) draws on the GPU from the process that holds the services, the library and the playback coordinator. There is no web view, no IPC and no generated bindings: a view calls a typed service and reads the DTO it returns.
 
 ## Layout
 
@@ -33,6 +33,19 @@ internal/ui/app ─► internal/ui/module (types only)
 - `media.Feed` hands the CDM child's I420 frames to a bitmap (`Picture.YUV`, `Bitmap.UpdateYUV`). A consumer that paints takes them with `Poll`; otherwise they go through the poster.
 - A feature reaches another's state only through `store` (the playback mirror, the queries) or a hook on `module.Env`.
 
+## The UI model
+
+MyGo 1.0 is retained: a component is a `func()` that runs **once**, makes its elements and binds what changes to signals. Nothing is rebuilt per frame.
+
+- **Reads.** A value read in a component's body is read once. What must change is a function, signal or memo: `ui.Text(func() string {…})`, `.Disabled(func() bool {…})`, `s.Background(func() s.Color {…})`. A kit option typed `any` takes a plain value, a `func() T`, a `*ui.Signal[T]` or a `*ui.Memo[T]`.
+- **State** that a handler changes and a view shows is a `ui.Signal` (`ui.NewSignalFunc` for values `==` can't compare) made in the component, or in the feature's struct when it outlives a visit. State in plain fields uses a `store.Version`: getters call `Track`, writers `Bump`. Writes happen on the main thread, in handlers, a `ui.Watch`'s apply and posted functions (`env.Post`), never in a body, binding or memo.
+- **Structure** that changes is `ui.Show`, `ui.For` (keyed rows) or `ui.Dynamic`/`ui.DynamicOn`. A `Dynamic` stays small and never wraps controls whose focus or caret matters.
+- **Events** are handlers: `OnClick`, `OnHover`, `OnChange`, `OnSubmit`, `OnPointer`, `ContextMenu`, `OnShortcut`. Hover, pressed, focus and checked looks are `s.Hover`, `s.Pressed`, `s.Focused`, `s.Checked` with constant attributes (`s.Dynamic` for one that follows a signal). An element a feature reaches later (an opener, a focus target) is kept with `.Ref(&el)`.
+- **Window services** come from `c := ui.Current()`, taken in the component: `After`, `Post`, `Size()`, `Announce`, `Toast`. Motion is `ui.OnFrame`, `ui.NewAnimated`, `ui.AnimateTo` or `ui.Spring`; nothing asks for a redraw.
+- **Draw** does not track: it reads signals with `Peek`, and repaints through `ui.Effect(func() { sig.Get(); el.Repaint() })` or `p.RepaintNext()` / `p.RepaintAfter(d)` while animating.
+- **Look.** Colours, type and strings are plain values read when an element is made. The shell makes the window's content again when `theme.CurrentLook()` or the locale changes ("The app shell"), so state lives outside that content, in signals and stores. `theme.Scope` is open only while its children run: a function that runs later inside it (a `Show` branch, a `For` row, a `Dynamic`, a `Draw`) is wrapped in `theme.Keep`.
+- **Tests** run a view once with `ui.NewTester` ("Testing with `ui.Tester`").
+
 ## The module contract
 
 A feature is a `module.Factory`, `func(env *module.Env) module.Module`, keeping its state in its own struct. The public contract (`Module` fields, `Slots`, events and queries, with the add-a-page steps) is in `site/src/content/docs/contributing/add-a-feature.md`. This section holds what only the code's maintainers need.
@@ -50,18 +63,18 @@ A feature is a `module.Factory`, `func(env *module.Env) module.Module`, keeping 
 | `ItemStates` | `kit.ItemStates`: the one library-state and rating layer every item menu, header and rating button reads and changes. It follows `library:item-state` itself |
 | `Queue` | `kit.QueueCommands`: every feature that plays a collection or adds to the queue goes through it, so replacing a long queue asks first or offers Undo |
 | `SongArtists` | `kit.SongArtists`: the catalogue copy's artists for a song that knows only its first (see [Artists of a song](#artists-of-a-song)) |
-| `Nav`, `Window` | The main window's router; its focus and full-screen state |
+| `Nav`, `Window` | The main window's router; its focus and full-screen state (`Focused()`, `FullScreen()`, followed) |
 | `HasRoute(path)`, `Routed(path)` | Whether a registered module's route matches. `Routed` is false in a hand-built Env. Call while building a view, not in a factory: later modules' routes are not known yet |
 | `Shortcuts()` | Every shortcut with the keys it answers to now |
-| `Surfaces` | `store.Surfaces`: the open state of the account dialog, first-run setup, release notes and What's New dialogs (`OpenAccount`, `OpenSetup(step)`, `OpenReleaseNotes`, `OpenWhatsNew(notes)`). While setup is open, `OpenAccount` moves it to its Apple Music step |
-| `Video` | `store.VideoView`: whether the video view is open (`Open`, `Close`, `Toggle`, `IsOpen`), the window's full screen, the source of its pictures. The video feature draws it |
+| `Surfaces` | `store.Surfaces`: the open state of the account dialog, first-run setup, release notes and What's New dialogs (`OpenAccount`, `OpenSetup(step)`, `OpenReleaseNotes`, `OpenWhatsNew(notes)`), its getters followed. While setup is open, `OpenAccount` moves it to its Apple Music step |
+| `Video` | `store.VideoView`: whether the video view is open (`Open`, `OpenFrom(opener)`, `Close`, `Toggle`, `ToggleFrom(opener)`; `IsOpen` is followed), the window's full screen, the source of its pictures. `Close` gives the focus back to the opener. The video feature draws it |
 | `OpenURL`, `Copy` | The system browser and the clipboard |
 | `PlayerControls`, `PlayerNotice` | `module.Point`s |
 | `ConcertsShelf`, `NewReleasesShelf`, `ArtistConcerts`, `AddonCommands` | Hooks the owning feature sets in its factory (concerts, newreleases, addons); nil until then, so a page that wants one builds nothing without it |
 
 **Points** are places inside another feature's view, as Slots are places in the shell:
 
-- A `module.Point` (zero value ready) is filled while the factories run with `Add(order, build)`; its owner builds it with `Build(c)` in order, or `BuildRange`.
+- A `module.Point` (zero value ready) is filled while the factories run with `Add(order, build)`; its owner builds it with `Build()` in order, or `BuildRange(from, to)`. Each added func is a component, made once where the owner builds the point.
 - `PlayerControls` is the player bar's right group, before mute and the volume: private listening is order 10, the bar's own sleep timer, lyrics and queue buttons sit between, and pieces from `module.ControlsAfterQueue` (50) follow them. `PlayerNotice` is the line under the title while a song waits for the Widevine CDM.
 - An `Env` is shared by pointer, so what a module adds is seen by the feature that builds the point.
 
@@ -80,12 +93,13 @@ Everything in `store` is safe from any goroutine unless noted. Callbacks a UI au
 | Piece | Rules |
 | --- | --- |
 | `store.Bus` | Implements `services.Emitter`. Events emitted before `SetPoster` queue and are delivered in order. `store.On(bus, event, func(T))` is typed; a payload of another type is logged once and dropped |
-| `store.Use(client, key, fetch, opts…)` | Returns the cached `Result[T]` (`Data`, `Err`, `HasData`, `Loading`, `Fetching`). Call it from the view every frame. It fetches on a goroutine when there is no data, or when stale data's view mounts again (a view unbuilt for a second and built again is a new mount) |
+| `store.Use(client, key, fetch, opts…)` | Returns the cached `Result[T]` (`Data`, `Err`, `HasData`, `Loading`, `Fetching`), **followed**: read in a binding, memo, effect or `Show`/`For`/`Dynamic`, whatever read it runs again when the result changes, and the reader holds the query while its owner lives. It fetches on a goroutine when there is no data, or when stale data's owner is made again. Read in a body it is read once; a handler uses `Peek` |
+| `store.Query`, `QueryFunc`, `Get` | `Query(client, key, fetch, opts…)` is `Use` held in a `*ui.Memo[Result[T]]` made by the component (`q.Get().Data`). `QueryFunc` takes the key as a function of signals (a sort, a page). `Get[T](client, key)` is a followed read of a mirrored key that fetches nothing |
 | Keys | A path (`["library","albums",…]`) holding every input of the fetch. `Invalidate(prefixes…)` marks queries below each prefix stale (all with none), refetches those used in the last minute at once and cancels fetches in flight. Shared keys (`KeyLibrary…`, `LibraryArtist`, `LibraryAlbum`, `CatalogArtist`, `CatalogAlbum`, `LibrarySearch`) are spelled in `store`: prefix invalidation depends on it |
 | Options | `Stale` (0 is stale at once, `store.Forever` never), `Keep` (an unused query is dropped after this; 0 is five minutes; dropping cancels the fetch's context), `NoRetry` (the error stays until `Invalidate` or a new mount) |
 | Fetch rules | One fetch per key at a time. A failed query with no data is asked again only after 5 s. A panicking fetch becomes the query's error |
-| Writing | `Set` writes data and cancels a fetch in flight. `SetIfEmpty` writes only while nothing is there. `Peek` reads without fetching. `Reset` drops everything (sign-out). `store.Mirror` and `Seed` keep a query in step with an event and a snapshot. `store.Latest[T]` sends values one at a time, the newest last |
-| `store.Playback` | Follows `EventPlaybackState` and `EventPlaybackQueue`: `State()`, `Queue()`, `Position()` (extrapolated from the last snapshot while playing, clamped to the duration). `Seed` sets it from the services' snapshots; `Patch` changes it locally while a command is in flight |
+| Writing | `Set` writes data and cancels a fetch in flight. `SetIfEmpty` writes only while nothing is there. `Peek` reads without fetching or following (handlers, goroutines). `Reset` drops everything (sign-out). All wake their readers through the Poster. `store.Mirror` and `Seed` keep a query in step with an event and a snapshot. `store.Latest[T]` sends values one at a time, the newest last. `store.Version` (zero value ready, main thread) is the signal for state kept in plain fields |
+| `store.Playback` | Follows `EventPlaybackState` and `EventPlaybackQueue`: `State()`, `Queue()`, `Position()` (extrapolated from the last snapshot while playing, clamped to the duration), all followed. `Position()` follows the snapshot, not the clock: a bar that moves while playing asks for frames itself (`ui.OnFrame`) while `State().State` is playing. `Seed` sets it from the services' snapshots; `Patch` changes it locally while a command is in flight |
 
 ## Strings and locales
 
@@ -145,7 +159,7 @@ i18n.T("{0, plural, one {# album} other {# albums}}", 0, n)    // positional nam
 
 ## Theme tokens
 
-`internal/ui/theme/tokens.json` is the one source of colours, type, radii, space, metrics and motion. It is embedded; dev builds read the file, which `theme.Reload` applies on the next frame.
+`internal/ui/theme/tokens.json` is the one source of colours, type, radii, space, metrics and motion. It is embedded; dev builds read the file, which `theme.Reload` applies at once (the shell makes the content again).
 
 **Tokens**
 
@@ -167,17 +181,17 @@ i18n.T("{0, plural, one {# album} other {# albums}}", 0, n)    // positional nam
 **Using the theme**
 
 - `theme.C("ink")`, `theme.Current().Type["title"]`, `.Radius["md"]`, `.Metric["sidebar"]`, `.Motion["feedback"]`: pages never hard-code a colour or a size. An unknown colour panics in tests and dev builds and is magenta in production.
-- `theme.Apply(c)` at the top of every view sets the `ui.Theme` MyGo's widgets draw from; it builds a new one only when something changed. It follows the mode (`SetMode`: `ModeSystem`, `ModeLight`, `ModeDark`) and the desktop's text scale and high contrast (`WithPreferences`); the desktop's accent is left out.
+- `theme.Apply()` at the top of a window's view (the shell and `uitest` do it) sets the `ui.Theme` MyGo's widgets draw from; it builds a new one only when something changed. It follows the mode (`SetMode`: `ModeSystem`, `ModeLight`, `ModeDark`) and the desktop's text scale and high contrast (`WithPreferences`); the desktop's accent is left out.
 - `theme.ReduceEffects()` is the setting (no backdrops, solid surfaces). `theme.ReducedMotion()` is the setting or the desktop's preference; the kit skips its transitions under it.
-- `theme.Text(c, s, style)` is a `ui.Text` in a type token's size, line height, weight and tracking; `StyleText` applies it to a text built another way. `Figures` and `Tabular` ask for tabular figures (a text with a comma or point is a `ui.RichText` whose digit runs carry `tnum`). A feature that needs more modifiers wraps `theme.Text` in a helper, not a copy of the chain.
-- `theme.Fade(e, "feedback"|"press")` eases colours over a motion token unless motion is reduced. `theme.Hairline(c)` is the 1 px `line` rule.
+- `theme.Text(v, style)` is a `ui.Text` in a type token's size, line height, weight and tracking; `v` is a string, a `func() string`, a signal or a memo. `StyleText` applies it to a text built another way; `theme.Type(style)` is the attributes alone. `Figures`, `FiguresOf(fn, style)` (a figure that changes) and `Tabular` ask for tabular figures (a text with a comma or point is a `ui.RichText` whose digit runs carry `tnum`). A feature that needs more modifiers wraps `theme.Text` in a helper, not a copy of the chain.
+- `theme.Fade(e, "feedback"|"press")` eases colours over a motion token unless motion is reduced; `theme.FadeStyle(token)` is the attribute for `.Style`. `theme.Hairline()` is the 1 px `line` rule.
 
-**Scoping colours.** `theme.Scope(overrides, children)` builds children with some tokens replaced; `C` reads the innermost scope first. Only colours read while children builds follow it, not ones read inside a `Draw` callback. Pass a map built once, never one per frame.
+**Scoping colours.** `theme.Scope(overrides, children)` makes children with some tokens replaced; `C` reads the innermost scope first. Only colours read while children runs follow it: a function that runs later (a `Show` branch, a `For` row, a `Dynamic`, a `Draw`) is wrapped in `theme.Keep`. Pass a map built once, never one per call.
 
 - `theme/palette` is the album palette (OKLCH steps, the sleeve surface one tone off the ground, 4.5:1 text pairs, the accent with chroma ≥ 0.06), worked from Apple's `services.ArtworkColors` and `Header.Colors`. `palette.ForAlbum` gives a `Sleeve` and an optional `Accent` whose `Overrides()` feed `Scope`.
 - `features/album/colours.go` builds them once per cover, theme and layout; `body.go` applies them.
 
-**Icons.** `theme.Icon("play")` returns a Lucide icon (`theme/icons`) by kebab-case name; PascalCase names (`ChevronRight`) resolve through `icons/ALIASES.txt`. `theme.Glyph(c, name, size, GlyphOpts{Color, Inherit, Filled, SolidOnly})` is the one seam for an icon macOS draws as an SF Symbol (MyGo's `plugins/sfsymbols`); elsewhere it is the Lucide icon. `kit.Button`, `PlayButton`, `MenuItem` and the palette draw through `Glyph`.
+**Icons.** `theme.Icon("play")` returns a Lucide icon (`theme/icons`) by kebab-case name; PascalCase names (`ChevronRight`) resolve through `icons/ALIASES.txt`. `theme.Glyph(name, size, GlyphOpts{Color, Inherit, Filled, SolidOnly})` is the one seam for an icon macOS draws as an SF Symbol (MyGo's `plugins/sfsymbols`); elsewhere it is the Lucide icon. `kit.Button`, `PlayButton`, `MenuItem` and the palette draw through `Glyph`.
 
 - A name in the Lucide → SF Symbol map (`symbols.go`; `docs/design.md`, "Icons") is a symbol at Regular weight. `Filled` uses the `.fill` variant, or a solid Lucide icon (`HasSolid`: play, pause, star, thumbs-down, moon).
 - A symbol takes no text colour, so `Color` is always given; `Inherit` says it is only the colour around the glyph.
@@ -187,21 +201,21 @@ i18n.T("{0, plural, one {# album} other {# albums}}", 0, n)    // positional nam
 
 ## The kit
 
-Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.ButtonOpts{…})` returns the element, so `.Clicked()` reads as MyGo's. Give repeated elements a stable key, `c.Key(id)`. The kit index for contributors is in `site/src/content/docs/contributing/ui-conventions.md`.
+Components are functions that run once and make elements: `kit.Button(label, kit.ButtonOpts{…}).OnClick(fn)` returns the element, so handlers read as MyGo's. A parameter that can change while the component lives is typed `any` and takes a plain value, a function, a signal or a memo (`Button`'s label, `Disabled`, `Pressed`). Give repeated elements a key with `.Key(id)` or the key of their `ui.For`. The kit index for contributors is in `site/src/content/docs/contributing/ui-conventions.md`.
 
 **Shared helpers**
 
 | Helper | Rule |
 | --- | --- |
-| `kit.PageFrame` | Embed in a scroll page's state. `Scroll(c, identity, body)` is the container with the shell's gutters, reset to the top when the identity changes. `PageScroll`, `PageGutter`, `PagePadTop`, `PagePadBottom`, `PageNarrow` |
+| `kit.PageFrame` | Embed in a scroll page's state. `Scroll(identity func() string, body func(pane *Pane, gutter func() float32))` is the container with the shell's gutters: the body runs once, and the scroll returns to the top when the identity changes. `Pos` is a `*ui.ScrollState`; `Width()`, `Height()`, `Gutter()`, `Inner()` are followed. `PageScroll`, `PageGutter`, `PagePadTop`, `PagePadBottom`, `PageNarrow` |
 | `Env.Routed`, `Env.TrackOpts` | The one way to ask whether to link, and the base options of a song list |
 | `ActionMenus.Trigger`, `HasMenu`, `MenusIn`; `ShelfSeeAll`, `ShelfDisclosure` | Item menu button and shelf heads |
 | `QueryError`, `DetailQueryError`, `BackAction` | An error block whose Try again invalidates keys |
-| `kit.Debounce.Follow(c, typed)` | Settles typed text after `TypingRest` (150 ms) and reports the call that moved it |
-| `kit.SlowLoad.Show(c, loading)` | Shows a loading state only after `LoadingDelay` (200 ms). Both ask for one frame at the end of the wait (`Context.After`); tests move the clock with `Advance` |
+| `kit.NewDebounce(typed, settled)` | `Text()` (followed) is the typed text once it rested `TypingRest` (150 ms); `settled`, if set, runs once per move |
+| `kit.NewSlowLoad(loading)` | `Showing()` (followed) is true only after `LoadingDelay` (200 ms) of loading. Both wait on a timer (`After`); tests move the clock with `Advance` |
 | `kit.Fade`, `HoverRow`, `ToastFailure(what, err)`, `Bar`, `ParseHex`, `WidthTracker`, `Entry`, `ReleaseTitle` | Small shared pieces |
 | `kit.Transport` | The playback commands the bar, mini player and video view share (`Toggle`, `Next`, `Prev`, `SeekTo`, `SeekBy`, `SetVolume`, `ToggleMute`). The mirror shows a seek or volume at once, the service runs off the main thread, a failure goes to `Transport.Fail` (nil is `ToastFailure`) |
-| `kit.SeekDrag` | The seek bar while dragged: `Tick` builds again each whole second; `Playhead` moves the fill with the clock inside the slider's `Draw` (`AmbientFrames`: none while paused, dragged, covered, under reduced motion or for a live station) |
+| `kit.SeekDrag` | `NewSeekDrag(SeekOpts)`; `Slider` builds the seek bar and moves the fill with the clock inside its `Draw` (`AmbientFrames`: none while paused, dragged, covered, under reduced motion or for a live station). `Active()` and `Pos()` are followed (`Pos` moves each second while playing); the commit runs once, on release or a key change |
 | `kit.PlayPauseIcon`, `VolumeIcon`, `LiveMarker`, `AlertLine`, `InfoLine` | Shared bar widgets and status lines |
 | `module.ShortcutGroups`, `GroupTitle`; `lyricsync.SpanCache`, `Dur` | Shortcut group order and names; the sung line and lyrics sheet |
 | `kit.VolumeWheel` | The wheel over mute and the slider. A notch is `WheelNotch` (2%); precise travel is 1% per 25 DIPs; the larger of `DY` and `DX` counts; momentum changes nothing; Ctrl, Alt and Super leave the event to what zooms. The change goes through `Transport.SetVolume`. `VolumeStep` (5%) is only `player.volume-up`/`down` |
@@ -213,7 +227,7 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 | Control | Rules |
 | --- | --- |
 | `Button` | Variants `Default`, `Secondary`, `Ghost`, `Outline`, `Link`, `Play`, `Destructive`; sizes `SizeXS` 24, `SizeSM` 32, `SizeMD` 36, `SizeLG` 40. Icon-only when the label is empty (named by `A11yLabel`, also its tooltip unless `Tip`). `Pressed` makes a toggle; `Filled` draws solid glyphs; `DimDisabled(false)` keeps a disabled Play disc legible over a cover wash. `IconButton`, `PlayButton` are shorthands |
-| `CopyButton(c, copy, value, CopyOpts)` | A ghost icon button for an identifier next to its value; calls `Env.Copy` and toasts. Text people copy is `Selectable()` (`docs/design.md`, "Selectable text") |
+| `CopyButton(copy, value, CopyOpts)` | A ghost icon button for an identifier next to its value; calls `Env.Copy` and toasts. Text people copy is `Selectable()` (`docs/design.md`, "Selectable text") |
 | `Tooltip` | Over MyGo's `TooltipBase` (hover or keyboard focus; Escape hides first); delay from the `tooltip` motion token |
 | `Badge`, `Tag`, `ExplicitMark`, `UploadedBadge`, `Badges`, `Separator`, `Skeleton` | Marks (`Skeleton` pulses unless motion is reduced; `UploadedLabel` adds ", uploaded" to a row's accessible name) |
 | `Input`, `SearchField`, `TextArea`, `Combobox`, `Switch`, `Select`, `Segmented[V]`, `Slider`, `ProgressBar`, `Tabs`+`TabPanel` | Every one takes ring, ink and `--control-line` from tokens, strings through `i18n.T`, and a `Label` for assistive technology. `Segmented` is 2–4 exclusive choices, each its own Tab stop |
@@ -228,15 +242,15 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 
 | Part | Rules |
 | --- | --- |
-| Loading | `ArtLoader` (built by the app over `artwork.Cache`) asks for the cover at `size × scale` device pixels, decodes with `ui.DecodeBitmap` on workers and posts back. Each window learns its own scale from its paints. `Bitmap.ReleasePixels` drops CPU pixels after two draws. Until it arrives, and on failure, a `--hover` square with a 40%-ink glyph shows; a failure is asked again after 5 s and 30 s |
-| Cache | Up to 800 covers and `maxArtBytes` (96 MiB of decoded pixels plus kept JPEG); least recently asked are dropped. A cover the current pass asks for is never dropped. The weight limit exists because a count alone kept every cover of a scrolled Albums grid |
-| Priority | 16 covers in flight (`artwork.Options.Fetches`), one decode per CPU. `artRank` orders: in view last frame (`Element.InView`), then the rest of the page, then prefetch only, each in the order asked. `kit.PrefetchArtwork` prefetches (a long `CoverGrid` two rows ahead, a shelf its next row, Discover's hero its next card). A pass that was painted without asking for a cover calls it off: queued ones leave, in-flight ones are cancelled |
+| Loading | `ArtLoader` (built by the app over `artwork.Cache`): an `Artwork` asks for the cover at `size × scale` device pixels as it is made, decodes with `ui.DecodeBitmap` on workers and follows its arrival itself (`ArtLoader.Failed` is followed too). The element holds its cover until its cleanup; the last holder to go calls the request off. Each window learns its own scale from `Artwork`'s paint. `Bitmap.ReleasePixels` drops CPU pixels after two draws. Until it arrives, and on failure, a `--hover` square with a 40%-ink glyph shows; a failure is asked again after 5 s and 30 s |
+| Cache | Up to 800 covers and `maxArtBytes` (96 MiB of decoded pixels plus kept JPEG); least recently asked are dropped. A cover an element holds is never dropped. The weight limit exists because a count alone kept every cover of a scrolled Albums grid |
+| Priority | 16 covers in flight (`artwork.Options.Fetches`), one decode per CPU. `artRank` orders: in view (`Element.InView`), then the rest of the page, then prefetch only, each in the order asked. `kit.PrefetchArtwork` prefetches (a long `CoverGrid` two rows ahead, a shelf its next row, Discover's hero its next card); the cover is held until the caller is cleaned up, so call it in a body or a `Watch`'s apply. A cover whose last holder is gone leaves the queue or is cancelled in flight |
 | Options | `Fallback` (PersonAvatar's initials), `Contain` (whole picture at the shape its URL names), `Aspect` (width over height; the box height is rounded by `kit.ArtBox`, which callers framing a cover in their own box also use), `FluidArtwork` (fills the container's width). `ArtLoader` also loads backdrops (`/art/<key>/backdrop.jpg`, pre-blurred by `artwork.Cache.Backdrop`) through the same queue |
 | `Backdrop` | The cover's dominant colour at once, then the pre-blurred image fading in over 300 ms, under a scrim at `backdrop-scrim`; nothing under Reduce effects. `Beat` (`media_backdrop_beat.go`) scales and offsets the wash from the band levels in `MotionPolicy.Levels`, from one shared envelope |
 | `Plates` (`media_plates.go`) | A layer of whole pictures under a page (the highlight reel's backgrounds): each a cover at its own size or its blurred backdrop, painted by one `Draw`, masked by the caller. A picture not yet decoded draws nothing, never a placeholder |
-| `MotionPolicy` | `NewMotionPolicy(bus, post, MotionOptions{…})` is `Env.Motion`. It checks the setting, Reduce effects, reduced motion, battery (`EventPower`, unless `KeepOnBattery`) and a decoder (`media.Codec`, probed on a goroutine on first `Allowed` so GStreamer's start-up never runs on the main thread; "avc" at once on macOS and Windows). `SetVisible`, `Cover` (Now Playing, full-screen lyrics, a modal) and a cover's `InView` pause videos. It owns the decoders: opens off the main thread (`media.OpenMotion`, the file from `motion.Cache.Local`), closes those no longer built (a sweep: there is no unmount). `Report` feeds Diagnostics |
+| `MotionPolicy` | `NewMotionPolicy(bus, post, MotionOptions{…})` is `Env.Motion`. It checks the setting, Reduce effects, reduced motion, battery (`EventPower`, unless `KeepOnBattery`) and a decoder (`media.Codec`, probed on a goroutine on first `Allowed` so GStreamer's start-up never runs on the main thread; "avc" at once on macOS and Windows). `Allowed`, `Ambient`, `Visible` and `Covered` are followed. `SetVisible`, `Cover` (Now Playing, full-screen lyrics, a modal) and a cover's `InView` pause videos. It owns the decoders: opens off the main thread (`media.OpenMotion`, the file from `motion.Cache.Local`); an element closes its own with `ui.OnCleanup`. `Report` feeds Diagnostics |
 | `MotionCover` | The still `Artwork` with the looping muted video over it, in the same box (`Fit(Cover)`, radius, edge), fading in over 300 ms once `Ready`. Its frames paint, they never build the view; on Linux `Clip.Paint` draws the due frame into one `ui.Bitmap` and asks for the next with `Painter.After` at the clip's own rate. The still stays if the video fails (`Err`, shown in Diagnostics' "Last video"). Never letterbox, tint or frame it (`docs/apple-music-reference.md`, "Motion artwork") |
-| `TileMotion(c, policy, motion, size, opts)` | A hot (hovered or focused) tile opens its video after a 400 ms dwell and closes when it cools; one tile plays at a time (hover beats focus), waiting tiles wake on the owner's release. It opens at the tile's size for the scale of `MotionOptions.Art` |
+| `TileMotion(policy, motion, size, opts)` | A hot (hovered or focused) tile opens its video after a 400 ms dwell and closes when it cools; one tile plays at a time (hover beats focus), waiting tiles wake on the owner's release. `TileMotionOpts.Hot` and `Focus` follow (bool, function, signal or memo). It opens at the tile's size for the scale of `MotionOptions.Art` |
 
 ### Artists of a song
 
@@ -247,7 +261,7 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 - **Library songs.** Apple's library song knows its library artist alone. The sync stores credits of songs in `track_artists` and of albums in `album_artists` (`docs/architecture.md`, "Artists of a song and an album, stored"), for the Artists list. They are not carried on `services.Song`: `kit.SongArtists` (`Env.SongArtists`) is what a row, the player or a menu asks, lazily and batched through `CatalogService.SongArtists(ids)`, kept for the session, a failure tried again after a minute. It asks only about a song with a catalogue ID whose artist string may name several (`applemusic.MayNameSeveral`: contains `" & "` or `", "`) and that knows at most one artist. An answer of one artist changes nothing.
 - **Artists page.** `LibraryService.ArtistIndex` lists a collaboration under each credited artist with counts that include it. A credit goes to the library artist **of that name** (same catalogue ID and folded name), never to one that merely shares the catalogue ID: Apple's library artist for "A & B" carries A's ID.
 
-`ArtistLinks(c, artists, text, colour, ArtistLinksOpts)`:
+`ArtistLinks(artists, text, colour, ArtistLinksOpts)` (`artists` is a slice or a function, signal or memo of one: a lookup that arrives turns a link into a chooser in place):
 
 | Case | Result |
 | --- | --- |
@@ -263,12 +277,12 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 
 | Piece | Rules |
 | --- | --- |
-| `Dialog`, `DialogFooter` | A modal over a `scrim` (never blurred), centred, top-right X "Close". Escape or a scrim click closes; the page behind is inert, Tab stays inside, closing returns focus to the opener |
+| `Dialog`, `DialogFooter` | `Dialog(open *ui.Signal[bool], opts, build func())` over `ui.DialogBase`: a modal over a `scrim` (never blurred), centred, top-right X "Close". Escape or a scrim click closes; the page behind is inert, Tab stays inside, closing returns focus to the opener. `DialogShown()` (followed) says whether one is open |
 | `Confirm(opts, func(ok bool))`, `ConfirmHost` | An alertdialog whose confirm button has the focus. Cancel, Escape and asking again settle false. Main thread only |
-| `Markdown` (`kit.NewMarkdown(open)`) | Finished Markdown in the house look over MyGo's `ui/markdown`: it sets only what Sona changes of MyGo's `Theme`. Links are ink at weight 600 (amber means "playing"), `RoleLink`, Tab stops. Only `http`, `https` and `mailto` open, through `open` (`Env.OpenURL`); `file:`, `javascript:`, a `#heading` or a relative path do nothing (`ui.SafeToOpen`); nil makes every link inert. Selectable; keep one per place in state and call `View(c, src)` on each build |
+| `Markdown` (`kit.NewMarkdown(open)`) | Finished Markdown in the house look over MyGo's `ui/markdown`: it sets only what Sona changes of MyGo's `Theme`. Links are ink at weight 600 (amber means "playing"), `RoleLink`, Tab stops. Only `http`, `https` and `mailto` open, through `open` (`Env.OpenURL`); `file:`, `javascript:`, a `#heading` or a relative path do nothing (`ui.SafeToOpen`); nil makes every link inert. Selectable; keep one per place in state and call `View(src)` where the text shows |
 | `ReleaseNotes` (`NewReleaseNotes(open)`, `Show`) | A `Dialog` "What's New in Sona {version}" with the notes as `Markdown` in a scroll area (a `RoleGroup` "Release notes" and a Tab stop, so the arrow keys scroll with no link to Tab to), and Close and optional actions. `features/updates/whatsnew.go` reuses it after an update: `updates:whatsnew` fills `store.KeyWhatsNew` and the notes wait until the window is idle (no setup, account or release notes dialog, no `kit.DialogShown`) |
 | `Popover` | A panel below its anchor (above where there is no room). A press outside or Escape closes it and the press goes on |
-| `Menu`, `MenuItem` | The drawn dropdown and context menu (action, checkbox, radio, label, separator, sub-menu, shortcut hint, icon, destructive, disabled with a reason). Up/Down/Home/End and type-ahead skip disabled rows; Right/Left open and close sub-menus; Escape (sub-menu first), Tab and an outside press close. Opened from the keyboard it starts on the first row. The chosen row runs one frame after the menu is gone, so a dialog it opens returns focus to the page. Menu-aim: while a sub-menu is open, a row the pointer crosses toward it takes no highlight and the sub-menu stays for `menuAimGrace` (300 ms) after the last move toward it |
+| `Menu`, `MenuItem` | The drawn dropdown and context menu (action, checkbox, radio, label, separator, sub-menu, shortcut hint, icon, destructive, disabled with a reason). Up/Down/Home/End and type-ahead skip disabled rows; Right/Left open and close sub-menus; Escape (sub-menu first), Tab and an outside press close. Opened from the keyboard it starts on the first row. The chosen row runs once the menu is gone and the focus is back, so a dialog it opens returns focus to the page. `Show` makes the panels (a `ui.Overlay`) once; open state and highlight are signals and the items are a function read as the menu opens. Menu-aim: while a sub-menu is open, a row the pointer crosses toward it takes no highlight and the sub-menu stays for `menuAimGrace` (300 ms) after the last move toward it |
 | `Toaster` (`ShowToast`, `ToastSuccessf`, `ToastErrorf`, `CloseToast`, `Unavailable`) | Mounted with `ConfirmHost` by `OverlayLayer`. `ShowToast` is safe from any goroutine. An ID replaces a toast, so a held key never stacks. A "Notifications" region with polite announcements |
 | `Palette` (`PaletteSource`, `PaletteSection`, `PaletteEntry`), `Keycaps`, `RankCommands`, `MatchScore` | The command palette's frame, UI only: one combobox over a grouped list (Up/Down wrap; Enter runs after the dialog closed). The commands feature supplies the sections |
 
@@ -279,7 +293,7 @@ Components are functions taking the `*ui.Context`: `kit.Button(c, label, kit.But
 
 **`ActionMenus`** (`NewActionMenus(env.Actions, selection)`)
 
-- **A ⋯ button implies right-click.** `Trigger(c, row, target, opts)` takes the element the button belongs to and wires it too: a right-click opens the same menu at the pointer; Shift+F10 or the Menu key while focus is within it opens it below, on the first entry. `row` is a list row or tile; for a page header, the box around its artwork and title. `TriggerOpts.Select` and `Index` select an item outside the selection alone first. The trailing arguments list children that take the pointer themselves (MyGo hands a right-click to the innermost interactive element). `Popup` draws the point menus, once per list or page after the rows.
+- **A ⋯ button implies right-click.** `Trigger(row, target, opts)` takes the element the button belongs to and wires it too: a right-click opens the same menu at the pointer; Shift+F10 or the Menu key while focus is within it opens it below, on the first entry. `row` is a list row or tile; for a page header, the box around its artwork and title. `TriggerOpts.Select` and `Index` select an item outside the selection alone first. The trailing arguments list children that take the pointer themselves (MyGo hands a right-click to the innermost interactive element). `Popup` draws the point menus, once per list or page after the rows.
 - `ActionMenus.Row` wires an item that has a menu but no button; `Menu.OpenOn(row)` does the same for a `kit.Menu` ⋯ button of its own (the sidebar's pins and folders). A ⋯ button drawn any other way needs one of them.
 - `access.CheckMenuWays` tests the rule: the button, a right-click at the title and at the artwork, Shift+F10 and the Menu key must each open the same menu at the pointer. Each surface that draws a ⋯ button has such a check in its package.
 - A row inside a multi-selection (`SelectionScope.GroupWith`) lists the bulk actions under "<what> selected" and runs once with every item and `Container.Indices`. A list shown sorted or filtered gives `ActionContainer.Order` (row i is item `Order[i]`), so `Index` and `Indices` name places in the collection; a positional action (Remove from playlist) needs that.
@@ -308,10 +322,10 @@ The `inspect` module is in every build (`app/modules.go`). It offers **Inspect**
 
 | Piece | Rules |
 | --- | --- |
-| `CoverGrid`, `CoverRow`, `CoverShelf`, `Shelf`, `CoverTile` | Tiles at least 160 DIPs wide, 24 across and 28 down, at an exact width (`CoverColumns`) so artwork decodes at its shown size. `CoverGrid(c, st, count, at, opts)` takes `at(i) *CoverItem` (nil: a loading tile). With a `Pane`, a grid of more than 200 tiles builds only the rows in view and three beyond (the row being dragged stays), reporting through `OnRange`. A tile is one focusable source (click or Enter opens; Ctrl/Shift+click select; arrows move; Ctrl+A; Escape); its play button, motion cover and more button are elements beside the opener, not inside it (`DragOpts.After`), because a button or link is a leaf on the accessibility tree |
-| `TrackList` (`TrackListState`, `TrackListOpts`, `TrackColumns`, `TrackSortState`) | Rows 44 DIP. Sortable Title/Artist/Album (and Duration when `TrackSortState.Duration` is set; `Toggle` cycles ascending, descending, none). `TrackListOpts.Rank` turns the "#" column into chart numerals (`TrackRank.Of(i)` gives a song's own chart position when the host sorts the rows). `HideUploadMark` for a list made only of uploads. One Tab stop (only the focused row is focusable); arrows, Page Up/Down, Home/End move; Enter and double-click play. More than 200 rows in a `Pane` build by row (12 beyond). `BlockTop` and `ScrollToBlock` give the album's disc index its jump |
+| `CoverGrid`, `CoverRow`, `CoverShelf`, `Shelf`, `CoverTile` | Tiles at least 160 DIPs wide, 24 across and 28 down, at an exact width (`CoverColumns`) so artwork decodes at its shown size. `CoverGrid(st, count, at, opts)` takes `count func() int` and `at(i) *CoverItem` (nil: a loading tile), both followed. A grid is a `ui.List` of rows of tiles: only the rows showing and a few beyond are made. A tile is one focusable source (click or Enter opens; Ctrl/Shift+click select; arrows move; Ctrl+A; Escape); its play button, motion cover and more button are elements beside the opener, not inside it (`DragOpts.After`), because a button or link is a leaf on the accessibility tree |
+| `TrackList` (`TrackListState`, `TrackListOpts`, `TrackColumns`, `TrackSortState`) | `TrackList(st, count, at, opts)` with `count` and `at` read in bindings. Rows 44 DIP, a `ui.List`: only the rows showing and 12 beyond are made; a page scroll (`Pane`) makes at most 4,096 rows, a longer list uses `TrackListOpts.Scroll`. Sortable Title/Artist/Album (and Duration when `TrackSortState.Duration` is set; `Toggle` cycles ascending, descending, none; `Active()` and `Descending()` are followed, `Set` writes). `TrackListOpts.Rank` turns the "#" column into chart numerals (`TrackRank.Of(i)` gives a song's own chart position when the host sorts the rows). `HideUploadMark` for a list made only of uploads. One Tab stop (only the focused row is focusable); arrows, Page Up/Down, Home/End move; Enter and double-click play. `BlockTop` and `ScrollToBlock` give the album's disc index its jump |
 | `Selection` (`SelectionState` is the pure model; `Rows`, `RowKeys`, `KeysOf`) | Keys survive re-sorting. A press outside clears it (an open menu, a pending `Confirm` and the list's `Hold` option keep it). `GroupWith` makes it a `SelectionScope` for `ActionMenus`. `GridNav` is the keyboard navigation of a list or grid, including focus requests that wait for a virtual row to be built |
-| Drag (`DragItem`, `DragPayload`, `DropTarget`, `DropOn`, `DragActive`, `DragPinned`, `DropIndex`) | Over MyGo's value drag: a press becomes a drag after 6 DIPs; a ghost card in an `Overlay` follows the pointer; targets accept or decline and describe the drop; a declining inner target lets the nearest accepting one take it; Escape cancels; the container under the pointer scrolls near its edge. One engine per process, main thread only |
+| Drag (`DragItem`, `DragFrom`, `DragPayload`, `DropTarget`, `DropOn`, `DragActive`, `DropIndex`) | Over MyGo's value drag: a press becomes a drag after MyGo's 4 DIPs and the source stays made; a ghost card in an `Overlay` follows the pointer over a target; targets accept or decline and describe the drop (`DropOn` and `DragActive` are followed); a declining inner target lets the nearest accepting one take it; Escape cancels; the container under the pointer scrolls near its edge. One engine per process, main thread only |
 
 ### Media widgets
 
@@ -337,13 +351,13 @@ The `inspect` module is in every build (`app/modules.go`). It offers **Inspect**
 
 ## Testing with `ui.Tester`
 
-`ui.NewTester(view, width, height)` runs a view without a window or a display, in `go test`: `tt.Click("Save")`, `tt.Key(0, ui.KeyTab)`, `tt.Focused(…)`, `tt.Find(text-or-label)` (so every interactive element has a translated label), `tt.Advance(d)` (its clock), `tt.SetScale`, `tt.SetDark`, `tt.SetPreferences`, `tt.Image()`.
+`ui.NewTester(view func(), width, height float32)` makes a view once, without a window or a display, in `go test`: `tt.Click("Save")`, `tt.Key(0, ui.KeyTab)`, `tt.Focused(…)`, `tt.Find(text-or-label)` (so every interactive element has a translated label), `tt.Hover(text)`, `tt.MoveTo(ui.Point{…})`, `tt.Advance(d)` (its clock: it runs the frames and timers due on the way, and every step that sends input adds a 16 ms frame), `tt.FrameRequested()`, `tt.SetScale`, `tt.SetDark`, `tt.SetPreferences`, `tt.Image()`.
 
 **Patterns**
 
-- Views take what they need from a struct, so a test builds the struct and drives `tt` against its view. Call `theme.Apply(c)` first, and `theme.SetMode` for light or dark.
+- Views take what they need from a struct, so a test builds the struct and drives `tt` against its view. `theme.Apply()` runs first (`uitest` wraps the view in it), and `theme.SetMode` picks light or dark. A test that calls `t.Parallel()` and uses a Tester or signals calls `ui.TakeTurn(t)` first.
 - Off the main thread, tests give `store.Client`, `store.Bus` and `kit.ArtLoader` a Poster that queues funcs and run them on the test goroutine (`-race` is part of `tests`). Store tests move a fake clock (`Client.now`).
-- A test never sleeps for the UI. It advances the tester's clock (which stands still until `Advance` but starts at the wall clock: line a pulse up with `tt.Now()`). Goroutines are waited for: a post (`MainThread.Wait`, `Until`), a channel the fake closes, `ArtLoader.Pending()`, or a `testing/synctest` bubble with `Session.Quiesce`. Deadlines only guard against a hang (`site/src/content/docs/contributing/test-reference.md`, "Timing in tests").
+- A test never sleeps for the UI. It advances the tester's clock (which stands still until `Advance`; it starts at `time.Unix(1_000_000, 0)`). Goroutines are waited for: a post (`MainThread.Wait`, `Until`), a channel the fake closes, `ArtLoader.Pending()`, or a `testing/synctest` bubble with `Session.Quiesce`. Deadlines only guard against a hang (`site/src/content/docs/contributing/test-reference.md`, "Timing in tests").
 
 **`uitest`** (`internal/ui/uitest`) wraps the tester for features. `uitest.Env(t)` (or `uitest.New(t, opts...)`, whose `Harness` also hands out the database, engine and clock) returns a `module.Env` over:
 
@@ -386,20 +400,20 @@ The loop builds with `-tags dev,sqlite_fts5` into `bin/<name>-dev`, starts it an
 - A change to a file of a package the target is made of (`go list -deps`) builds again while the old app keeps running. A build that succeeds quits the app with SIGTERM (so it saves where it was) and starts the new one with the same arguments and environment; a build that fails prints the compiler's output and leaves the app alone.
 - `r` builds and restarts at once; `q` quits. The app quitting by itself ends the loop; a crash waits for the next change.
 - **Speed.** The link is cgo's: `devloop` builds with `-ldflags "-w -extld=<itself>"` and answers Go's linker flag probes from a file (`os.UserCacheDir()/sona-devloop/extld`). `-ldflags ""` keeps DWARF for a debugger.
-- **Restore** (`internal/ui/devstate`, `app/restore_dev.go`, dev builds only). On quit the app writes `$XDG_STATE_HOME/sona/dev-restore.json`: the route, each page's scroll offset, the flags pages registered (`devstate.Flag("queue.open", &q.open)`) and the window's size and place. A page calls `devstate.Scroll(c, &pos)` before the container that tracks `pos`. `SONA_DEV_FRESH=1` ignores the file; another program calls `devstate.SetName("<name>")` first and gets its own file.
+- **Restore** (`internal/ui/devstate`, `app/restore_dev.go`, dev builds only). On quit the app writes `$XDG_STATE_HOME/sona/dev-restore.json`: the route, each page's scroll offset, the flags pages registered (`devstate.Flag("queue.open", &q.open)`) and the window's size and place. A page calls `devstate.Scroll(pos)` with the `*ui.ScrollState` its container tracks. `SONA_DEV_FRESH=1` ignores the file; another program calls `devstate.SetName("<name>")` first and gets its own file.
 - **Two worktrees.** `SONA_DEV_INSTANCE=<name>` (`internal/devinstance`; a production build ignores it) moves the restore file to `sona-<name>/` and appends `.instance_<name>` to the single-instance D-Bus name and the MPRIS name. Data, settings and cache are not separated: give each worktree its own XDG directories (`site/src/content/docs/contributing/build-and-run.md`, "Keep your session and library safe").
-- **Live tokens and catalogues.** A dev build reads `internal/ui/theme/tokens.json` from the source tree (`SONA_SOURCE`) and watches it and `internal/ui/i18n/locales/*.po`, calling `theme.Reload` or `i18n.LoadCommunity`. The next frame shows it; an invalid file is logged and the old tokens stay.
+- **Live tokens and catalogues.** A dev build reads `internal/ui/theme/tokens.json` from the source tree (`SONA_SOURCE`) and watches it and `internal/ui/i18n/locales/*.po`, calling `theme.Reload` or `i18n.LoadCommunity`. The window's content is made again with them; an invalid file is logged and the old tokens stay.
 - **The gallery** (`cmd/uigallery`) shows every kit component, light and dark, at 50–200 % scale, with knobs, and restarts on its section under `devloop`. A kit PR adds `cmd/uigallery/<area>.go`:
 
 ```go
-func init() { register(section{name: "Tabs", build: func(c *ui.Context, g *gallery) { … }}) }
+func init() { register(section{name: "Tabs", build: func(g *gallery) { … }}) }
 ```
 
 `g.dark` is the mode and `g.art` a `kit.ArtLoader` serving a generated cover for any `src`; `helpers.go` has `text`, `heading`, `note`, `labelled`, `knob` and `panel`.
 
 ## Conventions
 
-- Views are methods on the feature's state struct; build values (`ui.Element`) are never stored. `go tool mygo vet internal/ui` in `check` enforces it.
+- Components are methods on the feature's state struct and run once; state they share is signals (or a `store.Version`) there. Only an element a handler needs later is kept, with `.Ref`. `go tool mygo vet internal/ui` in `check` finds what the retained model makes possible to get wrong.
 - Off the main thread: service calls, decoding, file I/O. Back through `store` or the Poster only.
 - Logs never carry tokens or personal data; performance rules are in `AGENTS.md`, "Hard rules".
 
@@ -418,9 +432,10 @@ Two things exist before the core because the services keep them: the event bus (
 | Layout | Sidebar (232 DIP, `surface`: the mark, primary links, a scrolling middle with the library links and modules' `SidebarSection`s, footer links), a 1 DIP `line`, then the main column: the top bar (48 DIP: back and forward, `TopBarSearch`, the `TopBarNotices` bell, the `TopBarAccount` avatar) over the page row (the routed page on `ground`, the `Aside`s, each open `Overlay`). The page stays built, hidden, under an overlay, so it keeps its scroll. `Bottom` slots run across the window; a `Layer` is drawn over everything. A page owns its scroll container |
 | Page changes | Fade (`ui.TransitionFade`, 150 ms). MyGo's default slides a page nested in the one before by path, and For you is `/`, which every path nests in |
 | Links | `ButtonBase` with the link role, active on their page and below unless `Exact` |
-| Motion | `Env.Motion` is built over the motion cache, the live Motion artwork setting, `MotionService.Power` and the art loader. Window show, restore, hide and minimise call `SetVisible`. At the end of every frame the shell holds one `Cover()` while a `Layer` or `Overlay` is open or any `kit.Dialog` was built (`kit.TakeDialogsBuilt`), so videos under a modal pause. `MotionService.Report` gets `Env.Motion.Report()` from three seconds after first frame (building it starts the decoder probe, which must not compete with first paint) |
+| Motion | `Env.Motion` is built over the motion cache, the live Motion artwork setting, `MotionService.Power` and the art loader. Window show, restore, hide and minimise call `SetVisible`. The shell holds one `Cover()` while a `Layer` or `Overlay` is open or a `kit.Dialog` is (`kit.DialogShown()`, followed), so videos under a modal pause. `MotionService.Report` gets `Env.Motion.Report()` from three seconds after first frame (building it starts the decoder probe, which must not compete with first paint) |
 | First paint | The first frame calls `SystemService.FirstPaint()` once, off the main thread: logs `startup: first paint` and opens the network gate |
 | Language | The Language setting (else the system's languages, the first Apple covers to `SelectableShare`) is looked up with `TranslationsService.Apple` off the main thread and shown through the Poster. A new `EventAppleTranslations` or a changed setting chooses again |
+| Look | The window's content is made again (`App.remade`) when `theme.CurrentLook()` or the language changes: colours, type and strings are plain values read as elements are made. What follows signals (the route, open layers, the motion policy, the menu bar) is watched once for the window, so a remake loses no state. The old content goes before the new is made, so state bound to one element never meets two |
 | Window size | `observeWindow` takes the size only while neither maximised nor full screen; a change is written to `Settings.Window` half a second after it stops, and on close. Wayland gives no position |
 | System now playing | MPRIS is Go's only player on Linux, so MyGo's now playing stays unlinked. On macOS and Windows `internal/nowplaying` drives `mygo.NowPlaying` (wired in `cmd/sona/nowplaying_desktop.go`) |
 | Status banner (`banner.go`) | One `RoleStatus` line under the top bar: keyring waiting or unavailable (`account.KeyringRetry`), a token Apple stopped accepting, Apple refusing Sona, offline |
@@ -443,7 +458,7 @@ Two things exist before the core because the services keep them: the event bus (
 | `sona-no-buttons` | The same with `HideWindowButtons` |
 | `desktop` | The desktop's own |
 
-"Automatic" is the desktop's own on tiling compositors, unknown desktops and KDE Plasma under Wayland (KWin decorates a window whose title bar is hidden). With a hidden title bar the top bar and sidebar header drag the window (`DragWindow`) and keep `c.TitleBar()`'s room for the buttons, swapped by direction; the video view's header does the same. The mini player's Close goes on the side `gtk-decoration-layout` puts it (`cmd/sona/gtklayout_linux.go`).
+"Automatic" is the desktop's own on tiling compositors, unknown desktops and KDE Plasma under Wayland (KWin decorates a window whose title bar is hidden). With a hidden title bar the top bar and sidebar header drag the window (`DragWindow`) and keep the room the window's `TitleBar()` reports for the buttons, swapped by direction; the video view's header does the same. The mini player's Close goes on the side `gtk-decoration-layout` puts it (`cmd/sona/gtklayout_linux.go`).
 
 ### Window materials
 
@@ -452,7 +467,7 @@ macOS and Windows 11 have one, behind the sidebar alone (`docs/design.md`, "Wind
 | Part | Rules |
 | --- | --- |
 | The window | `windowMaterial` is the main window's `WindowOptions.Vibrancy`: `VibrancyGlass` (Liquid Glass) from macOS 26 (`kern.osproductversion`), `VibrancySidebar` before; `VibrancyMica` from Windows 11 22H2 (`RtlGetVersion`, build 22621), `VibrancyNone` before it and on Linux. The OS composites it; Sona draws no blur. On Windows MyGo makes a window with a material without a redirection bitmap |
-| The view | Where the window shows it (`c.Vibrancy()`) the root is transparent, the main column draws `ground`, the sidebar draws `surface` at the tint's opacity. Elsewhere the root draws `ground` and the sidebar is solid |
+| The view | Where the window shows it (`Vibrancy()`) the root is transparent, the main column draws `ground`, the sidebar draws `surface` at the tint's opacity. Elsewhere the root draws `ground` and the sidebar is solid |
 | The tint | `sidebarTint` is the least opacity, in 5% steps, at which `ink`, `ink-muted` and `ink-faint` keep `theme.TextFloor` over every sample of the material (`materialSamples`: `glassSamples`, `micaSamples`, measured over black, white, grey and saturated desktops, light and dark, active and inactive). `App.tintFor` recomputes it only when the tokens change; a tint of 1 is a solid sidebar |
 | Off | `followMaterial` sets the material to none (`Window.SetVibrancy`) while Reduce effects is on, the desktop asks for Reduce Transparency (Windows: Transparency effects off), or the theme needs a tint of 1: a hidden material is still composited |
 | Appearance | `followAppearance` sets `mygo.Theme.SetSource` to the polarity `theme.Fixed` reports, else the system's, so the material and window buttons are drawn light or dark as Sona is. Runs only in the app (`Options.windowed`) where the window has a material |
@@ -465,16 +480,16 @@ macOS and Windows 11 have one, behind the sidebar alone (`docs/design.md`, "Wind
 - **Route memory.** A route that stays a second (`routeSaveDelay`, on the frame clock) goes to `DesktopService.SetLastRoute`, kept only while resuming is on. `/welcome` is never kept.
 - **Deep links.** `services.EventAppOpen` comes from the command line, a second launch, and on macOS `mygo.App.OnOpenURL` (registered only in `cmd/sona/openurl_darwin.go`: MyGo's launch-argument scan would deliver each launch link twice on Linux and Windows). The event pushes the `routeForOpen` route (album, a song within its album `?song=`, song, artist, playlist, music video, station, curator) when a module shows it, and is ignored otherwise.
 - **History gestures** are MyGo's router's: the top bar's buttons, Alt+Left and Alt+Right (Cmd+[ and Cmd+] on macOS), `KeyBack` and `KeyForward` (side mouse buttons, and on macOS the swipe MyGo reports). The router takes the keys with focus anywhere, in a text field too, and they do nothing behind a modal dialog or layer. While a module `Overlay` (Now Playing) is open, a change of location (the query too) closes it (`Overlay.Close`).
-- **`kit.Swipe`** (the root's `HandleInput`, macOS only, only while the system setting lets a two-finger scroll swipe; read from the `AppleEnableSwipeNavigateWithScrolls` default off the main thread at start and on each focus: `refreshSwipe`). A precise scroll that travels 12 DIPs and then at least twice as far sideways as vertically is a swipe: back or forward after 120 DIPs, one page per gesture. Momentum never counts; a 200 ms gap ends a gesture. A gesture that begins over a container that scrolls sideways and can scroll that way is the container's (`kit.ScrollSideways`, which a shelf wider than its box must use instead of `ui.ScrollHorizontal`).
+- **`kit.Swipe`** (attached to the root with `Swipe.Attach`, macOS only, only while the system setting lets a two-finger scroll swipe; read from the `AppleEnableSwipeNavigateWithScrolls` default off the main thread at start and on each focus: `refreshSwipe`). A precise scroll that travels 12 DIPs and then at least twice as far sideways as vertically is a swipe: back or forward after 120 DIPs, one page per gesture. Momentum never counts; a 200 ms gap ends a gesture. A gesture that begins over a container that scrolls sideways and can scroll that way is the container's (`kit.ScrollSideways`, which a shelf wider than its box must use instead of `ui.ScrollHorizontal`).
 - **MyGo limits this works around:** `InputEvent` has no gesture phase (a gesture is inferred from event times) and no `isDirectionInvertedFromDevice` (right for "Natural scrolling", swapped with it off); there is no API for the system's swipe-gesture choice (read from the defaults); `Tester` cannot send momentum, so momentum is tested on `kit.Swipe` directly.
 
 ### Shortcuts and the macOS menu bar
 
 **Dispatch**
 
-- One dispatcher asks MyGo for every chord each frame (`c.Shortcut`), with the user's `config.Settings.Shortcuts` over the defaults, and runs the first shortcut bound to a pressed chord whose `When` holds. An `Unavailable` one takes the key, toasts and announces why. MyGo gives a focused text input the keys it types, and a focused button or slider Enter, Space and the arrows, first.
+- One dispatcher makes a `ui.Shortcut` for every chord bound (`dispatcher.attach`, made again when the bindings change), with the user's `config.Settings.Shortcuts` over the defaults, and runs the first shortcut bound to a pressed chord whose `When` holds. An `Unavailable` one takes the key, toasts and announces why. MyGo gives a focused text input the keys it types, and a focused button or slider Enter, Space and the arrows, first.
 - Each nav link gets `nav.<path>` (`nav.library.albums`): Ctrl+1…9 by position in the primary section, Alt+1…9 in the library's, unless the item names `Keys`. A link whose `Visible` is false is not in the menu and its shortcut is not allowed. The shell's own is `shell.sidebar` (Ctrl+B).
-- Back and forward are MyGo's, not shortcuts of ours. MyGo reports a held key as presses, so `Shortcut.Repeat` has no effect yet.
+- Back and forward are MyGo's, not shortcuts of ours. A key held down sends auto-repeat presses (`c.ShortcutRepeated()`, `Tester.KeyRepeat`): the dispatcher runs a shortcut for them only when it has `Shortcut.Repeat` (seek, volume, lyrics timing), so holding Space, M or S does not toggle again and again. The video view's own keys do the same (Left and Right seek on repeat; Space, K, F, M and Escape take the press alone).
 - The dispatcher rebinds on every `settings:changed` (`dispatcher.rebind`): a saved binding applies at once. `Env.Shortcuts()` lists every registered shortcut as a `module.BoundShortcut` in registration order (Settings → Shortcuts and Find a setting read it). Settings → Shortcuts refuses the router's own back and forward keys (`routerChord`) with a reason, as it refuses Tab.
 
 **macOS keys**
@@ -521,7 +536,7 @@ The `Bottom` slot: the transport deck of `docs/design.md` (Shell). It draws `sto
 **Rules**
 
 - Tab order is build order (out-of-flow after flow): Repeat, Seek, right group. The seek bar has `ZIndex(1)` so it takes the pointer along its whole width (`TestTheSeekBarTakesThePointerAlongTheWholeTopEdge`).
-- Position is `Position()`, a function of the clock: fill and thumb follow it each frame (`kit.SeekDrag.Playhead`, no build); times rebuild each second (`SeekDrag.Tick`). `kit.SliderCommitted(sl)` is true the frame after release or a key change; every seek bar seeks on it, so a drag seeks once.
+- Position follows the snapshot, not the clock: `kit.SeekDrag` moves fill and thumb with the clock inside the slider's `Draw` (no build) and binds the times to `Pos()`, which moves each second while playing. The commit runs once, on release or a key change, so a drag seeks once.
 - Commands are goroutines over `services.PlaybackService` (via the `transport` interface tests fake); failures toast through `Env.Post`, worded by `i18n.ErrorText`. Controls the snapshot's `Controls` marks inapplicable are disabled with the reason in the tooltip.
 - `store.Playback.Unmuted()` is the volume an unmute returns to (`SetUnmuted`; `DefaultUnmuted` 0.8), shared by the mute button, M and the video view.
 
@@ -536,8 +551,8 @@ Shortcuts: `player.toggle` Space; `player.next`/`player.previous` Ctrl+Right/Lef
 **Playing item's menu** (`playing_menu.go`, `kit.PlayingTarget`/`PlayingItem`)
 
 - Right-click, Shift+F10 and the Menu key on the bar's cover/title/artist, Now Playing's cover, copy and links, and the mini player's cover/title open the same menu a row of that song opens (`kit.ActionMenus` over `Env.Actions`), by kind, without container actions. Now Playing adds a "More for <title>" button (`RoleMenuButton`); the bar has none.
-- One `ActionMenus` per surface, one `Popup` per frame. MyGo gives a right-click to the innermost interactive element, so clickable children (`ui.Link`s, `outLink`s, the cover button) call `Row` themselves. `ActionMenus.Navigate` closes Now Playing before a page opens; `ActionMenus.Before` lets the mini player bring the main window back before any non-queue action.
-- The mini player's window is its drag handle: cover and title take only the secondary press (`HandleInput`, never `RightClicked`, which would stop the drag); keyboard via Shift+F10 / Menu key on the root.
+- One `ActionMenus` per surface, one `Popup` per page. MyGo gives a right-click to the innermost interactive element, so clickable children (`ui.Link`s, `outLink`s, the cover button) call `Row` themselves. `ActionMenus.Navigate` closes Now Playing before a page opens; `ActionMenus.Before` lets the mini player bring the main window back before any non-queue action.
+- The mini player's window is its drag handle: cover and title take only the secondary press (an `OnPointer` that ignores the primary one, which would stop the drag); keyboard via Shift+F10 / Menu key on the root.
 
 ### Now Playing and lyrics (`features/player`, `lyricsync`)
 
@@ -575,8 +590,8 @@ Keys: `L` Lyrics (hidden while a music video plays), `N` Now Playing, `V` the vi
 
 **Focus on close**
 
-- The bar's cover, Lyrics and Show video buttons are openers (`view.opening`, `ui.Handle`s bound in `bar.go`); closing Now Playing returns focus to the opener if focus was inside. `returnFocus`, called by the bar each frame, withdraws its request a frame later so a gone control never takes focus. A key-opened view leaves focus with the page.
-- Full-Screen Lyrics close into Now Playing's Full screen button; the queue returns to the bar's Queue button. The video view's opener is `store.VideoView`'s: Play controls bind a handle (`kit.CoverPlay.RunFrom`, `kit.PlayButtonsOpts.Bind`, `kit.ItemPlayers.PlayItemFrom`/`PlayVideoFrom`, `RegisterVideo`) and the view calls `OpenFrom` with it.
+- The bar's cover, Lyrics and Show video buttons are openers (`view.opening`, `ui.Element`s kept with `Ref` in `bar.go`); closing Now Playing returns focus to the opener if focus was inside. `returnFocus` withdraws its request a frame later so a gone control never takes focus. A key-opened view leaves focus with the page.
+- Full-Screen Lyrics close into Now Playing's Full screen button; the queue returns to the bar's Queue button. The video view's opener is `store.VideoView`'s: Play controls keep their element (`kit.CoverPlay.RunFrom(opener)`, `kit.PlayButtonsOpts.Ref`, `kit.ItemPlayers.PlayItemFrom`/`PlayVideoFrom`, `RegisterVideo`) and the view calls `OpenFrom` with it.
 
 ### The mini player (`features/miniplayer`)
 
@@ -596,7 +611,7 @@ The bell in the top bar and its panel (`docs/design.md`, "Notification centre");
 | Source | Rule |
 | --- | --- |
 | Entries Go keeps (`NotificationsService`, table `notifications`) | Due release reminders, new releases from the artist tracker, an add-on switched off after crashing. `notifications:changed` feeds query `["notifications"]` (never stale); the module words each kind (`words`). Opening calls `MarkRead` off the main thread and keeps formerly unread IDs (`fresh`) marked until close. Choosing one emits `app:open` with its `OpenTarget` (shell `routeForOpen`, incl. `OpenSettings`) and closes the panel. Remove `Dismiss`, Clear all `Clear`; failures toast |
-| Activities (`Slots.Activity`, in module order: library sync, add-ons, updates, Widevine) | The bell calls each `Status(c)` every build (store reads only) for its dot (`News` ink, `Alert` danger) and bar (first `Busy` one's `Progress`, its `Label` in the bell's name); the panel builds each `Build` while `Shown`, then each `Foot`, with `kit.ActivityRow` |
+| Activities (`Slots.Activity`, in module order: library sync, add-ons, updates, Widevine) | The bell follows each `Status()` (store reads only, in a memo) for its dot (`News` ink, `Alert` danger) and bar (first `Busy` one's `Progress`, its `Label` in the bell's name); the panel makes each `Build` while `Shown`, then each `Foot`, with `kit.ActivityRow` |
 
 The panel is `kit.Popover` with `End`; it closes on Escape, a press outside, the bell, or when the page changes under it. Tests: `notifications_test.go`, goldens `panel-light`, `panel-dark`.
 
@@ -648,7 +663,7 @@ Keys: Space or K play/pause; Left/Right seek 5 s; F full screen; M mute (only wh
 **Full screen and focus**
 
 - `Env.Video` owns the window's full screen; closing leaves it only if the view entered it.
-- However the view closes, focus returns to the opener: an opener binds a `ui.Handle` (`Element.Bind`) and opens through `Env.Video.OpenFrom(&h)` / `ToggleFrom(&h)`. The layer calls `Env.Video.ReturnFocus(c)` in each frame it builds closed; it asks once and withdraws next frame, so a gone opener never takes focus later. With no opener (`Open`, `Toggle`, a play from a page) nothing is focused and Tab starts at the page.
+- However the view closes, focus returns to the opener: an opener keeps its element (`.Ref(&el)`) and opens through `Env.Video.OpenFrom(el)` / `ToggleFrom(el)`; `Close` gives the focus back itself, and a gone opener never takes it. With no opener (`Open`, `Toggle`, a play from a page) nothing is focused and Tab starts at the page.
 - The view closes when the queue moves on from the video, and when the play that opened it never names a video in the mirror within 2 s. A play that opens it goes through `Env.Queue.PlayVideos` with `Env.Video.Open` as its callback.
 
 ### Library (`features/library`)
@@ -705,7 +720,7 @@ Eight pages under the sidebar's Library section, the sync mirror with its sideba
 
 ### Account and sign-in
 
-**`internal/ui/account`** holds one `Section` per mount (the dialog's body, the setup's Apple Music step) over a small `API` interface that `*services.AuthService` satisfies (tests fake it). `Section.Build(c, hosted)` is `AccountSection`: the error block or placeholder while the status query (`store.KeyAuth`, `["auth"]`, kept current by `features/auth`, read with `store.UseAuth`) has nothing; the signed-in view (storefront, language, where the token is kept, notices, Sign out); or the keyring notice, state notices and the sign-in flow. `hosted` leaves the heading and Sign in button to the host (the setup builds it in its foot with `FootAction`).
+**`internal/ui/account`** holds one `Section` per mount (the dialog's body, the setup's Apple Music step) over a small `API` interface that `*services.AuthService` satisfies (tests fake it). `Section.Build(hosted)` is `AccountSection`: the error block or placeholder while the status query (`store.KeyAuth`, `["auth"]`, kept current by `features/auth`, read with `store.UseAuth`) has nothing; the signed-in view (storefront, language, where the token is kept, notices, Sign out); or the keyring notice, state notices and the sign-in flow. `hosted` leaves the heading and Sign in button to the host (the setup builds it in its foot with `FootAction`).
 
 **The sign-in flow** is a pure reducer (`signin.go`): credentials, the code step (trusted device, text or call), the phone choice, done.
 
@@ -764,7 +779,7 @@ The `Layer` slot builds `kit.Palette` (Ctrl+K, `commands.palette`, kept out of t
 | Nothing typed | Every shortcut not `NoPalette`, whose `When` holds and not `Unavailable`, grouped Pages, Playback, View, Navigation, General; places to go first, so Enter on opening goes somewhere rather than pausing music |
 | Typed | "Commands" ranked by `kit.RankCommands` (label, then keywords); "In your library" after a 150 ms `kit.Debounce` and from two characters (`SearchService.Library`, 4 per kind, first 8; the last answer stays until the next arrives); "Apple Music" with "Search Apple Music for “term”" (to `/search?q=`) |
 | Picking | A library item opens its page; a song plays alone (`PlaybackService.PlayItems`). Entries whose page no module registered (`Env.HasRoute`) are left out. Picking runs after the palette has closed and focus is back |
-| Dialog chords | The window's shortcut handler doesn't see keys while a dialog is open (MyGo), so the palette's and sheet's own chord close them from inside (`kit.ChordPressed`). On macOS a text field keeps Control letters, so `kit.Palette.Chords` (set each frame to the keys it answers to) hands them to the field's `OnTextKey` |
+| Dialog chords | The window's shortcut handler doesn't see keys while a dialog is open (MyGo), so the palette's and sheet's own chord close them from inside (`kit.OnChords`). On macOS a text field keeps Control letters, so `kit.Palette.Chords` (the keys the palette answers to, set by the commands feature) hands them to the field's `OnTextKey` |
 | Help | Sheet with a `kit.SearchField` ("Filter shortcuts"), groups in columns, each row the label and its keycaps or "Not set" (`keycapsWidth` estimates the key column without measuring text); the foot links to `/settings?section=shortcuts` when that page exists. A shortcut stays when every typed word is in its label, keywords, group title or chords, ignoring case and accents; the count is announced. Escape clears a filled filter, then closes |
 | "?" in the filter | `?` in a focused field is text, so `helpSheet.observe` notes the Shift+slash press itself and closes the sheet while the filter holds nothing or only the typed "?"; after other text it stays text |
 
@@ -789,7 +804,7 @@ Registered after video and before radio and the player. It owns the `/playlist/{
 | Dialogs | `dialogs.show` | One at a time: add picker, new playlist and edit details (one form), folder new and rename, move to folder; deletes ask through `kit.Confirm`. A dialog takes focus on its second built frame, after MyGo noted what to return it to |
 | Cover picker | `covers.go` | *Change cover…* (`playlists.cover`) and *Cover* in edit mode: tiles from `PlaylistsService.CoverOptions` (Automatic, None, Your image, Apple Music's generated designs when Apple generates one), applied at once through `SetCover`; `UploadCover` runs the file chooser in the service (`Platform.Files`). The covers are Sona's own (`docs/apple-music-reference.md`, "Playlist artwork") |
 | Page | `header.go` | Own header (`kit.CollectionHeader` is not used) with a ledger strip: kind, songs, running time, a dated cell (the library's `dateAdded`; omitted for catalogue playlists and personal mixes; "Created …" for a playlist the user made or hosts, "Added …" for one added or joined: `stampKindOf`), "Updated …" (left out when on or before that day). Links render only when `Env.HasRoute` says they exist |
-| Edit mode | `trackedits.go` | Moves and removals are optimistic and sent in order per playlist: `edits.serial` hands each answer to the main thread in order, the next edit starting once the previous answer was posted. Go's answer replaces the optimistic one unless later edits are queued; a failure rolls back by refetching |
+| Edit mode | `trackedits.go` | Moves and removals are optimistic and sent in order per playlist: `edits.serial` hands each answer to the main thread in order, the next edit starting once the previous answer was posted. Go's answer replaces the optimistic one unless later edits were made since, whether or not they have answered (an edit counts until its answer has been shown); a failure rolls back by refetching |
 | Collaboration | | Read only, for `pl.u-` playlists (cached five minutes): the byline becomes the collaborators stack, the list shows who added each song (`addedByRows`: the next unclaimed attribution of the song's catalogue ID), the Collaborators dialog lists current and former collaborators |
 
 **Sort and find** (`view.go`, catalogue and library playlists alike)
@@ -856,7 +871,7 @@ Nav item `Search` (icon `search`, primary, order 20), the top bar's field (`TopB
 **Tests**: `replay_test.go` (fake `api`), `a11y_test.go`, `golden_test.go`; the reel has `reel_test.go` (fake `sound` `fakeSound`, tester clock), `reel_copy_test.go`, `reel_layers_test.go`, `reel_wash_test.go` and goldens `reel_*golden_test.go` (`testdata/golden/reel-*.png`).
 
 ### Browse: Home, Discover, Radio (`features/home`, `features/discover`, `features/radio`)
-Each is a package with one `modules.go` line. All build on the kit's item components (`ItemShelf`, `ItemGrid`, `EditorialSections`, `WideRow`, `StationList`, `TrackShelf`, `TrackList`, `CollectionHeader`) and take `kit.ItemsCtx` from `Env.ItemsCtx` each frame. Data is `store.Use` with keys such as `["discover","home"]`, `["discover","page","grouping",…]`, `["radio","live"]`; service calls sit behind small per-package interfaces so tests fake them. Queue-replacing plays go through `Env.Queue`.
+Each is a package with one `modules.go` line. All build on the kit's item components (`ItemShelf`, `ItemGrid`, `EditorialSections`, `WideRow`, `StationList`, `TrackShelf`, `TrackList`, `CollectionHeader`) and take `kit.ItemsCtx` from `Env.ItemsCtx` once (its `Current`, `Playing` and `OnAir` are functions reading the mirror). Data is `store.Query` with keys such as `["discover","home"]`, `["discover","page","grouping",…]`, `["radio","live"]`; service calls sit behind small per-package interfaces so tests fake them. Queue-replacing plays go through `Env.Queue`.
 
 **Home**: `/` ("For You", Sparkles, order 10, exact); `/for-you/{id}` shows one shelf in full.
 
@@ -888,7 +903,7 @@ Each is a package with one `modules.go` line. All build on the kit's item compon
 **Song page** (`frame`, shared by loaded and loading):
 - From 860 DIPs of content, cover, title, artists, album and actions sit in a `kit.Backdrop` spine beside the body (details ledger, credits grid, lyrics); the cover is 240, 280 from 1300, 320 from 1600 (`coverSize`, so the picture is asked at three exact boxes). Narrower, a band (cover 136) sits over the body. Width is the scroll container's as last laid out (`kit.PageFrame`; window less sidebar before first layout). People per credit row (1 to 4) come from the room beside the cover (`shapeOf`, `bodyFor`): body 760 wide up to three, 960 with four.
 - **A credited name is a link** (`credits.go`: `creditName`, `openCredit`), `RoleLink` "{name}, artist page", only where `Env.Routed` knows both `/artist/` and `/search/artist`; otherwise plain text, part of the credits' selection. Opening, in order: 1. an artist of the song (`services.OwnArtist` over `CatalogSong.Artists`, case and accents ignored): at once; 2. a name already resolved (`pageState.opens`, per song, reset when another song opens); 3. else `CatalogService.CreditedArtist(ctx, name, own)` on a goroutine, answered through `Env.Post`: the artist's ID (`/artist/{id}`) or none (`/search/artist?q={name}`); an error also opens the search and is not kept (`pageState.asking` holds names in flight).
-- `pageState.want` is the name clicked last: an answer opens a page only for it and only while `Nav.Path()` is still `/song/{id}`. A lookup shows only after `song.busyAfter` (`creditBusyAfter`, 300 ms, via `Context.After`): a spinner after the name and one `Announce` "Finding {name}…". Why the service searches by name: `docs/apple-music-reference.md`, "Linking a credited person to an artist".
+- `pageState.want` is the name clicked last: an answer opens a page only for it and only while `Nav.Path()` is still `/song/{id}`. A lookup shows only after `song.busyAfter` (`creditBusyAfter`, 300 ms, via `After`): a spinner after the name and one `Announce` "Finding {name}…". Why the service searches by name: `docs/apple-music-reference.md`, "Linking a credited person to an artist".
 - **Lyrics** are `store.UseLyrics` under `store.KeyLyrics(id)` (`["catalog","lyrics",id]`, always a `services.Lyrics`), the one cache the song page and Now Playing read.
 
 - **Tracklist and layout**: `TrackListState.BlockTop` and `ScrollToBlock` give the album's disc index its jump (work headings are measured from the last frame, so wrapped ones count). The album's margin (disc index, fine print) uses `Element.Sticky` in the listing grid when the previous frame's height fits the pane, first in the tree so Tab meets the index before the songs. The band's dissolve and far-end deepening are `LinearGradient` stops built once per theme and cover. The page scroll has no padding: the band is flush to the pane and each part sets its gutters.

@@ -16,12 +16,11 @@ func goldenPage(t *testing.T, list services.NewReleases, on bool, w, h int, dark
 	if err := theme.RegisterFonts(); err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, list, on, w, h, uitest.Empty())
+	opts := []uitest.Option{uitest.Empty()}
 	if dark {
-		theme.SetMode(theme.ModeDark)
-		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+		opts = append(opts, uitest.Dark())
 	}
-	return r
+	return newRig(t, list, on, w, h, opts...)
 }
 
 func TestGoldenListLight(t *testing.T) {

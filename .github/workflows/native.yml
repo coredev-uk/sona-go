@@ -78,7 +78,7 @@ jobs:
       # (build/darwin/MIN_MACOS, exported by setup-macos); ld warns otherwise.
       - name: Build bin/sona (production, no deployment-target warnings)
         run: |
-          go build -tags mygo_noinspector,sqlite_fts5 -ldflags "$(build/ldflags.sh --goos darwin --no-credentials)" -o bin/sona ./cmd/sona 2>&1 | tee "$RUNNER_TEMP/build.log"
+          go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -ldflags "$(build/ldflags.sh --goos darwin --no-credentials)" -o bin/sona ./cmd/sona 2>&1 | tee "$RUNNER_TEMP/build.log"
           .github/ci/no-deploy-warnings.sh "$RUNNER_TEMP/build.log"
           otool -l bin/sona | grep -A4 LC_BUILD_VERSION
 
@@ -231,7 +231,7 @@ jobs:
 
       - name: Build sona.exe
         run: |
-          go build -tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false \
+          go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false \
             -ldflags "$(build/ldflags.sh --goos windows --no-credentials)" -o bin/sona.exe ./cmd/sona
           ls -l bin/sona.exe
 

@@ -93,9 +93,9 @@ func shootBeat(t *testing.T, screen string, dark bool) beatShot {
 	t.Cleanup(loader.Close)
 	r.h.Env.Art = loader
 	var sheet ui.Rect
-	r.inspect = func(c *ui.Context) {
+	r.inspect = func() {
 		if sh := r.p.np.sheet; sh != nil && screen == "pane" {
-			sheet = sh.box.Bounds(c)
+			sheet = sh.box.Bounds()
 		}
 	}
 	r.lyr.set(services.Lyrics{Timing: "Line", Lines: timedLines(30, false)}, nil)
@@ -129,6 +129,8 @@ func shootBeat(t *testing.T, screen string, dark bool) beatShot {
 	frames(time.Second)
 	s.control = copyOf()
 	heard, lv = kit.HeardLevels, levels.Levels{1, 0.7, 0.7}
+	pol.HeardChanged() // the shell does this as the playback state changes
+	r.h.Main.Drain()
 	r.advance(time.Second / 60)
 	frames(3 * time.Second)
 	s.kick = copyOf()

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -123,15 +124,15 @@ func newRigAt(t *testing.T, width int, supported bool, setup func(*fake), opts .
 	}
 	h.Env.Nav = r.router
 	r.e = newEqualizer(h.Env, r.fake, func() bool { return supported })
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+	r.tt = h.Tester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match("/equalizer") {
-					r.e.page(c, rt)
+					r.e.page(rt)
 				}
 			})
 		})
-		kit.OverlayLayer(c) // the toasts
+		kit.OverlayLayer() // the toasts
 	}, width, 760)
 	return r
 }
@@ -230,9 +231,11 @@ func TestTheSwitchSavesEnabled(t *testing.T) {
 	r.tt.Until("on", r.tt.Shows("Flat · shapes everything Sona plays", "On"))
 	r.tt.MustClick("On")
 	r.tt.Until("off", r.tt.Shows("Off · Sona plays the music as mastered"))
-	if eq, _ := r.fake.lastSaved(); eq.Enabled {
-		t.Errorf("saved %+v, want disabled", eq)
-	}
+	// The page shows the change at once; the save follows on its own goroutine.
+	r.tt.Until("the disabling save", func() bool {
+		eq, ok := r.fake.lastSaved()
+		return ok && !eq.Enabled
+	})
 }
 
 func TestAFaderPreviewsThroughAudioAndSavesACustomCurve(t *testing.T) {
@@ -277,7 +280,7 @@ func TestADraggedFaderSavesOnlyOnRelease(t *testing.T) {
 	}
 	x, y := box.X+box.W/2, box.Y+box.H/2
 	// Press near the top of the track and drag a little: heard, not saved.
-	r.tt.Press(x, y-40)
+	r.tt.Press(ui.Point{X: x, Y: y - 40}, 0)
 	r.tt.Drain()
 	r.tt.Move(x, y-60)
 	r.tt.Drain()
@@ -288,7 +291,7 @@ func TestADraggedFaderSavesOnlyOnRelease(t *testing.T) {
 	if !r.tt.HasText("Your curve") {
 		t.Error("the list vanished")
 	}
-	r.tt.Release(x, y-60)
+	r.tt.Release(ui.Point{X: x, Y: y - 60})
 	eq := r.savedEq("the save on release")
 	if eq.Preset != custom || eq.Custom[5] <= 0 {
 		t.Errorf("saved %+v, want custom with band 5 raised", eq)
@@ -446,8 +449,8 @@ func TestOverRealServicesSavesIntoGoSettings(t *testing.T) {
 		audio:  services.Service[services.AudioService](h.Core),
 		system: services.Service[services.SystemService](h.Core),
 	}, func() bool { return true })
-	tt := h.Tester(t, func(c *ui.Context) {
-		router.View(c, func(rt *ui.Route) { e.page(c, rt) })
+	tt := h.Tester(t, func() {
+		router.View(func(rt *ui.Route) { e.page(rt) })
 	}, 900, 760)
 	tt.Until("the page", tt.Shows("Rock", "Off · Sona plays the music as mastered"))
 	tt.MustClick("Rock")

@@ -1,9 +1,11 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -16,100 +18,103 @@ type ShelfOpts struct {
 	// More is "See all": it opens the section's full list as its own page.
 	// Nil: no link.
 	More func()
-	// Actions builds extra controls at the right of the heading (a
+	// Actions makes extra controls at the right of the heading (a
 	// ShelfToggle).
 	Actions func()
 }
 
-// shelfControl styles a heading-row control: "See all", "Show all".
-func shelfControl(c *ui.Context, e ui.Element) ui.Element {
-	tk := theme.Current()
-	bg, fg := ui.Transparent, shelfInk(e)
-	if e.Hovered() {
-		bg = theme.C("hover")
+// asString reads a StringValue (a string, or a function, signal or memo of
+// one) as a function.
+func asString(v any) func() string {
+	switch x := v.(type) {
+	case string:
+		return func() string { return x }
+	case func() string:
+		return x
+	case *ui.Signal[string]:
+		return x.Get
+	case *ui.Memo[string]:
+		return x.Get
 	}
-	e.Height(28).PaddingX(6).MarginEnd(-4).Gap(2).Radius(tk.Radius["md"]).Background(bg).TextColor(fg).Center()
-	theme.Fade(e, "feedback")
-	return e
+	return func() string { return "" }
 }
 
-// shelfInk is the colour of a heading-row control's text and icon: ink
-// under the pointer, muted ink otherwise.
-func shelfInk(e ui.Element) ui.Color {
-	if e.Hovered() {
-		return theme.C("ink")
-	}
-	return theme.C("ink-muted")
+// shelfControl styles a heading-row control: "See all", "Show all".
+func shelfControl(e ui.Element) ui.Element {
+	tk := theme.Current()
+	e.Style(s.Height(28), s.PaddingX(6), s.MarginEnd(-4), s.Gap(2), s.Radius(tk.Radius["md"]),
+		s.Background(s.Transparent), s.TextColor(theme.C("ink-muted")), s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(theme.C("hover")), s.TextColor(theme.C("ink"))), theme.FadeStyle("feedback"))
+	return e
 }
 
 // ShelfToggle is a heading-row button that opens the shelf's content in
-// place: "Show all", "Show fewer". open is what it shows now; read Clicked
-// to flip it.
-func ShelfToggle(c *ui.Context, label string, open bool) ui.Element {
-	return shelfToggle(c, label, open, false)
+// place: "Show all", "Show fewer". open is what it shows now (a bool, or a
+// function, signal or memo of one) and label its text (a string, or a
+// function, signal or memo of one); give it .OnClick to flip it.
+func ShelfToggle(label, open any) ui.Element {
+	return shelfToggle(label, open, false)
 }
 
 // ShelfDisclosure is ShelfToggle with a chevron that turns over when open.
-func ShelfDisclosure(c *ui.Context, label string, open bool) ui.Element {
-	return shelfToggle(c, label, open, true)
+func ShelfDisclosure(label, open any) ui.Element {
+	return shelfToggle(label, open, true)
 }
 
-func shelfToggle(c *ui.Context, label string, open, chevron bool) ui.Element {
-	e := shelfControl(c, ui.ButtonBase(c.Key("kit.shelf.toggle")))
-	e.Role(ui.RoleDisclosure).Expanded(open).Label(label)
-	tk := theme.Current()
+func shelfToggle(label, open any, chevron bool) ui.Element {
+	isOpen, text := asBool(open), asString(label)
+	e := shelfControl(ui.ButtonBase())
+	e.Role(ui.RoleDisclosure).Expanded(isOpen).Label(text)
 	e.Children(func() {
 		// Tabular figures: the proportional one sits so close to "all" that
 		// "Show all 15" reads "all15".
-		theme.Tabular(c, label).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).SingleLine()
+		theme.FiguresOf(text, "sub").Style(s.SingleLine(true))
 		if !chevron {
 			return
 		}
-		ic := theme.Glyph(c, "chevron-down", 14, theme.GlyphOpts{Color: shelfInk(e), Inherit: true})
-		turn := float32(0)
-		if open {
-			turn = 180
-		}
-		if theme.ReducedMotion() {
-			ic.Rotate(turn)
-		} else {
-			ic.Rotate(ic.Animate("turn", turn, tk.Motion["press"].Duration))
+		ic := theme.Glyph("chevron-down", 14, theme.GlyphOpts{Color: theme.C("ink-muted"), Inherit: true})
+		ic.Style(s.Rotate(func() float32 {
+			if isOpen() {
+				return 180
+			}
+			return 0
+		}))
+		if !theme.ReducedMotion() {
+			m := theme.Current().Motion["press"]
+			ic.Style(ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}}))
 		}
 	})
 	return e
 }
 
-// ShelfSeeAll is a heading-row "See all" link under key: it runs open on a
-// click.
-func ShelfSeeAll(c *ui.Context, key string, open func()) {
-	see := shelfControl(c, ui.ButtonBase(c.Key(key))).Role(ui.RoleLink)
+// ShelfSeeAll is a heading-row "See all" link: it runs open on a click.
+func ShelfSeeAll(key string, open func()) {
+	see := shelfControl(ui.ButtonBase()).Role(ui.RoleLink)
 	see.Children(func() {
-		theme.Text(c, i18n.T("See all"), "sub").SingleLine()
-		theme.Glyph(c, "chevron-right", 14, theme.GlyphOpts{Color: shelfInk(see), Inherit: true})
+		theme.Text(i18n.T("See all"), "sub").Style(s.SingleLine(true))
+		theme.Glyph("chevron-right", 14, theme.GlyphOpts{Color: theme.C("ink-muted"), Inherit: true})
 	})
-	if see.Clicked() {
-		open()
-	}
+	see.OnClick(open)
 }
 
 // Shelf is a titled section of a page (v0.2.0's Shelf): the heading at 16/600
 // with "See all" (or other controls) at its right, then the content. Shelves
 // stack 40 DIPs apart (the first has none above).
-func Shelf(c *ui.Context, o ShelfOpts, content func()) {
-	sec := ui.Column(c.Key("kit.shelf." + o.Title)).Role(ui.RoleGroup).Label(o.Title)
+func Shelf(o ShelfOpts, content func()) {
+	sec := ui.Column().Role(ui.RoleGroup).Label(o.Title)
 	if !o.First {
-		sec.Margin(40, 0, 0, 0)
+		sec.Style(s.Margin(40, 0, 0, 0))
 	}
 	sec.Children(func() {
-		ui.Row(c).MinHeight(28).Margin(0, 0, 12, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-			theme.StyleText(ui.Text(c, o.Title), "heading").
-				TextColor(theme.C("ink")).SingleLine().Grow(1).MinWidth(0).Role(ui.RoleHeading).Level(2)
-			ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.MinHeight(28), s.Margin(0, 0, 12, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+			theme.StyleText(ui.Text(o.Title), "heading").
+				Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Role(ui.RoleHeading).Level(2)
+			ui.Row().Style(s.NoShrink(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 				if o.Actions != nil {
 					o.Actions()
 				}
 				if o.More != nil {
-					ShelfSeeAll(c, "kit.shelf.more", o.More)
+					ShelfSeeAll("kit.shelf.more", o.More)
 				}
 			})
 		})
@@ -119,11 +124,27 @@ func Shelf(c *ui.Context, o ShelfOpts, content func()) {
 
 // CoverShelfState is the state of a CoverShelf.
 type CoverShelfState struct {
-	// Row is the tiles' state (selection, navigation).
+	// Row is the tiles' state (selection, navigation); its Columns say how
+	// many tiles fit in a row.
 	Row CoverState
-	// Open shows every row of tiles instead of one.
-	Open bool
-	cols int
+
+	ver  store.Version
+	open bool
+}
+
+// IsOpen reports whether the shelf shows every row of tiles instead of one. It
+// is followed.
+func (st *CoverShelfState) IsOpen() bool {
+	st.ver.Track()
+	return st.open
+}
+
+// SetOpen opens or closes the shelf; call it from a handler.
+func (st *CoverShelfState) SetOpen(open bool) {
+	if st.open != open {
+		st.open = open
+		st.ver.Bump()
+	}
 }
 
 // CoverShelfOpts are the options of CoverShelf.
@@ -138,36 +159,31 @@ type CoverShelfOpts struct {
 
 // CoverShelf is a titled shelf of cover tiles: one row that fits the width,
 // with "See all" to the section's page, or "Show all" in place when more
-// were sent than fit. It builds nothing for an empty list.
-func CoverShelf(c *ui.Context, st *CoverShelfState, title string, items []CoverItem, o CoverShelfOpts) {
-	if len(items) == 0 {
-		return
-	}
+// were sent than fit. It makes nothing while the list is empty. items is a
+// slice, or a function, signal or memo of one, which the shelf follows.
+func CoverShelf[V ui.ListValue[CoverItem]](st *CoverShelfState, title string, items V, o CoverShelfOpts) {
+	get := listOf[CoverItem](items)
 	if o.Min == 0 && o.Video {
 		o.Min = 240
 	}
-	so := ShelfOpts{Title: title, First: o.First, More: o.More}
-	if o.More == nil && len(items) > st.cols && st.cols > 0 {
-		so.Actions = func() {
-			label := i18n.T("Show all")
-			if st.Open {
-				label = i18n.T("Show fewer")
-			}
-			if ShelfToggle(c, label, st.Open).Clicked() {
-				st.Open = !st.Open
+	keptShow(func() bool { return len(get()) > 0 }, func() {
+		so := ShelfOpts{Title: title, First: o.First, More: o.More}
+		if o.More == nil {
+			so.Actions = func() {
+				keptShow(func() bool { return st.Row.Columns() > 0 && len(get()) > st.Row.Columns() }, func() {
+					ShelfToggle(func() string {
+						if st.IsOpen() {
+							return i18n.T("Show fewer")
+						}
+						return i18n.T("Show all")
+					}, st.IsOpen).OnClick(func() { st.SetOpen(!st.open) })
+				})
 			}
 		}
-	}
-	Shelf(c, so, func() {
-		rows := 1
-		if st.Open {
-			rows = -1
-		}
-		ro := CoverRowOpts{CoverOpts: o.CoverOpts, Rows: rows, OnColumns: func(n int) {
-			st.cols = n
-			c.Invalidate() // the toggle depends on how many fit
-		}}
-		ro.Label = title
-		CoverRow(c, &st.Row, items, ro)
+		Shelf(so, func() {
+			ro := CoverRowOpts{CoverOpts: o.CoverOpts, All: st.IsOpen}
+			ro.Label = title
+			CoverRow(&st.Row, get, ro)
+		})
 	})
 }

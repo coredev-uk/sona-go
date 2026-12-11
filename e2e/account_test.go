@@ -24,7 +24,8 @@ func TestAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := c.Press(10*time.Second, "Account"); err != nil {
+	// The avatar is a menu button (a button with a popup), not a plain button.
+	if err := c.PressRole(10*time.Second, "menuButton", "Account"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Wait(10*time.Second, "the account menu", func(tr *automation.Tree) bool {

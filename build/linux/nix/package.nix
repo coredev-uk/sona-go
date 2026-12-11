@@ -1,6 +1,6 @@
 # Sona as a Nix package, built from this checkout the way devenv's `build`
-# script builds bin/sona: `-tags mygo_noinspector,sqlite_fts5`, VERSION as
-# main.version and MyGo's production mode
+# script builds bin/sona: `-tags mygo_noinspector,mygo_nowebview,sqlite_fts5`,
+# VERSION as main.version and MyGo's production mode
 # (`-X github.com/egoist/mygo.production=1`), plus the desktop entry, icons,
 # licence notices, shell completions and manual page nfpm installs
 # (build/linux/nfpm/nfpm.yaml). The wrapper's libraries are runtime.nix's.
@@ -19,7 +19,7 @@
   pkg-config,
   makeWrapper,
   installShellFiles,
-  gtk3,
+  gtk4,
 }:
 
 let
@@ -53,11 +53,12 @@ in
   pname = "sona";
   inherit version src;
 
-  vendorHash = "sha256-Hvyz3bKZABkaBQCn+ZgzY3UcjETvZuM8k5Z18RdouyA=";
+  vendorHash = "sha256-rnLl/981wFnVZTachtBhCFkt4+q9KHCnAdcYGFua2ZY=";
 
   subPackages = [ "cmd/sona" ];
   tags = [
     "mygo_noinspector"
+    "mygo_nowebview"
     "sqlite_fts5"
   ];
   ldflags = [
@@ -75,7 +76,7 @@ in
   ];
 
   # The GStreamer set devenv.nix uses, and the libraries MyGo loads by soname.
-  buildInputs = [ gtk3 ] ++ runtime.gstreamer;
+  buildInputs = [ gtk4 ] ++ runtime.gstreamer;
 
   # The Go tests run in CI (`go test -race` under dbus-run-session).
   doCheck = false;

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // hangGuard is how long a test waits for state before it calls the wait hung.
@@ -29,7 +29,7 @@ func TestReleaseTitle(t *testing.T) {
 }
 
 func TestParseHex(t *testing.T) {
-	if c, ok := ParseHex("#0a0B0c"); !ok || c != ui.RGB(10, 11, 12) {
+	if c, ok := ParseHex("#0a0B0c"); !ok || c != style.RGB(10, 11, 12) {
 		t.Errorf("ParseHex = %v, %v", c, ok)
 	}
 	for _, s := range []string{"", "#fff", "0a0b0c", "#gg0000", "#0a0b0c0d"} {

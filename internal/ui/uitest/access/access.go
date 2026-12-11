@@ -10,23 +10,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // What assistive technology sees of a window, read from a ui.Tester: the
-// tree MyGo describes for it (roles, names, states), which the Tester does
-// not expose. MyGo's engine builds the tree only once assistive technology
-// asked, so Read asks, as a screen reader does, and reads the tree the
-// headless window kept of the last frame.
+// tree MyGo describes for it (roles, names, states), as Tester.Access gives
+// it, with the nodes' IDs, parents and actions that Tester.AccessAll leaves
+// out.
 //
-// It reaches the Tester's unexported fields by name (rt, h, access): MyGo is
-// pinned exactly, and TestPinnedMyGo fails at once on a bump so that the
-// constants below (the flag bits of ui/element.go, the element kinds, the
-// order of internal/platform's states and actions, the leaf roles of
-// ui/access.go) are re-checked; the canaries in access_test.go check them
-// against what the engine builds.
+// Nested controls (controls inside an element MyGo reads as one piece) are
+// found on the engine's nodes, which it reads by field name through
+// reflection (e, nodes, ext, styles): MyGo is pinned exactly, and
+// TestPinnedMyGo fails at once on a bump so that the constants below (the
+// order of internal/platform's states and actions, the node flags and kinds
+// of ui/node.go, the roles of ui/access.go) are re-checked; the canaries in
+// access_test.go check them against what the engine builds.
 
 // State is a bit of a node's states.
 type State uint32
@@ -77,7 +76,7 @@ type Node struct {
 	Index, Parent int
 	ID            uint64
 	// Role is MyGo's role (ui.RoleButton, ui.RoleLink …).
-	Role                      ui.Role
+	Role                      ui.AccessRole
 	Label, Value, Description string
 	States                    State
 	Actions                   Action
@@ -92,7 +91,7 @@ type Node struct {
 	// Current is the kind of current item the node is (aria-current),
 	// ui.CurrentNone for none; HasPopup the kind of popup it opens
 	// (aria-haspopup), ui.PopupNone for none.
-	Current  ui.Current
+	Current  ui.AccessCurrent
 	HasPopup ui.Popup
 	// Controls are the IDs of the nodes it controls (aria-controls).
 	Controls []uint64
@@ -132,107 +131,146 @@ func Read(t testing.TB, tt *ui.Tester) Tree {
 }
 
 func readTree(tt *ui.Tester) (Tree, error) {
-	tv := reflect.ValueOf(tt).Elem()
-	rt, h := tv.FieldByName("rt"), tv.FieldByName("h")
-	if !rt.IsValid() || !h.IsValid() {
-		return Tree{}, fmt.Errorf("ui.Tester has no fields rt and h any more")
-	}
-	on := rt.Elem().FieldByName("access")
-	if !on.IsValid() || on.Kind() != reflect.Bool {
-		return Tree{}, fmt.Errorf("the engine has no access flag any more")
-	}
-	reflect.NewAt(on.Type(), unsafe.Pointer(on.UnsafeAddr())).Elem().SetBool(true)
 	tt.Frame()
-	tree := h.Elem().FieldByName("access")
-	if !tree.IsValid() {
-		return Tree{}, fmt.Errorf("the headless window keeps no access tree any more")
-	}
-	if tree.IsNil() {
+	tree := tt.Access()
+	if tree == nil {
 		return Tree{}, fmt.Errorf("no accessibility tree after a frame")
 	}
-	tree = tree.Elem()
-	given := givenRoles(rt)
+	eng, err := engineOf(tt)
+	if err != nil {
+		return Tree{}, err
+	}
 	var out Tree
-	nodes := tree.FieldByName("Nodes")
-	focus := tree.FieldByName("Focus").Uint()
-	out.FocusID = focus
-	for i := range nodes.Len() {
-		v := nodes.Index(i)
-		id := v.FieldByName("ID").Uint()
-		role, ok := given[id]
-		if !ok {
-			role = ui.Role(v.FieldByName("Role").Uint()) + ui.RoleGroup
+	out.FocusID = tree.Focus
+	for i := range tree.Nodes {
+		v := &tree.Nodes[i]
+		role := v.Role
+		// A list box is a list to the platform and an option a list item;
+		// the element's own role is what the app asked for.
+		if r, ok := eng.role(v.ID); ok && r >= ui.RoleOption {
+			role = r
 		}
 		n := Node{
 			Index:       i,
-			Parent:      int(v.FieldByName("Parent").Int()),
-			ID:          id,
+			Parent:      v.Parent,
+			ID:          v.ID,
 			Role:        role,
-			Label:       v.FieldByName("Label").String(),
-			Value:       v.FieldByName("Value").String(),
-			Description: v.FieldByName("Description").String(),
-			States:      State(v.FieldByName("States").Uint()),
-			Actions:     Action(v.FieldByName("Actions").Uint()),
-			Level:       int(v.FieldByName("Level").Int()),
-			PosInSet:    int(v.FieldByName("PosInSet").Int()),
-			SetSize:     int(v.FieldByName("SetSize").Int()),
-			RowCount:    int(v.FieldByName("RowCount").Int()),
-			ColCount:    int(v.FieldByName("ColCount").Int()),
-			RowIndex:    int(v.FieldByName("RowIndex").Int()),
-			ColIndex:    int(v.FieldByName("ColIndex").Int()),
-			Min:         v.FieldByName("Min").Float(),
-			Max:         v.FieldByName("Max").Float(),
-			Now:         v.FieldByName("Now").Float(),
-			Current:     ui.Current(v.FieldByName("Current").Uint()),
-			HasPopup:    ui.Popup(v.FieldByName("HasPopup").Uint()),
-		}
-		ctl := v.FieldByName("Controls")
-		for j := range ctl.Len() {
-			n.Controls = append(n.Controls, ctl.Index(j).Uint())
+			Label:       v.Label,
+			Value:       v.Value,
+			Description: v.Description,
+			States:      State(v.States),
+			Actions:     Action(v.Actions),
+			Level:       v.Level,
+			PosInSet:    v.PosInSet,
+			SetSize:     v.SetSize,
+			RowCount:    v.RowCount,
+			ColCount:    v.ColCount,
+			RowIndex:    v.RowIndex,
+			ColIndex:    v.ColIndex,
+			Min:         v.Min,
+			Max:         v.Max,
+			Now:         v.Now,
+			Current:     v.Current,
+			HasPopup:    v.HasPopup,
+			Controls:    slices.Clone(v.Controls),
 		}
 		out.Nodes = append(out.Nodes, n)
 	}
-	if focus != 0 {
+	if tree.Focus != 0 {
 		for i := range out.Nodes {
-			if out.Nodes[i].ID == focus {
+			if out.Nodes[i].ID == tree.Focus {
 				out.Focus = &out.Nodes[i]
 			}
 		}
 	}
-	anns := tree.FieldByName("Announcements")
-	for i := range anns.Len() {
-		out.Announcements = append(out.Announcements, anns.Index(i).String())
-	}
+	out.Announcements = slices.Clone(tree.Announcements)
 	return out, nil
 }
 
-// givenRoles are the roles the elements of the last frame were given, by
-// their IDs, as MyGo's Tester.Access reads them (ui/tester_access.go): the
-// platform's roles follow ui's in order only up to RoleTreeGrid, a list box
-// is a list and an option a list item to the platform, and a List's rows
-// shown as a table are its rows. Elements of no role of their own (a text,
-// a button…) are read from the node's role.
-func givenRoles(rt reflect.Value) map[uint64]ui.Role {
-	given := map[uint64]ui.Role{}
-	root := rt.Elem().FieldByName("c").FieldByName("root")
-	if !root.IsValid() || root.IsNil() {
-		return given
+// engine reads the unexported engine of a ui.Tester by field name.
+type engine struct{ v reflect.Value }
+
+func engineOf(tt *ui.Tester) (engine, error) {
+	e := reflect.ValueOf(tt).Elem().FieldByName("e")
+	if !e.IsValid() || e.Kind() != reflect.Pointer || e.IsNil() {
+		return engine{}, fmt.Errorf("ui.Tester has no engine e any more")
 	}
-	var walk func(v reflect.Value)
-	walk = func(v reflect.Value) {
-		if r := ui.Role(v.FieldByName("role").Uint()); r > ui.RoleNone && r != ui.RoleListItem {
-			given[v.FieldByName("id").Uint()] = r
-		}
-		for _, ch := range children(v) {
-			walk(ch)
+	e = e.Elem()
+	for _, f := range []string{"nodes", "ext", "styles", "texts", "focused", "root"} {
+		if !e.FieldByName(f).IsValid() {
+			return engine{}, fmt.Errorf("the engine has no field %s any more", f)
 		}
 	}
-	walk(root.Elem())
-	return given
+	return engine{e}, nil
+}
+
+// node is the engine's record of element id (its fields flags, kind,
+// parent, first, next, rstyle), the zero Value when there is none.
+func (e engine) node(id uint64) reflect.Value {
+	nodes := e.v.FieldByName("nodes")
+	if id == 0 || id >= uint64(nodes.Len()) {
+		return reflect.Value{}
+	}
+	return nodes.Index(int(id))
+}
+
+// ext is the side record of element id (nodeExt: label, role, ignore,
+// accessHidden), the zero Value when it has none.
+func (e engine) ext(id uint64) reflect.Value {
+	ext := e.v.FieldByName("ext")
+	if id == 0 || id >= uint64(ext.Len()) || ext.Index(int(id)).IsNil() {
+		return reflect.Value{}
+	}
+	return ext.Index(int(id)).Elem()
+}
+
+// role is the role the app gave element id.
+func (e engine) role(id uint64) (ui.AccessRole, bool) {
+	x := e.ext(id)
+	if !x.IsValid() {
+		return 0, false
+	}
+	return ui.AccessRole(x.FieldByName("role").Uint()), true
+}
+
+// invisible reports whether the style of element id hides it (Invisible).
+func (e engine) invisible(id uint64) bool {
+	n := e.node(id)
+	if !n.IsValid() {
+		return false
+	}
+	list := e.v.FieldByName("styles").FieldByName("list")
+	slot := int(n.FieldByName("rstyle").Uint() & styleSlotMask)
+	return slot < list.Len() && list.Index(slot).FieldByName("Invisible").Bool()
+}
+
+// unseen reports whether assistive technology skips element id: it is hidden
+// or going, invisible, or hidden from it.
+func (e engine) unseen(id uint64) bool {
+	n := e.node(id)
+	if !n.IsValid() {
+		return true
+	}
+	if n.FieldByName("flags").Uint()&(flagHidden|flagRemoved|flagExiting) != 0 || e.invisible(id) {
+		return true
+	}
+	x := e.ext(id)
+	return x.IsValid() && x.FieldByName("accessHidden").Bool()
+}
+
+func (e engine) kind(id uint64) uint64 { return e.node(id).FieldByName("kind").Uint() }
+
+// children are the ids of the elements directly below id.
+func (e engine) children(id uint64) []uint64 {
+	var out []uint64
+	for c := e.node(id).FieldByName("first").Uint(); c != 0; c = e.node(c).FieldByName("next").Uint() {
+		out = append(out, c)
+	}
+	return out
 }
 
 // Find is the first node of role whose label is exactly label.
-func (tr Tree) Find(role ui.Role, label string) (Node, bool) {
+func (tr Tree) Find(role ui.AccessRole, label string) (Node, bool) {
 	for _, n := range tr.Nodes {
 		if n.Role == role && n.Label == label {
 			return n, true
@@ -242,7 +280,7 @@ func (tr Tree) Find(role ui.Role, label string) (Node, bool) {
 }
 
 // FindAll are the nodes of role whose label is exactly label.
-func (tr Tree) FindAll(role ui.Role, label string) []Node {
+func (tr Tree) FindAll(role ui.AccessRole, label string) []Node {
 	var out []Node
 	for _, n := range tr.Nodes {
 		if n.Role == role && n.Label == label {
@@ -253,7 +291,7 @@ func (tr Tree) FindAll(role ui.Role, label string) []Node {
 }
 
 // Labelled are the nodes of role whose label starts with prefix.
-func (tr Tree) Labelled(role ui.Role, prefix string) []Node {
+func (tr Tree) Labelled(role ui.AccessRole, prefix string) []Node {
 	var out []Node
 	for _, n := range tr.Nodes {
 		if n.Role == role && strings.HasPrefix(n.Label, prefix) {
@@ -278,7 +316,7 @@ func (tr Tree) ControlledBy(n Node) []Node {
 }
 
 // Roles are the nodes of role.
-func (tr Tree) Roles(role ui.Role) []Node {
+func (tr Tree) Roles(role ui.AccessRole) []Node {
 	var out []Node
 	for _, n := range tr.Nodes {
 		if n.Role == role {
@@ -309,7 +347,7 @@ func (tr Tree) Ancestors(n Node) []Node {
 }
 
 // Within reports whether n has an ancestor of role.
-func (tr Tree) Within(n Node, role ui.Role) bool {
+func (tr Tree) Within(n Node, role ui.AccessRole) bool {
 	return slices.ContainsFunc(tr.Ancestors(n), func(a Node) bool { return a.Role == role })
 }
 
@@ -350,8 +388,8 @@ func (s State) String() string {
 	return "[" + strings.Join(on, " ") + "]"
 }
 
-func roleName(r ui.Role) string {
-	names := map[ui.Role]string{
+func roleName(r ui.AccessRole) string {
+	names := map[ui.AccessRole]string{
 		ui.RoleGroup: "group", ui.RoleText: "text", ui.RoleButton: "button", ui.RoleLink: "link",
 		ui.RoleCheckBox: "checkbox", ui.RoleRadio: "radio", ui.RoleSwitch: "switch", ui.RoleSlider: "slider",
 		ui.RoleProgress: "progress", ui.RoleTextField: "textfield", ui.RoleImage: "image", ui.RoleList: "list",
@@ -369,7 +407,7 @@ func roleName(r ui.Role) string {
 		ui.RoleNavigation: "navigation", ui.RoleGrid: "grid", ui.RoleTreeGrid: "treegrid", ui.RoleListBox: "listbox",
 		ui.RoleOption: "option", ui.RoleDeletion: "deletion", ui.RoleInsertion: "insertion",
 		ui.RoleTabPanel: "tabpanel", ui.RoleMain: "main", ui.RoleBanner: "banner", ui.RoleContentInfo: "contentinfo",
-		ui.RoleComplementary: "complementary",
+		ui.RoleComplementary: "complementary", ui.RoleForm: "form",
 	}
 	if n, ok := names[r]; ok {
 		return n
@@ -415,7 +453,11 @@ func TabWalk(t testing.TB, tt *ui.Tester, limit int) []Stop {
 
 // focusedID is the ID of the element with the keyboard focus, 0 for none.
 func focusedID(tt *ui.Tester) uint64 {
-	return reflect.ValueOf(tt).Elem().FieldByName("rt").Elem().FieldByName("focused").Uint()
+	eng, err := engineOf(tt)
+	if err != nil {
+		return 0
+	}
+	return eng.v.FieldByName("focused").Uint()
 }
 
 func stop(tr Tree) Stop {
@@ -444,169 +486,97 @@ type Nested struct {
 
 func (n Nested) String() string { return fmt.Sprintf("%s inside %s", n.Inner, n.Opener) }
 
-// Flags of MyGo's elements (ui/element.go), which Nested reads off the
-// engine's element tree: TestReadSeesTheTree breaks first when a bump
-// moves them.
+// Flags and kinds of MyGo's nodes (ui/node.go), which Nested reads off the
+// engine's nodes: TestReadSeesTheTree breaks first when a bump moves them.
 const (
-	flagClickable uint32 = 1 << 0
-	flagFocusable uint32 = 1 << 1
-	flagEditable  uint32 = 1 << 2
-	flagScrollX   uint32 = 1 << 4
-	flagScrollY   uint32 = 1 << 5
-	flagInvisible uint32 = 1 << 18
-	flagInert     uint32 = 1 << 27
+	flagFocusable uint64 = 1 << iota
+	flagClickable
+	flagHidden
+	flagRemoved
+	flagHovers
+	flagTextInput
+	flagDisabled
+	flagTip
+	flagVirtual
+	flagMoving
+	flagEntering
+	flagExiting
 )
 
-const (
-	kindBox   = 0
-	kindText  = 1
-	kindImage = 2
-	kindIcon  = 4
-)
+const kindText = 2
+
+// styleSlotMask is ui's mask of a style id into its table (style.go).
+const styleSlotMask = 1<<22 - 1
 
 // NestedControls reads the elements of the last frame and returns the
 // controls that are inside a leaf of the accessibility tree.
 func NestedControls(t testing.TB, tt *ui.Tester) []Nested {
 	t.Helper()
-	tt.Frame()
-	rt := reflect.ValueOf(tt).Elem().FieldByName("rt")
-	if !rt.IsValid() {
-		t.Fatal("ui.Tester has no field rt any more")
-	}
-	root := rt.Elem().FieldByName("c").FieldByName("root")
-	if !root.IsValid() || root.IsNil() {
-		t.Fatal("the engine has no root element any more")
+	tr := Read(t, tt)
+	eng, err := engineOf(tt)
+	if err != nil {
+		t.Fatalf("access.NestedControls: %v", err)
 	}
 	var out []Nested
-	visited = 0
-	walkElements(root, &out)
+	visited := 0
+	for _, n := range tr.Nodes {
+		// MyGo puts a text's inline links on the tree (accessInline).
+		if !presentational(n.Role) || !eng.node(n.ID).IsValid() || eng.kind(n.ID) == kindText {
+			continue
+		}
+		opener := fmt.Sprintf("%s %q", roleName(n.Role), n.Label)
+		for _, ch := range eng.children(n.ID) {
+			findControls(eng, ch, opener, &out, &visited)
+		}
+	}
 	t.Logf("nested-control check read %d elements", visited)
 	return out
 }
 
-type element struct {
-	flags       uint32
-	role        ui.Role
-	kind        uint8
-	label, text string
-	hidden      bool
+// presentational says whether MyGo reads an element of role r as one piece,
+// its children presentational (ui/accessprops.go).
+func presentational(r ui.AccessRole) bool {
+	switch r {
+	case ui.RoleButton, ui.RoleCheckBox, ui.RoleRadio, ui.RoleSwitch,
+		ui.RoleSlider, ui.RoleProgress, ui.RoleImage,
+		ui.RolePopUpButton, ui.RoleTab, ui.RoleMenuButton, ui.RoleToggleButton,
+		ui.RoleDisclosure, ui.RoleMeter, ui.RoleStepper, ui.RoleColorWell,
+		ui.RoleMenuItem, ui.RoleMenuItemCheckBox, ui.RoleMenuItemRadio, ui.RoleSeparator,
+		ui.RoleText, ui.RoleTreeItem:
+		return true
+	}
+	return false
 }
 
-func readElement(v reflect.Value) element {
-	return element{
-		flags:  uint32(v.FieldByName("flags").Uint()),
-		role:   ui.Role(v.FieldByName("role").Uint()),
-		kind:   uint8(v.FieldByName("kind").Uint()),
-		label:  v.FieldByName("label").String(),
-		text:   v.FieldByName("text").String(),
-		hidden: v.FieldByName("hidden").Bool() || v.FieldByName("accessHidden").Bool(),
-	}
-}
-
-// leafOf says whether MyGo reads the element as one piece, and as which
-// role (mirroring ui/access.go: accessRole and leafRole).
-func (e element) leafOf() (ui.Role, bool) {
-	role := e.role
-	switch role {
-	case ui.RoleNone:
-		return 0, false
-	case ui.RoleAuto:
-		switch {
-		case e.flags&flagEditable != 0:
-			role = ui.RoleTextField
-		case e.kind == kindText:
-			if e.text == "" {
-				return 0, false
-			}
-			return ui.RoleText, true
-		case e.kind == kindImage || e.kind == kindIcon:
-			if e.label == "" {
-				return 0, false
-			}
-			return ui.RoleImage, true
-		case e.flags&flagClickable != 0 && e.flags&flagFocusable != 0:
-			role = ui.RoleButton
-		case e.flags&(flagScrollX|flagScrollY) != 0:
-			return ui.RoleScroll, false
-		default:
-			return ui.RoleGroup, false
-		}
-	}
-	switch role {
-	case ui.RoleGroup, ui.RoleList, ui.RoleScroll, ui.RoleDialog, ui.RolePopup, ui.RoleStatus, ui.RoleTabList, ui.RoleTable,
-		ui.RoleRow, ui.RoleCell, ui.RoleColumnHeader, ui.RoleRowHeader, ui.RoleTree, ui.RoleListItem, ui.RoleToolbar,
-		ui.RoleRadioGroup, ui.RoleMenu, ui.RoleMenuBar, ui.RoleAlertDialog, ui.RoleHeading, ui.RoleNavigation,
-		ui.RoleRegion, ui.RoleLog, ui.RoleTimer, ui.RoleAlert, ui.RoleSearch, ui.RoleArticle, ui.RoleGrid,
-		ui.RoleTreeGrid, ui.RoleListBox, ui.RoleOption, ui.RoleDeletion, ui.RoleInsertion, ui.RoleTabPanel, ui.RoleMain,
-		ui.RoleBanner, ui.RoleContentInfo, ui.RoleComplementary:
-		return role, false
-	}
-	return role, true
-}
-
-func children(v reflect.Value) []reflect.Value {
-	var out []reflect.Value
-	for ch := v.FieldByName("first"); !ch.IsNil(); ch = ch.Elem().FieldByName("next") {
-		out = append(out, ch.Elem())
-	}
-	return out
-}
-
-// visited counts the elements the last check read.
-var visited int
-
-func walkElements(ptr reflect.Value, out *[]Nested) {
-	visited++
-	v := ptr.Elem()
-	e := readElement(v)
-	if e.flags&(flagInvisible|flagInert) != 0 || e.hidden {
+// findControls collects the controls at or below id, inside the leaf opener.
+func findControls(eng engine, id uint64, opener string, out *[]Nested, visited *int) {
+	*visited++
+	if eng.unseen(id) {
 		return
 	}
-	if _, leaf := e.leafOf(); leaf {
-		if e.kind == kindText {
-			return // MyGo puts a text's inline links on the tree (accessInline)
-		}
-		opener := fmt.Sprintf("%s %q", roleName(leafRole(e)), nameOf(v))
-		for _, ch := range children(v) {
-			findControls(ch, opener, out)
-		}
+	if x := eng.ext(id); x.IsValid() && x.FieldByName("ignore").Bool() {
 		return
 	}
-	for _, ch := range children(v) {
-		walkElements(ch.Addr(), out)
+	if eng.node(id).FieldByName("flags").Uint()&(flagClickable|flagFocusable) != 0 {
+		*out = append(*out, Nested{Opener: opener, Inner: nameOf(eng, id)})
 	}
-}
-
-func leafRole(e element) ui.Role {
-	r, _ := e.leafOf()
-	return r
-}
-
-// findControls collects the controls at or below v, inside the leaf opener.
-func findControls(v reflect.Value, opener string, out *[]Nested) {
-	e := readElement(v)
-	if e.flags&(flagInvisible|flagInert) != 0 || e.hidden {
-		return
-	}
-	if e.flags&(flagClickable|flagFocusable) != 0 {
-		*out = append(*out, Nested{Opener: opener, Inner: nameOf(v)})
-	}
-	for _, ch := range children(v) {
-		findControls(ch, opener, out)
+	for _, ch := range eng.children(id) {
+		findControls(eng, ch, opener, out, visited)
 	}
 }
 
 // nameOf is an element's label, or the first text inside it.
-func nameOf(v reflect.Value) string {
-	e := readElement(v)
-	if e.label != "" {
-		return e.label
+func nameOf(eng engine, id uint64) string {
+	if x := eng.ext(id); x.IsValid() {
+		if l := x.FieldByName("label").String(); l != "" {
+			return l
+		}
 	}
-	if e.kind == kindText {
-		return e.text
+	if eng.kind(id) == kindText {
+		return eng.v.FieldByName("texts").Index(int(id)).String()
 	}
-	for _, ch := range children(v) {
-		if s := nameOf(ch); s != "" {
+	for _, ch := range eng.children(id) {
+		if s := nameOf(eng, ch); s != "" {
 			return s
 		}
 	}
@@ -624,32 +594,17 @@ func NoNestedControls(t testing.TB, tt *ui.Tester) {
 // where describes the element with the keyboard focus by the elements it is
 // inside, for the failure message of a stop that is not on the tree.
 func where(tt *ui.Tester) string {
-	rt := reflect.ValueOf(tt).Elem().FieldByName("rt").Elem()
-	focused := rt.FieldByName("focused").Uint()
-	root := rt.FieldByName("c").FieldByName("root")
-	if focused == 0 || !root.IsValid() || root.IsNil() {
+	eng, err := engineOf(tt)
+	focused := focusedID(tt)
+	if err != nil || focused == 0 || !eng.node(focused).IsValid() {
 		return "no focused element"
 	}
 	var path []string
-	var find func(v reflect.Value) bool
-	find = func(v reflect.Value) bool {
-		e := readElement(v)
-		name := fmt.Sprintf("%s %q", roleName(e.role), nameOf(v))
-		path = append(path, name)
-		if v.FieldByName("id").Uint() == focused {
-			return true
-		}
-		for _, ch := range children(v) {
-			if find(ch) {
-				return true
-			}
-		}
-		path = path[:len(path)-1]
-		return false
+	for id := focused; id != 0; id = eng.node(id).FieldByName("parent").Uint() {
+		role, _ := eng.role(id)
+		path = append(path, fmt.Sprintf("%s %q", roleName(role), nameOf(eng, id)))
 	}
-	if !find(root.Elem()) {
-		return "a focused element that is not built"
-	}
+	slices.Reverse(path)
 	return strings.Join(path[max(0, len(path)-4):], " > ")
 }
 
@@ -679,7 +634,7 @@ func StopLabels(stops []Stop) []string {
 
 // MustFind is Find, failing the test with the tree when there is no such
 // node.
-func (tr Tree) MustFind(t testing.TB, role ui.Role, label string) Node {
+func (tr Tree) MustFind(t testing.TB, role ui.AccessRole, label string) Node {
 	t.Helper()
 	n, ok := tr.Find(role, label)
 	if !ok {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -22,12 +23,12 @@ type swipeRig struct {
 	t     *testing.T
 	a     *App
 	tt    *uitest.Session
-	shelf ui.ScrollState
+	shelf *ui.ScrollState
 	// fits makes the shelf's content fit its box: nothing to scroll.
 	fits bool
-	text string
+	text *ui.Signal[string]
 	// overlay is open; closes counts what the shell closed.
-	overlay bool
+	overlay *ui.Signal[bool]
 	closes  int
 }
 
@@ -35,22 +36,22 @@ func newSwipeRig(t *testing.T) *swipeRig { return newSwipeRigWith(t, Options{}) 
 
 func newSwipeRigWith(t *testing.T, o Options) *swipeRig {
 	t.Helper()
-	r := &swipeRig{t: t}
+	r := &swipeRig{t: t, shelf: ui.NewScrollState(), text: ui.NewSignal(""), overlay: ui.NewSignal(false)}
 	r.a, r.tt = newShell(t, o, func(*module.Env) module.Module {
 		m := module.Module{ID: "swipe", Slots: module.Slots{Overlay: &module.Overlay{
-			Open:  func() bool { return r.overlay },
-			Build: func(c *ui.Context) { ui.Text(c, "overlay") },
-			Close: func() { r.overlay = false; r.closes++ },
+			Open:  r.overlay.Get,
+			Build: func() { ui.Text("overlay") },
+			Close: func() { r.overlay.Set(false); r.closes++ },
 		}}}
 		for _, p := range []string{"a", "b", "c"} {
-			m.Routes = append(m.Routes, module.Route{Pattern: "/" + p, Build: func(c *ui.Context, _ *ui.Route) { ui.Text(c, "page "+p) }})
+			m.Routes = append(m.Routes, module.Route{Pattern: "/" + p, Build: func(_ *ui.Route) { ui.Text("page " + p) }})
 		}
 		m.Routes = append(m.Routes,
 			module.Route{Pattern: "/shelf", Build: r.shelfPage},
-			module.Route{Pattern: "/field", Build: func(c *ui.Context, _ *ui.Route) {
-				in := ui.TextInput(c.Key("name"), &r.text).Label("Name")
-				if r.text == "" {
-					in.Focus()
+			module.Route{Pattern: "/field", Build: func(_ *ui.Route) {
+				in := ui.TextInput(r.text).Key("name").Label("Name")
+				if r.text.Peek() == "" {
+					in.AutoFocus()
 				}
 			}})
 		m.Nav = []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "A" }, To: "/a", Order: 1}}
@@ -63,17 +64,17 @@ func newSwipeRigWith(t *testing.T, o Options) *swipeRig {
 
 // shelfPage is a column with a row of covers that scrolls sideways when they
 // do not fit.
-func (r *swipeRig) shelfPage(c *ui.Context, _ *ui.Route) {
-	ui.Column(c).Padding(24).Gap(12).Children(func() {
-		ui.Text(c, "page shelf")
-		row := kit.ScrollSideways(c, &r.shelf).Width(400).Gap(8)
+func (r *swipeRig) shelfPage(_ *ui.Route) {
+	ui.Column().Style(s.Padding(24), s.Gap(12)).Children(func() {
+		ui.Text("page shelf")
+		row := kit.ScrollSideways(r.shelf).Style(s.Width(400), s.Gap(8))
 		row.Children(func() {
 			for i := range 12 {
 				w := float32(160)
 				if r.fits {
 					w = 20
 				}
-				ui.Box(c.Key(strconv.Itoa(i))).Width(w).Height(60).Children(func() { ui.Text(c, "cover "+strconv.Itoa(i)) })
+				ui.Box().Key(strconv.Itoa(i)).Style(s.Width(w), s.Height(60)).Children(func() { ui.Text("cover " + strconv.Itoa(i)) })
 			}
 		})
 	})
@@ -105,7 +106,7 @@ func (r *swipeRig) pan(x, y, dx, dy float32) {
 	r.t.Helper()
 	const steps = 12
 	for range steps {
-		r.tt.Scroll(x, y, -dx/steps, dy/steps)
+		r.tt.Scroll(ui.Point{X: x, Y: y}, -dx/steps, dy/steps)
 		r.tt.Advance(8 * time.Millisecond)
 	}
 }
@@ -161,7 +162,7 @@ func TestTwoFingerSwipeNeedsDistanceDirectionAndATouchpad(t *testing.T) {
 	r.pan(700, 400, 100, 600) // vertical, drifting
 	r.rest()
 	for range 20 {
-		r.tt.Wheel(700, 400, -80, 0) // a mouse's wheel, held on Shift
+		r.tt.Wheel(ui.Point{X: 700, Y: 400}, -80, 0, false, 0) // a mouse's wheel, held on Shift
 		r.tt.Advance(8 * time.Millisecond)
 	}
 	r.at("/c")
@@ -198,21 +199,21 @@ func TestTwoFingerSwipeLeavesAHorizontalShelfItsScrolling(t *testing.T) {
 	// go forward.
 	r.pan(x, y, -300, 0)
 	r.at("/shelf")
-	if r.shelf.X <= 0 {
-		t.Fatalf("the shelf did not scroll: X = %v", r.shelf.X)
+	if r.shelf.X() <= 0 {
+		t.Fatalf("the shelf did not scroll: X = %v", r.shelf.X())
 	}
-	moved := r.shelf.X
+	moved := r.shelf.X()
 	r.rest()
 	// Fingers to the right scroll it back, further than a swipe goes to turn
 	// a page, and still do not turn it.
 	r.pan(x, y, 200, 0)
 	r.at("/shelf")
-	if r.shelf.X > moved-150 {
-		t.Errorf("the shelf did not scroll back: X = %v, was %v", r.shelf.X, moved)
+	if r.shelf.X() > moved-150 {
+		t.Errorf("the shelf did not scroll back: X = %v, was %v", r.shelf.X(), moved)
 	}
 	// At its start the shelf cannot go that way: the swipe goes back, as
 	// Safari's does from a page scrolled to its left edge.
-	r.shelf.X = 0
+	r.shelf.ScrollTo(0, r.shelf.Y())
 	r.tt.Frame()
 	r.rest()
 	r.pan(x, y, 400, 0)
@@ -264,7 +265,7 @@ func TestAnOverlayGivesWayWhenThePageChanges(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newSwipeRig(t)
-			r.overlay = true
+			r.overlay.Set(true)
 			r.tt.Frame()
 			if !r.tt.HasText("overlay") {
 				t.Fatal("the overlay does not show")
@@ -277,8 +278,8 @@ func TestAnOverlayGivesWayWhenThePageChanges(t *testing.T) {
 			back(r)
 			r.tt.Frame()
 			r.at("/b")
-			if r.overlay || r.closes != 1 {
-				t.Errorf("overlay open %v, closed %d times", r.overlay, r.closes)
+			if r.overlay.Peek() || r.closes != 1 {
+				t.Errorf("overlay open %v, closed %d times", r.overlay.Peek(), r.closes)
 			}
 			if r.tt.HasText("overlay") || !r.tt.HasText("page b") {
 				t.Errorf("the page is not shown: %q", r.tt.Texts())
@@ -309,7 +310,7 @@ func TestSwipeAndKeysLeaveAPageBehindADialogAlone(t *testing.T) {
 func TestAnOverlayGivesWayWhenOnlyTheQueryChanges(t *testing.T) {
 	r := newSwipeRig(t)
 	r.go_("/c?q=one", "/c?q=two")
-	r.overlay = true
+	r.overlay.Set(true)
 	r.tt.Frame()
 	r.tt.Frame()
 	if r.closes != 0 {
@@ -320,8 +321,8 @@ func TestAnOverlayGivesWayWhenOnlyTheQueryChanges(t *testing.T) {
 	if loc := r.a.router.Location(); loc != "/c?q=one" {
 		t.Fatalf("the location is %q, want /c?q=one", loc)
 	}
-	if r.overlay || r.closes != 1 {
-		t.Errorf("overlay open %v, closed %d times", r.overlay, r.closes)
+	if r.overlay.Peek() || r.closes != 1 {
+		t.Errorf("overlay open %v, closed %d times", r.overlay.Peek(), r.closes)
 	}
 }
 
@@ -331,7 +332,7 @@ func TestTwoFingerSwipeIsMirroredRightToLeft(t *testing.T) {
 	r := newSwipeRig(t)
 	i18n.SetLocale("ar")
 	t.Cleanup(func() { i18n.SetLocale("") })
-	r.tt.Frame()
+	r.tt.Drain()      // the language's redraw reaches the main thread through the Poster
 	r.a.router.Back() // at /b, with /c to go forward to
 	r.tt.Frame()
 	r.pan(700, 400, 400, 0) // to the right: forward, not back

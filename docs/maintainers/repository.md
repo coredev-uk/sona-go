@@ -142,16 +142,16 @@ devenv shell -- bash build/linux/flatpak/smoke.sh    # headless sway, private HO
 
 | Permission | Reason |
 | --- | --- |
-| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | GTK3 window (MyGo) and GL |
+| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | GTK 4 window (MyGo), Vulkan and GL |
 | `--share=network` | Apple Music API, licences and segments, the loopback sign-in redirect (`internal/auth/mut`) |
 | `--filesystem=xdg-run/pipewire-0` | `pipewiresink`, the first sink tried (`internal/playback/gst/output_linux.go`: `pipewiresink, pulsesink, autoaudiosink`) |
 | `--socket=pulseaudio` | `pulsesink` fallback; the only audio socket a portal subsandbox can share |
 | `--own-name=org.mpris.MediaPlayer2.sona` | `internal/mpris` `BusName`; Flatpak grants only `org.mpris.MediaPlayer2.dev.coredev.Sona` by default |
 | `--talk-name=org.freedesktop.secrets` | go-keyring calls the Secret Service directly; without it `store.Open` falls back to the 0600 file in the sandbox's `XDG_CONFIG_HOME` (the Secret portal's `RetrieveSecret` does not fit go-keyring) |
 | `--talk-name=org.freedesktop.Notifications` | `internal/desktop/notify` calls the server directly |
-| `--talk-name=org.kde.StatusNotifierWatcher` | Tray (MyGo's libayatana-appindicator3, built by the manifest) |
+| `--talk-name=org.kde.StatusNotifierWatcher`, `--own-name=org.kde.*` | Tray: MyGo registers its StatusNotifierItem with the watcher and owns `org.kde.StatusNotifierItem-<pid>-<n>-<unique>`, a name the sandbox grants only under `org.kde.*` |
 
-Not needed: the single-instance name `dev.coredev.Sona` (equals the app ID), portals (`org.freedesktop.portal.*` is always reachable: sleep inhibit fallback, the settings file chooser, the Realtime portal for the playback host's audio thread, opening URLs), `flatpak-spawn --sandbox`, `--system-talk-name` (Sona does not watch logind's sleep events) and `--own-name` for the tray item.
+Not needed: the single-instance name `dev.coredev.Sona` (equals the app ID), portals (`org.freedesktop.portal.*` is always reachable: sleep inhibit fallback, the settings file chooser, the Realtime portal for the playback host's audio thread, opening URLs), `flatpak-spawn --sandbox`, `--system-talk-name` (Sona does not watch logind's sleep events) and a tray library (MyGo serves the item itself).
 
 **CDM**
 
@@ -162,5 +162,5 @@ Not needed: the single-instance name `dev.coredev.Sona` (equals the app ID), por
 **Runtime**
 
 - GNOME 51's GStreamer 1.28 has every element Sona uses (`appsrc`, `appsink`, `avdec_aac`, `audioconvert`, `audioresample`, `volume`, `pipewiresink`, `pulsesink`, `autoaudiosink`) and the parsers motion artwork needs; `org.freedesktop.Platform.ffmpeg-full` is not needed.
-- GTK3, libepoxy, AT-SPI and EGL come from the runtime. libayatana-appindicator3 (with libayatana-indicator, ayatana-ido, libdbusmenu-gtk3) does not, so the manifest builds it.
+- GTK 4 (4.14 or later), the Vulkan loader, libepoxy and EGL come from the runtime; the manifest builds nothing but Sona. GTK 4's AT-SPI bridge and MyGo's tray use D-Bus, so no ATK or appindicator library is needed.
 - The exported desktop file keeps `MimeType=x-scheme-handler/music;…;itmss;`; `rename-icon: sona` renames the icons to `dev.coredev.Sona`. Settings → General → Open Apple Music links in Sona is not offered inside the sandbox, which can't change the host's default applications.

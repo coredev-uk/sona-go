@@ -37,7 +37,10 @@ type song struct {
 	// busyAfter is how long a credited name's lookup runs before it shows.
 	busyAfter time.Duration
 
-	page pageState
+	// page is the page being shown.
+	page *pageState
+	// scrolls are the places of the pages shown, by history location.
+	scrolls kit.PageMemory[*ui.ScrollState]
 }
 
 // New is the song module.
