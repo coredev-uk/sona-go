@@ -39,12 +39,12 @@ nix run github:coredev-uk/sona-go/nix
 nix profile add github:coredev-uk/sona-go/nix
 ```
 
-In a NixOS or Home Manager configuration, set `inputs.sona.url = "github:coredev-uk/sona-go/nix"` and use `overlays.default` (`pkgs.sona`) or `packages.<system>.default`. `nix flake update sona` updates it. Outside NixOS, the GPU driver needs [nixGL](https://github.com/nix-community/nixGL).
+In a NixOS or Home Manager configuration, set `inputs.sona.url = "github:coredev-uk/sona-go/nix"` and use `packages.<system>.stable` or `packages.<system>.nightly` (`default` is `stable`), or `overlays.default` (`pkgs.sona`, `pkgs.sona-nightly`). `nix flake update sona` updates it. Outside NixOS, the GPU driver needs [nixGL](https://github.com/nix-community/nixGL).
 
 The flake has three packages:
 
-- `sona`: the latest release.
-- `sona-nightly`: the newest nightly build of `main`, or the release when that is newer.
+- `stable`: the latest release.
+- `nightly`: the newest nightly build of `main`, or the release when that is newer.
 - `sona-source`: builds your checkout, without Last.fm scrobbling or Discord presence.
 
 ## Install on macOS

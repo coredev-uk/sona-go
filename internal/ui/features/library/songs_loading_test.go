@@ -10,6 +10,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
 
 // The loading rows of the Songs page while its find changes (the flicker the
@@ -26,6 +27,7 @@ type songsHeld struct {
 	mu    sync.Mutex
 	gate  chan struct{} // nil: reads answer at once
 	finds []string
+	note  chan struct{} // a token when a find was asked since the last look
 }
 
 func (s *songsHeld) Songs(ctx context.Context, sort string, desc bool, find string, off, lim int) (services.SongPage, error) {
@@ -33,6 +35,10 @@ func (s *songsHeld) Songs(ctx context.Context, sort string, desc bool, find stri
 	gate := s.gate
 	if find != "" {
 		s.finds = append(s.finds, find)
+		select {
+		case s.note <- struct{}{}:
+		default:
+		}
 	}
 	s.mu.Unlock()
 	if gate != nil {
@@ -66,6 +72,24 @@ func (s *songsHeld) asked() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.finds)
+}
+
+// await waits until n finds were asked and returns them. Each read runs on a
+// goroutine of its own, which can reach Songs after the frame that started it
+// on a busy runner, so the test waits for it instead of reading at once.
+func (s *songsHeld) await(t *testing.T, n int) []string {
+	t.Helper()
+	hung := time.After(uitest.HangGuard)
+	for {
+		if got := s.asked(); len(got) >= n {
+			return got
+		}
+		select {
+		case <-s.note:
+		case <-hung:
+			t.Fatalf("asked %q, waited for %d finds", s.asked(), n)
+		}
+	}
 }
 
 // loadingWatch follows whether the page shows its loading rows (the "Loading"
@@ -106,7 +130,7 @@ func findRig(t *testing.T) (*pageRig, *songsHeld, *loadingWatch) {
 	t.Helper()
 	var held *songsHeld
 	r := newSongsRig(t, songsPath, func(l *library) {
-		held = &songsHeld{libraryAPI: l.lib}
+		held = &songsHeld{libraryAPI: l.lib, note: make(chan struct{}, 1)}
 		l.lib = held
 	})
 	r.tt.Until("the songs", r.tt.Shows("14 songs", "Zebra Crossing song 2"))
@@ -126,8 +150,7 @@ func TestSongsFindAFastAnswerNeverShowsLoading(t *testing.T) {
 	held.hold()
 	r.tt.Type("blue")
 	r.tt.Advance(kit.TypingRest + time.Millisecond) // the words rest: the URL and the read follow
-	r.tt.Until("the read", func() bool { return len(held.asked()) > 0 })
-	if got := held.asked(); !slices.Equal(got, []string{"blue"}) {
+	if got := held.await(t, 1); !slices.Equal(got, []string{"blue"}) {
 		t.Fatalf("asked %q, want one read of %q", got, "blue")
 	}
 
@@ -214,6 +237,9 @@ func TestSongsFindTypingOnWhileLoadingKeepsTheLoadingRowsSteady(t *testing.T) {
 	held.hold()
 	r.tt.Type("blu")
 	r.tt.Advance(kit.TypingRest + time.Millisecond)
+	if got := held.await(t, 1); !slices.Equal(got, []string{"blu"}) {
+		t.Fatalf("asked %q, want one read of %q", got, "blu")
+	}
 	w.run(kit.LoadingDelay+50*time.Millisecond, 10*time.Millisecond)
 	if !w.shown {
 		t.Fatalf("no loading rows for a read past the delay; texts %q", r.tt.Texts())
@@ -227,9 +253,7 @@ func TestSongsFindTypingOnWhileLoadingKeepsTheLoadingRowsSteady(t *testing.T) {
 	// taken back for the delay nor shown again.
 	r.tt.Type("e")
 	w.run(kit.TypingRest+120*time.Millisecond, 10*time.Millisecond)
-	// The read starts on a goroutine: wait until it has asked, however busy the machine is.
-	r.tt.Until("the second read", func() bool { return len(held.asked()) >= 2 })
-	if got := held.asked(); !slices.Equal(got, []string{"blu", "blue"}) {
+	if got := held.await(t, 2); !slices.Equal(got, []string{"blu", "blue"}) {
 		t.Fatalf("asked %q, want %q then %q", got, "blu", "blue")
 	}
 	if !w.shown || w.changes != 1 {

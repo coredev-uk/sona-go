@@ -26,10 +26,9 @@
   packageRules: [
     {
       // The base images are chosen here: Ubuntu 24.04 is the release
-      // baseline (the glibc the packages run on), 26.04 the CI image's, and
-      // the Flatpak builder's tag names its GNOME runtime. Renovate only keeps
-      // each pinned digest current (they are updated weekly), never moves to
-      // another tag.
+      // baseline (the glibc the packages run on) and 26.04 the CI image's.
+      // Renovate only keeps each pinned digest current (they are updated
+      // weekly), never moves to another tag.
       description: "Container base images: digests only, weekly",
       matchDatasources: ["docker"],
       matchUpdateTypes: ["major", "minor", "patch"],
@@ -56,6 +55,21 @@
       matchManagers: ["npm"],
       groupName: "site npm dependencies",
       schedule: ["before 6am on monday"],
+    },
+    {
+      // One pull request a day instead of one a module: each ran the whole
+      // Linux CI, and again after its vendorHash commit, on the home cluster
+      // (docs/maintainers/ci-workflows.md, "What runs when"). Opened and
+      // updated before 6am, while the cluster is otherwise idle. Majors stay
+      // apart (they can move import paths), and so does MyGo, read by hand.
+      description: "Go modules: one daily group for minor, patch and digest updates",
+      matchDatasources: ["go"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      // Only a negation: Renovate matches every other name (with "*" beside
+      // it the config is invalid and Renovate stops, #842).
+      matchPackageNames: ["!github.com/egoist/mygo"],
+      groupName: "Go modules",
+      schedule: ["before 6am"],
     },
     {
       // MyGo is young and pre-1.0: every bump is read by hand (it needs a

@@ -13,6 +13,12 @@
 #   windows    the Windows runner job
 #   macos      the macOS runner job
 #   ui-matrix  the UI shards (JSON, for the matrix)
+#   race       false for a pull request that only moves dependencies (below):
+#              core runs without -race, the playback job and the ui-race
+#              shard don't run
+#   vendorhash-pending
+#              true while Renovate's pull request waits for its vendorHash
+#              commit (below): nothing runs, and the aggregators fail
 #
 # Environment (all optional):
 #   EVENT         github.event_name
@@ -20,6 +26,8 @@
 #   RELEASE       "true" in release.yml's call (linux-only): the nightly's
 #                 pass, which release.yml's other jobs make up for on the
 #                 other platforms
+#   PR_AUTHOR     the pull request's author
+#   VENDORHASH_OK "true" when the Nix vendorHash check passed on the head commit
 #   CHANGES_ROOT  where the files are, to read their build constraints (default: .)
 #
 # What a path means:
@@ -45,6 +53,14 @@
 # (linux || (cgo && (darwin || windows))): the Linux tests cover it. Only code
 # that does not build on Linux runs the other platforms' jobs.
 # `unix` counts as Linux, as the other _unix files do.
+#
+# A pull request that only moves dependencies (go.mod, go.sum and the
+# vendorHash in build/linux/nix/package.nix) runs everything but the race
+# passes: its merge's push to main runs them, and Clarence checks that push.
+# Renovate's pull request that moves go.sum without the vendorHash is held
+# back: nix-vendor-hash.yml commits the hash to it, and that push runs CI
+# again. If the vendorHash check passes on the commit instead (the hash didn't
+# move), a rerun of CI runs the jobs.
 set -euo pipefail
 
 files=${1:-}
@@ -52,7 +68,7 @@ event=${EVENT:-}
 only=${ONLY:-}
 root=${CHANGES_ROOT:-.}
 
-check=false linux=false windows=false macos=false
+check=false linux=false windows=false macos=false race=true vendorhash_pending=false
 
 everything() { check=true linux=true windows=true macos=true; }
 
@@ -63,7 +79,8 @@ everything() { check=true linux=true windows=true macos=true; }
 # run all of ui under -race, in four shards of up to 20 min; too long for every
 # merge. The same pool, shard count and mode make the same cache flavour, so a
 # pull request restores what main saved.
-ui='{"pool":"ui","index":1,"count":3,"race":"0"},{"pool":"ui","index":2,"count":3,"race":"0"},{"pool":"ui","index":3,"count":3,"race":"0"},{"pool":"ui-race","index":1,"count":1,"race":"1"}'
+ui='{"pool":"ui","index":1,"count":3,"race":"0"},{"pool":"ui","index":2,"count":3,"race":"0"},{"pool":"ui","index":3,"count":3,"race":"0"}'
+ui_race='{"pool":"ui-race","index":1,"count":1,"race":"1"}'
 full_ui=false
 
 # classify PATH: sets what PATH needs (docs only sets nothing).
@@ -180,11 +197,33 @@ else
 		echo "changes.sh: the changed files are unknown: everything runs" >&2
 		everything
 	else
+		# What the dependency rules above need besides the classes.
+		n=0 deps_only=true gosum=false vendorhash=false
 		while IFS= read -r p || [[ -n $p ]]; do
 			[[ -n $p ]] || continue
 			classify "$p"
+			n=$((n + 1))
+			case $p in
+			go.mod) ;;
+			go.sum) gosum=true ;;
+			build/linux/nix/package.nix) vendorhash=true ;;
+			*) deps_only=false ;;
+			esac
 		done <"$files"
+		if [[ $event == pull_request && $n -gt 0 ]]; then
+			if $deps_only; then
+				race=false
+			fi
+			if [[ ${PR_AUTHOR:-} == bot-cecil && $gosum == true && $vendorhash == false && ${VENDORHASH_OK:-} != true ]]; then
+				echo "changes.sh: held back until the vendorHash commit (nix-vendor-hash.yml)" >&2
+				check=false linux=false windows=false macos=false vendorhash_pending=true
+			fi
+		fi
 	fi
+fi
+
+if [[ $race == true ]]; then
+	ui="$ui,$ui_race"
 fi
 
 if [[ $full_ui == true ]]; then
@@ -195,4 +234,6 @@ echo "check=$check"
 echo "linux=$linux"
 echo "windows=$windows"
 echo "macos=$macos"
+echo "race=$race"
+echo "vendorhash-pending=$vendorhash_pending"
 echo "ui-matrix=[$ui]"

@@ -1,0 +1,18 @@
+# zizmor's settings (zizmor.yml runs it on every pull request that changes
+# .github/). Each ignore names the files it covers and why the finding does
+# not apply there; a new finding anywhere else fails the check.
+rules:
+  # A tag's run restores what runs on main saved (only main saves, at most once
+  # a day) and saves under the tag's own scope, which only a rerun of that tag
+  # reads. A tag only exists on a commit of main (the plan job checks), and the
+  # publishing jobs run in the release environment.
+  cache-poisoning:
+    ignore:
+      - release.yml
+  # Fixed paths and what the repository's own scripts print, in the setup
+  # actions and in release.yml's jobs, which build only main, a tag or the
+  # dispatched branch.
+  github-env:
+    ignore:
+      - action.yml
+      - release.yml

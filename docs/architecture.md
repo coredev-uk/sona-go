@@ -29,7 +29,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 | Part | Choice |
 | --- | --- |
-| Language and UI | Go 1.27.4 and MyGo v1.0.0-beta.10 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
+| Language and UI | Go 1.27.5 and MyGo v1.0.0-beta.10 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
 | Database | SQLite through `github.com/mattn/go-sqlite3` (FTS5 via the `sqlite_fts5` build tag), a libSQL-compatible schema, goose migrations and sqlc queries |
 | Platform libraries | `github.com/zalando/go-keyring` (Secret Service, Credential Manager; the macOS Keychain is Security.framework through purego, `internal/auth/store`), `github.com/godbus/dbus/v5`, `golang.org/x/sync` |
 | Artwork decoding | The standard library's `image/jpeg` and `image/png` only, with resizing in `internal/artwork`, so no TIFF, BMP or WebP decoder is linked |
@@ -183,7 +183,7 @@ GitHub allows 60 anonymous API calls an hour per IP address, shared with the who
 
 #### Release notes and What's New
 
-- Notes come from the same place as the version: the manifest's `notes` (release-please's changelog entry; `cmd/rcnotes` for a prerelease) and, on Linux, `release.json`'s `notes`: the release body cut at `update.InstallNotesMarker` (`<!-- sona-install-notes -->`, which `release.yml` puts before the install instructions; a release without `release.json` has its API `body` cut the same way). `update.WithoutVersionHeading` drops a leading heading that names the version. `UpdateStatus.Notes` carries them; the UI never fetches them.
+- Notes come from the same place as the version: the manifest's `notes` (the release's `CHANGELOG.md` section; `cmd/rcnotes` for a prerelease) and, on Linux, `release.json`'s `notes`: the release body cut at `update.InstallNotesMarker` (`<!-- sona-install-notes -->`, which `release.yml` puts before the install instructions; a release without `release.json` has its API `body` cut the same way). `update.WithoutVersionHeading` drops a leading heading that names the version. `UpdateStatus.Notes` carries them; the UI never fetches them.
 - After an update the first start opens a What's New dialog (`kit.ReleaseNotes`). `UpdatesService.initWhatsNew` decides from settings alone: `settings.updates.whatsNewSeen` is the newest version whose notes were shown or had none, and the start is an update when the running version is newer (or nothing is recorded on a computer whose first-run setup is done). A fresh install (it records the running version), a downgrade and a development build show nothing; with `updates.whatsNew` off the version is recorded and nothing is fetched.
 - After first paint Go reads that version's release by tag (`update.Checker.Version`) and sends `updates:whatsnew`; a release with none is recorded as seen at once, a failed fetch is retried at the next start. The window calls `MarkWhatsNewSeen` when it shows the dialog, never before; `UpdateSettings` keeps the recorded version. `CurrentNotes` serves Settings → General → Updates → Release notes → Show.
 
@@ -750,4 +750,4 @@ CI is `.github/workflows/ci.yml` (maintainer detail: `docs/maintainers/ci-workfl
 | macOS build and test | Build, vet and `go test -race` on macOS |
 | Windows build | After a merge to main and on dispatch: build, `go vet` with cgo on, the Discord pipe tests, CDM tests, the Media Foundation motion tests and two previews played with `playspike -preview` (retried up to four attempts with a growing wait on exit status 75, `networkError`; any other status fails) |
 
-**Releases** come from release-please (`release-please.yml`). Merging its release PR (opened by the bot-cecil App, so CI runs on it) bumps `VERSION` and `CHANGELOG.md`, tags `vX.Y.Z` and calls `release.yml`, which builds and smoke-tests the Linux packages, the macOS `.dmg` and the Windows installer and zip, signs the update manifests and attests provenance, and publishes everything with one `SHA256SUMS`. See `docs/maintainers/release.md`, "Releasing".
+**Releases** come from knope (`.forgejo/workflows/release.yml` on git.coredev.uk). Merging its release PR (opened as bot-cecil, so CI runs on it) bumps `VERSION` and `CHANGELOG.md` and tags `vX.Y.Z` there; the push mirror carries the tag to GitHub, where `release.yml` runs on it, builds and smoke-tests the Linux packages, the macOS `.dmg` and the Windows installer and zip, signs the update manifests and attests provenance, and publishes everything with one `SHA256SUMS`. See `docs/maintainers/release.md`, "Releasing".

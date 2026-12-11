@@ -195,7 +195,9 @@
         machine.screenshot("plasma-scale-2")
         set_scale(1.5)
         machine.sleep(3)
-        wait_screen_text("Welcome to Sona")
+        # At 150 % tesseract reads the heading as "Welcome to Son" from the
+        # screen as it is, though Sona draws it whole; twice the size reads it.
+        wait_screen_text("Welcome to Sona", zoom=2)
         machine.screenshot("plasma-scale-150")
         quit_sona()
   '';

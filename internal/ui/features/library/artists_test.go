@@ -239,6 +239,47 @@ func TestArtistsListKeysHomeEndEnterAndTyping(t *testing.T) {
 	}
 }
 
+// heldArtistAlbums holds the read of one artist's albums until the test
+// closes gate.
+type heldArtistAlbums struct {
+	libraryAPI
+	id   string
+	gate chan struct{}
+}
+
+func (s *heldArtistAlbums) ArtistAlbums(ctx context.Context, id string) (services.ArtistAlbums, error) {
+	if id == s.id {
+		select {
+		case <-s.gate:
+		case <-ctx.Done():
+			return services.ArtistAlbums{}, ctx.Err()
+		}
+	}
+	return s.libraryAPI.ArtistAlbums(ctx, id)
+}
+
+// Enter pressed while the artist's albums are still being read goes into the
+// detail once they are there, however long the read takes.
+func TestArtistsEnterBeforeTheAlbumsAreReadFocusesThemOnceTheyAre(t *testing.T) {
+	held := &heldArtistAlbums{id: "r.a9", gate: make(chan struct{})}
+	r := newPageRig(t, artistsPath, 1132, 900, func(l *library) { held.libraryAPI = l.lib; l.lib = held })
+	artistsFilter(t, r)
+	r.tt.Type("wre")
+	r.tt.Until("the filter has it", r.tt.Shows("1 of 12 artists", "Play Wren Atlas"))
+	r.tt.Key(0, ui.KeyEnter)
+	for range 60 { // a second of frames with the read still out
+		r.tt.Frame()
+	}
+	if !r.tt.Focused("Filter artists") {
+		t.Fatal("the focus left the filter before the detail had anything to take it")
+	}
+	close(held.gate)
+	r.tt.Until("the detail has the focus", func() bool { return !r.tt.Focused("Filter artists") })
+	if !r.tt.Focused("Satellite Garden") {
+		t.Error("the focus is not on the first album")
+	}
+}
+
 func TestArtistsRightArrowGoesIntoTheDetailOnlyFromTheEndOfTheText(t *testing.T) {
 	r := newPageRig(t, artistsAt("r.a2"), 1132, 900, nil)
 	artistsFilter(t, r)

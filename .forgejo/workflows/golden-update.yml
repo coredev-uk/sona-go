@@ -1,0 +1,162 @@
+# Updates the UI golden images of a pull request: a maintainer adds the `update-goldens` label,
+# this workflow regenerates the images of the failing golden tests in the CI image (the reference:
+# the goldens depend on its Pango and fonts, which a laptop's never match exactly), commits the
+# changed PNGs to the pull request's branch as bot-cecil and removes the label. The push is made
+# as bot-cecil, so CI runs on it (a push with the job's own token starts no workflow).
+#
+# Two jobs, so the branch's code never runs next to bot-cecil's access:
+#   update  runs the pull request's code (go test -update) with the job's token and hands the
+#           changed PNGs over as an artifact;
+#   push    acts as bot-cecil through the Authorized Integration "sona-go golden update" (its
+#           audience is the repository variable SONA_GOLDEN_AUDIENCE): Forgejo accepts this job's
+#           OIDC token as bot-cecil, write:repository on coredev/sona-go only, for a pull_request
+#           run of this file labelled by the maintainer. It runs no repository code beyond the
+#           checkout: it checks each artifact path is a golden image, commits and pushes.
+# Only pull requests from this repository run it (a fork's code must not get near bot-cecil).
+name: Update goldens
+
+on:
+  pull_request:
+    types: [labeled]
+
+enable-openid-connect: true
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: golden-update-${{ forgejo.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "1"
+  GOFLAGS: -tags=sqlite_fts5
+
+jobs:
+  image:
+    name: CI image
+    if: ${{ forgejo.event.label.name == 'update-goldens' && forgejo.event.pull_request.head.repo.full_name == forgejo.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      ref: ${{ steps.find.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ forgejo.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Find the image
+        id: find
+        env:
+          EVENT: pull_request
+        run: .forgejo/ci/find-image.sh
+
+  update:
+    name: Regenerate the golden images
+    needs: image
+    runs-on: sona-ci
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.image.outputs.ref }}
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ forgejo.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Regenerate the images of the failing golden tests
+        run: dbus-run-session -- .github/ci/golden-update.sh
+
+      - name: Collect the changed images
+        id: collect
+        run: |
+          git status --porcelain -z -- 'internal/ui/**/testdata/golden/*.png' | tr '\0' '\n' | cut -c4- >"$RUNNER_TEMP/changed.txt"
+          if [ -s "$RUNNER_TEMP/changed.txt" ]; then
+            tar -cf "$RUNNER_TEMP/goldens.tar" -T "$RUNNER_TEMP/changed.txt"
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/changed.txt"
+
+      - name: Hand the images over
+        if: ${{ steps.collect.outputs.changed == 'true' }}
+        uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
+        with:
+          name: goldens
+          path: ${{ runner.temp }}/goldens.tar
+          retention-days: 1
+
+  push:
+    name: Commit the images to the pull request
+    needs: update
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Act as bot-cecil
+        id: jwt
+        if: ${{ needs.update.outputs.changed == 'true' }}
+        env:
+          AUDIENCE: ${{ vars.SONA_GOLDEN_AUDIENCE }} # the integration's audience, not a secret
+        run: |
+          [ -n "$AUDIENCE" ] || { echo "::error::the variable SONA_GOLDEN_AUDIENCE is not set (docs/maintainers/ci-and-secrets.md)"; exit 1; }
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          echo "::add-mask::$jwt"
+          echo "jwt=$jwt" >>"$GITHUB_OUTPUT"
+
+      - name: Remove the label when nothing changed
+        if: ${{ needs.update.outputs.changed != 'true' }}
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          PR: ${{ forgejo.event.pull_request.number }}
+        run: |
+          id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
+          curl -fsS -H "Authorization: token $TOKEN" -X DELETE "$API/issues/$PR/labels/$id"
+          echo "::notice::no golden image differs from the CI image's"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.update.outputs.changed == 'true' }}
+        with:
+          ref: ${{ forgejo.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - name: Download the images
+        if: ${{ needs.update.outputs.changed == 'true' }}
+        uses: https://data.forgejo.org/forgejo/download-artifact@769f970437aa3291b13f35dc23fc87967d7fb19f # v7
+        with:
+          name: goldens
+          path: ${{ runner.temp }}
+
+      - name: Commit and push
+        if: ${{ needs.update.outputs.changed == 'true' }}
+        env:
+          JWT: ${{ steps.jwt.outputs.jwt }}
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+          PR: ${{ forgejo.event.pull_request.number }}
+          HEAD_SHA: ${{ forgejo.event.pull_request.head.sha }}
+          HEAD_REF: ${{ forgejo.event.pull_request.head.ref }}
+        run: |
+          # The branch must still be where the images were made from.
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "::error::the branch moved since the label was added; add the label again"; exit 1; }
+          # Only golden images, nothing else the artifact might hold.
+          tar -tf "$RUNNER_TEMP/goldens.tar" >"$RUNNER_TEMP/paths.txt"
+          if grep -qvE '^internal/ui/[A-Za-z0-9_./-]*testdata/golden/[A-Za-z0-9_.-]+\.png$' "$RUNNER_TEMP/paths.txt" || grep -q '\.\.' "$RUNNER_TEMP/paths.txt"; then
+            echo "::error::the artifact holds more than golden images"
+            exit 1
+          fi
+          tar -xf "$RUNNER_TEMP/goldens.tar"
+          git config user.name bot-cecil
+          git config user.email bot-cecil@noreply.git.coredev.uk
+          xargs -a "$RUNNER_TEMP/paths.txt" git add --
+          git commit -m "test(ui): update golden images (rendered in the CI image)"
+          git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$HEAD_REF"
+          # The label goes with the job's own token: the integration's scope is the repository's code only.
+          id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
+          curl -fsS -H "Authorization: token $TOKEN" -X DELETE "$API/issues/$PR/labels/$id"

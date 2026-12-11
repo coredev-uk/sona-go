@@ -4,9 +4,9 @@
 # runtime.nix's. The release build compiles in the Last.fm API key and secret
 # and the Discord application ID (repository secrets, release.yml), which a
 # build from source has no way to get, so on x86_64-linux this is the flake's
-# `sona` (pins.release) and `sona-nightly` (pins.nightly); package.nix builds
-# the checkout (`sona-source`, and the only package on aarch64-linux, which
-# has no release build).
+# `stable` (pins.release) and `nightly` (pins.nightly); package.nix builds
+# the checkout (`sona-source`, which both are on aarch64-linux, which has no
+# release build).
 #
 # pins.json exists only on the flake's `nix` branch, which nix-branch.yml
 # moves to each published release and nightly rc.

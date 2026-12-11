@@ -31,9 +31,13 @@ const (
 	artistsPageStep = 10
 	// artistsOverscan is how many rows beyond the viewport are built.
 	artistsOverscan = 8
-	// artistsFocusTries is how many times a focus asked of the detail waits
-	// for its first list to be made.
+	// artistsFocusTries is how many frames a focus asked of the detail waits,
+	// once its read has answered, for its first list to be made.
 	artistsFocusTries = 30
+	// artistsReadWait is how long a focus asked of the detail waits for its
+	// read: far longer than any read takes, so only a read that never answers
+	// gives up on the focus.
+	artistsReadWait = 30 * time.Second
 )
 
 // artistPortrait is the detail's portrait for the page's width: 144, and 192
@@ -64,7 +68,11 @@ type artistsPage struct {
 	fromList bool
 
 	// shown is the artist the detail's states belong to.
-	shown                              string
+	shown string
+	// answered is the artist whose detail read has answered, and answeredAny
+	// whether it lists anything the focus can go to.
+	answered                           string
+	answeredAny                        bool
 	albums, singles                    kit.CoverState
 	songs                              kit.TrackListState
 	menus                              *kit.ActionMenus
@@ -394,18 +402,29 @@ func (v *artistsView) enter() {
 	v.takeFocus(id)
 }
 
-// takeFocus asks the detail of artist id for the focus: it goes to the first
-// of its lists once one is made (the albums may still be read).
+// takeFocus asks the detail of artist id for the focus. It goes there once the
+// detail's read has answered, however long that takes: to its first list's
+// first item, or nowhere when it lists nothing. While the read is out the
+// skeleton has nothing to focus.
 func (v *artistsView) takeFocus(id string) {
 	c := ui.Current()
 	v.focusDetail.Set(id)
 	tries := 0
+	since := time.Now()
 	var try func()
 	try = func() {
 		if v.focusDetail.Peek() != id {
 			return
 		}
 		pg := v.pg
+		if pg.shown != id || pg.answered != id {
+			if time.Since(since) > artistsReadWait {
+				v.focusDetail.Set("")
+				return
+			}
+			c.After(16*time.Millisecond, try)
+			return
+		}
 		nav := pg.albums.Nav()
 		if nav.Count == 0 {
 			nav = pg.singles.Nav()
@@ -413,18 +432,23 @@ func (v *artistsView) takeFocus(id string) {
 		if nav.Count == 0 {
 			nav = pg.songs.Nav()
 		}
-		if pg.shown == id && nav.Count > 0 {
+		switch {
+		case nav.Count > 0:
 			nav.Want(0)
-			v.focusDetail.Set("")
+		case pg.answeredAny && tries < artistsFocusTries:
+			tries++ // the answer's list is not made yet
+			c.After(16*time.Millisecond, try)
 			return
 		}
-		if tries++; tries > artistsFocusTries {
-			v.focusDetail.Set("")
-			return
-		}
-		c.After(16*time.Millisecond, try)
+		v.focusDetail.Set("")
 	}
 	c.Post(try)
+}
+
+// answer records that the detail of artist id has its read's answer, and
+// whether it lists anything.
+func (v *artistsView) answer(id string, lists bool) {
+	v.pg.answered, v.pg.answeredAny = id, lists
 }
 
 func (v *artistsView) goBack() {
@@ -717,6 +741,7 @@ func (v *artistsView) detail(e services.ArtistEntry, narrow bool) {
 	pg, l := v.pg, v.l
 	if pg.shown != e.ID {
 		pg.shown = e.ID
+		pg.answered = ""
 		pg.albums, pg.singles, pg.songs = kit.CoverState{}, kit.CoverState{}, kit.TrackListState{}
 		pg.albumMenus, pg.singleMenus, pg.songMenus = nil, nil, nil
 	}
@@ -837,11 +862,13 @@ func (v *artistsView) body(e services.ArtistEntry, res *ui.Memo[store.Result[ser
 	full, releases = split(false), split(true)
 	choose(
 		branch{func() bool { r := res.Get(); return !r.HasData && r.Err != nil }, func() {
+			v.answer(e.ID, false)
 			kit.QueryError(l.env.Queries, i18n.T("Couldn't read this artist's albums from this computer"), res.Get, keyArtistAlbums(e.ID))
 		}},
 		branch{func() bool { return !res.Get().HasData }, func() { v.tilesSkeleton(pane) }},
 		branch{func() bool { return len(res.Get().Data.Albums) == 0 }, func() { v.songsOnly(e, group, pane) }},
 		branch{nil, func() {
+			v.answer(e.ID, true)
 			ui.Show(func() bool { return len(full.Get()) > 0 }, func() {
 				v.section("albums", i18n.T("Albums"), i18n.T("Albums by {name} in your library", "name", e.Name), full, &pg.albums, &pg.albumMenus, group, pane)
 			})
@@ -892,6 +919,7 @@ func (v *artistsView) tilesSkeleton(pane *kit.Pane) {
 func (v *artistsView) songsOnly(e services.ArtistEntry, group int, pane *kit.Pane) {
 	hasSongs := func() bool { _, songs := v.countsOf(e.ID); return songs > 0 }
 	ui.Show(hasSongs, func() { v.songList(e, group, pane) }, func() {
+		v.answer(e.ID, false)
 		theme.Text(i18n.T("Add music by {name} to collect it here.", "name", e.Name), "ui").
 			Style(s.TextColor(theme.C("ink-muted")), s.MaxWidth(480))
 	})
@@ -905,10 +933,12 @@ func (v *artistsView) songList(e services.ArtistEntry, group int, pane *kit.Pane
 	}, store.Options{Stale: store.Forever})
 	choose(
 		branch{func() bool { r := res.Get(); return !r.HasData && r.Err != nil }, func() {
+			v.answer(e.ID, false)
 			kit.QueryError(l.env.Queries, i18n.T("Couldn't read this artist's songs from this computer"), res.Get, store.LibraryArtist(e.ID))
 		}},
 		branch{func() bool { return !res.Get().HasData }, func() { v.tilesSkeleton(pane) }},
 		branch{nil, func() {
+			v.answer(e.ID, true)
 			songs := func() []services.Song { return res.Get().Data.Songs }
 			from := artistsFrom(e.ID)
 			ui.Column().Key("songs").Style(s.Width(s.Fill)).Role(ui.RoleGroup).Label(i18n.T("Songs in Your Library")).Children(func() {
