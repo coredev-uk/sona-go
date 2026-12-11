@@ -37,7 +37,7 @@ meant for major releases; run them locally for everything else.
 ### Updating the package
 
 `build/linux/nix/package.nix` builds Sona (`buildGoModule`, tags
-`mygo_noinspector,sqlite_fts5`, VERSION as `main.version`, MyGo's production
+`mygo_noinspector,mygo_nowebview,sqlite_fts5`, VERSION as `main.version`, MyGo's production
 mode) and installs the desktop entry, icons, licence notices, shell
 completions and manual page as nfpm does; it is the flake's `sona-source`
 (on the flake's `nix` branch, `sona` on x86_64 is the release, `release.nix`). MyGo loads

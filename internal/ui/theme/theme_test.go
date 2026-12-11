@@ -358,6 +358,35 @@ func TestReducedMotionAndEffects(t *testing.T) {
 	}
 }
 
+func TestSettingsReduceMyGosMotion(t *testing.T) {
+	defer func() { SetReduceEffects(false); SetReducedMotion(false) }()
+	var c *ui.Context
+	tt := ui.NewTester(func() { c = ui.Current(); Apply() }, 100, 100)
+	tt.Frame()
+	reduced := func() bool { return c.Preferences().ReduceMotion }
+	if reduced() {
+		t.Fatal("MyGo reduces motion by default")
+	}
+	for _, set := range []func(bool){SetReduceEffects, SetReducedMotion} {
+		set(true)
+		tt.Frame()
+		if !reduced() {
+			t.Error("a setting that stops motion left MyGo's on")
+		}
+		set(false)
+		tt.Frame()
+		if reduced() {
+			t.Error("MyGo's motion stayed reduced after the setting went off")
+		}
+	}
+	// Off, the settings leave the desktop's preference to MyGo.
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if !reduced() || !ReducedMotion() {
+		t.Errorf("desktop's reduced motion: MyGo %v, Sona %v", reduced(), ReducedMotion())
+	}
+}
+
 func TestScopeReplacesTokensOnlyWhileItsChildrenBuild(t *testing.T) {
 	outer := map[string]style.Color{"ink": style.RGB(1, 2, 3), "amber": style.RGB(4, 5, 6)}
 	inner := map[string]style.Color{"ink": style.RGB(7, 8, 9)}

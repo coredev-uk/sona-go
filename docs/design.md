@@ -201,7 +201,7 @@ The sidebar lets the OS's window material through: Liquid Glass on macOS 26, the
   - A spinner (`kit.ButtonOpts.Spin`, `kit.SpinIcon`) is paint-only: the icon is drawn rotated by the frame's clock, once a second; still under reduced motion. Use it only for waits of a second or two (it keeps the window painting at 60 fps).
 - **Slow motion is capped at 60 paints a second** (30 on a CPU rasteriser) via `kit.AmbientFrames`: the gap's dots, the equaliser, the spinner, the skeleton pulse, the seek playhead. What the eye follows closely keeps the display's rate (`kit.AnimationFrames`): the lyric sweep's letters, anything that follows the pointer or a drag.
 - **Video** paints alone. A motion cover (Linux) paints each decoded frame from `Draw` at the clip's own frame time; the music video surface paints each picture it takes (≤ 60/s, none while paused). On macOS and Windows a motion cover is MyGo's `ui.Video`, whose frames repaint only the elements showing it (`docs/architecture.md`, "System players").
-- The desktop's reduced-motion preference, the Reduced motion setting and reduce-effects all make the kit skip transitions and animations (`theme.ReducedMotion()`).
+- The desktop's reduced-motion preference, the Reduced motion setting and reduce-effects all make the kit skip transitions and animations (`theme.ReducedMotion()`). `theme.Apply` hands the two settings to MyGo (`ui.Context.SetMotion`), so its own router transitions, list moves and smooth scrolls stop with them.
 
 ## Reduce effects
 

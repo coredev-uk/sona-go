@@ -19,7 +19,7 @@ tasks:
       # Position-independent executable with full RELRO (distro packaging
       # standards, namcap): -buildmode=pie, and the linker told to bind
       # every symbol at load time (-z now) on top of the RELRO it sets.
-      BUILD_FLAGS: '-tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false -buildmode=pie'
+      BUILD_FLAGS: '-tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false -buildmode=pie'
       HARDEN_LDFLAGS: "-extldflags '-Wl,-z,relro,-z,now'"
       DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
       OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'

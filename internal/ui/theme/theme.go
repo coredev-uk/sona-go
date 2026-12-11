@@ -56,7 +56,7 @@ var state struct {
 	// and take no lock.
 	reduceEffects atomic.Bool // the setting
 	reduceMotion  atomic.Bool // the setting
-	prefsMotion   atomic.Bool // the desktop's preference, as the last Apply saw it
+	prefsMotion   atomic.Bool // the window's preference, as the last Apply saw it (the desktop's, or the settings' through SetMotion)
 
 	tokens [2]*Tokens // light, dark; nil until used after a (re)load
 	themes map[themeKey]*ui.Theme
@@ -304,6 +304,19 @@ func Apply() {
 		state.mu.Unlock()
 		if was != now || motion != a.reduceMotion {
 			changed()
+		}
+	})
+	// The settings that stop Sona's motion stop MyGo's own too (router
+	// transitions, lists' moves, smooth scrolls): the window then moves as
+	// the desktop's Reduce Motion asks.
+	ui.Watch(func() bool {
+		lookSig.Get()
+		return state.reduceEffects.Load() || state.reduceMotion.Load()
+	}, func(reduce, _ bool) {
+		if reduce {
+			c.SetMotion(ui.MotionReduced)
+		} else {
+			c.SetMotion(ui.MotionSystem)
 		}
 	})
 	ui.Watch(func() themeKey {

@@ -79,7 +79,7 @@ modules:
       # sandbox has no network and no secrets, so it keeps its own copy).
       - >-
         GOPROXY=file://$PWD/go-proxy
-        go build -tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false
+        go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false
         -ldflags "-w -s -X main.version=$(cat VERSION) -X github.com/egoist/mygo.production=1"
         -o /app/bin/sona ./cmd/sona
       - install -Dm644 build/linux/dev.coredev.Sona.desktop -t /app/share/applications

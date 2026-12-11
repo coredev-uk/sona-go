@@ -1,6 +1,6 @@
 # Sona as a Nix package, built from this checkout the way devenv's `build`
-# script builds bin/sona: `-tags mygo_noinspector,sqlite_fts5`, VERSION as
-# main.version and MyGo's production mode
+# script builds bin/sona: `-tags mygo_noinspector,mygo_nowebview,sqlite_fts5`,
+# VERSION as main.version and MyGo's production mode
 # (`-X github.com/egoist/mygo.production=1`), plus the desktop entry, icons,
 # licence notices, shell completions and manual page nfpm installs
 # (build/linux/nfpm/nfpm.yaml). The wrapper's libraries are runtime.nix's.
@@ -58,6 +58,7 @@ in
   subPackages = [ "cmd/sona" ];
   tags = [
     "mygo_noinspector"
+    "mygo_nowebview"
     "sqlite_fts5"
   ];
   ldflags = [

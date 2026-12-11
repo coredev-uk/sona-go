@@ -179,6 +179,8 @@ else
   done
   # GTK 4 is loaded, never linked; the binary has no WebKitGTK or libsoup 3 either.
   if ldd "$exe" | grep -qE 'libgtk-|libwebkit|libsoup|libvulkan'; then fail "binary links GTK, WebKitGTK, libsoup or the Vulkan loader"; fi
+  # Built with mygo_nowebview (contributing/platforms): no WebKitGTK loader.
+  if grep -qa libwebkitgtk "$exe"; then fail "binary holds MyGo's WebKitGTK loader: build it with mygo_nowebview"; fi
 fi
 
 # Run it headless under Xvfb: MyGo's CPU renderer (MYGO_GPU=0), as no GPU

@@ -142,7 +142,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC='zig cc -target x86_64-windows-gnu' \
 
 zig ignores the `-mwindows` Go passes for `-H windowsgui`. Wrap it to pass `-Wl,--subsystem,windows` instead, or the exe opens a console.
 
-`mygo_nowebview` leaves MyGo's WebView2 code out of the Windows build: every Sona window is native UI, so `sona.exe` needs none of it and holds none of the loader's names that antivirus heuristics flag. `build/windows/package.sh` refuses a `sona.exe` that still names `WebView2Loader`. MyGo ignores the tag on Linux and macOS, which have no such code to leave out.
+`mygo_nowebview` leaves MyGo's web view code out of every release build, since every Sona window is native UI: WebView2's loader on Windows (whose names antivirus heuristics flag), the WebKitGTK loader on Linux, WebKit's on macOS. `build/windows/package.sh` refuses a `sona.exe` that still names `WebView2Loader`, and `build/linux/release/smoke.sh` a Linux binary that still names `libwebkitgtk`. A window that shows a web page panics in such a build.
 
 ## Title bar and window controls
 
