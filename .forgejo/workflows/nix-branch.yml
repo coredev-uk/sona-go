@@ -1,14 +1,15 @@
 # Keeps the flake's `nix` branch on the latest published builds, with no pull request to merge.
-# The branch is main plus build/linux/nix/pins.json (flake.nix): `release` is the latest release, the
-# flake's `sona`, and `nightly` the newest published build, the nightly rc of main or the release when
-# that is newer, `sona-nightly`. Flake users follow `github:coredev-uk/sona-go/nix` (the push mirror
-# carries the branch to GitHub), so updating their flake input is the whole update.
+# The branch is main plus build/linux/nix/pins.json (flake.nix): `release` is the latest release,
+# the flake's `stable`, and `nightly` the newest published build, the nightly rc of main or the
+# release when that is newer, the flake's `nightly`. Flake users follow
+# `github:coredev-uk/sona-go/nix` (the push mirror carries the branch to GitHub), so updating their
+# flake input is the whole update.
 #
 # The releases stay on GitHub, so the check reads them there (the `gh` of nixpkgs, with the read-only
 # MIRROR_READ_TOKEN secret). It runs every night after the nightly rc has published (05:47 UTC, so
 # a release or rc reaches the branch within a day) and on dispatch. Each run checks both builds' Arch
 # packages against their SHA256SUMS and build provenance, merges main into the branch, writes the
-# pins, builds the flake's `sona` and `sona-nightly` with them, and pushes one commit when anything
+# pins, builds the flake's `stable` and `nightly` with them, and pushes one commit when anything
 # changed. The branch is never force-pushed, so every commit a flake.lock names stays on it.
 #
 # Two jobs, so repository code never runs next to bot-cecil's access:
@@ -131,7 +132,7 @@ jobs:
       # library the binary links.
       - name: Build the flake's packages with the pins
         if: steps.tree.outputs.changed == 'true'
-        run: nix build --no-link -L .#sona .#sona-nightly
+        run: nix build --no-link -L .#stable .#nightly
 
   push:
     name: Push the branch
@@ -195,7 +196,7 @@ jobs:
             echo "::error::the branch would not be the tree the check built ($TREE)"
             exit 1
           fi
-          git commit -q -m "chore(nix): sona $RELEASE_VERSION, sona-nightly $NIGHTLY_VERSION" \
+          git commit -q -m "chore(nix): sona $RELEASE_VERSION stable, $NIGHTLY_VERSION nightly" \
             -m "main at $MAIN. The Arch packages matched their SHA256SUMS and build provenance, and the flake's packages built: $RUN_URL"
           git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$BRANCH"
-          echo "::notice::$BRANCH is $(git rev-parse HEAD): sona $RELEASE_VERSION, sona-nightly $NIGHTLY_VERSION"
+          echo "::notice::$BRANCH is $(git rev-parse HEAD): sona $RELEASE_VERSION stable, $NIGHTLY_VERSION nightly"
