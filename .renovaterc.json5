@@ -25,8 +25,8 @@
   postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
   packageRules: [
     {
-      // The base images are chosen here: Ubuntu 24.04 is the release
-      // baseline (the glibc the packages run on) and 26.04 the CI image's.
+      // The base image is chosen here: Ubuntu 24.04 is the release
+      // baseline (the glibc the packages run on).
       // Renovate only keeps each pinned digest current (they are updated
       // weekly), never moves to another tag.
       description: "Container base images: digests only, weekly",

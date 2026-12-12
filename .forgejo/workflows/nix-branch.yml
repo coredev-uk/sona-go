@@ -42,7 +42,9 @@ env:
 jobs:
   check:
     name: Check the builds and the branch
-    runs-on: nix # nixpkgs' gh and openssl; Nix sandboxes the builds there
+    # The cluster's large lane, with the node's nix-daemon (home-ops docs/forgejo.md, Runners): nixpkgs' gh and
+    # openssl, and builds in the daemon's sandbox.
+    runs-on: ubuntu-latest-large
     timeout-minutes: 30
     outputs:
       release-version: ${{ steps.pins.outputs.release-version }}

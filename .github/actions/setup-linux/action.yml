@@ -5,16 +5,13 @@ description: >-
   the last run on main: the newest cache of the same kind, whatever its run
   (an exact key never exists: the run ID ends it, so every restore is the
   newest entry of a prefix), and never across an update of the runner image
-  or of the CI image (SONA_CI_IMAGE: the image's Pango and fonts decide what
-  a cached test pass means) unless `across-images` says the job runs no
-  tests. In the CI image (a `container:` job; set SONA_CI_IMAGE to its
-  digest) Go and the packages are already there: use `packages: none`, or a
-  short list of what the image lacks (`orca`; the step is root there and its
-  .debs are cached per image). The caller saves the Go caches last, with
-  actions/cache/save, key and path from this action's outputs, when `save` is
-  true: a run on main saves a kind's cache at most once per `period`
+  (its Pango and fonts decide what a cached test pass means) unless
+  `across-images` says the job runs no tests. The caller saves the Go caches
+  last, with actions/cache/save, key and path from this action's outputs, when
+  `save` is true: a run on main saves a kind's cache at most once per `period`
   (docs/maintainers/ci-workflows.md, "Caches"), so a push to main restores a
-  warm cache and rarely pays the minute a save takes.
+  warm cache and rarely pays the minute a save takes. For GitHub's runners
+  (playback.yml); Forgejo's Linux jobs use .forgejo/actions/devenv.
 inputs:
   packages:
     description: Package list to install (packages-<this>.txt beside this file; "none" installs nothing)
@@ -27,7 +24,7 @@ inputs:
     default: ""
   across-images:
     description: >-
-      "true" lets the restore fall back to a cache of another CI image or
+      "true" lets the restore fall back to a cache of another
       runner image. Only for a job that runs no tests: Go's build objects are
       keyed by content and valid anywhere, a cached test pass is not.
     default: "false"
@@ -55,7 +52,6 @@ runs:
       shell: bash
       env:
         FLAVOR: ${{ inputs.flavor }}
-        CI_IMAGE: ${{ env.SONA_CI_IMAGE }}
         PACKAGES: ${{ inputs.packages }}
         EXTRA_PATHS: ${{ inputs.extra-paths }}
         ACROSS_IMAGES: ${{ inputs.across-images }}
@@ -64,8 +60,8 @@ runs:
         GO_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
         PKG_HASH: ${{ inputs.packages != 'none' && hashFiles(format('.github/actions/setup-linux/packages-{0}.txt', inputs.packages)) || 'none' }}
       run: |
-        IMAGE_ID=${CI_IMAGE:+ci${CI_IMAGE:0:12}}
-        IMAGE_ID=${IMAGE_ID:-${ImageVersion:-unknown}}
+        # The runner image's version (the machine's environment, which `env.` can't see).
+        IMAGE_ID=${ImageVersion:-unknown}
         case $PERIOD in
         week) stamp=$(date -u +%GW%V) ;;
         *) stamp=$(date -u +%Y%m%d) ;;
@@ -128,14 +124,12 @@ runs:
         fi
 
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-      if: ${{ env.SONA_CI_IMAGE == '' }}
       with:
         go-version-file: go.mod
         cache: false
 
     # dpkg's fsync on every file and the documentation it unpacks are most of
-    # the install time on a runner. In a container job (the CI image) the step
-    # is already root, and there is no sudo.
+    # the install time on a runner.
     - name: Install system packages
       if: ${{ inputs.packages != 'none' }}
       shell: bash

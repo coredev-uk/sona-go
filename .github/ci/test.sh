@@ -30,12 +30,10 @@ done <<<"$units"
 echo "shard $pool $idx/$count: ${#prod[@]} packages, ${#parts[@]} part-packages, ${#dev[@]} with -tags dev"
 echo "$units" | sed 's/^/  /'
 
-# The CI image has gotestsum built at go.mod's version; elsewhere go.mod's tool
-# directive builds it.
+# gotestsum is a tool of go.mod: one version everywhere.
 race=(-race)
 [[ ${RACE:-1} != 0 ]] || race=()
 gotestsum=(go tool gotestsum)
-[[ -z ${SONA_CI_IMAGE:-} ]] || gotestsum=(gotestsum)
 
 # run NAME GO-TEST-ARGS... -- PACKAGES...: one gotestsum run. A failing test
 # is run again up to twice (gotestsum swaps its own -run in, so the parts below

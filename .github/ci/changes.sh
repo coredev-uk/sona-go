@@ -32,7 +32,7 @@
 #
 # What a path means:
 #   docs only (docs/**, site/**, *.md)          nothing runs but the aggregators
-#   ci.yml, go.mod, go.sum, build/ci/**,        everything
+#   ci.yml, the devenv action, go.mod, go.sum,  everything
 #   devenv.*, justfile, this script and its test
 #   *_windows.go (also _amd64 and the like, and *_test, .c, .h, .cc),
 #   a //go:build that names only windows,       windows
@@ -91,7 +91,7 @@ classify() {
 	stem=${base%.*}
 	case $p in
 	docs/* | site/* | *.md) return ;;
-	.github/workflows/ci.yml | go.mod | go.sum | build/ci/* | devenv.* | justfile | .github/ci/changes.sh | .github/ci/changes_test.sh)
+	.forgejo/workflows/ci.yml | .forgejo/actions/devenv/* | go.mod | go.sum | devenv.* | justfile | .github/ci/changes.sh | .github/ci/changes_test.sh)
 		everything
 		return
 		;;

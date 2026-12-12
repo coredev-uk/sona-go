@@ -20,7 +20,7 @@ A native Apple Music client for Linux, macOS and Windows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/hero-dark.webp">
-  <img src="site/src/assets/hero-light.webp" alt="Three Sona windows stacked and offset, each in a different theme. Dark: the album page of Currents by Tame Impala in Sona's dark theme with its purple colour wash at the back, an artist page in Solarized dark in the middle, and Now Playing in Nord with Cruel Summer's cover beside its time-synced lyrics in front. Light: Currents in Sona's light theme, an artist page in Gruvbox light, and Now Playing in Tokyo Night light."">
+  <img src="site/src/assets/hero-light.webp" alt="Three Sona windows stacked and offset, each in a different theme, with a song playing halfway through. Dark: the album page of HIT ME HARD AND SOFT by Billie Eilish in OLED at the back, the artist page of Fred again.. in Catppuccin in the middle, and Now Playing in Dracula in front, with Please Please Please beside its time-synced lyrics. Light: BRAT by Charli xcx in Sona's light theme, Tame Impala in Rosé Pine, and Now Playing in Tokyo Night with the lyrics of Good Luck, Babe!">
 </picture>
 
 ## Contributing

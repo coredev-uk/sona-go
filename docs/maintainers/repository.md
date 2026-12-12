@@ -89,16 +89,12 @@ source tarball on the pinned nixpkgs, because the pinned nixos-unstable ships
 1.27.3 (the December 2026 security release needs 1.27.5). `devenv.nix` and the
 Nix package both use it. When the nixpkgs you bump to has `go_1_27` at 1.27.5
 or newer, delete `go.nix` and go back to `pkgs.go_1_27`. A Go release bump
-changes `go.mod`, `build/ci/go.sha256`, `build/linux/release/Containerfile`
-(`GO_VERSION` and `GO_SHA256`), `go.nix`'s version and hash (all from
+changes `go.mod`, `build/linux/release/Containerfile` (`GO_VERSION` and
+`GO_SHA256`), `go.nix`'s version and hash (all from
 https://go.dev/dl/?mode=json) and `docs/architecture.md`.
 
-golangci-lint is the other tool devenv and CI install separately: devenv from the
-pinned nixpkgs, the CI image from the release archive named in
-`build/ci/golangci-lint.sha256` (checked against its hash). They must be one
-version, so a nixpkgs bump that changes `devenv shell -- golangci-lint --version`
-changes that file (the version in its file names and both hashes, from the
-release's `golangci-lint-<version>-checksums.txt`) in the same pull request.
+golangci-lint comes from the pinned nixpkgs, in devenv and in CI alike (CI runs
+in the devenv shell), so a nixpkgs bump is what moves it.
 gofumpt is not in nixpkgs' list: `go.mod` pins it (`go tool gofumpt`).
 
 ## Dependency updates
@@ -106,13 +102,13 @@ gofumpt is not in nixpkgs' list: `go.mod` pins it (`go tool gofumpt`).
 Renovate opens pull requests for Go modules, GitHub
 Actions, the docs site's npm packages (`site/`, grouped into one weekly pull
 request; its `overrides` in `site/package.json` pin transitive packages past
-a vulnerable range, so drop one once the package that needs it has moved on) and the digests of the container base images (the `FROM` lines of
-`build/ci/Containerfile` and `build/linux/release/Containerfile`; a tag is never moved by Renovate). MyGo's are
+a vulnerable range, so drop one once the package that needs it has moved on) and the digest of the container base image (the `FROM` line of
+`build/linux/release/Containerfile`; a tag is never moved by Renovate). MyGo's are
 always left for review, and so is the release image's digest. A review bot
 checks and merges them; the pinned devenv inputs
 are bumped by hand (see "Pinned inputs" above), and so are the downloaded
 tools' hashes (`build/linux/appimage-tools.sha256`, `build/windows/*.sha256`,
-`build/darwin/dmgbuild.sha256`, the Go archive hashes, `build/ci/golangci-lint.sha256`): Renovate cannot compute a hash. You
+`build/darwin/dmgbuild.sha256`, the Go archive hashes): Renovate cannot compute a hash. You
 don't need to update dependencies yourself; a change that needs a newer
 dependency bumps it in the same PR.
 
