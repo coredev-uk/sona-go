@@ -14,7 +14,9 @@ description: >-
   actions/cache/save, key and path from this action's outputs, when `save` is
   true: a run on main saves a kind's cache at most once per `period`
   (docs/maintainers/ci-workflows.md, "Caches"), so a push to main restores a
-  warm cache and rarely pays the minute a save takes.
+  warm cache and rarely pays the minute a save takes. Where the lane keeps Go's
+  caches on the node (SONA_GO_CACHE, home-ops' sona-ci lane) Go uses them
+  there: nothing is restored or saved.
 inputs:
   packages:
     description: Package list to install (packages-<this>.txt beside this file; "none" installs nothing)
@@ -86,7 +88,43 @@ runs:
           if [ -n "$EXTRA_PATHS" ]; then echo "$EXTRA_PATHS"; fi
           echo "EOF"
           echo "apt=apt-$PACKAGES-$RUNNER_OS-$RUNNER_ARCH-${IMAGE_ID}-$PKG_HASH"
+          echo "image=$IMAGE_ID"
+          # The lane's pod sets SONA_GO_CACHE, which `env.` in an expression
+          # can't see: only a step's shell has it.
+          echo "node-cache=${SONA_GO_CACHE:-}"
         } >>"$GITHUB_OUTPUT"
+
+    # The node's caches, shared by every job of the lane there. Restoring Go's
+    # caches unpacked 8-10GB onto the node's system disk in every job. The
+    # build cache is one per CI image, as a restore is (a cached test pass
+    # holds only for the image it ran in), and an image's that no job has used
+    # for a week is removed. Go trims its build cache itself; the module cache
+    # only grows with new module versions.
+    - name: Use the node's Go caches
+      if: ${{ steps.keys.outputs.node-cache != '' }}
+      shell: bash
+      env:
+        IMAGE_ID: ${{ steps.keys.outputs.image }}
+      run: |
+        build="$SONA_GO_CACHE/go-build/$IMAGE_ID"
+        mkdir -p "$build" "$SONA_GO_CACHE/mod" "$SONA_GO_CACHE/golangci-lint"
+        touch "$build/.used"
+        for d in "$SONA_GO_CACHE"/go-build/*/; do
+          d=${d%/}
+          [ "${d##*/}" != "$IMAGE_ID" ] || continue
+          # The directory's own age too: another job may have made it a moment
+          # ago and not touched .used yet.
+          if [ -z "$(find "$d/.used" -mtime -7 2>/dev/null)" ] && [ -n "$(find "$d" -maxdepth 0 -mtime +7)" ]; then
+            echo "Removing ${d##*/}'s build cache: no job used it this week"
+            rm -rf "$d"
+          fi
+        done
+        {
+          echo "GOCACHE=$build"
+          echo "GOMODCACHE=$SONA_GO_CACHE/mod"
+          echo "GOLANGCI_LINT_CACHE=$SONA_GO_CACHE/golangci-lint"
+        } >>"$GITHUB_ENV"
+        echo "Go's caches are the node's ($SONA_GO_CACHE; build cache for $IMAGE_ID)"
 
     - name: Restore the .debs
       id: apt
@@ -98,6 +136,7 @@ runs:
 
     - name: Restore Go's caches
       id: go
+      if: ${{ steps.keys.outputs.node-cache == '' }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.keys.outputs.path }}
@@ -110,7 +149,8 @@ runs:
     # Only a run on main saves, and only when what it restored is older than
     # the period (or nothing matched, or go.mod or the image changed): the key
     # carries the date, so a restore that starts with `fresh` was saved this
-    # period. A pull request, or a dispatch from a branch, only restores.
+    # period. A pull request, or a dispatch from a branch, only restores. The
+    # node's caches are never saved: they stay where they are.
     - name: Decide whether to save Go's caches
       id: save
       shell: bash
@@ -118,8 +158,12 @@ runs:
         REF: ${{ github.ref }}
         MATCHED: ${{ steps.go.outputs.cache-matched-key }}
         FRESH: ${{ steps.keys.outputs.fresh }}
+        NODE_CACHE: ${{ steps.keys.outputs.node-cache }}
       run: |
-        if [ "$REF" = refs/heads/main ] && [[ $MATCHED != "$FRESH"* ]]; then
+        if [ -n "$NODE_CACHE" ]; then
+          echo save=false >>"$GITHUB_OUTPUT"
+          echo "Go's caches are the node's: nothing to save"
+        elif [ "$REF" = refs/heads/main ] && [[ $MATCHED != "$FRESH"* ]]; then
           echo save=true >>"$GITHUB_OUTPUT"
           echo "Go's caches will be saved (restored: ${MATCHED:-nothing})"
         else
