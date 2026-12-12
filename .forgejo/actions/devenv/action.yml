@@ -1,0 +1,63 @@
+name: devenv shell
+description: >-
+  The project's devenv shell (devenv.nix, devenv.lock) on the cluster's ubuntu lanes, where Nix
+  comes from the node's nix-daemon (home-ops docs/forgejo.md, Runners). It builds the devenv CLI
+  of devenv.yaml's nixpkgs pin, realises the shell and roots it in the node's CI cache, so the
+  daemon's garbage collection keeps it for the next job; points Go's caches at the CI cache
+  (coredev/actions cache, `go`), with a build cache per devenv.lock; and limits fontconfig to the
+  pin's DejaVu fonts, so the UI goldens follow devenv.lock and not the runner image's fonts. Later
+  steps run in the shell with
+  `shell: devenv --no-tui shell bash -- --noprofile --norc -eo pipefail {0}`.
+runs:
+  using: composite
+  steps:
+    - uses: https://git.coredev.uk/coredev/actions/cache@6d6506cb6fc1358bda76be150f3473a4113f50e3 # v1.0.0
+      with:
+        cache: go
+
+    - name: devenv CLI, fonts and shell
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The CI cache's directory of this repository (the cache action made it), or the job's
+        # temporary directory where there is none.
+        dir=${CI_CACHE:+$CI_CACHE/$GITHUB_REPOSITORY}
+        dir=${dir:-$RUNNER_TEMP}
+        mkdir -p "$dir/nix"
+        rev=$(sed -n 's#^ *url: github:NixOS/nixpkgs/\([0-9a-f]\{40\}\)$#\1#p' devenv.yaml)
+        [[ -n $rev ]] || { echo "::error::devenv.yaml names no nixpkgs revision"; exit 1; }
+        nixpkgs=github:NixOS/nixpkgs/$rev
+        # Each out-link is a garbage-collection root the node's daemon resolves (it mounts the
+        # cache at the same path); replacing it on every use keeps the janitor from dropping it.
+        nix build "$nixpkgs#devenv" --out-link "$dir/nix/devenv-cli"
+        echo "$dir/nix/devenv-cli/bin" >>"$GITHUB_PATH"
+        nix build --impure --out-link "$dir/nix/fonts.conf" --expr "
+          let pkgs = (builtins.getFlake \"$nixpkgs\").legacyPackages.\${builtins.currentSystem};
+          in pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }"
+        echo "FONTCONFIG_FILE=$dir/nix/fonts.conf" >>"$GITHUB_ENV"
+        # A cached test pass holds only for the Pango and fonts it ran with, which devenv.lock
+        # decides: one build cache per lock. One no job used for a week goes.
+        lock=$(sha256sum devenv.lock | cut -c1-16)
+        if [[ -n ${GOCACHE:-} ]]; then
+          build=$(dirname "$GOCACHE")/build-$lock
+          mkdir -p "$build"
+          touch "$build/.used"
+          find "$(dirname "$GOCACHE")" -mindepth 1 -maxdepth 1 -name 'build-*' ! -name "build-$lock" \
+            -mtime +7 -exec sh -c '[ -z "$(find "$1/.used" -mtime -7 2>/dev/null)" ] && rm -rf "$1"' _ {} \;
+          echo "GOCACHE=$build" >>"$GITHUB_ENV"
+        fi
+        # Go from devenv.lock, never a download go.mod's toolchain line asks for.
+        echo "GOTOOLCHAIN=local" >>"$GITHUB_ENV"
+        # Realise the shell once, then root it: the roots devenv keeps (.devenv/gc) are in this
+        # job's checkout, which the daemon can't see.
+        PATH=$dir/nix/devenv-cli/bin:$PATH devenv --no-tui shell -- true
+        nix build "$(readlink -f .devenv/gc/shell)" --out-link "$dir/nix/devenv-shell-$lock"
+        # The shell's dbus-daemon reads its configuration from /etc/dbus-1/session.conf, as on
+        # NixOS or any desktop; the runner image has none. The job is root in its own pod, so put
+        # the shell's own session configuration there (dbus-run-session,
+        # .github/ci/session-bus.sh, e2e/headless.sh), without its include of that same path.
+        if [[ ! -e /etc/dbus-1/session.conf ]]; then
+          daemon=$(PATH=$dir/nix/devenv-cli/bin:$PATH devenv --no-tui shell -- sh -c 'readlink -f "$(command -v dbus-daemon)"' | tail -1)
+          mkdir -p /etc/dbus-1
+          grep -v '>/etc/dbus-1/session.conf<' "$(dirname "$(dirname "$daemon")")/share/dbus-1/session.conf" >/etc/dbus-1/session.conf
+        fi

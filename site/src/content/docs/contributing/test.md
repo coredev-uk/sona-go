@@ -61,15 +61,17 @@ When a change moves the picture on purpose:
 
 - Run a golden's test binary inside `devenv shell`: MyGo draws Linux text with Pango, found through the shell's `LD_LIBRARY_PATH`. Outside it the picture has no text and the test reports "this system has no text engine to add fonts to".
 - A failing run keeps the picture and a diff in `$SONA_TEST_ARTIFACTS/<test name>` (CI sets it and uploads the directory), else in the test's `t.ArtifactDir()` (`go test -artifacts -outputdir DIR`).
-- On a Mac, or any machine whose text differs from CI's, ask a maintainer to regenerate the goldens on your pull request, or update them in the CI image:
+- On a Mac, or any machine whose text differs from CI's, ask a maintainer to regenerate the goldens on your pull request (the `update-goldens` label). On Linux with Nix you can render them as CI does: CI runs the tests in the devenv shell with fontconfig limited to the pinned nixpkgs' DejaVu fonts (`.forgejo/actions/devenv`):
 
   ```sh
-  image=git.coredev.uk/coredev/sona-ci:$(build/ci/tag.sh)
-  podman pull --platform linux/amd64 "$image"
-  podman run --rm --platform linux/amd64 -v "$PWD":/src -w /src -e MYGO_GPU=0 "$image" go test ./internal/ui/... -update
+  rev=$(sed -n 's#^ *url: github:NixOS/nixpkgs/##p' devenv.yaml)
+  export FONTCONFIG_FILE=$(nix build --no-link --print-out-paths --impure --expr "
+    let pkgs = (builtins.getFlake \"github:NixOS/nixpkgs/$rev\").legacyPackages.\${builtins.currentSystem};
+    in pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }")
+  MYGO_GPU=0 devenv shell -- go test ./internal/ui/... -update
   ```
 
-  The image is amd64 only: on an Apple-silicon Mac it runs under emulation, slowly, and may draw text a hair differently from CI's runners. CI is the reference, so push and check the run. A change of your own to `build/ci` is built as `pr-<tag>`: build it by hand.
+  CI is the reference, so push and check the run.
 
 Small marks on artwork have two more checks, the overlay assertions and the marks contact sheet ([Test Reference](/contributing/test-reference/#overlay-checks)).
 
