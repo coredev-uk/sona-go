@@ -1,7 +1,8 @@
 # Updates the UI golden images of a pull request: a maintainer adds the `update-goldens` label,
-# this workflow regenerates the images of the failing golden tests in the CI image (the reference:
-# the goldens depend on its Pango and fonts, which a laptop's never match exactly), commits the
-# changed PNGs to the pull request's branch as bot-cecil and removes the label. The push is made
+# this workflow regenerates the images of the failing golden tests in CI's devenv shell (the
+# reference: the goldens depend on devenv.lock's Pango and the fonts .forgejo/actions/devenv pins,
+# which a laptop's never match exactly), commits the changed PNGs to the pull request's branch as
+# bot-cecil and removes the label. The push is made
 # as bot-cecil, so CI runs on it (a push with the job's own token starts no workflow).
 #
 # Two jobs, so the branch's code never runs next to bot-cecil's access:
@@ -34,32 +35,16 @@ env:
   GOFLAGS: -tags=sqlite_fts5
 
 jobs:
-  image:
-    name: CI image
-    if: ${{ forgejo.event.label.name == 'update-goldens' && forgejo.event.pull_request.head.repo.full_name == forgejo.repository }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    outputs:
-      ref: ${{ steps.find.outputs.ref }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ forgejo.event.pull_request.head.sha }}
-          persist-credentials: false
-
-      - name: Find the image
-        id: find
-        env:
-          EVENT: pull_request
-        run: .forgejo/ci/find-image.sh
-
   update:
     name: Regenerate the golden images
-    needs: image
-    runs-on: sona-ci
+    if: ${{ forgejo.event.label.name == 'update-goldens' && forgejo.event.pull_request.head.repo.full_name == forgejo.repository }}
+    runs-on: ubuntu-latest-large
     timeout-minutes: 30
-    container:
-      image: ${{ needs.image.outputs.ref }}
+    defaults:
+      run:
+        shell: devenv --no-tui shell bash -- --noprofile --norc -eo pipefail {0}
+    env:
+      MYGO_GPU: "0"
     outputs:
       changed: ${{ steps.collect.outputs.changed }}
     steps:
@@ -67,6 +52,8 @@ jobs:
         with:
           ref: ${{ forgejo.event.pull_request.head.sha }}
           persist-credentials: false
+
+      - uses: ./.forgejo/actions/devenv
 
       - name: Regenerate the images of the failing golden tests
         run: dbus-run-session -- .github/ci/golden-update.sh
@@ -118,7 +105,7 @@ jobs:
         run: |
           id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')
           curl -fsS -H "Authorization: token $TOKEN" -X DELETE "$API/issues/$PR/labels/$id"
-          echo "::notice::no golden image differs from the CI image's"
+          echo "::notice::no golden image differs from CI's"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ needs.update.outputs.changed == 'true' }}
@@ -155,7 +142,7 @@ jobs:
           git config user.name bot-cecil
           git config user.email bot-cecil@noreply.git.coredev.uk
           xargs -a "$RUNNER_TEMP/paths.txt" git add --
-          git commit -m "test(ui): update golden images (rendered in the CI image)"
+          git commit -m "test(ui): update golden images (rendered in CI's devenv shell)"
           git -c http.extraHeader="Authorization: Bearer $JWT" push origin "HEAD:refs/heads/$HEAD_REF"
           # The label goes with the job's own token: the integration's scope is the repository's code only.
           id=$(curl -fsS -H "Authorization: token $TOKEN" "$API/labels?limit=100" | jq -r '.[] | select(.name == "update-goldens") | .id')

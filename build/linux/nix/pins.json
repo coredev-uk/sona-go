@@ -4,7 +4,7 @@
     "hash": "sha256-vOWYen67miNcf40vkupaOzbiecYHM1mwcR0hB1vUdkg="
   },
   "nightly": {
-    "version": "0.8.1",
-    "hash": "sha256-vOWYen67miNcf40vkupaOzbiecYHM1mwcR0hB1vUdkg="
+    "version": "0.8.2-rc.1",
+    "hash": "sha256-hSVqIv1gMY6htIS7q6aAMT8fTAuQ/9+2L6p4lpdNwwc="
   }
 }

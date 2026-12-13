@@ -53,8 +53,7 @@ in
     with pkgs;
     [
       gopls
-      # The version CI installs (build/ci/golangci-lint.sha256) is this one:
-      # a nixpkgs bump that moves it moves that file too.
+      # CI runs this one too (it runs in this shell): a nixpkgs bump moves it.
       golangci-lint
       sqlc
       pkg-config
@@ -73,8 +72,9 @@ in
       gst.gst-plugins-base
     ]
     # MyGo's Linux toolkit (GTK3, loaded with purego: uiLibs), MPRIS checks,
-    # a private D-Bus for `tests`, and the headless session for `headless`
-    # and `e2e` (sway, wtype).
+    # a private D-Bus for `tests`, the headless session for `headless`
+    # and `e2e` (sway, wtype), and zsh for the completion script's syntax
+    # test (internal/cli).
     ++ lib.optionals isLinux (
       [
         gcc
@@ -82,6 +82,7 @@ in
         dbus
         sway
         wtype
+        zsh
       ]
       ++ uiLibs
     );

@@ -1,0 +1,84 @@
+# The playback packages under -race (.github/ci/shard.sh, pool `playback`: the Widevine CDM, the CDM
+# host and the add-ons' sandboxes, diagnostics, the native and GStreamer engines, ui/media), nightly
+# on main and on dispatch. They need the real Widevine CDM, unprivileged user namespaces, Apple's
+# previews, GStreamer's H.264 codecs and a PipeWire daemon, which the cluster's unprivileged CI pods
+# don't give, so they left Forgejo's per-commit CI (coredev/home-ops#1910). The sandbox tests are
+# the ones that matter: a confinement regression stays silent in the app. A failing scheduled run
+# opens, or comments on, an issue; nothing waits for this run, so it never holds back a merge.
+name: Playback tests
+
+on:
+  schedule:
+    - cron: "47 4 * * *" # after Forgejo's nightly (ci.yml, 03:23 UTC) has run on main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playback-tests
+  cancel-in-progress: false
+
+jobs:
+  playback:
+    name: Race tests, playback
+    runs-on: ubuntu-26.04
+    # About two minutes of tests after an apt install of GStreamer and PipeWire, which a stalled
+    # mirror has held past ten minutes (setup-linux retries it).
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    env:
+      CGO_ENABLED: "1"
+      GOFLAGS: -tags=sqlite_fts5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-linux
+        id: setup
+        with:
+          flavor: race-playback
+
+      # Ubuntu's AppArmor creates unprivileged user namespaces without capabilities, so the CDM
+      # host sandbox would get no mount namespace and its tests would skip, nor would the
+      # add-ons' (internal/addons/sandbox). Lift the restriction so they run; with
+      # SONA_CDMHOST_REQUIRE_NAMESPACES and SONA_ADDON_REQUIRE_SANDBOX set, a refusal fails them.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The real-CDM tests use Google's Widevine CDM, downloaded and verified the way Sona does it
+      # (cmd/cdmfetch, internal/playback/cdm). The cache is renewed weekly.
+      - uses: ./.github/actions/setup-cdm
+        with:
+          key: week
+
+      - name: go test -race (playback packages)
+        env:
+          SONA_CDM_REQUIRE: "1"
+          SONA_CDMHOST_REQUIRE_NAMESPACES: "1"
+          SONA_ADDON_REQUIRE_SANDBOX: "1"
+          SONA_PREVIEW_REQUIRE: "1"
+          TEST_FLAGS: -count=1
+        run: dbus-run-session -- .github/ci/with-pipewire.sh .github/ci/test.sh playback 1 1
+
+      - uses: ./.github/actions/finish-tests
+        if: ${{ always() }}
+        with:
+          artifact: test-results-playback
+          check: ${{ job.status == 'success' }}
+
+      - name: Save Go's caches
+        if: ${{ always() && steps.setup.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup.outputs.cache-path }}
+          key: ${{ steps.setup.outputs.cache-key }}
+
+      - name: Report a failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/ci/report-failure.sh "Nightly playback tests failing" "The nightly playback tests failed"

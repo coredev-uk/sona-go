@@ -288,7 +288,7 @@ func TestStoreUpdateThenRunsAfterObserversBeforeTheNextUpdate(t *testing.T) {
 }
 
 // The save fails whoever runs the test (root writes into a read-only
-// directory, so the CI image's root would pass a chmod): the directory the
+// directory, so CI's root would pass a chmod): the directory the
 // settings live in is replaced by a file, and the temporary file can't be
 // created.
 func TestStoreUpdateThenSkipsThenOnASaveError(t *testing.T) {
