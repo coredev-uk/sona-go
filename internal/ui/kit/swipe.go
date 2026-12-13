@@ -2,7 +2,6 @@ package kit
 
 import (
 	"math"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,8 +10,10 @@ import (
 // The two-finger swipe between pages, as Safari and Finder have it on a Mac
 // whose trackpad is on its default, "Scroll left or right with two fingers":
 // MyGo reports such a swipe as scrolling (a ScrollEvent of a touchpad, with
-// DX), and only the three-finger "Swipe between pages" setting as KeyBack and
-// KeyForward. Swipe turns the scrolling into the same two moves.
+// DX), and turns it into KeyBack or KeyForward itself only as the fingers
+// lift and only where nothing took it sideways. Swipe takes it first, to go a
+// page as the fingers travel, keep the page from drifting under them and
+// mirror the swipe right to left.
 const (
 	// swipeLock is how far a gesture must travel before it is told
 	// horizontal from vertical: less is the hand settling, which scrolls
@@ -25,19 +26,17 @@ const (
 	// than up or down, at the lock and at the end: a vertical scroll that
 	// drifts does not turn a page.
 	swipeSlope = 2
-	// swipeGap is the quiet that ends a gesture when the system reports no
-	// momentum after it: fingers on a trackpad produce events every few
-	// milliseconds, even resting ones.
-	swipeGap = 200 * time.Millisecond
 )
 
 // Swipe recognises the two-finger swipe between pages (see above) from the
-// scroll events a window's root element is handed (Attach, Input). It is MyGo's
-// ScrollEvent, which carries no gesture phase (began, ended, momentum
-// beginning), so a gesture is what the events make: one runs from the first
-// event after a gap (swipeGap) or after momentum to its last, and goes at
-// most one page, however far it travels or coasts. Momentum events
-// (ScrollEvent.Momentum), which carry on after the fingers lift, never count.
+// scroll events a window's root element is handed (Attach, Input). A gesture
+// runs from the fingers touching the touchpad (ScrollEvent.Phase ScrollBegan)
+// to their lifting (ScrollEnded, or ScrollCanceled for fingers that rested
+// and left), and goes at most one page, however far it travels or coasts.
+// The momentum after the lift (ScrollEvent.Momentum, with no phase) never
+// counts, but what the swipe took it goes on taking, or the page would drift.
+// A scroll with neither phase nor momentum is no touchpad gesture (a device
+// that does not tell one) and is left to what scrolls.
 //
 // A gesture is horizontal when it travels sideways at least swipeSlope times
 // as far as up or down once it has travelled swipeLock; from then on it is
@@ -65,12 +64,9 @@ type Swipe struct {
 
 	back, forward func()
 
-	// A gesture's state: when its last event came, whether it is coasting
-	// (momentum came), how far it has travelled, and what it came to.
-	last     time.Time
-	coasting bool
-	sx, sy   float32
-	phase    swipePhase
+	// A gesture's state: how far it has travelled, and what it came to.
+	sx, sy float32
+	phase  swipePhase
 }
 
 type swipePhase uint8
@@ -123,29 +119,39 @@ func ScrollSideways(pos *ui.ScrollState) ui.Element {
 // from the vertical ones, and leaves every other event to what scrolls. It
 // returns root.
 func (s *Swipe) Attach(root ui.Element) ui.Element {
-	c := ui.Current()
-	return root.OnScroll(func(ev ui.ScrollEvent) bool { return s.Input(ev, c.Now()) })
+	return root.OnScroll(s.Input)
 }
 
-// Input is a scroll event, at now, that reaches the root element (Attach). It
-// takes the scrolling of a horizontal gesture that has been told from the
-// vertical ones, and leaves every other event to what scrolls.
-func (s *Swipe) Input(ev ui.ScrollEvent, now time.Time) bool {
+// Input is a scroll event that reaches the root element (Attach). It takes
+// the scrolling of a horizontal gesture that has been told from the vertical
+// ones, and leaves every other event to what scrolls.
+func (s *Swipe) Input(ev ui.ScrollEvent) bool {
 	claimed := sidewaysClaim
 	sidewaysClaim = false
-	if !s.Enabled || !ev.Precise || ev.Mods != 0 {
+	if !s.Enabled {
+		s.phase = swipeIdle
 		return false
 	}
-	if ev.Momentum {
-		// The gesture coasts on: nothing goes by it, and what the swipe
-		// had taken it still takes, or the page would drift.
-		s.coasting, s.last = true, now
-		return s.phase == swipeSideways || s.phase == swipeDone
+	if !ev.Precise || ev.Mods != 0 {
+		return false
 	}
-	if s.phase == swipeIdle || s.coasting || now.Sub(s.last) > swipeGap {
-		s.phase, s.coasting, s.sx, s.sy = swipeUndecided, false, 0, 0
+	switch ev.Phase {
+	case ui.ScrollBegan:
+		s.phase, s.sx, s.sy = swipeUndecided, 0, 0
+	case ui.ScrollMoved:
+		if s.phase == swipeIdle {
+			// A gesture whose start went elsewhere: turned on halfway.
+			s.phase, s.sx, s.sy = swipeUndecided, 0, 0
+		}
+	case ui.ScrollEnded, ui.ScrollCanceled:
+		// The fingers lift, which moves nothing; the momentum after them
+		// coasts on the same gesture until the next touch.
+		return s.taken()
+	default:
+		// The momentum: nothing goes by it, and what the swipe had taken it
+		// still takes. Neither phase nor momentum: no touchpad gesture.
+		return ev.Momentum && s.taken()
 	}
-	s.last = now
 	if claimed && s.phase != swipeDone {
 		s.phase = swipeOther
 	}
@@ -170,6 +176,12 @@ func (s *Swipe) Input(ev ui.ScrollEvent, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+// taken reports whether the gesture is the swipe's: horizontal, or gone a
+// page.
+func (s *Swipe) taken() bool {
+	return s.phase == swipeSideways || s.phase == swipeDone
 }
 
 // travelled goes a page once the gesture has travelled far enough, and

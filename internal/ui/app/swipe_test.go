@@ -30,6 +30,9 @@ type swipeRig struct {
 	// overlay is open; closes counts what the shell closed.
 	overlay *ui.Signal[bool]
 	closes  int
+	// down is where the fingers rest on the touchpad, between a pan and
+	// the rest that lifts them.
+	down *ui.Point
 }
 
 func newSwipeRig(t *testing.T) *swipeRig { return newSwipeRigWith(t, Options{}) }
@@ -99,20 +102,33 @@ func (r *swipeRig) go_(paths ...string) {
 }
 
 // pan is two fingers moving over the page at (x, y) by (dx, dy) in all, in
-// steps a few milliseconds apart, as a trackpad reports them: precise,
-// without momentum (a Tester cannot send it). MyGo reports a scroll as the
-// content moves it, the opposite of the fingers on the pad.
+// steps a few milliseconds apart, as a trackpad reports them: precise, the
+// first touching the touchpad (ScrollBegan) unless the fingers are down from
+// the pan before. MyGo reports a scroll as the content moves it, the opposite
+// of the fingers on the pad.
 func (r *swipeRig) pan(x, y, dx, dy float32) {
 	r.t.Helper()
 	const steps = 12
+	p := ui.Point{X: x, Y: y}
+	if r.down == nil {
+		r.tt.SendScroll(p, ui.ScrollEvent{Precise: true, Phase: ui.ScrollBegan})
+	}
+	r.down = &p
 	for range steps {
-		r.tt.Scroll(ui.Point{X: x, Y: y}, -dx/steps, dy/steps)
+		r.tt.SendScroll(p, ui.ScrollEvent{DX: -dx / steps, DY: dy / steps, Precise: true, Phase: ui.ScrollMoved})
 		r.tt.Advance(8 * time.Millisecond)
 	}
 }
 
-// rest lets the hands go: a new gesture follows.
-func (r *swipeRig) rest() { r.tt.Advance(400 * time.Millisecond) }
+// rest lifts the fingers (ScrollEnded) and lets the hands go: a new gesture
+// follows.
+func (r *swipeRig) rest() {
+	if r.down != nil {
+		r.tt.SendScroll(*r.down, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+		r.down = nil
+	}
+	r.tt.Advance(400 * time.Millisecond)
+}
 
 func (r *swipeRig) at(want string) {
 	r.t.Helper()
@@ -137,7 +153,7 @@ func TestTwoFingerSwipeGoesBackAndForward(t *testing.T) {
 }
 
 // A long swipe goes one page, and so does one that goes on with the fingers
-// still down; a gesture ends when the fingers rest.
+// still down; a gesture ends when the fingers lift.
 func TestTwoFingerSwipeGoesOnePagePerGesture(t *testing.T) {
 	r := newSwipeRig(t)
 	r.pan(700, 400, 1500, 0)
