@@ -73,10 +73,19 @@ func TestHeldKeysRepeatWhereAShortcutRepeatsAndPressOnceWhereItToggles(t *testin
 		t.Errorf("Shift+Right held for three repeats sought %d times, want 4: %v", n, h.Engine.Calls())
 	}
 
-	// Ctrl+Down lowers the volume with the press and with every repeat.
+	// Ctrl+Down (Cmd+Down on macOS, platformKeys) lowers the volume with the
+	// press and with every repeat. Each reaches the engine before the next
+	// comes, as a held key's repeats are tens of milliseconds apart: volume
+	// changes sent while one is on its way collapse into the newest
+	// (kit.Transport.SetVolume).
 	before := count("volume")
-	hold(tt, ui.Ctrl, ui.KeyDown, 2)
-	tt.Until("a volume for the press and each of two repeats", func() bool { return count("volume")-before >= 3 })
+	tt.KeyPress(ui.Cmd, ui.KeyDown)
+	tt.Until("a volume for the press", func() bool { return count("volume")-before >= 1 })
+	for i := range 2 {
+		tt.KeyRepeat(ui.Cmd, ui.KeyDown)
+		tt.Until("a volume for the repeat", func() bool { return count("volume")-before >= i+2 })
+	}
+	tt.KeyRelease(ui.Cmd, ui.KeyDown)
 
 	// Space pauses once, and again resumes once, however long it is held.
 	hold(tt, 0, ui.KeySpace, 3)
