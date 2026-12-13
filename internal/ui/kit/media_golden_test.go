@@ -233,7 +233,7 @@ func TestMediaMotionGoldens(t *testing.T) {
 			mt := newMainThread()
 			l := newArtLoader(&fakeArt{}, mt.post, 2)
 			defer l.Close()
-			p := NewMotionPolicy(nil, mt.post, MotionOptions{Files: &mediaLocalFile{path: clip}, Art: l})
+			p := NewMotionPolicy(nil, mt.post, MotionOptions{Files: &mediaLocalFile{path: clip}})
 			p.setCodec("avc")
 			defer p.Close()
 			surface := video.NewSurface()

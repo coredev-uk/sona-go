@@ -152,18 +152,17 @@ func Plates(l *ArtLoader, opts func() PlatesOpts) ui.Element {
 	if l == nil {
 		return box
 	}
-	v := l.view()
 	var st platesState
 	inView := box.InView(ui.InViewOptions{})
 	changed := ui.NewSignal(0) // the plates were asked for anew
-	ui.WatchFunc(func() PlatesOpts {
-		l.scaleVer.Track()
+	ui.WatchFunc(func() platesWant {
 		o := opts()
 		if theme.CurrentLook().ReduceEffects {
 			o = PlatesOpts{Hold: true} // nothing is drawn, and nothing asked for
 		}
-		return o
-	}, func(o, _ PlatesOpts) {
+		return platesWant{opts: o, scale: contentScale(c)}
+	}, func(w, _ platesWant) {
+		o := w.opts
 		n := len(o.Plates)
 		if len(st.known) != n {
 			// Other plates (the window's size changed): what is ready shows
@@ -181,7 +180,7 @@ func Plates(l *ArtLoader, opts func() PlatesOpts) ui.Element {
 			case pl.Blur:
 				st.covers[i] = l.backdrop(BackdropURL(pl.Src))
 			default:
-				st.covers[i] = l.cover(v, rank, pl.Src, pl.Rect.W, pl.Rect.W)
+				st.covers[i] = l.cover(w.scale, rank, pl.Src, pl.Rect.W, pl.Rect.W)
 			}
 		}
 		held := slices.Clone(st.covers)
@@ -232,7 +231,6 @@ func Plates(l *ArtLoader, opts func() PlatesOpts) ui.Element {
 	ease := theme.Current().Motion["backdrop"].Ease
 	ground := theme.C("ground")
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		l.noteScale(v, p.Scale())
 		if st.opts.Hold {
 			return
 		}
@@ -285,6 +283,12 @@ func Plates(l *ArtLoader, opts func() PlatesOpts) ui.Element {
 	return box
 }
 
+// platesWant is what Plates asks for: its options, at the window's scale.
+type platesWant struct {
+	opts  PlatesOpts
+	scale float32
+}
+
 // drawPlate draws a cover's bitmap, decoded at dst's size, over dst at
 // opacity a.
 func drawPlate(p *ui.Painter, dst ui.Rect, cv *cover, a float32) {
@@ -310,11 +314,7 @@ func PrefetchPlates(l *ArtLoader, plates []Plate) {
 		return
 	}
 	c := ui.Current()
-	v := l.view()
-	ui.Watch(func() float32 {
-		l.scaleVer.Track()
-		return l.scaleOf(v)
-	}, func(float32, float32) {
+	ui.Watch(func() float32 { return contentScale(c) }, func(scale, _ float32) {
 		for _, pl := range plates {
 			var cv *cover
 			switch {
@@ -324,7 +324,7 @@ func PrefetchPlates(l *ArtLoader, plates []Plate) {
 					cv = l.ask(artKey{src: src}, rankAhead)
 				}
 			default:
-				cv = l.cover(v, rankAhead, pl.Src, pl.Rect.W, pl.Rect.W)
+				cv = l.cover(scale, rankAhead, pl.Src, pl.Rect.W, pl.Rect.W)
 			}
 			l.hold(cv, c)
 			ui.OnCleanup(func() { l.release(cv, c) })

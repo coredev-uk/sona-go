@@ -27,28 +27,6 @@ const (
 	rankStale
 )
 
-// artWindow is what the loader knows of one window: the device pixels per DIP
-// its paints told. Windows keep a scale of their own because the mini player
-// may sit on a screen of another density than the main window.
-type artWindow struct {
-	scale pixelScale
-}
-
-// view is the state of the window being made or run, nil for no window. The
-// loader keeps it as long as it lives: windows are few.
-func (l *ArtLoader) view() *artWindow {
-	c := ui.Current()
-	v := l.windows[c]
-	if v == nil {
-		if l.windows == nil {
-			l.windows = map[*ui.Context]*artWindow{}
-		}
-		v = &artWindow{}
-		l.windows[c] = v
-	}
-	return v
-}
-
 // hold is an element's claim on a cover: the loader keeps working on a cover
 // that something holds, and never trims it. c is the window of the element (nil
 // for none): its clock times the cover's retries and the sweep. Pair it with

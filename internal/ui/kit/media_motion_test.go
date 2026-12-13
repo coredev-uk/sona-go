@@ -483,7 +483,7 @@ func mediaIsMoving(tt *ui.Tester) bool {
 
 func TestMotionCoverPlaysOverTheStillAtTheRequestedRendition(t *testing.T) {
 	e := newMediaMotionEnv(t)
-	a, tt := newMediaCoverApp(t, e, "") // nothing to play until the window has painted at its scale
+	a, tt := newMediaCoverApp(t, e, "") // nothing to play yet
 	a.opts.VideoSize = 0
 	tt.SetScale(1.5)
 	mediaFrames(t, tt, e.mt)
@@ -680,7 +680,7 @@ func TestMotionCoverClosesALateDecoderNobodyWantsAnyMore(t *testing.T) {
 	e.f.gate, e.f.ignoreCancel = make(chan struct{}), true
 	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 	tt.Frame()
-	e.pump()   // the paint told the loader the scale
+	e.pump()   // what the first frame posted
 	tt.Frame() // the open starts and waits at the gate
 	e.setSetting(false)
 	tt.Frame() // nothing wants it now: the slot is released, the load cancelled
@@ -819,7 +819,6 @@ func TestMotionPolicyProbedIsFalseUntilTheProbeAnswers(t *testing.T) {
 
 type mediaTilesApp struct {
 	e   *mediaMotionEnv
-	l   *ArtLoader
 	hot [2]*ui.Signal[bool]
 	// focus marks a hot tile as having only the keyboard focus.
 	focus [2]*ui.Signal[bool]
@@ -855,9 +854,6 @@ func (a *mediaTilesApp) view() {
 func newMediaTilesApp(t *testing.T, e *mediaMotionEnv) (*mediaTilesApp, *ui.Tester) {
 	t.Helper()
 	a := newMediaTilesState(e, [2]string{"/motion/k1/720.mp4", "/motion/k2/720.mp4"})
-	a.l = newArtLoader(&fakeArt{}, e.mt.post, 1)
-	t.Cleanup(a.l.Close)
-	e.p.opts.Art = a.l // the window's scale, for the tiles' video size
 	return a, ui.NewTester(a.view, 220, 100)
 }
 
@@ -1033,7 +1029,6 @@ func TestTileMotionNothingWithoutMotionOrWhereNotAllowed(t *testing.T) {
 
 	// A nil policy is nothing at all.
 	nilApp := newMediaTilesState(&mediaMotionEnv{}, [2]string{a.url[0].Peek(), a.url[1].Peek()})
-	nilApp.l = a.l
 	nilApp.hot[1].Set(true)
 	tt = ui.NewTester(nilApp.view, 220, 100)
 	mediaFrames(t, tt, e.mt)

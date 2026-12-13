@@ -32,15 +32,15 @@ func (f *fakeArt) cancelled() int {
 }
 
 // A cover is a request of a distinct width, so the order the source saw them in
-// says which the loader took first.
-func askAs(l *ArtLoader, v *artWindow, r artRank, w int) *cover {
-	return l.cover(v, r, "/art/k1/x.jpg", float32(w), 1)
+// says which the loader took first. It is asked at scale 1.
+func askAs(l *ArtLoader, r artRank, w int) *cover {
+	return l.cover(1, r, "/art/k1/x.jpg", float32(w), 1)
 }
 
 // holdAs is askAs by something that shows the cover: the claim ends with
 // l.release, as an Artwork's cleanup does.
 func holdAs(l *ArtLoader, r artRank, w int) *cover {
-	cv := askAs(l, nil, r, w)
+	cv := askAs(l, r, w)
 	l.hold(cv, nil)
 	return cv
 }
@@ -62,7 +62,7 @@ func TestLoaderHasSeveralCoversInFlightAtOnce(t *testing.T) {
 		t.Errorf("%d decodes at once, want one per CPU (%d)", cap(l.decode), runtime.GOMAXPROCS(0))
 	}
 	for i := range 6 {
-		askAs(l, nil, rankBuilt, 10+i)
+		askAs(l, rankBuilt, 10+i)
 	}
 	// Four requests wait at the source together; the other two wait for a
 	// worker, none of which is free while the four wait.
@@ -87,15 +87,15 @@ func TestLoaderTakesTheMostWantedFirstThenTheEarliestAsked(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 1)
 	defer l.Close()
-	askAs(l, nil, rankBuilt, 10) // the only worker takes it at once
+	askAs(l, rankBuilt, 10) // the only worker takes it at once
 	began(t, src, 1)
-	askAs(l, nil, rankAhead, 20)
-	askAs(l, nil, rankBuilt, 30)
-	askAs(l, nil, rankBuilt, 31)
-	askAs(l, nil, rankView, 40)
-	askAs(l, nil, rankAhead, 21)
-	askAs(l, nil, rankView, 21)  // wanted after all: on screen now
-	askAs(l, nil, rankAhead, 40) // asked ahead again: never less than it was
+	askAs(l, rankAhead, 20)
+	askAs(l, rankBuilt, 30)
+	askAs(l, rankBuilt, 31)
+	askAs(l, rankView, 40)
+	askAs(l, rankAhead, 21)
+	askAs(l, rankView, 21)  // wanted after all: on screen now
+	askAs(l, rankAhead, 40) // asked ahead again: never less than it was
 	for range 6 {
 		src.gate <- struct{}{} // one request at a time
 		mt.run(t, 1)
@@ -361,7 +361,7 @@ func TestLoaderPrefetchWaitsForTheCoversOnScreen(t *testing.T) {
 	// No workers: what the queue would hand out, by hand.
 	l := newArtLoader(&fakeArt{}, nil, 0)
 	defer l.Close()
-	ahead, built, view := askAs(l, nil, rankAhead, 10), askAs(l, nil, rankBuilt, 20), askAs(l, nil, rankView, 30)
+	ahead, built, view := askAs(l, rankAhead, 10), askAs(l, rankBuilt, 20), askAs(l, rankView, 30)
 	at := func(cv *cover) int { return slices.Index(l.jobs.queue, cv) }
 	pick := func(onScreen int) int {
 		l.jobs.Lock()
@@ -390,10 +390,10 @@ func TestLoaderStartsPrefetchingOnceTheLastCoverOnScreenIsDone(t *testing.T) {
 	mt := newMainThread()
 	l := newArtLoader(src, mt.post, 2)
 	defer l.Close()
-	view := askAs(l, nil, rankView, 10)
+	view := askAs(l, rankView, 10)
 	began(t, src, 1)
-	ahead := askAs(l, nil, rankAhead, 20) // a worker is free but waits
-	src.gate <- struct{}{}                // the cover on screen is done: the free worker starts the prefetch
+	ahead := askAs(l, rankAhead, 20) // a worker is free but waits
+	src.gate <- struct{}{}           // the cover on screen is done: the free worker starts the prefetch
 	began(t, src, 1)
 	src.gate <- struct{}{}
 	for view.bitmap() == nil || ahead.bitmap() == nil {
@@ -418,7 +418,7 @@ func TestLoaderDropsTheLeastRecentlyAskedCoversOverItsByteBudget(t *testing.T) {
 	key := func(i int) artKey { return artKey{"/art/k" + strconv.Itoa(i) + "/x.jpg", 100, 100} }
 	ask := func(i int) {
 		t.Helper()
-		l.cover(nil, rankBuilt, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
+		l.cover(1, rankBuilt, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
 	}
 	ready := func() (n int) {
 		for _, cv := range l.covers {
@@ -481,7 +481,7 @@ func TestLoaderNeverTrimsWhatIsHeld(t *testing.T) {
 	const n = 6
 	var held []*cover
 	for i := range n {
-		cv := l.cover(nil, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
+		cv := l.cover(1, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
 		l.hold(cv, nil)
 		held = append(held, cv)
 	}
@@ -498,7 +498,7 @@ func TestLoaderNeverTrimsWhatIsHeld(t *testing.T) {
 	gets := len(src.requests())
 	for round := range 3 { // asked again as the page is built again, the main thread run to idle
 		for i := range n {
-			l.cover(nil, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
+			l.cover(1, rankView, "/art/k"+strconv.Itoa(i)+"/x.jpg", 100, 100)
 		}
 		mt.run(t, 0)
 		allReady("later ask " + strconv.Itoa(round))
@@ -511,7 +511,7 @@ func TestLoaderNeverTrimsWhatIsHeld(t *testing.T) {
 	for _, cv := range held {
 		l.release(cv, nil)
 	}
-	l.cover(nil, rankView, "/art/k9/x.jpg", 100, 100)
+	l.cover(1, rankView, "/art/k9/x.jpg", 100, 100)
 	mt.run(t, 1)
 	if l.bytes > l.maxBytes {
 		t.Errorf("%d bytes held after the page moved on, budget %d", l.bytes, l.maxBytes)
@@ -545,7 +545,7 @@ func TestLoaderCallsOffAPageBeforeTheWorkerItFreesTakesAnother(t *testing.T) {
 	// The worker is free and nothing is queued: this is the next request it
 	// starts. A single worker works in order, so by the time this cover is
 	// published every cover it took before it has been counted.
-	c := askAs(l, nil, rankView, 7)
+	c := askAs(l, rankView, 7)
 	close(src.gate)
 	for c.bitmap() == nil {
 		mt.run(t, 1)

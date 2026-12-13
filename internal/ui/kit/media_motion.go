@@ -342,26 +342,29 @@ type MotionOpts struct {
 // the video fails (the policy's Report says why). The file comes from the
 // motion cache directly (no HTTP), the player is the system's own on macOS and
 // Windows and GStreamer's on Linux, requested at VideoSize or size × the
-// window's scale (at most 2x). The video plays only while on screen, the
-// window shows and the page is not covered, and is dropped, decoder
-// included, when the policy stops allowing motion or the cover goes. On Linux
-// its frames paint at the clip's own frame times without building the view
-// (see fill).
+// window's scale (at most 2x) once the cover has shown: a build replaced
+// before it showed (a page laid out again at its real width) opens nothing.
+// The video plays only while on screen, the window shows and the page is not
+// covered, and is dropped, decoder included, when the policy stops allowing
+// motion or the cover goes. On Linux its frames paint at the clip's own frame
+// times without building the view (see fill).
 func MotionCover(p *MotionPolicy, l *ArtLoader, art, motion string, size float32, o MotionOpts) ui.Element {
 	root := ui.Box().Style(style.Width(size), style.Height(size))
 	slot := newMotionSlot(p)
 	ui.OnCleanup(slot.Close)
-	v := l.view()
+	c := ui.Current()
 	inView := root.InView(ui.InViewOptions{})
-	root.Draw(func(pt *ui.Painter, _ ui.Rect) { l.noteScale(v, pt.Scale()) })
+	shown := ui.NewSignal(false)
+	ui.Watch(inView.Get, func(in, _ bool) {
+		if in {
+			shown.Set(true)
+		}
+	})
 	root.Children(func() {
 		Artwork(l, art, size, ArtOpts{Round: o.Round, Edge: true, A11yLabel: o.A11yLabel})
-		// Not before the window's scale is known: a first request at the
-		// wrong size would be dropped and the video opened again.
 		ui.Watch(func() motionWant {
-			l.scaleVer.Track()
-			want := p.Allowed() && motion != "" && l.scaleKnown(v)
-			return motionWant{want: want, px: motionPx(mediaOr(o.VideoSize, size), l.scaleOf(v))}
+			want := p.Allowed() && motion != "" && shown.Get()
+			return motionWant{want: want, px: motionPx(mediaOr(o.VideoSize, size), contentScale(c))}
 		}, func(w, _ motionWant) {
 			if p != nil {
 				slot.sync(motion, w.px, w.want)
@@ -413,8 +416,8 @@ type TileMotionOpts struct {
 // TileMotion is a cover tile's motion artwork, played only after the tile
 // has been hot (hovered or focused) for 400 ms and only one tile at a time
 // (the hovered one before one that only has the focus): the video loads then,
-// at the tile's own size for the window's scale (MotionOptions.Art), so the
-// rendition is never narrower than the tile draws, and is
+// at the tile's own size for the window's scale, so the rendition is never
+// narrower than the tile draws, and is
 // dropped as the tile goes cold, so a page of tiles at rest decodes nothing.
 // Build it inside the tile's art box (size × size DIPs): it draws over the
 // cover, takes no input and draws nothing at rest. motion is the DTO's motion
@@ -429,13 +432,6 @@ func TileMotion(p *MotionPolicy, motion string, size float32, o TileMotionOpts) 
 	slot := newMotionSlot(p)
 	ui.OnCleanup(slot.Close)
 	hotOf, focusOf := getter[bool](o.Hot), getter[bool](o.Focus)
-	var art *ArtLoader
-	var v *artWindow
-	if p.opts.Art != nil {
-		art = p.opts.Art
-		v = art.view()
-		host.Draw(func(pt *ui.Painter, _ ui.Rect) { art.noteScale(v, pt.Scale()) })
-	}
 	inView := host.InView(ui.InViewOptions{})
 
 	// The dwell: hot for tileDwell, as the window's clock counts it.
@@ -448,8 +444,8 @@ func TileMotion(p *MotionPolicy, motion string, size float32, o TileMotionOpts) 
 		ui.OnCleanup(c.After(tileDwell, func() { dwelt.Set(true) }))
 	})
 	// The load: once the dwell is over and the tile may have the motion, at the
-	// window's scale once that is known. A tile that cannot play now looks again
-	// when the owner lets go (the policy changed).
+	// window's scale. A tile that cannot play now looks again when the owner
+	// lets go (the policy changed).
 	ui.Watch(func() tileWant {
 		p.ver.Track()
 		active := p.Allowed() && hotOf() && dwelt.Get()
@@ -457,14 +453,9 @@ func TileMotion(p *MotionPolicy, motion string, size float32, o TileMotionOpts) 
 		if !active {
 			return w
 		}
-		scale, known := float32(1), true
-		if art != nil {
-			art.scaleVer.Track()
-			scale, known = art.scaleOf(v), art.scaleKnown(v)
-		}
 		hover := !focusOf()
-		w.active = known && p.claimable(slot, hover)
-		w.hover, w.px = hover, motionPx(size, scale)
+		w.active = p.claimable(slot, hover)
+		w.hover, w.px = hover, motionPx(size, contentScale(c))
 		return w
 	}, func(w, _ tileWant) {
 		if !w.active {

@@ -114,12 +114,8 @@ func PrefetchArtwork(l *ArtLoader, src string, size float32, o ArtOpts) {
 	w, h := ArtBox(size, o.Aspect)
 	pw, ph := artPicture(src, w, h, o)
 	c := ui.Current()
-	v := l.view()
-	ui.Watch(func() float32 {
-		l.scaleVer.Track()
-		return l.scaleOf(v)
-	}, func(float32, float32) {
-		cv := l.cover(v, rankAhead, src, pw, ph)
+	ui.Watch(func() float32 { return contentScale(c) }, func(scale, _ float32) {
+		cv := l.cover(scale, rankAhead, src, pw, ph)
 		l.hold(cv, c)
 		ui.OnCleanup(func() { l.release(cv, c) })
 	})
@@ -157,13 +153,12 @@ func artFrame(l *ArtLoader, src string, w, h float32, o ArtOpts, fluid bool) ui.
 	}
 
 	// The picture is asked for at the box, or for Contain at the artwork's
-	// own shape inside it, at the scale the window paints at: the scale is
-	// only learned from a paint, so the first ask may be at the wrong one and
-	// is made again (the Watch follows scaleVer). The cover is held while the
-	// element lives and followed through its Version.
+	// own shape inside it, at the scale the window's content draws at, and
+	// again when that changes (the window moved to a screen of another
+	// density). The cover is held while the element lives and followed
+	// through its Version.
 	pw, ph := artPicture(src, w, h, o)
 	c := ui.Current()
-	v := l.view()
 	cur := ui.NewSignal[*cover](nil)
 	bmp := ui.NewMemo(func() *ui.Bitmap {
 		cv := cur.Get()
@@ -194,15 +189,12 @@ func artFrame(l *ArtLoader, src string, w, h float32, o ArtOpts, fluid bool) ui.
 	}
 	// It is wanted first when the box showed in the last frame.
 	inView := box.InView(ui.InViewOptions{})
-	ui.Watch(func() float32 {
-		l.scaleVer.Track()
-		return l.scaleOf(v)
-	}, func(float32, float32) {
+	ui.Watch(func() float32 { return contentScale(c) }, func(scale, _ float32) {
 		r := rankBuilt
 		if inView.Peek() {
 			r = rankView
 		}
-		cv := l.cover(v, r, src, pw, ph)
+		cv := l.cover(scale, r, src, pw, ph)
 		l.hold(cv, c)
 		ui.OnCleanup(func() { l.release(cv, c) })
 		cur.Set(cv)
@@ -212,8 +204,7 @@ func artFrame(l *ArtLoader, src string, w, h float32, o ArtOpts, fluid bool) ui.
 			l.want(cv, rankView)
 		}
 	})
-	box.Draw(func(p *ui.Painter, _ ui.Rect) {
-		l.noteScale(v, p.Scale())
+	box.Draw(func(*ui.Painter, ui.Rect) {
 		if cv := cur.Peek(); cv != nil && bmp.Peek() != nil {
 			cv.drawn() // the CPU pixels go once the GPU has them
 		}

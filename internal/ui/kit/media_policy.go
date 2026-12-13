@@ -30,10 +30,6 @@ type MotionOptions struct {
 	// Power is the power source now (MotionService.Power), read once to
 	// seed what "power:changed" keeps current; nil: mains power.
 	Power func() services.PowerState
-	// Art is the window's artwork loader, which knows the screen's scale: the
-	// size a tile's video is requested at (TileMotion takes no loader). nil:
-	// scale 1.
-	Art *ArtLoader
 	// Log is told how motion went (never a file path or a title); nil:
 	// nowhere.
 	Log func(msg string, args ...any)

@@ -83,7 +83,7 @@ func hsl(h, s, l float64) color.RGBA {
 // settle draws frames until the art in view has been decoded.
 func (a *itemsApp) settle(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	for range 3 { // paint learns the scale, the redraw asks, every answer is waited for
+	for range 3 { // every answer is waited for and drawn
 		tt.Frame()
 		a.mt.settle(t, a.art)
 	}

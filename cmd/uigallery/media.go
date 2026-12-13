@@ -52,7 +52,7 @@ func galleryMedia(g *gallery) (*kit.MotionPolicy, *kit.VideoFeed) {
 		if f := os.Getenv("SONA_GALLERY_MOTION"); f != "" {
 			files = galleryFile(f)
 		}
-		galleryPolicy = kit.NewMotionPolicy(nil, galleryPost(g), kit.MotionOptions{Files: files, Art: g.art})
+		galleryPolicy = kit.NewMotionPolicy(nil, galleryPost(g), kit.MotionOptions{Files: files})
 		surface := video.NewSurface()
 		w, h := 160, 90
 		pic := make([]byte, media.I420Len(w, h))

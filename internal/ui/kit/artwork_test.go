@@ -254,7 +254,7 @@ func TestArtworkDecodesAtTheExactDevicePixels(t *testing.T) {
 	a := &artApp{src: "/art/k1/300x300.jpg", size: 100}
 	tt, mt := newArtApp(t, src, a)
 	tt.SetScale(2)
-	for range 3 { // paint learns the scale, the redraw asks, the worker answers
+	for range 3 { // the new scale asks again, the worker answers, the answer is drawn
 		tt.Frame()
 		mt.settle(t, a.l)
 	}
@@ -269,18 +269,17 @@ func TestArtworkDecodesAtTheExactDevicePixels(t *testing.T) {
 	}
 }
 
-// TestArtworkLearnsTheScaleFromPainting checks what the user sees: the first
-// frame asks at scale 1, learns the real scale from the painter and asks again
-// at it, and the scale-1 cover that nobody asks for any more is called off
-// before it is fetched: only the exact 150×150 one is requested and painted.
-func TestArtworkLearnsTheScaleFromPainting(t *testing.T) {
+// TestArtworkFollowsTheWindowsScale checks what the user sees when the
+// window's scale changes (it moved to a screen of another density): the
+// cover is asked for again at the new scale, and the one at the old scale that
+// nobody asks for any more is called off before it is fetched: only the
+// exact 150×150 one is requested and painted.
+func TestArtworkFollowsTheWindowsScale(t *testing.T) {
 	src := &fakeArt{gate: make(chan struct{})}
 	a := &artApp{src: "/art/k1/300x300.jpg", size: 100}
-	tt, mt := newArtApp(t, src, a)
-	tt.SetScale(1.5)
-	tt.Frame() // asks at scale 1, learns 1.5 from the painter and posts a redraw
-	mt.run(t, 1)
-	tt.Frame() // asks at 1.5; its paint ends a pass that did not ask at scale 1
+	tt, mt := newArtApp(t, src, a) // built at scale 1: asks at 100×100
+	tt.SetScale(1.5)               // asks at 1.5 and lets go of the cover at 1
+	tt.Frame()                     // the sweep calls the cover at 1 off
 	stale := a.l.covers[artKey{"/art/k1/300x300.jpg", 100, 100}]
 	exact := a.l.covers[artKey{"/art/k1/300x300.jpg", 150, 150}]
 	if stale == nil || exact == nil {
@@ -296,7 +295,7 @@ func TestArtworkLearnsTheScaleFromPainting(t *testing.T) {
 	tt.Frame()
 
 	if w, h := exact.bitmap().Size(); w != 150 || h != 150 {
-		t.Errorf("the cover at the learned scale is %d×%d, want 150×150", w, h)
+		t.Errorf("the cover at the new scale is %d×%d, want 150×150", w, h)
 	}
 	if exact.shown == 0 {
 		t.Error("the exact 150×150 cover was not painted")
@@ -545,13 +544,13 @@ func TestCoverKeepsItselfWhenTheLoaderIsFull(t *testing.T) {
 	}
 	// Full of covers in flight: nothing can go, and the new one stays.
 	fill(coverQueued)
-	cv := l.cover(nil, rankBuilt, "new", 10, 10)
+	cv := l.cover(1, rankBuilt, "new", 10, 10)
 	if l.covers[cv.key] != cv {
 		t.Fatal("a cover asked for was dropped as it was inserted")
 	}
 	// Full of idle covers: the oldest quarter goes, never the new one.
 	fill(coverFailed)
-	cv = l.cover(nil, rankBuilt, "new", 10, 10)
+	cv = l.cover(1, rankBuilt, "new", 10, 10)
 	if l.covers[cv.key] != cv {
 		t.Fatal("the new cover evicted itself")
 	}
@@ -626,11 +625,11 @@ func TestArtworkIsDecodedForEachWindowsOwnScale(t *testing.T) {
 	draw := func() {
 		for _, w := range windows {
 			w.tt.Frame()
-			w.tt.Advance(time.Millisecond) // paints: the scale is learned from it
+			w.tt.Advance(time.Millisecond)
 			mt.run(t, 0)
 		}
 	}
-	for range 3 { // each window asks, learns its scale from painting, asks again, and every answer is waited for
+	for range 3 { // each window asks at its own scale, and every answer is waited for
 		draw()
 		mt.settle(t, l)
 	}

@@ -21,11 +21,10 @@ const reportSettle = 3 * time.Second
 
 // newMotion builds the motion policy over what the app has: the motion
 // cache's files, the Motion artwork and Keep motion on battery settings (kept
-// current by followSettings), the power source, and the art loader's scale.
+// current by followSettings), and the power source.
 func (a *App) newMotion(post func(func())) *kit.MotionPolicy {
 	o := kit.MotionOptions{
 		Files: a.opts.Motion,
-		Art:   a.env.Art,
 		Log:   func(msg string, args ...any) { a.log.Debug(msg, args...) },
 	}
 	if a.opts.Settings != nil {

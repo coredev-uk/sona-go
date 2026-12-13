@@ -79,17 +79,12 @@ type ArtLoader struct {
 	now  func() time.Time
 
 	// The main thread only.
-	maxBytes int64      // maxArtBytes; tests set a smaller one
-	bytes    int64      // what the ready covers weigh (cover.cost)
-	scale    pixelScale // the scale a window is asked at until it paints: the last painted
+	maxBytes int64 // maxArtBytes; tests set a smaller one
+	bytes    int64 // what the ready covers weigh (cover.cost)
 	covers   map[artKey]*cover
 	clock    uint64              // advances with every ask, for dropping the oldest
 	live     map[*cover]struct{} // covers queued or in flight
-	windows  map[*ui.Context]*artWindow
-	sweeping bool // a sweep of covers without holders is scheduled
-	// scaleVer changes when a window learns a scale that is not the one covers
-	// were asked at: Artwork follows it and asks again at the new size.
-	scaleVer store.Version
+	sweeping bool                // a sweep of covers without holders is scheduled
 
 	jobs struct {
 		sync.Mutex
@@ -177,7 +172,7 @@ func newArtLoader(src artSource, post store.Poster, workers int) *ArtLoader {
 		post = func(fn func()) { fn() }
 	}
 	l := &ArtLoader{
-		src: src, post: post, now: time.Now, scale: pixelScale{px: 1}, covers: map[artKey]*cover{}, workers: workers, maxBytes: maxArtBytes,
+		src: src, post: post, now: time.Now, covers: map[artKey]*cover{}, workers: workers, maxBytes: maxArtBytes,
 		live:   map[*cover]struct{}{},
 		decode: make(chan struct{}, runtime.GOMAXPROCS(0)),
 	}
@@ -186,63 +181,15 @@ func newArtLoader(src artSource, post store.Poster, workers int) *ArtLoader {
 	return l
 }
 
-// pixelScale is a window's device pixels per DIP, as far as the loader has
-// learned it.
-type pixelScale struct {
-	px    float32
-	known bool // a paint of the window told it
-	await bool // something is waiting for known (a frame is due once it is)
-}
-
-// windowScale is the scale kept for window v (the loader's own for nil).
-func (l *ArtLoader) windowScale(v *artWindow) *pixelScale {
-	if v == nil {
-		return &l.scale
-	}
-	return &v.scale
-}
-
-// scaleOf is the device pixels per DIP window v draws at: its own once a
-// paint of it has told it (Artwork learns it from painting: a first frame on
-// a scaled screen asks for covers at scale 1, then again at the right size),
-// and until then the scale painted last, the best guess for a window not seen
-// yet. Windows keep a scale of their own because the mini player may sit on a
-// screen of another density than the main window: with one scale for both,
-// every frame of one would ask for covers at the other's size and draw them at
-// its own. v is nil for no window.
-func (l *ArtLoader) scaleOf(v *artWindow) float32 {
-	if own := l.windowScale(v); own.known {
-		return own.px
-	}
-	return l.scale.px
-}
-
-// noteScale is Artwork's paint callback: the window's scale is only known
-// to a painter. It runs in a Draw, so the Version that wakes the Artworks
-// asking at the old scale is bumped through the Poster.
-func (l *ArtLoader) noteScale(v *artWindow, s float32) {
-	if s <= 0 {
-		return
-	}
-	own := l.windowScale(v)
-	changed := s != l.scaleOf(v) || (!own.known && own.await)
-	own.px, own.known, own.await = s, true, false
-	l.scale.px, l.scale.known = s, true // the guess for a window not seen yet
-	if changed {
-		l.post(l.scaleVer.Bump) // the covers are asked for again at the new size
-	}
-}
-
-// scaleKnown reports whether the scale of window v is known, and if not has
-// the next paint that learns it wake what follows scaleVer: motion waits for
-// it, as a request at the wrong size would be dropped and the video opened
-// again.
-func (l *ArtLoader) scaleKnown(v *artWindow) bool {
-	own := l.windowScale(v)
-	if !own.known {
-		own.await = true
-	}
-	return own.known
+// contentScale is the device pixels per DIP the content of window c draws
+// at: its screen's scale times its zoom. Read in a binding or a Watch it is
+// followed, so what asks for a cover at it asks again when the window moves
+// to a screen of another density. Each window has its own: the mini player
+// may sit on a screen of another density than the main window, and with one
+// scale for both every frame of one would ask for covers at the other's size
+// and draw them at its own.
+func contentScale(c *ui.Context) float32 {
+	return c.Scale().Get() * c.Zoom()
 }
 
 // Close stops the workers; covers still queued are dropped.
@@ -260,15 +207,15 @@ func (l *ArtLoader) Close() {
 // does not). The app does not need it: its process ends.
 func (l *ArtLoader) Wait() { l.running.Wait() }
 
-// cover is the cover of src at a box of w×h DIPs in window v, asking for it
-// the first time as wanted as r says. nil when src names nothing. Whatever
-// shows it holds it (hold) for as long as it does.
-func (l *ArtLoader) cover(v *artWindow, r artRank, src string, w, h float32) *cover {
+// cover is the cover of src at a box of w×h DIPs drawn at scale device
+// pixels per DIP (contentScale), asking for it the first time as wanted as r
+// says. nil when src names nothing. Whatever shows it holds it (hold) for as
+// long as it does.
+func (l *ArtLoader) cover(scale float32, r artRank, src string, w, h float32) *cover {
 	if src == "" {
 		return nil
 	}
-	s := l.scaleOf(v)
-	return l.ask(artKey{src, devicePx(w, s), devicePx(h, s)}, r)
+	return l.ask(artKey{src, devicePx(w, scale), devicePx(h, scale)}, r)
 }
 
 // Failed reports whether the cover of src at a box of w×h DIPs, in the current
@@ -277,7 +224,7 @@ func (l *ArtLoader) cover(v *artWindow, r artRank, src string, w, h float32) *co
 // picture that is still on its way is not failed. Read in a binding it is
 // followed: it runs again when the cover is ready or fails. Main thread only.
 func (l *ArtLoader) Failed(src string, w, h float32) bool {
-	cv := l.cover(l.view(), rankBuilt, src, w, h)
+	cv := l.cover(contentScale(ui.Current()), rankBuilt, src, w, h)
 	if cv == nil {
 		return false
 	}

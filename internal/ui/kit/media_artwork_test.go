@@ -166,7 +166,7 @@ func TestArtLoaderBackdropDecodesTheTinyImageOnce(t *testing.T) {
 		t.Error("a second ask made a new cover")
 	}
 	// A cover of the same artwork is another picture.
-	l.cover(nil, rankBuilt, "/art/k1/300x300.jpg", 50, 50)
+	l.cover(1, rankBuilt, "/art/k1/300x300.jpg", 50, 50)
 	mt.run(t, 1)
 	if got := src.requests(); len(got) != 2 || got[0] != [2]int{0, 0} || got[1] != [2]int{50, 50} {
 		t.Errorf("requests %v: one backdrop, one cover", got)
@@ -175,22 +175,4 @@ func TestArtLoaderBackdropDecodesTheTinyImageOnce(t *testing.T) {
 	if bad := l.backdrop("/elsewhere/backdrop.jpg"); bad.state != coverFailed {
 		t.Errorf("a foreign backdrop is %v", bad.state)
 	}
-}
-
-func TestArtLoaderWaitsForTheScaleWhenAskedTo(t *testing.T) {
-	mt := newMainThread()
-	l := newArtLoader(&fakeArt{}, mt.post, 1)
-	defer l.Close()
-	if l.scaleKnown(nil) {
-		t.Fatal("the scale is known before anything painted")
-	}
-	// The painter learns it, even the same 1, and asks for the frame that was waiting.
-	l.noteScale(nil, 1)
-	mt.run(t, 1)
-	if !l.scaleKnown(nil) {
-		t.Error("the scale is not known after painting")
-	}
-	// A second paint at the same scale asks for nothing.
-	l.noteScale(nil, 1)
-	mt.run(t, 0)
 }
