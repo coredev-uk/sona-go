@@ -16,3 +16,8 @@ rules:
     ignore:
       - action.yml
       - release.yml
+  # rerun-native.yml checks out nothing, reads no secret and runs no repository
+  # code: it only asks GitHub to re-run a native run whose job was cancelled.
+  dangerous-triggers:
+    ignore:
+      - rerun-native.yml
