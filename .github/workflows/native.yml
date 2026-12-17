@@ -8,9 +8,7 @@
 # macOS` and `native / Windows` go back to the commit on git.coredev.uk when the `native` environment
 # holds FORGEJO_TOKEN (the bot-github user's, write on coredev/sona-go only); Forgejo set them pending when
 # it dispatched. Nothing here writes to this repository, and the token is read only by the two `report`
-# jobs, which run no repository code. GitHub cancels a macOS job it finds no arm64 runner for: the report
-# then posts pending, and rerun-native.yml re-runs the run (a third attempt that is still cancelled
-# posts failure).
+# jobs, which run no repository code.
 name: native
 
 on:
@@ -364,7 +362,6 @@ jobs:
         env:
           FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
           RESULTS: ${{ toJSON(needs) }}
-          ATTEMPT: ${{ github.run_attempt }}
           SHA: ${{ inputs.sha }}
           CONTEXT: native / macOS
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -373,13 +370,8 @@ jobs:
           if [[ -z $FORGEJO_TOKEN ]]; then echo "::notice::no FORGEJO_TOKEN: nothing to report back"; exit 0; fi
           if jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null; then
             state=success description="passed on GitHub"
-          elif jq -e 'any(.[]; .result == "failure")' <<<"$RESULTS" >/dev/null; then
-            state=failure description="failed on GitHub"
-          elif [[ $ATTEMPT -ge 3 ]]; then
-            # GitHub cancels a job it finds no runner for (rerun-native.yml re-runs it, twice at most).
-            state=failure description="GitHub cancelled it on $ATTEMPT attempts (no runner)"
           else
-            state=pending description="GitHub cancelled it (no runner); re-running"
+            state=failure description="failed on GitHub"
           fi
           jq -n --arg c "$CONTEXT" --arg s "$state" --arg d "$description" --arg u "$URL" \
             '{context: $c, state: $s, description: $d, target_url: $u}' |
@@ -398,7 +390,6 @@ jobs:
         env:
           FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
           RESULTS: ${{ toJSON(needs) }}
-          ATTEMPT: ${{ github.run_attempt }}
           SHA: ${{ inputs.sha }}
           CONTEXT: native / Windows
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -407,13 +398,8 @@ jobs:
           if [[ -z $FORGEJO_TOKEN ]]; then echo "::notice::no FORGEJO_TOKEN: nothing to report back"; exit 0; fi
           if jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null; then
             state=success description="passed on GitHub"
-          elif jq -e 'any(.[]; .result == "failure")' <<<"$RESULTS" >/dev/null; then
-            state=failure description="failed on GitHub"
-          elif [[ $ATTEMPT -ge 3 ]]; then
-            # GitHub cancels a job it finds no runner for (rerun-native.yml re-runs it, twice at most).
-            state=failure description="GitHub cancelled it on $ATTEMPT attempts (no runner)"
           else
-            state=pending description="GitHub cancelled it (no runner); re-running"
+            state=failure description="failed on GitHub"
           fi
           jq -n --arg c "$CONTEXT" --arg s "$state" --arg d "$description" --arg u "$URL" \
             '{context: $c, state: $s, description: $d, target_url: $u}' |
