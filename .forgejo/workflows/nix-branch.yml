@@ -59,7 +59,7 @@ jobs:
       # The latest release is the API's (never a prerelease or draft). Releases and rcs are
       # published in version order (release.yml refuses an rc older than a release), so the
       # newest published build is the most recently published one.
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: Find and check the published builds
         id: pins

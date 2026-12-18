@@ -73,14 +73,17 @@ jobs:
           ref: ${{ forgejo.event.pull_request.head.sha || forgejo.sha }}
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: steps.want.outputs.run == 'true'
 
       - name: Build the Go modules
         id: build
         if: steps.want.outputs.run == 'true'
         run: |
-          if nix build --no-link -L .#sona-source.goModules 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+          # The modules are a fixed-output derivation: a store path for the old vendorHash (the node's
+          # daemon, a cache) is taken as built without a download, so a plain build passes a stale
+          # vendorHash. --rebuild downloads them again and checks the hash (ade#102).
+          if { nix build --no-link -L .#sona-source.goModules && nix build --no-link -L --rebuild .#sona-source.goModules; } 2>&1 | tee "$RUNNER_TEMP/build.log"; then
             echo "vendorHash is current"
             exit 0
           fi
