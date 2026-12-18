@@ -19,7 +19,8 @@ import (
 //
 //	kit.Tooltip(kit.Button("", opts), i18n.T("Play"))
 //
-// MyGo decides the delay (0.6 s, where v0.2.0's provider said 400 ms).
+// The theme sets the delay and that 0.4 s (the "tooltip" motion token:
+// Theme.TooltipDelay and TooltipWarm).
 func Tooltip(anchor ui.Element, text any) ui.Element {
 	return tooltipOf(anchor, text, nil, nil)
 }

@@ -238,7 +238,6 @@ func Combobox(selected *ui.Signal[string], options any, o ComboboxOpts) ui.Eleme
 	in.OnSubmit(func() {
 		if m := shown.Peek(); cb.Filtering() && len(m) > 0 {
 			commit(m[0])
-			ui.Flush()
 			cb.Close()
 		}
 	})

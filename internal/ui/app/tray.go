@@ -152,6 +152,8 @@ func (a *App) newTray(icon []byte, template bool) *tray {
 		a.log.Warn("tray unavailable: closing the window quits", "err", err)
 		return nil
 	}
+	// The macOS status item is an image alone: VoiceOver names it so.
+	t.icon.SetAccessibilityLabel(windowTitle)
 	// A primary click shows Sona, as v0.2.0's did (KDE's click, GNOME's
 	// double click); macOS and Windows open the menu.
 	t.icon.OnClick(a.opts.Windows.ShowMain)

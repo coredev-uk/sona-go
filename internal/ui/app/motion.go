@@ -207,35 +207,20 @@ func (a *App) heardChanged() {
 	}, func(heard, heard) { a.env.Motion.HeardChanged() })
 }
 
-// closeOverlayWithPage closes a module's overlay when the page changes while
-// it is open: the page that came (back, forward, a swipe, a link) is behind
-// it, where nothing shows it. overlayAt is the location the overlay opened
-// over ("" while none is open).
-func (a *App) closeOverlayWithPage(st *shellState) {
-	type at struct {
-		open bool
-		loc  string
-	}
-	ui.Watch(func() at {
-		// The location, query included: the same path with another query is
-		// another entry of the history (a second search, another artist).
-		return at{st.overlayOpen.Get(), a.router.Location()}
-	}, func(v, _ at) {
-		if !v.open {
-			a.overlayAt = ""
-			return
-		}
-		if a.overlayAt == "" || a.overlayAt == v.loc {
-			a.overlayAt = v.loc
-			return
-		}
-		a.overlayAt = ""
+// closeOverlayWithPage closes a module's overlay before the page changes
+// while it is open (Router.BeforeNavigate: back, forward, a swipe, a link,
+// the same path with another query): the page that comes is behind it,
+// where nothing shows it. Going to the page shown changes nothing and asks
+// nothing.
+func (a *App) closeOverlayWithPage() {
+	a.router.BeforeNavigate = func(ui.NavigationEvent) bool {
 		for _, m := range a.mods {
 			if o := m.Slots.Overlay; o != nil && o.Open != nil && o.Open() && o.Close != nil {
 				o.Close()
 			}
 		}
-	})
+		return true
+	}
 }
 
 // followVisibility tells the motion policy when the window hides or shows

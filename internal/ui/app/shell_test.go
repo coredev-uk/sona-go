@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -86,6 +87,25 @@ func TestClosingTheWindowKeepsPlayingInTheBackgroundOrQuits(t *testing.T) {
 	if !r.main.shown {
 		t.Error("a quitting close hid the window first")
 	}
+}
+
+// The close button keeps the window and goes to the background; the closes
+// of a quit (Cmd+Q, the app menu's, one Sona did not ask for) let it close,
+// with nothing to hide and no second quit.
+func TestAQuitsCloseClosesTheWindowAndTheButtonKeepsIt(t *testing.T) {
+	r := newWindowsRig(true, false)
+	button := &mygo.CloseEvent{}
+	r.w.closeEvent(r.main, button)
+	if !button.DefaultPrevented() || r.main.shown {
+		t.Fatalf("the close button: prevented %v shown %v, want the window kept and hidden", button.DefaultPrevented(), r.main.shown)
+	}
+	r.w.ShowMain()
+	quit := &mygo.CloseEvent{Quitting: true}
+	r.w.closeEvent(r.main, quit)
+	if quit.DefaultPrevented() || !r.main.shown {
+		t.Fatalf("a quit's close: prevented %v shown %v, want it let through untouched", quit.DefaultPrevented(), r.main.shown)
+	}
+	r.quitCount(t, 0)
 }
 
 func TestWithoutATrayClosingTheWindowQuits(t *testing.T) {

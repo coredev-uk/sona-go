@@ -393,6 +393,9 @@ func build(tk *Tokens, prefs ui.Preferences) *ui.Theme {
 	// How long the pointer rests on an anchor before its tooltip shows
 	// (the "tooltip" motion token; MyGo's own default is 0.6 s).
 	t.TooltipDelay = tk.Motion["tooltip"].Duration
+	// For as long again after a tooltip goes, the next shows at once (MyGo
+	// keeps two thirds of the delay).
+	t.TooltipWarm = t.TooltipDelay
 	t.Font = FontFamily
 	body := tk.Type["body"]
 	t.FontSize = body.Size

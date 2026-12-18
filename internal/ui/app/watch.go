@@ -32,7 +32,6 @@ func (a *App) watchWindow(c *ui.Context) *shellState {
 	if a.opts.windowed {
 		ui.Watch(theme.CurrentLook, func(theme.Look, theme.Look) { a.followAppearance() })
 	}
-	a.closeOverlayWithPage(st)
 	a.coverMotion(st)
 	a.heardChanged()
 	a.reportMotion(c)
