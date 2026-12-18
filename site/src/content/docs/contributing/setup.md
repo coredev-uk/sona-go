@@ -37,7 +37,7 @@ nix run github:NixOS/nixpkgs/nixpkgs-unstable#devenv -- shell
 
 - `CGO_ENABLED=1` and `GOFLAGS=-tags=sqlite_fts5`. A build with its own `-tags` replaces `GOFLAGS`, so it must name `sqlite_fts5` too.
 - The GStreamer plugin path (core, base, good, bad, libav and, on Linux, PipeWire), never the host's plugins.
-- On Linux, `LD_LIBRARY_PATH` for GTK3 and friends. MyGo loads them by soname, so they must come from the same nixpkgs pin as GStreamer: one GLib per process.
+- On Linux, `LD_LIBRARY_PATH` for GTK 4, the Vulkan loader and friends. MyGo loads them by soname, so they must come from the same nixpkgs pin as GStreamer: one GLib per process.
 - The variables in `.env`.
 
 ### Load it automatically with direnv

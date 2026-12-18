@@ -56,7 +56,7 @@ func TestBarKeyboardWalkAndTree(t *testing.T) {
 			order: []string{"Queue", "Mute", "Volume"},
 			check: func(t *testing.T, tr access.Tree) {
 				for _, n := range []struct {
-					role  ui.Role
+					role  ui.AccessRole
 					label string
 				}{
 					{ui.RoleButton, "Nothing playing"},
@@ -120,7 +120,7 @@ func TestBarKeyboardWalkAndTree(t *testing.T) {
 		{
 			name: "toggles on",
 			seed: func(r *rig) {
-				r.p.ui.queueOpen = true
+				r.p.ui.queueOpen.Set(true)
 				r.seed(func(s *services.PlaybackState) { s.Shuffle, s.Repeat = true, "all" })
 			},
 			order: []string{"Open now playing", "Shuffle on", "Previous", "Pause", "Next", "Repeat all", "Seek"},
@@ -155,7 +155,7 @@ func TestBarKeyboardWalkAndTree(t *testing.T) {
 			order: []string{"Open now playing", "Shuffle off", "Previous", "Pause", "Next", "Repeat off", "Sleep timer"},
 			check: func(t *testing.T, tr access.Tree) {
 				for _, n := range []struct {
-					role  ui.Role
+					role  ui.AccessRole
 					label string
 				}{
 					{ui.RoleToggleButton, "Shuffle off"}, {ui.RoleButton, "Previous"}, {ui.RoleButton, "Next"}, {ui.RoleToggleButton, "Repeat off"},
@@ -385,7 +385,7 @@ func TestSleepTimerIsAMenuButtonThatKeepsTheFocusAcrossTheMenu(t *testing.T) {
 
 // hasButton says whether the tree has a button of role named label inside
 // the list item named item.
-func inItem(t *testing.T, tr access.Tree, item string, role ui.Role, label string) access.Node {
+func inItem(t *testing.T, tr access.Tree, item string, role ui.AccessRole, label string) access.Node {
 	t.Helper()
 	n := tr.MustFind(t, role, label)
 	li := tr.MustFind(t, ui.RoleListItem, item)
@@ -572,12 +572,12 @@ func TestQueueRowsSayTheirPlaceInTheirList(t *testing.T) {
 		r := newQueueRig(t, false)
 		r.seed(500, 0)
 		x, y := r.at(t, "Song 1, Artist 1")
-		r.tt.Scroll(x, y, 0, 5200)
+		r.tt.Scroll(ui.Point{X: x, Y: y}, 0, 5200)
 		r.tt.Frame()
 		r.tt.Frame()
-		top := int(r.p.queue.lists[0].pos.Y / queueRowH)
+		top, _ := r.p.queue.lists[0].visible()
 		if top < 50 {
-			t.Fatalf("the list scrolled to %v", r.p.queue.lists[0].pos.Y)
+			t.Fatalf("the list scrolled to %v", top)
 		}
 		n := top + 3
 		label := fmt.Sprintf("Song %d, Artist %d", n, n)
@@ -602,7 +602,7 @@ func TestRowActionsAreTheSameOnTheTreeWhileTheRowIsHot(t *testing.T) {
 		}
 	}
 	// A hot row shows its buttons where the duration was: only that text goes.
-	for _, role := range []ui.Role{ui.RoleMenuButton, ui.RoleButton} {
+	for _, role := range []ui.AccessRole{ui.RoleMenuButton, ui.RoleButton} {
 		if a, b := len(rest.Roles(role)), len(hot.Roles(role)); a != b {
 			t.Errorf("a hot row changes the %v nodes from %d to %d", role, a, b)
 		}
@@ -636,7 +636,7 @@ func TestRowMenuFromTheKeyboardClosesBackOnItsRow(t *testing.T) {
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Frame()
 	r.tt.Frame()
-	if !r.p.ui.queueOpen {
+	if !r.p.ui.queueOpen.Peek() {
 		t.Error("Escape in the row menu closed the queue as well")
 	}
 	if f := access.Read(t, r.tt.Tester).Focus; f == nil || f.Label != "Song 3, Artist 3" {

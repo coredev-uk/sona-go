@@ -11,8 +11,8 @@ import (
 
 // #322: the Albums grid lists a pre-added album from the real library (SQLite,
 // LibraryService, the mapper) with its "Out ..." badge and no Play. Nothing
-// reloads the grid at the release (nothing syncs, and no timer wakes it): the
-// clocks pass the date and the next frame drops the badge and offers Play.
+// reloads the grid at the release (nothing syncs): the grid's own timer wakes
+// its tiles at the date, which drop the badge and offer Play.
 func TestAlbumsTileOfAPreAddedAlbumComesOutAgainstTheRealLibrary(t *testing.T) {
 	inBubble(t, albumsTileOfAPreAddedAlbumComesOut)
 }
@@ -50,8 +50,11 @@ func albumsTileOfAPreAddedAlbumComesOut(t *testing.T) {
 
 	r.tt.Quiesce()
 	asked := f.asks.Load()
-	time.Sleep(time.Until(release) + time.Second)
-	r.tt.Drain()
+	// The service clock is the bubble's; the window's timers run on the
+	// Tester's, which passes the same time.
+	wait := time.Until(release) + time.Second
+	time.Sleep(wait)
+	r.tt.Advance(wait)
 	r.tt.Until("the badge to go", func() bool { return !r.tt.HasText(badge) })
 	r.tt.Until("Play", hasPlay)
 	if n := f.asks.Load(); n != asked {

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -10,12 +11,6 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// cdmState is the Widevine row's own state: the request to put the focus on
-// the state output.
-type cdmState struct {
-	focus bool
-}
-
 // The Widevine helpers are v0.2.0's features/cdm (state.ts) with its msgids;
 // the shared ones (store.CDMProgress, store.CDMCanRetry, kit.RetryCDMWith,
 // i18n.CDMProblem, i18n.FormatBytes…) are used.
@@ -23,103 +18,99 @@ type cdmState struct {
 // cdmRow is Settings → Playback's Widevine row (CdmRow.tsx): the state in
 // a status named by the row's label, a running download's bar, the notes,
 // and Try again when a retry can help.
-func (s *settings) cdmRow(c *ui.Context) {
+func (s *settings) cdmRow() {
 	const id = "cdm"
-	r := s.cdmStatus()
+	r := ui.NewMemoFunc(s.cdmStatus, nil)
 	title := i18n.T("Widevine")
 	desc := i18n.T("Google's Widevine plays Apple Music's protected songs. Sona downloads it from Google and keeps it up to date by itself; an update applies the next time playback starts.")
-	known := r.HasData
-	status := r.Data
-	st := stateOf[cdmState](s, "cdm")
-
-	failed := known && status.State == "failed"
-	ready := known && status.State == "ready"
-	retry := known && store.CDMCanRetry(&status)
-	problem := ""
-	if known && status.Code != "" {
-		problem = i18n.CDMProblem(status.Code)
+	known := func() bool { return r.Get().HasData }
+	status := func() services.CDMStatus { return r.Get().Data }
+	failed := func() bool { return known() && status().State == "failed" }
+	ready := func() bool { return known() && status().State == "ready" }
+	retry := func() bool { st := status(); return known() && store.CDMCanRetry(&st) }
+	problem := func() string {
+		if st := status(); known() && st.Code != "" {
+			return i18n.CDMProblem(st.Code)
+		}
+		return ""
 	}
 
-	c = c.Key("row:" + id)
 	s.seen[id] = true
-	ui.Column(c).FillWidth().Children(func() {
-		s.line(c)
-		in := ui.Row(c.Key("in")).FillWidth().Margin(0, -rowWashInset).Padding(rowPadY, rowWashInset).
-			AlignItems(ui.Start).Gap(rowGap).Radius(theme.Current().Radius["md"])
+	ui.Column().Key("row:" + id).Style(style.Width(style.Fill)).Children(func() {
+		s.line()
+		in := ui.Row().Key("in").Style(style.Width(style.Fill), style.Margin(0, -rowWashInset), style.Padding(rowPadY, rowWashInset), style.Align(style.Start), style.Gap(rowGap), style.Radius(theme.Current().Radius["md"]))
 		s.wash(in, id)
 		var out ui.Element
 		in.Children(func() {
-			ui.Column(c.Key("text")).Grow(1).Shrink(1).MinWidth(0).MaxWidth(rowTextWidth).Children(func() {
-				theme.Text(c, title, "label").TextColor(theme.C("ink"))
-				theme.Text(c, desc, "secondary").TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0)
-				if problem != "" {
-					p := problem
-					if retry {
+			ui.Column().Key("text").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.MaxWidth(rowTextWidth)).Children(func() {
+				theme.Text(title, "label").Style(style.TextColor(theme.C("ink")))
+				theme.Text(desc, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Margin(2, 0, 0, 0))
+				text := func() string {
+					p := problem()
+					if p != "" && retry() {
 						p += " " + i18n.T("Sona also tries again by itself later.")
 					}
-					theme.Text(c, p, "secondary").TextColor(theme.C("ink")).Margin(8, 0, 0, 0).Role(ui.RoleText).Label(p)
+					return p
 				}
-			})
-			ui.Column(c.Key("control")).Width(selectWidth).Shrink(0).AlignItems(ui.End).Gap(6).Padding(2, 0, 0, 0).Children(func() {
-				o := ui.Row(c.Key("state")).AlignItems(ui.Center).Gap(6).Role(ui.RoleStatus).Label(title).Focusable()
-				d := desc
-				if problem != "" {
-					d += " " + problem
-				}
-				o.Description(d)
-				out = o
-				o.Children(func() {
-					switch {
-					case failed:
-						ui.Icon(c, theme.Icon("circle-alert")).FontSize(16).TextColor(theme.C("danger")).Shrink(0)
-						theme.Text(c, i18n.CDMFailedState(status.Code), "secondary").TextColor(theme.C("ink")).FontWeight(500)
-					case ready:
-						ui.Icon(c, theme.Icon("circle-check")).FontSize(16).TextColor(theme.C("positive")).Shrink(0)
-						v := i18n.T("Ready")
-						if status.Version != "" {
-							v = i18n.T("Version {version}", "version", status.Version)
-						}
-						theme.Text(c, v, "secondary").TextColor(theme.C("ink"))
-					case known && status.State == "downloading":
-						theme.Text(c, i18n.T("Downloading…"), "secondary").TextColor(theme.C("ink"))
-					case known:
-						theme.Text(c, i18n.T("Not downloaded yet"), "secondary").TextColor(theme.C("ink-muted"))
-					default:
-						kit.Bar(c.Key("skeleton"), 128, 12)
-					}
+				ui.Show(func() bool { return problem() != "" }, func() {
+					theme.Text(text, "secondary").Style(style.TextColor(theme.C("ink")), style.Margin(8, 0, 0, 0)).Role(ui.RoleText).Label(text)
 				})
-				if note := s.cdmNote(status, ready); note != "" {
-					theme.Text(c, note, "meta").TextColor(theme.C("ink-faint")).TextAlign(ui.End)
-				}
-				if known && (status.State == "downloading" || ready && status.Updating) {
-					cdmProgressBar(c, status)
-				}
-				if retry {
-					// translators: Reads the sign-in from the system keyring again. Apple's wording: ASE.Web.Music.Error.TryAgain
-					b := kit.Button(c.Key("retry"), i18n.T("Try again"), kit.ButtonOpts{
-						Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw",
-					}).Margin(4, 0, 0, 0)
-					if problem != "" {
-						b.Description(problem)
-					}
-					if b.Clicked() {
-						s.retryCDM(st)
-					}
-				}
 			})
-			if st.focus {
-				st.focus = false
-				out.Focus()
-			}
+			ui.Column().Key("control").Style(style.Width(selectWidth), style.NoShrink(true), style.Align(style.End), style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
+				out = ui.Row().Key("state").Style(style.Align(style.Center), style.Gap(6)).Role(ui.RoleStatus).Label(title).Focusable().Description(func() string {
+					if p := problem(); p != "" {
+						return desc + " " + p
+					}
+					return desc
+				})
+				out.Children(func() {
+					// What the state says is made again as it changes: a
+					// handful of words, nothing to keep the focus on.
+					ui.Dynamic(func() {
+						st := status()
+						switch {
+						case failed():
+							ui.Icon(theme.Icon("circle-alert")).Style(style.FontSize(16), style.TextColor(theme.C("danger")), style.NoShrink(true))
+							theme.Text(i18n.CDMFailedState(st.Code), "secondary").Style(style.TextColor(theme.C("ink")), style.FontWeight(500))
+						case ready():
+							ui.Icon(theme.Icon("circle-check")).Style(style.FontSize(16), style.TextColor(theme.C("positive")), style.NoShrink(true))
+							v := i18n.T("Ready")
+							if st.Version != "" {
+								v = i18n.T("Version {version}", "version", st.Version)
+							}
+							theme.Text(v, "secondary").Style(style.TextColor(theme.C("ink")))
+						case known() && st.State == "downloading":
+							theme.Text(i18n.T("Downloading…"), "secondary").Style(style.TextColor(theme.C("ink")))
+						case known():
+							theme.Text(i18n.T("Not downloaded yet"), "secondary").Style(style.TextColor(theme.C("ink-muted")))
+						default:
+							kit.Bar(128, 12)
+						}
+					})
+				})
+				note := func() string { return s.cdmNote(status(), ready()) }
+				ui.Show(func() bool { return note() != "" }, func() {
+					theme.Text(note, "meta").Style(style.TextColor(theme.C("ink-faint")), style.TextAlign(style.End))
+				})
+				ui.Show(func() bool { st := status(); return known() && (st.State == "downloading" || ready() && st.Updating) }, func() {
+					cdmProgressBar(status)
+				})
+				ui.Show(retry, func() {
+					// translators: Reads the sign-in from the system keyring again. Apple's wording: ASE.Web.Music.Error.TryAgain
+					kit.Button(i18n.T("Try again"), kit.ButtonOpts{
+						Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw",
+					}).Style(style.Margin(4, 0, 0, 0)).Description(problem).OnClick(func() { s.retryCDM(out) })
+				})
+			})
 		})
-		s.land(c, id, in, out)
+		s.land(id, in, out, nil)
 	})
 }
 
 // retryCDM asks Go to download again (kit.RetryCDMWith toasts a failure); the
 // focus moves to the state (the button goes away while the download runs).
-func (s *settings) retryCDM(st *cdmState) {
-	st.focus = true
+func (s *settings) retryCDM(state ui.Element) {
+	state.Focus()
 	kit.RetryCDMWith(s.cdm.Retry, nil)
 }
 
@@ -138,24 +129,36 @@ func (s *settings) cdmNote(st services.CDMStatus, ready bool) string {
 
 // cdmProgressBar is a download's bar: its value is the bar's own, the text
 // beside it decoration. Unknown size: an empty bar.
-func cdmProgressBar(c *ui.Context, st services.CDMStatus) {
-	label := i18n.T("Widevine download")
-	if st.Updating {
-		label = i18n.T("Widevine update")
-	}
-	f, ok := store.CDMProgress(st)
-	ui.Column(c.Key("progress")).Width(selectWidth).Gap(4).Children(func() {
-		if !ok {
-			kit.ProgressBar(c, -1, kit.ProgressOpts{A11yLabel: label})
-			return
+func cdmProgressBar(status func() services.CDMStatus) {
+	label := func() string {
+		if status().Updating {
+			return i18n.T("Widevine update")
 		}
-		percent := i18n.FormatPercent(f)
-		received, total := i18n.FormatBytes(st.Received), i18n.FormatBytes(st.Total)
-		kit.ProgressBar(c, f, kit.ProgressOpts{
+		return i18n.T("Widevine download")
+	}
+	progress := func() (float64, bool) { return store.CDMProgress(status()) }
+	ui.Column().Key("progress").Style(style.Width(selectWidth), style.Gap(4)).Children(func() {
+		st := status
+		kit.ProgressBar(func() float64 {
+			if f, ok := progress(); ok {
+				return f
+			}
+			return -1
+		}, kit.ProgressOpts{
 			A11yLabel: label,
-			ValueText: i18n.T("{percent}, {received} of {total}", "percent", percent, "received", received, "total", total),
+			ValueText: func() string {
+				f, ok := progress()
+				if !ok {
+					return ""
+				}
+				return i18n.T("{percent}, {received} of {total}", "percent", i18n.FormatPercent(f), "received", i18n.FormatBytes(st().Received), "total", i18n.FormatBytes(st().Total))
+			},
 		})
-		theme.Text(c, i18n.T("{percent} · {received} of {total}", "percent", percent, "received", received, "total", total), "meta").
-			TextColor(theme.C("ink-faint")).TextAlign(ui.End).Role(ui.RoleNone)
+		ui.Show(func() bool { _, ok := progress(); return ok }, func() {
+			theme.Text(func() string {
+				f, _ := progress()
+				return i18n.T("{percent} · {received} of {total}", "percent", i18n.FormatPercent(f), "received", i18n.FormatBytes(st().Received), "total", i18n.FormatBytes(st().Total))
+			}, "meta").Style(style.TextColor(theme.C("ink-faint")), style.TextAlign(style.End)).Role(ui.RoleNone)
+		})
 	})
 }

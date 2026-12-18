@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -118,7 +120,7 @@ func TestGoldenAlbumPageWideScrolled(t *testing.T) {
 	r.shows("Song 01", "Disc 1")
 	r.tt.Art = append(r.tt.Art, r.h.Env.Art)
 	r.tt.Settle()
-	r.tt.Scroll(700, 300, 0, 700)
+	r.tt.Scroll(ui.Point{X: 700, Y: 300}, 0, 700)
 	r.tt.Move(-5, -5)
 	r.tt.Settle()
 	uitest.Golden(t, r.tt.Image(), "album-wide-scrolled-light")
@@ -204,6 +206,12 @@ func settleGolden(t *testing.T, r *rig, name string) {
 	t.Helper()
 	r.tt.Art = append(r.tt.Art, r.h.Env.Art)
 	r.tt.Settle()
+	if r.tt.HasText("Remind me") {
+		// Remind me is disabled until the reminders have loaded.
+		r.enabled("Remind me")
+		r.tt.Advance(time.Second) // its colours have faded to the enabled ones
+		r.tt.Settle()
+	}
 	uitest.Golden(t, r.tt.Image(), name)
 }
 

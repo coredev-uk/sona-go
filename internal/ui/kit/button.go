@@ -6,8 +6,7 @@
 package kit
 
 import (
-	"strings"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -48,52 +47,59 @@ const (
 	SizeLG
 )
 
-// ButtonOpts are the options of Button.
+// ButtonOpts are the options of Button. The fields marked "any" take a
+// value, or a function, *ui.Signal or *ui.Memo giving it, which the button
+// then follows (see controls_common.go).
 type ButtonOpts struct {
-	Variant ButtonVariant
+	// Variant is a ButtonVariant: the look, which may change (a lead
+	// button that turns to an outline once its action is done).
+	Variant any
 	Size    ButtonSize
-	// Icon is a Lucide name (theme.Icon), shown before the label.
-	Icon string
+	// Icon is a Lucide name (theme.Icon, a string), shown before the label.
+	Icon any
 	// IconAfter puts the icon after the label (the external-link mark of a
 	// button that leaves the app).
 	IconAfter bool
-	// Pressed makes a toggle button: it shows the active tone while true
-	// and tells assistive technology its state. The caller flips it on
-	// Clicked.
-	Pressed *bool
-	// Disabled grays the button out: it takes no click and no focus.
-	Disabled bool
-	// A11yLabel names an icon-only button (no label) for assistive
-	// technology and tests; it is also its tooltip unless Tip says another.
-	A11yLabel string
-	// Reason makes the button one that does not apply right now
-	// (aria-disabled): it is unavailable to assistive technology
-	// (AccessDisabled) but stays enabled, so that it keeps its place in the
-	// Tab order and can say why, drawn at half strength, with the reason as
-	// its description and the tooltip's second line. The caller ignores its
-	// click.
-	Reason string
-	// Tip is the tooltip when it should differ from A11yLabel ("Play" for a
-	// button named "Play OK Computer"). A button with a label has none
-	// unless it is given one.
-	Tip string
-	// Keys are the chords the control answers to (Env.KeysOf): the first
-	// is drawn in the tooltip as keycaps and read in the description.
-	Keys []string
-	// Filled draws the icon solid, as the play glyph of the amber disc and
-	// a favourite star are: only icons with a solid form (play, pause,
-	// star, thumbs-down) change.
-	Filled bool
-	// Muted makes a ghost button's ink --ink-muted until the pointer is on
-	// it (the rating buttons of a header).
-	Muted bool
+	// Pressed (a bool) makes a toggle button: it shows the active tone while
+	// true and tells assistive technology its state. The caller flips it in
+	// OnClick. Nil is no toggle.
+	Pressed any
+	// Disabled (a bool) grays the button out: it takes no click and no
+	// focus, and still shows its tooltip.
+	Disabled any
+	// A11yLabel (a string) names an icon-only button (no label) for
+	// assistive technology and tests; it is also its tooltip unless Tip
+	// says another.
+	A11yLabel any
+	// Reason (a string) makes the button one that does not apply right now
+	// while it is not empty (aria-disabled): it is unavailable to assistive
+	// technology (AccessDisabled) but stays enabled, so that it keeps its
+	// place in the Tab order and can say why, drawn at half strength, with
+	// the reason as its description and the tooltip's second line. The
+	// caller ignores its click.
+	Reason any
+	// Tip (a string) is the tooltip when it should differ from A11yLabel
+	// ("Play" for a button named "Play OK Computer"). A button with a label
+	// has none unless it is given one.
+	Tip any
+	// Keys ([]string, or a function giving one) are the chords the control
+	// answers to (Env.KeysOf): the first is drawn in the tooltip as keycaps
+	// and read in the description.
+	Keys any
+	// Filled (a bool) draws the icon solid, as the play glyph of the amber
+	// disc and a favourite star are: only icons with a solid form (play,
+	// pause, star, thumbs-down) change.
+	Filled any
+	// Muted (a bool) makes a ghost button's ink --ink-muted until the
+	// pointer is on it (the rating buttons of a header).
+	Muted any
 	// Quiet keeps a pressed toggle's colours: Pressed only tells assistive
 	// technology and the Filled icon says it (the Favourite star), with no
 	// active fill.
 	Quiet bool
-	// Spin turns the icon once a second while the button is busy (a
-	// "loader-circle"); reduced motion leaves it still.
-	Spin bool
+	// Spin (a bool) turns the icon once a second while the button is busy
+	// (a "loader-circle"); reduced motion leaves it still.
+	Spin any
 }
 
 // sizing is a ButtonSize's metrics, in DIPs (button.tsx's h-9, h-8, h-6).
@@ -112,167 +118,303 @@ var sizes = [...]sizing{
 // (PlayButtons.tsx's size-[18px]).
 const playGlyph = 18
 
-// Button is a push button in Sona's look. Click it as MyGo's: the returned
-// element's Clicked reports a click, or Enter or Space while it has the
-// keyboard focus.
+// Button is a push button in Sona's look. Click it as MyGo's:
 //
-//	if kit.Button(c.Key("more"), "", kit.ButtonOpts{Icon: "ellipsis", Variant: kit.Ghost, Size: kit.SizeSM, A11yLabel: i18n.T("More")}).Clicked() {…}
+//	kit.Button("", kit.ButtonOpts{Icon: "ellipsis", Variant: kit.Ghost, Size: kit.SizeSM, A11yLabel: i18n.T("More")}).OnClick(func() {…})
 //
-// The face changes over 120 ms (the theme's "feedback" motion) unless motion
-// is reduced. With no label the button is a square showing only its icon:
-// give it an A11yLabel. IconButton and PlayButton are the common cases.
-func Button(c *ui.Context, label string, o ButtonOpts) ui.Element {
+// label is a string, or a function, signal or memo giving one. The face
+// changes over 120 ms (the theme's "feedback" motion) unless motion is
+// reduced; hovering and pressing are styles of it. With no label the button
+// is a square showing only its icon: give it an A11yLabel. IconButton and
+// PlayButton are the common cases.
+func Button(label any, o ButtonOpts) ui.Element {
 	sz := sizes[o.Size]
-	e := ui.ButtonBase(c)
-	hovered := e.Hovered() && !o.Disabled
-	pressed := o.Pressed != nil && *o.Pressed
-
-	bg, border, fg := variantColors(o, hovered, pressed)
-	iconOnly := label == ""
+	e := ui.ButtonBase()
+	labelText, labelFn := split[string](label)
+	iconOnly := labelFn == nil && labelText == ""
+	iconName, iconFn := split[string](o.Icon)
+	hasIcon := iconFn != nil || iconName != ""
 	padX := sz.padX
-	if o.Icon != "" {
+	if hasIcon {
 		padX = sz.padXIcon
 	}
 	if iconOnly {
 		padX = 0
 	}
 
-	e.Height(sz.height).Gap(sz.gap).PaddingX(padX).Radius(theme.Current().Radius["md"]).
-		Background(bg).TextColor(fg)
+	variantOf, variantFn := split[ButtonVariant](o.Variant)
+	toggle := o.Pressed != nil
+	pressedOf, pressedFn := split[bool](o.Pressed)
+	e.Style(s.Height(sz.height), s.Gap(sz.gap), s.PaddingX(padX), s.Align(s.Center), s.Justify(s.Center))
 	if iconOnly {
-		e.Size(sz.height, sz.height)
+		e.Style(s.Width(sz.height))
 	}
-	if o.Variant == Play {
-		e.Radius(theme.Current().Radius["full"])
-	}
-	if border.A > 0 {
-		e.Border(1, border)
-	}
-	if o.Disabled {
-		e.Disabled(true) // MyGo paints a disabled element at 50%, but for the Play disc
-		if o.Variant == Play {
-			e.DimDisabled(false)
-		}
+	mutedOf, mutedFn := split[bool](o.Muted)
+	switch {
+	case variantFn == nil && pressedFn == nil && mutedFn == nil:
+		e.Style(buttonFace(o, variantOf, pressedOf, mutedOf))
+	default:
+		variant, pressed, muted := getter[ButtonVariant](o.Variant), getter[bool](o.Pressed), getter[bool](o.Muted)
+		e.Style(s.Dynamic(theme.Within(func() s.Attr { return buttonFace(o, variant(), pressed(), muted()) })))
 	}
 	theme.Fade(e, "feedback")
-	if o.Pressed != nil {
-		e.Role(ui.RoleToggleButton).Checked(pressed)
+	keepOverlay := disableKeepingFocus(e, o.Disabled)
+	if variantFn == nil && variantOf == Play {
+		e.DimDisabled(false) // MyGo paints a disabled element at 50%, but for the Play disc
 	}
-	name := o.A11yLabel
-	if name == "" {
-		name = label
-	}
-	tip := o.Tip
-	if tip == "" && iconOnly {
-		tip = name
-	}
-	if o.A11yLabel != "" || iconOnly && name != "" {
-		e.Label(name)
+	if toggle {
+		e.Role(ui.RoleToggleButton)
+		setChecked(e, o.Pressed)
 	}
 
+	a11yText, a11yFn := split[string](o.A11yLabel)
+	labelGet, a11yGet := getter[string](label), getter[string](o.A11yLabel)
+	name := func() string {
+		if a := a11yGet(); a != "" {
+			return a
+		}
+		return labelGet()
+	}
+	switch {
+	case a11yFn != nil || labelFn != nil && a11yText != "":
+		e.Label(name)
+	case a11yText != "":
+		e.Label(a11yText)
+	case iconOnly && labelText != "":
+		e.Label(labelText)
+	}
+
+	// The icon's colour for the symbol and the spinner, which do not take the
+	// text colour around them: the face's, as it is made.
+	_, _, fg, _, _ := variantColors(o, variantOf, pressedOf, mutedOf)
 	e.Children(func() {
 		icon := func() {
-			if o.Icon == "" {
+			name := iconName
+			if iconFn != nil {
+				name = iconFn()
+			}
+			filled, spin := getter[bool](o.Filled)(), getter[bool](o.Spin)()
+			if name == "" {
 				return
 			}
 			size := sz.icon
-			if o.Variant == Play && o.Size == SizeLG {
+			if variantFn == nil && variantOf == Play && o.Size == SizeLG {
 				size = playGlyph
 			}
-			if o.Spin {
-				SpinIcon(c, theme.Icon(o.Icon), size, fg, true)
+			if spin {
+				SpinIcon(theme.Icon(name), size, fg, true)
 				return
 			}
-			theme.Glyph(c, o.Icon, size, theme.GlyphOpts{Color: fg, Inherit: true, Filled: o.Filled, SolidOnly: true})
+			theme.Glyph(name, size, theme.GlyphOpts{Color: fg, Inherit: true, Filled: filled, SolidOnly: true})
 		}
-		if !o.IconAfter {
-			icon()
+		if hasIcon && !o.IconAfter {
+			buttonIcon(icon, iconFn, o)
 		}
 		if !iconOnly {
-			t := theme.Text(c, label, "label").FontSize(sz.font).SingleLine()
-			if o.Variant == Link && hovered {
-				t.Underline()
+			t := textOf(label, "label").Style(s.FontSize(sz.font), s.SingleLine(true))
+			if variantFn == nil && variantOf == Link {
+				t.Style(s.GroupHover(s.Underline(true)))
 			}
 		}
-		if o.IconAfter {
-			icon()
+		if hasIcon && o.IconAfter {
+			buttonIcon(icon, iconFn, o)
 		}
+		keepOverlay()
 	})
-	if o.Reason != "" {
-		e.Opacity(0.5).AccessDisabled(true).Description(o.Reason)
-		controlsTooltip(c, e, name+"\n"+o.Reason, false)
+	e.Group()
+
+	// The tooltip: Tip, or the name of an icon-only button; with a Reason,
+	// the name and the reason, and the reason is the description.
+	reasonText, reasonFn := split[string](o.Reason)
+	tipText, tipFn := split[string](o.Tip)
+	hasTip := iconOnly || tipFn != nil || tipText != ""
+	hasReason := reasonFn != nil || reasonText != ""
+	if !hasTip && !hasReason {
 		return e
 	}
-	// A tip the name already says ("Play" for "Play OK Computer") is no
-	// description: VoiceOver would read it again as the hint.
-	controlsTooltipKeys(c, e, tip, !strings.Contains(name, tip), o.Keys)
+	tipGet, reasonGet := getter[string](o.Tip), getter[string](o.Reason)
+	tip := func() string {
+		if r := reasonGet(); r != "" {
+			return name() + "\n" + r
+		}
+		if t := tipGet(); t != "" {
+			return t
+		}
+		if iconOnly {
+			return name()
+		}
+		return ""
+	}
+	keys := keysOf(o.Keys)
+	if hasReason {
+		unavailable := func() bool { return reasonGet() != "" }
+		e.AccessDisabled(unavailable)
+		e.Style(ui.LiveOpacity(func() float32 {
+			if unavailable() {
+				return 0.5
+			}
+			return 1
+		}))
+		keyless := keys
+		keys = func() []string {
+			if unavailable() || keyless == nil {
+				return nil
+			}
+			return keyless()
+		}
+	}
+	var spoken any
+	if hasReason {
+		spoken = func() string {
+			if r := reasonGet(); r != "" {
+				return r
+			}
+			return ""
+		}
+	}
+	var tipArg any = tip
+	if !hasReason && tipFn == nil && a11yFn == nil && labelFn == nil && keys == nil {
+		tipArg = tip() // all constant
+	}
+	var keysArg any
+	if keys != nil {
+		keysArg = keys
+	}
+	tooltipOf(e, tipArg, spoken, keysArg)
 	return e
 }
 
+// disableKeepingFocus disables e as disabled says, and returns what makes a
+// press on it leave the keyboard focus where it is (in the field the user
+// was typing in) while it is disabled: MyGo takes the focus off whatever has
+// it for a press on a control that cannot take it, unless something the press
+// is on (or inside) keeps it (KeepFocus, which holds for an element's life).
+// A button disabled for good keeps it itself. For one whose Disabled follows
+// state, keepOverlay, called at the end of its children, makes an invisible
+// layer over it that keeps the focus, present only while it is disabled, so
+// that an enabled button takes the focus on a press as ever.
+func disableKeepingFocus(e ui.Element, disabled any) (keepOverlay func()) {
+	off, follow := split[bool](disabled)
+	switch {
+	case follow != nil:
+		e.Disabled(follow)
+		return func() {
+			ui.Show(follow, func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill)).Role(ui.RoleNone).AccessHidden(true).KeepFocus().OnHover(func(bool) {})
+			})
+		}
+	case off:
+		e.KeepFocus()
+		e.Disabled(true)
+	}
+	return func() {}
+}
+
+// keysOf is a Keys option as a function, nil for none.
+func keysOf(v any) func() []string {
+	switch k := v.(type) {
+	case nil:
+		return nil
+	case []string:
+		return func() []string { return k }
+	case func() []string:
+		return k
+	}
+	panic("kit: Keys is a []string or a function giving one")
+}
+
+// buttonIcon makes a button's icon: once when its icon, fill and spin do not
+// change, else in a region made again as they do.
+func buttonIcon(icon func(), iconFn func() string, o ButtonOpts) {
+	if iconFn == nil && !changing(o.Filled) && !changing(o.Spin) {
+		icon()
+		return
+	}
+	ui.Dynamic(icon)
+}
+
+// changing reports whether v, a bool option, follows state.
+func changing(v any) bool {
+	_, fn := split[bool](v)
+	return fn != nil
+}
+
+// buttonFace is a button's look for a variant and a toggle: its fill, border
+// and ink, with the hover, press and disabled states.
+func buttonFace(o ButtonOpts, v ButtonVariant, pressed, muted bool) s.Attr {
+	bg, border, fg, hoverBg, hoverFg := variantColors(o, v, pressed, muted)
+	radius := controlsRadius("md")
+	if v == Play {
+		radius = controlsRadius("full")
+	}
+	face := []s.Attr{
+		s.Radius(radius), s.Background(bg), s.TextColor(fg),
+		s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+	}
+	if border.A > 0 {
+		face = append(face, s.BorderWidth(1), s.BorderColor(border))
+	}
+	if v == Play {
+		// button.tsx keeps the disc at full opacity: --hover with faint
+		// ink. Button turns MyGo's dimming of a disabled element off for
+		// it (DimDisabled), so these are the colours that show, over the
+		// page's ground and over a cover wash alike.
+		face = append(face, s.Disabled(s.Background(theme.C("hover")), s.TextColor(theme.C("ink-faint"))))
+	}
+	return s.Of(face...)
+}
+
 // variantColors are a button's face: its fill, its border (transparent for
-// none) and the colour of its text and icon, given the pointer and a toggle.
-func variantColors(o ButtonOpts, hovered, pressed bool) (bg, border, fg ui.Color) {
-	clear := ui.Transparent
+// none) and the colour of its text and icon, and the fill and ink while the
+// pointer is on it, given a toggle.
+func variantColors(o ButtonOpts, v ButtonVariant, pressed, muted bool) (bg, border, fg, hoverBg, hoverFg s.Color) {
+	clear := s.Transparent
 	c := theme.C
-	switch o.Variant {
+	switch v {
 	case Ghost:
 		bg, border, fg = clear, clear, c("ink")
-		if o.Muted && !pressed && !hovered {
+		hoverBg = c("accent-soft")
+		hoverFg = fg
+		if muted && !pressed {
 			fg = c("ink-muted")
-		}
-		if hovered {
-			bg = c("accent-soft")
 		}
 	case Outline:
 		bg, border, fg = clear, c("control-line"), c("ink")
-		if hovered {
-			bg = c("hover")
-		}
+		hoverBg, hoverFg = c("hover"), fg
 	case Play:
 		bg, border, fg = c("play"), clear, c("on-play")
-		if hovered {
-			bg = c("play").Alpha(0.9)
-		}
-		if o.Disabled {
-			// button.tsx keeps the disc at full opacity: --hover with faint
-			// ink. Button turns MyGo's dimming of a disabled element off for
-			// it (DimDisabled), so these are the colours that show, over the
-			// page's ground and over a cover wash alike.
-			bg, fg = c("hover"), c("ink-faint")
-		}
+		hoverBg, hoverFg = c("play").Alpha(0.9), fg
 	case Destructive:
 		bg, border, fg = clear, c("danger-line"), c("danger")
-		if hovered {
-			bg = c("danger-wash")
-		}
+		hoverBg, hoverFg = c("danger-wash"), fg
 	case Secondary:
 		bg, border, fg = c("secondary"), clear, c("secondary-foreground")
-		if hovered {
-			bg = c("secondary").Alpha(0.8)
-		}
+		hoverBg, hoverFg = c("secondary").Alpha(0.8), fg
 	case Link:
 		bg, border, fg = clear, clear, c("primary")
+		hoverBg, hoverFg = bg, fg
 	default:
 		bg, border, fg = c("primary"), clear, c("primary-foreground")
-		if hovered {
-			bg = c("primary").Alpha(0.9)
-		}
+		hoverBg, hoverFg = c("primary").Alpha(0.9), fg
 	}
 	if pressed && !o.Quiet {
 		bg = c("active")
-		if o.Variant == Default || o.Variant == Play {
+		hoverBg = bg
+		if v == Default || v == Play {
 			fg = c("ink")
+			hoverFg = fg
 		}
 	}
-	return bg, border, fg
+	return bg, border, fg, hoverBg, hoverFg
 }
 
 // IconButton is an icon-only Button: icon is a Lucide name, label names it
-// for assistive technology and is its tooltip. The size is o.Size's square
-// (SizeXS 24, SizeSM 32, SizeMD 36, SizeLG 40).
-func IconButton(c *ui.Context, icon, label string, o ButtonOpts) ui.Element {
+// for assistive technology and is its tooltip (each a string, or a function,
+// signal or memo giving one). The size is o.Size's square (SizeXS 24, SizeSM
+// 32, SizeMD 36, SizeLG 40).
+func IconButton(icon, label any, o ButtonOpts) ui.Element {
 	o.Icon, o.A11yLabel = icon, label
-	return Button(c, "", o)
+	return Button("", o)
 }
 
 // PlayGlyph is the solid play triangle, size DIPs, drawn centred in a control
@@ -281,25 +423,23 @@ func IconButton(c *ui.Context, icon, label string, o ButtonOpts) ui.Element {
 // at 5): centred as it is, its box is size/24 right of the control's middle
 // and its mass about as far left, so it reads centred. A nudge on top, as
 // the discs once had, pushes it right: add none.
-func PlayGlyph(c *ui.Context, size float32, o theme.GlyphOpts) ui.Element {
+func PlayGlyph(size float32, o theme.GlyphOpts) ui.Element {
 	o.Filled = true
-	return theme.Glyph(c, "play", size, o)
+	return theme.Glyph("play", size, o)
 }
 
 // PlayButton is the round amber disc that starts playback ("amber means
 // playing"): size DIPs across with a solid play triangle, named by label
-// ("Play OK Computer"). Click it as MyGo's: Clicked. The caller decides when
-// it shows (a tile reveals it on hover or focus).
-func PlayButton(c *ui.Context, label string, size float32) ui.Element {
-	e := ui.ButtonBase(c).Size(size, size).Radius(controlsRadius("full")).Label(label)
-	bg := theme.C("play")
-	if e.Hovered() {
-		bg = bg.Alpha(0.9)
-	}
-	e.Background(bg).TextColor(theme.C("on-play"))
+// ("Play OK Computer"; a string, or a function, signal or memo giving one).
+// Click it with OnClick. The caller decides when it shows (a tile reveals it
+// on hover or focus).
+func PlayButton(label any, size float32) ui.Element {
+	e := ui.ButtonBase().Style(s.Width(size), s.Height(size), s.Radius(controlsRadius("full")), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(theme.C("play")), s.TextColor(theme.C("on-play")), s.Hover(s.Background(theme.C("play").Alpha(0.9))))
+	setLabel(e, label)
 	theme.Fade(e, "feedback")
 	e.Children(func() {
-		PlayGlyph(c, max(size*0.45, 12), theme.GlyphOpts{Color: theme.C("on-play"), Inherit: true})
+		PlayGlyph(max(size*0.45, 12), theme.GlyphOpts{Color: theme.C("on-play"), Inherit: true})
 	})
 	return e
 }
@@ -316,35 +456,44 @@ type PlayButtonsOpts struct {
 	ShuffleLabel string
 	// Shuffle offers the Shuffle button; leave it off for a single item
 	// (a song).
-	Shuffle  bool
-	Disabled bool
-	// Bind, when set, is bound to the Play button (Element.Bind), for what
-	// opens a view over the page from it to give the focus back on closing
+	Shuffle bool
+	// Disabled (a bool) disables both.
+	Disabled any
+	// OnPlay and OnShuffle run when the Play and the Shuffle button are
+	// clicked.
+	OnPlay, OnShuffle func()
+	// Ref, when set, is given the Play button (Element.Ref), for what opens
+	// a view over the page from it to give the focus back on closing
 	// (store.VideoView.OpenFrom).
-	Bind *ui.Handle
+	Ref *ui.Element
 }
 
 // PlayButtons is a collection's play control: the 40px amber Play disc
 // (tooltip "Play") and, when offered, an outline Shuffle button beside it,
-// built into the current parent. It reports which was clicked. Disabled, the
+// built into the current parent. It returns the Play disc. Disabled, the
 // disc turns --hover with faint ink. (shared/components/PlayButtons.tsx)
-func PlayButtons(c *ui.Context, o PlayButtonsOpts) (play, shuffle bool) {
+func PlayButtons(o PlayButtonsOpts) ui.Element {
 	name := o.PlayLabel
 	if name == "" {
 		name = i18n.T("Play {label}", "label", o.Label)
 	}
-	btn := Button(c.Key("play"), "", ButtonOpts{
+	play := Button("", ButtonOpts{
 		Variant: Play, Size: SizeLG, Icon: "play", Filled: true, Disabled: o.Disabled,
 		A11yLabel: name, Tip: i18n.T("Play"),
 	})
-	if o.Bind != nil {
-		btn.Bind(o.Bind)
+	if o.Ref != nil {
+		play.Ref(o.Ref)
 	}
-	play = btn.Clicked()
+	if o.OnPlay != nil {
+		play.OnClick(o.OnPlay)
+	}
 	if o.Shuffle {
-		shuffle = Button(c.Key("shuffle"), i18n.T("Shuffle"), ButtonOpts{
+		shuffle := Button(i18n.T("Shuffle"), ButtonOpts{
 			Variant: Outline, Size: SizeSM, Icon: "shuffle", Disabled: o.Disabled, A11yLabel: o.ShuffleLabel,
-		}).Clicked()
+		})
+		if o.OnShuffle != nil {
+			shuffle.OnClick(o.OnShuffle)
+		}
 	}
-	return play, shuffle
+	return play
 }

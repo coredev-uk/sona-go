@@ -50,12 +50,7 @@ type newReleases struct {
 	api api
 	now func() time.Time
 
-	page struct {
-		pos ui.ScrollState
-		// width is the scroll container's width in the last frame: the
-		// gutters narrow with it.
-		width float32
-	}
+	page kit.PageFrame
 	// list is the page's rows (selection, keyboard navigation, item menu),
 	// shelf the For You shelf's.
 	list, shelf releaseList
@@ -73,7 +68,8 @@ func New(env *module.Env) module.Module {
 }
 
 func newNewReleases(env *module.Env, a api) *newReleases {
-	return &newReleases{env: env, api: a, now: time.Now}
+	n := &newReleases{env: env, api: a, now: time.Now}
+	return n
 }
 
 func (n *newReleases) module() module.Module {

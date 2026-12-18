@@ -3,6 +3,7 @@ package concerts
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -83,66 +84,58 @@ func stripTo(rng dayRange, hasRange bool) string {
 
 // jump is a day of the strip chosen: the agenda scrolls to the day and the
 // focus lands on its first control.
-func (s *concerts) jump(c *ui.Context, d stripDay) {
+func (s *concerts) jump(d stripDay) {
 	pg := &s.page
-	if at, ok := pg.rov.firstStop(d.row, d.count); ok {
-		pg.rov.want, pg.rov.wanting = at, true
+	if blk, ok := pg.days[d.day]; ok {
+		blk.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
 	}
-	pg.jump = d.day
-	c.Invalidate()
+	if at, ok := pg.rov.firstStop(d.row, d.count); ok {
+		pg.rov.focus(at)
+	}
 }
 
 // strip is the coming days as a row of cells, the weekday over the day
 // number: a day with shows is a button that jumps to it in the agenda, and
 // says how many with dots (three at most), a day without is dim and inert.
 // The cells are one Tab stop; the arrows move along them.
-func (s *concerts) strip(c *ui.Context, days []stripDay) {
-	ui.Row(c.Key("days")).FillWidth().Gap(4).FocusGroup(ui.Horizontal).
+func (s *concerts) strip(days []stripDay) {
+	ui.Row().Key("days").Style(style.Width(style.Fill), style.Gap(4)).FocusGroup(ui.Horizontal).
 		Role(ui.RoleGroup).Label(i18n.T("Coming days")).Children(func() {
 		for _, d := range days {
-			s.cell(c, d)
+			s.cell(d)
 		}
 	})
 }
 
 // cell is a day of the strip.
-func (s *concerts) cell(c *ui.Context, d stripDay) {
+func (s *concerts) cell(d stripDay) {
 	on := d.count > 0
 	var e ui.Element
 	if on {
-		e = ui.ButtonBase(c.Key(d.day)).Label(d.label)
-		if e.Hovered() {
-			e.Background(theme.C("hover"))
-		}
-		if !theme.ReducedMotion() {
-			m := theme.Current().Motion["feedback"]
-			e.Transition(ui.ElementTransition{Colors: true, Duration: m.Duration, Ease: m.Ease})
-		}
+		e = ui.ButtonBase().Key(d.day).Label(d.label).Style(style.Hover(style.Background(theme.C("hover"))), theme.FadeStyle("feedback"))
 	} else {
-		e = ui.Box(c.Key(d.day)).Role(ui.RoleNone)
+		e = ui.Box().Key(d.day).Role(ui.RoleNone)
 	}
-	e.Grow(1).Basis(0).MinWidth(0).MaxWidth(cellMax).Radius(theme.Current().Radius["md"])
+	e.Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(cellMax), style.Radius(theme.Current().Radius["md"]))
 	e.Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(6, 0).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(6, 0)).Children(func() {
 			if on {
-				figures(c, d.weekday, "meta", "ink-muted").SingleLine()
-				figures(c, d.num, "heading", "ink").SingleLine()
+				figures(d.weekday, "meta", "ink-muted").Style(style.SingleLine(true))
+				figures(d.num, "heading", "ink").Style(style.SingleLine(true))
 			} else {
-				figures(c, d.weekday, "meta", "ink-faint").SingleLine()
-				figures(c, d.num, "heading", "ink-faint").FontWeight(400).SingleLine()
+				figures(d.weekday, "meta", "ink-faint").Style(style.SingleLine(true))
+				figures(d.num, "heading", "ink-faint").Style(style.FontWeight(400), style.SingleLine(true))
 			}
-			ui.Row(c).Gap(3).Height(4).Margin(4, 0, 0, 0).Children(func() {
+			ui.Row().Style(style.Gap(3), style.Height(4), style.Margin(4, 0, 0, 0)).Children(func() {
 				for range min(d.count, cellDots) {
-					ui.Box(c).Size(4, 4).Radius(2).Background(theme.C("ink")).Role(ui.RoleNone)
+					ui.Box().Style(style.Width(4), style.Height(4), style.Radius(2), style.Background(theme.C("ink"))).Role(ui.RoleNone)
 				}
 			})
 		})
 	})
 	if on {
-		kit.TooltipDescribed(c, e, d.label, "")
-		if e.Clicked() {
-			s.jump(c, d)
-		}
+		kit.TooltipDescribed(e, d.label, "")
+		e.OnClick(func() { s.jump(d) })
 	}
 }
 
@@ -152,54 +145,49 @@ func (s *concerts) cell(c *ui.Context, d stripDay) {
 // filters' while the next ones load: the list is Busy. more is whether Apple
 // has more shows than the list holds, which leaves its last month's count
 // out, as it may be short. top is the space above the list.
-func (s *concerts) agenda(c *ui.Context, v *agendaView, loading, more bool, top float32) {
-	rov := &s.page.rov
-	rov.begin()
-	var menus []menuShow
-	list := ui.Column(c.Key("agenda")).FocusGroup(ui.Horizontal|ui.Vertical).Busy(loading).Margin(top, 0, 0, 0)
+func (s *concerts) agenda(v *agendaView, loading, more bool, top float32) {
+	pg := &s.page
+	rov := &pg.rov
+	rov.reset()
+	pg.days = map[string]ui.Element{}
+	list := ui.Column().Key("agenda").FocusGroup(ui.Horizontal | ui.Vertical).Busy(loading).Style(style.Margin(top, 0, 0, 0))
 	list.Children(func() {
 		for i, m := range v.months {
-			sec := ui.Column(c.Key(m.key)).Role(ui.RoleGroup).Label(m.title)
+			sec := ui.Column().Key(m.key).Role(ui.RoleGroup).Label(m.title)
 			if i > 0 {
-				sec.Margin(48, 0, 0, 0)
+				sec.Style(style.Margin(48, 0, 0, 0))
 			}
 			sec.Children(func() {
-				ui.Row(c).AlignItems(ui.Baseline).Gap(8).Margin(0, 0, 8, 0).Children(func() {
-					text(c, m.title, "title", "ink").SingleLine().Role(ui.RoleHeading).Level(2)
+				ui.Row().Style(style.Align(style.Baseline), style.Gap(8), style.Margin(0, 0, 8, 0)).Children(func() {
+					text(m.title, "title", "ink").Style(style.SingleLine(true)).Role(ui.RoleHeading).Level(2)
 					if !more || i < len(v.months)-1 {
-						text(c, "·", "secondary", "ink-faint").Role(ui.RoleNone)
-						text(c, m.counted, "secondary", "ink-muted").SingleLine()
+						text("·", "secondary", "ink-faint").Role(ui.RoleNone)
+						text(m.counted, "secondary", "ink-muted").Style(style.SingleLine(true))
 					}
 				})
 				for _, day := range m.days {
-					s.dayBlock(c, day, rov, &menus)
+					s.dayBlock(day, rov)
 				}
 			})
 		}
 	})
-	rov.end(c, list)
-	for _, show := range menus {
-		show(c)
-	}
-	s.page.jump = ""
+	rov.keys(list)
 }
 
 // dayBlock is a day: the stub (weekday over the day number), a 1px rule, and
 // the day's shows as rows.
-func (s *concerts) dayBlock(c *ui.Context, day dayGroup, rov *roving, menus *[]menuShow) {
-	blk := ui.Row(c.Key(day.day)).FillWidth().AlignItems(ui.Stretch).Padding(4, 0)
-	if s.page.jump == day.day {
-		blk.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
-	}
+func (s *concerts) dayBlock(day dayGroup, rov *roving) {
+	blk := ui.Row().Key(day.day).Style(style.Width(style.Fill), style.Align(style.Stretch), style.Padding(4, 0))
+	s.page.days[day.day] = blk
 	blk.Children(func() {
-		ui.Column(c.Key("date")).Width(stubWidth).Shrink(0).Padding(10, 0, 0, 0).Children(func() {
-			figures(c, day.weekday, "meta", "ink-muted").SingleLine()
-			figures(c, day.number, "display", "ink").SingleLine()
+		ui.Column().Key("date").Style(style.Width(stubWidth), style.NoShrink(true), style.Padding(10, 0, 0, 0)).Children(func() {
+			figures(day.weekday, "meta", "ink-muted").Style(style.SingleLine(true))
+			figures(day.number, "display", "ink").Style(style.SingleLine(true))
 		})
-		rule(c.Key("rule"), 0)
-		ui.Column(c.Key("rows")).Grow(1).MinWidth(0).Margin(0, 0, 0, 8).Role(ui.RoleList).Label(day.long).Children(func() {
+		rule(0)
+		ui.Column().Key("rows").Style(style.Grow(1), style.MinWidth(0), style.Margin(0, 0, 0, 8)).Role(ui.RoleList).Label(day.long).Children(func() {
 			for i, con := range day.shows {
-				concertRow(c, s.env, con, rowOpts{facts: &day.facts[i], rov: rov, row: rov.row(), menus: menus})
+				concertRow(s.env, con, rowOpts{facts: &day.facts[i], rov: rov, row: rov.row()})
 			}
 		})
 	})

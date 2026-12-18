@@ -44,9 +44,10 @@ func TestMiniPlayerGolden(t *testing.T) {
 				lineAt("Another line, then the one being sung", 0, 120_000),
 				lineAt("We were never meant to hold the light", 120_000, 150_000),
 			}})
-			tt := h.Tester(t, func(c *ui.Context) {
+			tt := h.Tester(t, func() {
+				c := ui.Current()
 				c.DisableAnimations()
-				m.content(c)
+				m.content()
 			}, 420, 132)
 
 			s := store.EmptyState()

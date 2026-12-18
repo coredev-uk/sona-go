@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -80,6 +81,10 @@ func (f *fakeTransport) UndoReplace(context.Context) (bool, error) {
 	return true, f.Record("undoreplace")
 }
 
+// rigPrep, when set, changes the Env of the next rig before the bar is made
+// (the bar reads what it is given as it is made).
+var rigPrep func(env *module.Env)
+
 type rig struct {
 	p    *player
 	tt   *uitest.Session
@@ -103,32 +108,35 @@ func newRig(t *testing.T, volume bool) *rig {
 }
 
 // newRigWith is newRig with extra built beside the bar (the window's toasts).
-func newRigWith(t *testing.T, volume bool, extra func(*ui.Context)) *rig {
+func newRigWith(t *testing.T, volume bool, extra func()) *rig {
 	t.Helper()
 	return newRigSized(t, volume, 1132, extra)
 }
 
 // newRigSized is newRigWith in a window width wide.
-func newRigSized(t *testing.T, volume bool, width int, extra func(*ui.Context)) *rig {
+func newRigSized(t *testing.T, volume bool, width int, extra func()) *rig {
 	t.Helper()
 	return newRigOptions(t, volume, width, extra)
 }
 
 // newRigOptions is newRigSized with options for the harness (uitest.Dark).
-func newRigOptions(t *testing.T, volume bool, width int, extra func(*ui.Context), opts ...uitest.Option) *rig {
+func newRigOptions(t *testing.T, volume bool, width int, extra func(), opts ...uitest.Option) *rig {
 	t.Helper()
 	h := uitest.New(t, append([]uitest.Option{uitest.Bare()}, opts...)...) // the bar reads the mirror and calls the fake transport
 	r := &rig{fake: newFake(), h: h, env: h.Env}
 	queueOver(r.env, r.fake)
+	if rigPrep != nil {
+		rigPrep(r.env)
+	}
 	r.p = newPlayer(r.env, r.fake, func() bool { return volume })
 	r.p.now = h.Clock.Now
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Box(c).Grow(1)
-			r.p.bar(c)
+	r.tt = h.Tester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Grow(1))
+			r.p.bar()
 		})
 		if extra != nil {
-			extra(c)
+			extra()
 		}
 	}, width, 400)
 	return r
@@ -242,7 +250,7 @@ func TestSeekingCommitsWhereThePointerLetsGo(t *testing.T) {
 	r := newRig(t, true)
 	r.seed()
 	b, _ := r.tt.Find("Seek")
-	r.tt.ClickAt(b.X+b.W*3/4, b.Y+b.H/2)
+	r.tt.ClickAt(ui.Point{X: b.X + b.W*3/4, Y: b.Y + b.H/2})
 	r.fake.Wait(t, 1)
 	seeks := r.fake.Seeks()
 	if len(seeks) != 1 || seeks[0] < 125_000 || seeks[0] > 145_000 {
@@ -270,7 +278,7 @@ func TestSeekBarRunsAlongTheBarsTopEdge(t *testing.T) {
 	}
 	// The ends of the song are at the window's edges: a click in the first and
 	// the last DIPs reaches them.
-	r.tt.ClickAt(b.X+2, b.Y+4)
+	r.tt.ClickAt(ui.Point{X: b.X + 2, Y: b.Y + 4})
 	r.fake.Wait(t, 1)
 	seeks := r.fake.Seeks()
 	if len(seeks) != 1 || seeks[0] > 3_000 {
@@ -328,12 +336,19 @@ func TestVolume(t *testing.T) {
 // bar's right group ends inside the window from the 940 minimum up.
 func TestVolumeSliderKeepsItsWidthInsideTheWindow(t *testing.T) {
 	for _, w := range []int{940, 1132, 1600, 2560} {
-		r := newRigSized(t, true, w, nil)
 		// What the app builds beside the queue: private listening, the mini
 		// player, the equaliser.
-		r.env.PlayerControls.Add(10, func(c *ui.Context) { ui.Button(c, "Private") })
-		r.env.PlayerControls.Add(module.ControlsAfterQueue+10, func(c *ui.Context) { ui.ButtonBase(c.Key("Mini player")).Size(32, 32).Label("Mini player") })
-		r.env.PlayerControls.Add(module.ControlsAfterQueue+20, func(c *ui.Context) { ui.ButtonBase(c.Key("Equaliser")).Size(32, 32).Label("Equaliser") })
+		rigPrep = func(env *module.Env) {
+			env.PlayerControls.Add(10, func() { ui.Button("Private") })
+			env.PlayerControls.Add(module.ControlsAfterQueue+10, func() {
+				ui.ButtonBase().Key("Mini player").Style(style.Width(32), style.Height(32)).Label("Mini player")
+			})
+			env.PlayerControls.Add(module.ControlsAfterQueue+20, func() {
+				ui.ButtonBase().Key("Equaliser").Style(style.Width(32), style.Height(32)).Label("Equaliser")
+			})
+		}
+		r := newRigSized(t, true, w, nil)
+		rigPrep = nil
 		r.seed(func(s *services.PlaybackState) { s.Volume = 0.6 })
 		vol, ok := r.tt.Find("Volume")
 		if !ok {
@@ -432,10 +447,13 @@ func TestShortcutsKeepV020IDsAndKeys(t *testing.T) {
 }
 
 func TestOtherModulesBuildIntoTheBarsRightGroupAndNoticeLine(t *testing.T) {
+	rigPrep = func(env *module.Env) {
+		env.PlayerControls.Add(20, func() { ui.Button("Second control") })
+		env.PlayerControls.Add(10, func() { ui.Button("First control") })
+		env.PlayerNotice.Add(0, func() { ui.Text("A notice") })
+	}
 	r := newRig(t, true)
-	r.env.PlayerControls.Add(20, func(c *ui.Context) { ui.Button(c, "Second control") })
-	r.env.PlayerControls.Add(10, func(c *ui.Context) { ui.Button(c, "First control") })
-	r.env.PlayerNotice.Add(0, func(c *ui.Context) { ui.Text(c, "A notice") })
+	rigPrep = nil
 	r.seed()
 	for _, w := range []string{"First control", "Second control", "Mute"} {
 		if !r.tt.HasText(w) {
@@ -482,7 +500,7 @@ func TestSeekCommitsOnceOnReleaseEvenWhenTheDragLeavesTheSlider(t *testing.T) {
 		t.Fatal("no seek slider")
 	}
 	x, y := b.X+b.W/4, b.Y+b.H/2
-	r.tt.Press(x, y)
+	r.tt.Press(ui.Point{X: x, Y: y}, 0)
 	r.tt.Move(x+30, y)
 	r.tt.Frame()
 	// Far above the 16 DIP slider, the button still held.
@@ -493,7 +511,7 @@ func TestSeekCommitsOnceOnReleaseEvenWhenTheDragLeavesTheSlider(t *testing.T) {
 	if got := r.fake.Snapshot(); len(got) != 0 {
 		t.Fatalf("seeks while the pointer is still held: %v", got)
 	}
-	r.tt.Release(x+130, y-200)
+	r.tt.Release(ui.Point{X: x + 130, Y: y - 200})
 	r.tt.Frame()
 	r.tt.Frame()
 	got := r.fake.Wait(t, 1)

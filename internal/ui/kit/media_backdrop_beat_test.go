@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
@@ -49,18 +50,18 @@ type beatApp struct {
 	held          int // paints of what the wash holds
 }
 
-func (a *beatApp) view(c *ui.Context) {
+func (a *beatApp) view() {
 	a.builds++
-	theme.Apply(c)
-	Backdrop(c.Key("wash"), a.l, a.opts, func() {
-		ui.Box(c.Key("held")).Size(10, 10).Draw(func(*ui.Painter, ui.Rect) { a.held++ })
-	}).Absolute().Left(0).Top(0).Size(200, 200)
-	ui.Box(c.Key("page")).Absolute().Left(0).Top(0).Size(1, 1).Draw(func(*ui.Painter, ui.Rect) { a.whole++ })
+	theme.Apply()
+	Backdrop(a.l, a.opts, func() {
+		ui.Box().Key("held").Style(style.Width(10), style.Height(10)).Draw(func(*ui.Painter, ui.Rect) { a.held++ })
+	}).Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(200), style.Height(200))
+	ui.Box().Key("page").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(1), style.Height(1)).Draw(func(*ui.Painter, ui.Rect) { a.whole++ })
 }
 
 // beatRig is a wash on a GPU's window (ProbeFrames) whose picture has
 // decoded and faded in, and the policy that says what is heard.
-func beatRig(t *testing.T, art edgeArt) (*beatApp, *ui.Tester, *levelsPolicy, *FrameProbe) {
+func beatRig(t *testing.T, art edgeArt, set ...func(*BackdropOpts)) (*beatApp, *ui.Tester, *levelsPolicy, *FrameProbe) {
 	t.Helper()
 	theme.SetMode(theme.ModeLight)
 	t.Cleanup(func() {
@@ -75,6 +76,9 @@ func beatRig(t *testing.T, art edgeArt) (*beatApp, *ui.Tester, *levelsPolicy, *F
 	art.fakeArt = &fakeArt{}
 	a := &beatApp{l: newArtLoader(art, mt.post, 2), opts: BackdropOpts{Src: "/art/k1/backdrop.jpg", Tone: ToneGround, Scrim: 0.01, Beat: lp.MotionPolicy}}
 	t.Cleanup(a.l.Close)
+	for _, f := range set {
+		f(&a.opts)
+	}
 	tt := ui.NewTester(a.view, 200, 200)
 	tt.Frame()
 	mt.run(t, 1)
@@ -108,7 +112,7 @@ func edge(tt *ui.Tester, rows bool) float64 {
 // run paints for d, a frame at a time.
 func run(tt *ui.Tester, d time.Duration) {
 	for at := time.Duration(0); at < d; at += time.Second / 60 {
-		tt.Advance(time.Second / 60)
+		frame60(tt)
 	}
 }
 
@@ -132,7 +136,7 @@ func TestBackdropBeatSlidesTheWashByMidsAndHighs(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, tt, lp, _ := beatRig(t, c.art)
 			rest := edge(tt, c.art.rows)
-			lp.ok, lp.l = true, c.l
+			lp.set(true, c.l)
 			tt.Frame()             // the view is built as the music starts
 			run(tt, 3*time.Second) // long enough for the slowest envelope to arrive
 			if got := edge(tt, c.art.rows) - rest; math.Abs(got-c.want) > 0.8 {
@@ -190,7 +194,7 @@ func TestBackdropBeatGlowsUnderTheScrim(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a, tt, lp := solidRig(t, c.dark, nil)
 			rest := at(tt, 100, 100)
-			lp.ok, lp.l = true, levels.Levels{1, 0, 0}
+			lp.set(true, levels.Levels{1, 0, 0})
 			tt.Frame()
 			run(tt, 3*time.Second)
 			got := at(tt, 100, 100)
@@ -232,10 +236,10 @@ func TestBackdropBeatNeverShowsThePicturesEdge(t *testing.T) {
 		o.Color = "#ff0000"
 		o.Drift = &BackdropDrift{Period: time.Hour, Scale: 1.08, X: -0.01, Y: -0.015}
 	})
-	a.opts.Drift.Start = tt.Now().Add(-time.Hour) // the far end of its path
+	a.opts.Drift.Start = time.Unix(1_000_000, 0).Add(-time.Hour) // the far end of its path
 	tt.Frame()
 	for _, l := range []levels.Levels{{1, 1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}} {
-		lp.ok, lp.l = true, l
+		lp.set(true, l)
 		tt.Frame()
 		run(tt, 3*time.Second)
 		for _, pt := range [][2]int{{0, 0}, {199, 0}, {0, 199}, {199, 199}, {100, 0}, {100, 199}, {0, 100}, {199, 100}} {
@@ -253,11 +257,11 @@ func TestBackdropBeatNeverShowsThePicturesEdge(t *testing.T) {
 // asked with the time of the frame painted.
 func TestBackdropBeatPaintsItselfAloneAtTheAmbientRate(t *testing.T) {
 	a, tt, lp, probe := beatRig(t, edgeArt{at: 12})
-	lp.ok, lp.l = true, levels.Levels{1, 0, 0}
+	lp.set(true, levels.Levels{1, 0, 0})
 	tt.Frame() // the view is built as the music starts
 	a.builds, a.whole, a.held = 0, 0, 0
 	for _, l := range []levels.Levels{{1, 0, 0}, {0, 1, 0.5}, {0.25, 0.25, 1}, {1, 1, 1}, {0, 0, 0}} {
-		lp.l = l
+		lp.set(lp.ok, l)
 		run(tt, 300*time.Millisecond)
 	}
 	if a.builds != 0 || a.whole != 0 {
@@ -266,7 +270,7 @@ func TestBackdropBeatPaintsItselfAloneAtTheAmbientRate(t *testing.T) {
 	if a.held != 0 {
 		t.Errorf("what the wash holds (Now Playing's whole view) was painted %d times with it", a.held)
 	}
-	if !tt.FramePending() {
+	if !framePending(tt) {
 		t.Error("a wash that follows the audio asks for no further frames")
 	}
 	if len(probe.Asked) == 0 {
@@ -306,7 +310,7 @@ func TestBackdropBeatWithNoSoundIsTheWashAsItWas(t *testing.T) {
 	if len(probe.Asked) != 0 {
 		t.Errorf("a wash with nothing to follow asked for %d frames", len(probe.Asked))
 	}
-	if tt.FramePending() {
+	if framePending(tt) {
 		t.Error("a wash with nothing to follow asks for a frame")
 	}
 }
@@ -318,7 +322,8 @@ func TestBackdropBeatWaitsForSoundWithoutFrames(t *testing.T) {
 	_, tt, lp, probe := beatRig(t, edgeArt{at: 8})
 	rest := edge(tt, false)
 	lp.none = HeardNothing
-	tt.Frame() // the view is built as the track starts loading
+	lp.HeardChanged() // the track starts loading
+	tt.Frame()
 	run(tt, 2*time.Second)
 	if len(probe.Asked) != 0 {
 		t.Errorf("a waiting wash asked for %d frames", len(probe.Asked))
@@ -329,7 +334,7 @@ func TestBackdropBeatWaitsForSoundWithoutFrames(t *testing.T) {
 	if n := len(lp.asked); n < 10 || n > 30 {
 		t.Errorf("a waiting wash looked for sound %d times in 2 s, want about 10 a second", n)
 	}
-	lp.ok, lp.l = true, levels.Levels{0, 1, 0} // no build: the levels come in their own time
+	lp.set(true, levels.Levels{0, 1, 0}) // no build: the levels come in their own time
 	run(tt, 3*time.Second)
 	if got := edge(tt, false) - rest; got < 0.6 {
 		t.Errorf("the wash moved by %.2f once the sound arrived", got)
@@ -341,12 +346,12 @@ func TestBackdropBeatWaitsForSoundWithoutFrames(t *testing.T) {
 func TestBackdropBeatSettlesWhenTheSoundStops(t *testing.T) {
 	_, tt, lp, probe := beatRig(t, edgeArt{at: 8})
 	rest := edge(tt, false)
-	lp.ok, lp.l = true, levels.Levels{1, 1, 1}
+	lp.set(true, levels.Levels{1, 1, 1})
 	tt.Frame()
 	run(tt, 3*time.Second)
 	high := edge(tt, false)
-	lp.ok = false // HeardUnknown: a pause
-	tt.Advance(time.Second / 60)
+	lp.set(false, lp.l) // HeardUnknown: a pause
+	frame60(tt)
 	if got := edge(tt, false); math.Abs(got-high) > 0.7 {
 		t.Errorf("the wash jumped from %.2f to %.2f the frame the sound stopped", high, got)
 	}
@@ -356,8 +361,8 @@ func TestBackdropBeatSettlesWhenTheSoundStops(t *testing.T) {
 	}
 	probe.Asked = nil
 	run(tt, time.Second)
-	if len(probe.Asked) != 0 || tt.FramePending() {
-		t.Errorf("a settled wash asks for frames (%d asked, pending %v)", len(probe.Asked), tt.FramePending())
+	if len(probe.Asked) != 0 || framePending(tt) {
+		t.Errorf("a settled wash asks for frames (%d asked, pending %v)", len(probe.Asked), framePending(tt))
 	}
 }
 
@@ -368,20 +373,25 @@ func TestBackdropBeatFollowsOnlyWhereMotionMayRun(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		stop func(t *testing.T, a *beatApp, lp *levelsPolicy)
+		opts func(*BackdropOpts) // the wash is made with
 	}{
-		{"reduced motion", func(t *testing.T, _ *beatApp, _ *levelsPolicy) { theme.SetReducedMotion(true) }},
-		{"the window hidden", func(t *testing.T, _ *beatApp, lp *levelsPolicy) { lp.SetVisible(false) }},
+		{"reduced motion", func(t *testing.T, _ *beatApp, _ *levelsPolicy) { theme.SetReducedMotion(true) }, nil},
+		{"the window hidden", func(t *testing.T, _ *beatApp, lp *levelsPolicy) { lp.SetVisible(false) }, nil},
 		{"the CPU renderer", func(t *testing.T, _ *beatApp, _ *levelsPolicy) {
 			_, stop := ProbeFrames(false)
 			t.Cleanup(stop)
-		}},
-		{"no policy", func(_ *testing.T, a *beatApp, _ *levelsPolicy) { a.opts.Beat = nil }},
+		}, nil},
+		{"no policy", func(*testing.T, *beatApp, *levelsPolicy) {}, func(o *BackdropOpts) { o.Beat = nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			a, tt, lp, _ := beatRig(t, edgeArt{at: 8})
+			var set []func(*BackdropOpts)
+			if c.opts != nil {
+				set = append(set, c.opts)
+			}
+			a, tt, lp, _ := beatRig(t, edgeArt{at: 8}, set...)
 			rest := edge(tt, false)
 			c.stop(t, a, lp)
-			lp.ok, lp.l = true, levels.Levels{1, 1, 1}
+			lp.set(true, levels.Levels{1, 1, 1})
 			tt.Frame()
 			lp.asked = nil
 			run(tt, 2*time.Second)
@@ -391,7 +401,7 @@ func TestBackdropBeatFollowsOnlyWhereMotionMayRun(t *testing.T) {
 			if got := edge(tt, false); got != rest {
 				t.Errorf("the wash moved from %.2f to %.2f", rest, got)
 			}
-			if tt.FramePending() {
+			if framePending(tt) {
 				t.Error("the wash asks for frames")
 			}
 		})
@@ -403,7 +413,7 @@ func TestBackdropBeatFollowsOnlyWhereMotionMayRun(t *testing.T) {
 func TestBackdropBeatEasesBackWhenMotionIsTurnedOff(t *testing.T) {
 	_, tt, lp, _ := beatRig(t, edgeArt{at: 8})
 	rest := edge(tt, false)
-	lp.ok, lp.l = true, levels.Levels{1, 1, 1}
+	lp.set(true, levels.Levels{1, 1, 1})
 	tt.Frame()
 	run(tt, 3*time.Second)
 	if edge(tt, false)-rest < 0.6 {
@@ -488,3 +498,8 @@ func TestBeatEnvBassRisesFastAndFallsSlowly(t *testing.T) {
 		}
 	}
 }
+
+// framePending reports whether the window will paint again by itself: a frame
+// was asked for, or a paint is due at a rate (Painter.AnimationFrameRate,
+// RepaintAfter), which the tester keeps as a timer.
+func framePending(tt *ui.Tester) bool { return tt.FrameRequested() || tt.Timers() > 0 }

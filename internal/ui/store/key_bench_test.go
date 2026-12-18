@@ -11,7 +11,7 @@ func BenchmarkKeyLookup(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		cl.mu.Lock()
-		e := cl.entryLocked(key, cl.now())
+		e := cl.entryLocked(key)
 		cl.mu.Unlock()
 		if e == nil {
 			b.Fatal("no entry")

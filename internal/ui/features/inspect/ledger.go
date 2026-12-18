@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -37,7 +37,7 @@ type ledgerRow struct {
 	value, copy, note string
 	kind              rowKind
 	// colour is the swatch of a rowColour.
-	colour ui.Color
+	colour style.Color
 	// url is where a rowLink and a rowArt open.
 	url string
 	// group is the section of the ledger the row is in; a change of group
@@ -131,7 +131,7 @@ func rowOf(path string, n *jnode, collapsed bool) ledgerRow {
 	case jString:
 		switch {
 		case hexColour.MatchString(n.text):
-			r.kind, r.colour = rowColour, ui.Hex(n.text)
+			r.kind, r.colour = rowColour, style.Hex(n.text)
 		case isWebLink(n.text):
 			r.kind, r.url = rowLink, n.text
 		case n.text == "":

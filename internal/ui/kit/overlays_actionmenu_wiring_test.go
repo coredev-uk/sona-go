@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -51,8 +52,8 @@ func TestKitItemsOpenTheirMenuWhereTheirMoreButtonDoes(t *testing.T) {
 		{"wide-row card", func(t *testing.T) (*ui.Tester, access.MenuWays) {
 			items := []services.Item{wideItem("1", artPath("1", 1000, 250), "")}
 			st := &WideRowState{}
-			a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-				WideRow(c, st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
+			a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(ctx ItemsCtx) {
+				WideRow(st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
 			})
 			a.load(t, tt, 0)
 			return tt, access.MenuWays{
@@ -79,26 +80,26 @@ type wiringApp struct {
 	title bool // the head's title is a link
 }
 
-func (w *wiringApp) view(c *ui.Context) {
-	theme.Apply(c)
+func (w *wiringApp) view() {
+	theme.Apply()
 	rows := w.rows
-	ui.Column(c).Padding(20).Gap(12).Children(func() {
+	ui.Column().Style(s.Padding(20), s.Gap(12)).Children(func() {
 		// A head: the cover and the name are plain, the button is in its row of
 		// actions.
 		it := rows[0]
 		tgt := ActionTarget{Item: it, Name: it.Name(), Key: it.ID()}
-		head := ui.Row(c.Key("head")).Height(120).Width(480).Gap(16).Padding(8)
+		head := ui.Row().Key("head").Style(s.Height(120), s.Width(480), s.Gap(16), s.Padding(8))
 		head.Children(func() {
-			ui.Box(c.Key("cover")).Size(100, 100).Background(theme.C("hover"))
-			ui.Column(c.Key("text")).Children(func() {
+			ui.Box().Key("cover").Style(s.Width(100), s.Height(100), s.Background(theme.C("hover")))
+			ui.Column().Key("text").Children(func() {
 				var name ui.Element
 				if w.title {
-					name = ui.Link(c.Key("name"), "Head "+it.Name(), "/x")
+					name = ui.Link("Head "+it.Name(), "/x").Key("name")
 				} else {
-					name = ui.Text(c, "Head "+it.Name())
+					name = ui.Text("Head " + it.Name())
 				}
-				ui.Row(c.Key("actions")).Margin(12, 0, 0, 0).Children(func() {
-					w.am.Trigger(c, head, tgt, TriggerOpts{Header: true}, name)
+				ui.Row().Key("actions").Style(s.Margin(12, 0, 0, 0)).Children(func() {
+					w.am.Trigger(head, tgt, TriggerOpts{Header: true}, name)
 				})
 			})
 		})
@@ -106,14 +107,14 @@ func (w *wiringApp) view(c *ui.Context) {
 		for i, r := range rows[1:] {
 			i++
 			t := ActionTarget{Item: r, Name: r.Name(), Key: r.ID()}
-			row := ui.Row(c.Key("row:"+strconv.Itoa(i))).Focusable().Height(40).Width(480).Padding(0, 8).AlignItems(ui.Center).Label(r.Name())
+			row := ui.Row().Key("row:"+strconv.Itoa(i)).Focusable().Style(s.Height(40), s.Width(480), s.Padding(0, 8), s.Align(s.Center)).Label(r.Name())
 			row.Children(func() {
-				ui.Text(c, r.Name()).Grow(1)
-				w.am.Trigger(c, row, t, TriggerOpts{Visible: row.Hovered() || row.FocusWithin(), Select: &w.sel, Index: i})
+				ui.Text(r.Name()).Style(s.Grow(1))
+				w.am.Trigger(row, t, TriggerOpts{Visible: RowHover(row), Select: &w.sel, Index: func() int { return i }})
 			})
 		}
 	})
-	w.am.Popup(c)
+	w.am.Popup()
 }
 
 func TestTriggerWiresTheHeadItBelongsTo(t *testing.T) {
@@ -136,7 +137,7 @@ func TestTriggerWiresTheHeadItBelongsTo(t *testing.T) {
 				Focus: func() { access.FocusByTab(t, tt, "More for Airbag") },
 			})
 			// The cover (no text) is the head's too.
-			tt.RightClickAt(70, 70)
+			tt.RightClickAt(ui.Point{X: 70, Y: 70})
 			tt.Frame()
 			tt.Frame()
 			if m, ok := access.Read(t, tt).OpenMenu(); !ok || m.Label != "More for Airbag" {

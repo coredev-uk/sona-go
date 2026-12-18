@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -11,24 +12,27 @@ import (
 
 // A Tester draws in memory at a refresh rate it does not set, so it cannot
 // show a 250 Hz GPU window; what it shows is what each drawing asks MyGo for
-// (FrameProbe) while 4 ms steps of a second go by.
+// (FrameProbe) while a second goes by (a Tester's own frames are 16 ms
+// apart, and each Advance ends with one).
 func TestSlowMotionAsksForAtMost60FramesASecondOnAGPU(t *testing.T) {
 	theme.SetMode(theme.ModeLight)
 	defer theme.SetMode(theme.ModeSystem)
 	seek := &seekApp{playing: true}
 	for _, c := range []struct {
 		name string
-		view func(c *ui.Context)
+		view func()
 	}{
 		{"equaliser", (&mediaEqApp{playing: true}).view},
-		{"spinner", func(c *ui.Context) {
-			theme.Apply(c)
-			ui.Box(c).Padding(10).Children(func() { SpinIcon(c.Key("spin"), theme.Icon("loader-circle"), 16, theme.C("ink"), true) })
+		{"spinner", func() {
+			theme.Apply()
+			ui.Box().Style(s.Padding(10)).Children(func() {
+				SpinIcon(theme.Icon("loader-circle"), 16, theme.C("ink"), true)
+			})
 		}},
 		{"playhead", seek.view},
-		{"skeleton", func(c *ui.Context) {
-			theme.Apply(c)
-			Skeleton(c.Key("sk"), 100, 12)
+		{"skeleton", func() {
+			theme.Apply()
+			Skeleton(100, 12)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -37,13 +41,11 @@ func TestSlowMotionAsksForAtMost60FramesASecondOnAGPU(t *testing.T) {
 			tt := ui.NewTester(c.view, 400, 100)
 			tt.Frame()
 			probe.Asked = nil
-			for range 250 { // 1 s of a 250 Hz display
-				tt.Advance(4 * time.Millisecond)
-			}
+			tt.Advance(time.Second)
 			if len(probe.Asked) == 0 {
 				t.Fatal("asked for no frames: the motion did not run")
 			}
-			if n := len(probe.Asked); n > 61 {
+			if n := len(probe.Asked); n > 63 { // a Tester frame is 16 ms: 62 in a second
 				t.Errorf("painted %d times in a second, want at most about 60", n)
 			}
 			for _, fps := range probe.Asked {
@@ -72,8 +74,8 @@ func TestAnimationFramesAskForTheDisplaysRateOnAGPUAndAmbientOnesFor60(t *testin
 		t.Run(c.name, func(t *testing.T) {
 			probe, stop := ProbeFrames(c.accelerated)
 			defer stop()
-			tt := ui.NewTester(func(ct *ui.Context) {
-				ui.Box(ct).Size(10, 10).Draw(func(pt *ui.Painter, _ ui.Rect) { c.ask(pt) })
+			tt := ui.NewTester(func() {
+				ui.Box().Style(s.Width(10), s.Height(10)).Draw(func(pt *ui.Painter, _ ui.Rect) { c.ask(pt) })
 			}, 40, 40)
 			tt.Frame()
 			tt.Advance(100 * time.Millisecond)

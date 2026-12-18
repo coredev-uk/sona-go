@@ -1,6 +1,7 @@
 package player
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -217,7 +218,7 @@ func menuMoves(qi, index, userEnd int, auto bool) (next, end bool) {
 	return qi > index+1, qi < userEnd-1
 }
 
-// partsKey is what partsOf reads: the cached parts are valid while it holds.
+// partsKey is what partsOf reads: the queue view is valid while it holds.
 type partsKey struct {
 	version    uint64
 	n, index   int
@@ -227,26 +228,104 @@ type partsKey struct {
 	hasStation bool
 }
 
-// partsCache is partsOf's last answer: the summary, the tools and the list
-// each ask every frame, and the queue changes far less often.
-type partsCache struct {
-	key   partsKey
-	parts queueParts
-	start int
-	valid bool
-}
-
-// queueParts is partsOf, computed once per change of the queue and of what
-// it reads. The result is shared: callers don't change it.
-func (p *player) queueParts(s services.PlaybackState, q services.QueueState) (queueParts, int) {
+// partsKeyOf is the key of the queue as s and q show it.
+func partsKeyOf(s services.PlaybackState, q services.QueueState) partsKey {
 	k := partsKey{version: q.Version, n: len(q.Items), index: s.Index, autoPlay: s.AutoPlay, repeat: s.Repeat}
 	if q.Station != nil {
 		k.station, k.hasStation = *q.Station, true
 	}
-	c := &p.queue.parts
-	if !c.valid || c.key != k {
-		c.parts, c.start = partsOf(s, q)
-		c.key, c.valid = k, true
+	return k
+}
+
+// queueGeom is where the lines of the queue are (by their heights): the drop
+// line and the pointer's gap are placed by it.
+type queueGeom struct {
+	lines []line
+	// rowAt is the line of each queue row, from the current song's.
+	rowAt []int
+	// head is the station's heading line (-1 without), start the current
+	// song's queue index, userEnd where the user's part ends, n the queue's
+	// length.
+	head, start, userEnd, n int
+	// first is the first slot a drop may land in: nothing goes before the
+	// current song (with none, anywhere).
+	first int
+}
+
+func (g *queueGeom) height(i int) float32 { return g.lines[i].height() }
+
+// top is where line i starts in the body.
+func (g *queueGeom) top(i int) float32 { return g.lines[i].y }
+
+// total is the body's height.
+func (g *queueGeom) total() float32 {
+	if len(g.lines) == 0 {
+		return 0
 	}
-	return c.parts, c.start
+	last := len(g.lines) - 1
+	return g.top(last) + g.height(last)
+}
+
+// lineOf is the line of the queue row qi.
+func (g *queueGeom) lineOf(qi int) int { return g.rowAt[qi-g.start] }
+
+// groupOf is the group of queue row qi: 0 the playing song, 1 Next, 2 the
+// station's or AutoPlay's part. The groups are lists of their own, so a row
+// that changes group is built again.
+func (g *queueGeom) groupOf(qi int) int {
+	switch {
+	case qi == g.start:
+		return 0
+	case g.head >= 0 && qi >= g.userEnd:
+		return 2
+	}
+	return 1
+}
+
+// lineAt is the line at body offset off (the last one for an offset below
+// them all).
+func (g *queueGeom) lineAt(off float32) int {
+	i := sort.Search(len(g.lines), func(i int) bool { return g.lines[i].y > off })
+	return max(i-1, 0)
+}
+
+// slotAt is the gap a drop at off (from the body's top) lands in: before a
+// row in its top half, after it in its bottom half, clamped between the
+// current song and the end of the user's part.
+func (g *queueGeom) slotAt(off float32) int {
+	s := g.userEnd
+	for i, l := range g.lines {
+		top, h := g.top(i), g.height(i)
+		if off >= top+h {
+			continue
+		}
+		switch l.kind {
+		case lineRow:
+			s = l.qi + 1
+			if off < top+h/2 {
+				s = l.qi
+			}
+		case lineNow, lineNext:
+			s = g.first
+		}
+		break
+	}
+	return max(g.first, min(g.userEnd, s))
+}
+
+// slotTop is where the gap before queue[slot] is in the body: the top of its
+// row, or of the station's heading where the user's part ends.
+func (g *queueGeom) slotTop(slot int) float32 {
+	for i, l := range g.lines {
+		switch l.kind {
+		case lineNow, lineNext:
+		case lineRow:
+			if l.qi >= slot {
+				return g.top(i)
+			}
+		default:
+			return g.top(i)
+		}
+	}
+	return g.total()
 }

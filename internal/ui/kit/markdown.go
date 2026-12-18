@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -14,16 +15,13 @@ import (
 // the shaped paragraphs while the text, the theme and the width stay, and
 // builds nothing per frame that did not change.
 //
-// Keep one per place that shows Markdown, in its state, and give it the text
-// on each build. It must not be copied.
+// Keep one per place that shows Markdown, in its state, and call View where
+// the text is shown. It must not be copied.
 //
 //	md := kit.NewMarkdown(openURL)
-//	md.View(c, notes)
+//	md.View(notes)
 type Markdown struct {
 	opts markdown.Options
-	// tokens are the theme tokens the look was made from (nil before the
-	// first View): another set is a theme or a mode chosen.
-	tokens *theme.Tokens
 }
 
 // NewMarkdown is a Markdown whose links open through open: a link to an
@@ -48,11 +46,11 @@ func NewMarkdown(open func(url string)) *Markdown {
 // apart from the text by weight rather than by colour (amber means "playing"
 // and nothing else); a link takes the keyboard focus, shows its address in a
 // tooltip and opens with Enter.
-func (m *Markdown) View(c *ui.Context, src string) ui.Element {
-	if tk := theme.Current(); m.tokens != tk {
-		m.opts.Theme, m.tokens = markdownTheme(tk), tk
-	}
-	return markdown.View(c, src, &m.opts)
+func (m *Markdown) View(src string) ui.Element {
+	// The shell makes its content again when the theme changes, so the look
+	// is made from the tokens as the view is made.
+	m.opts.Theme = markdownTheme(theme.Current())
+	return markdown.View(src, &m.opts).Element
 }
 
 // markdownTheme is what the house look sets of MyGo's Markdown theme; the
@@ -76,7 +74,7 @@ func markdownTheme(tk *theme.Tokens) *markdown.Theme {
 		if i < 2 {
 			size = head.Size / body.Size
 		}
-		th.Headings[i] = markdown.HeadingStyle{Size: size, Weight: int(head.Weight), Top: 1.25, Bottom: 0.4}
+		th.Headings[i] = markdown.HeadingStyle{Size: size, Weight: s.Weight(head.Weight), Top: 1.25, Bottom: 0.4}
 	}
 	return th
 }

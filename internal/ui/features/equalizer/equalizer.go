@@ -71,14 +71,11 @@ type equalizer struct {
 	saves   store.Latest[config.Settings]
 
 	// draft is the curve while a fader is held: shown and heard, saved on
-	// release. Main thread.
-	draft *config.Equalizer
-	// held are the faders under the pointer, by ID, with the value they
-	// were last moved to. Main thread.
-	held map[string]float64
+	// release (nil for none).
+	draft *ui.Signal[*config.Equalizer]
 
 	graph graphCache
-	body  pageState
+	body  kit.PageFrame
 }
 
 // New is the equaliser's module.
@@ -100,7 +97,7 @@ func New(env *module.Env) module.Module {
 }
 
 func newEqualizer(env *module.Env, svc backend, supported func() bool) *equalizer {
-	e := &equalizer{env: env, svc: svc, supported: supported, held: map[string]float64{}}
+	e := &equalizer{env: env, svc: svc, supported: supported, draft: ui.NewSignal[*config.Equalizer](nil)}
 	e.preview.Send = func(eq config.Equalizer) { _ = svc.Preview(context.Background(), eq) } // errors are ignored
 	e.saves.Send = e.send
 	return e
@@ -118,15 +115,17 @@ func (e *equalizer) shortcuts() []module.Shortcut {
 	}}
 }
 
-// info is the equaliser's bands, limits and presets, fetched once and kept
-// for the app's lifetime (staleTime and gcTime Infinity).
-func (e *equalizer) info() store.Result[services.EqualizerInfo] {
-	return store.Use(e.env.Queries, keyInfo, e.svc.Info, store.Options{Stale: store.Forever, Keep: store.Forever})
+// infoQuery is the equaliser's bands, limits and presets, fetched once and
+// kept for the app's lifetime (staleTime and gcTime Infinity). Make it in a
+// component.
+func (e *equalizer) infoQuery() *ui.Memo[store.Result[services.EqualizerInfo]] {
+	return store.Query(e.env.Queries, keyInfo, e.svc.Info, store.Options{Stale: store.Forever, Keep: store.Forever})
 }
 
-// settings is Go's settings, as v0.2.0's useSettings.
-func (e *equalizer) settings() store.Result[config.Settings] {
-	return store.Use(e.env.Queries, store.KeySettings, e.svc.Settings, store.Options{Stale: store.Forever})
+// settingsQuery is Go's settings, as v0.2.0's useSettings. Make it in a
+// component.
+func (e *equalizer) settingsQuery() *ui.Memo[store.Result[config.Settings]] {
+	return store.Query(e.env.Queries, store.KeySettings, e.svc.Settings, store.Options{Stale: store.Forever})
 }
 
 // refetch asks again for what failed (the Retry button).
@@ -137,7 +136,7 @@ func (e *equalizer) refetch() {
 // live shows eq at once and sends it to the playing audio: a fader is
 // moving.
 func (e *equalizer) live(eq config.Equalizer) {
-	e.draft = &eq
+	e.draft.Set(&eq)
 	e.preview.Put(eq)
 }
 
@@ -145,7 +144,7 @@ func (e *equalizer) live(eq config.Equalizer) {
 // cached settings change at once, Go's answer replaces them, and a failure
 // asks Go for the real ones again and says so.
 func (e *equalizer) save(s config.Settings, eq config.Equalizer) {
-	e.draft = nil
+	e.draft.Set(nil)
 	s.Audio.Equalizer = eq
 	store.Set(e.env.Queries, store.KeySettings, s)
 	e.saves.Put(s)

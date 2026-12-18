@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // sona returns a copy of Sona's own tokens for one appearance, for a test to
@@ -97,7 +97,7 @@ func TestSpotFloorIsThreeToOneInLightAndDark(t *testing.T) {
 	// A fill 2.3:1 from the ground fails the play disc's 3:1 (WCAG 1.4.11)
 	// in a light theme as in a dark one.
 	light, dark := sona(t, false), sona(t, true)
-	fill := ui.Hex("#d9a13a")
+	fill := style.Hex("#d9a13a")
 	if c := Contrast(fill, light.Color["ground"]); c < 2 || c >= SpotFloor {
 		t.Fatalf("test fill is %.2f:1 on the light ground", c)
 	}

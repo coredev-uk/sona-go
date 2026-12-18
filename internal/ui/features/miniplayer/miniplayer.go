@@ -47,13 +47,24 @@ type mini struct {
 	spans lyricsync.SpanCache // the sung line's lines
 
 	// seek is the seek bar while the user drags it: the position shown,
-	// committed when the pointer lets go.
-	seek     kit.SeekDrag
+	// committed when the pointer lets go (made with the window's content).
+	seek     *kit.SeekDrag
 	announce kit.TrackAnnouncer
-	// menus is the playing song's action menu (playing_menu.go).
-	menus    *kit.ActionMenus
-	notice   *notice
-	noticeID int
+	// win is the window the content is made in (for what a failed command says).
+	win *ui.Context
+	// tick wakes the third line at the next sung line or word, and when the
+	// lyrics' timing offset moves.
+	tick *ui.Signal[int]
+	// menus is the playing song's action menu (playing_menu.go); parts are
+	// the elements of the window that show the playing item, by name.
+	menus *kit.ActionMenus
+	parts map[string]ui.Element
+	// notice is the failed command's message on the third line ("" for
+	// none), noticeID counts them and cancelNotice calls off the timer that
+	// clears it.
+	notice       *ui.Signal[string]
+	noticeID     int
+	cancelNotice func()
 }
 
 // New is the mini player's module.
@@ -78,29 +89,20 @@ func New(env *module.Env) module.Module {
 			Run:      m.toggle,
 		}},
 		Slots: module.Slots{Mini: m.content},
-		Init:  m.init,
 	}
 }
 
 func newMini(env *module.Env) *mini {
-	m := &mini{env: env, now: time.Now}
+	m := &mini{env: env, now: time.Now, parts: map[string]ui.Element{}, notice: ui.NewSignal(""), tick: ui.NewSignal(0)}
 	m.tr = kit.Transport{Play: env.Play, Fail: m.failed}
 	return m
 }
 
-// init follows the per-song timing offset the main window changes, so the
-// sung line moves with it even while the song is paused.
-func (m *mini) init() {
-	lyricsync.Session().OnChange(func() { m.env.Post(func() {}) })
-}
-
 // button is the player bar's Mini player button, among its controls.
-func (m *mini) button(c *ui.Context) {
-	if kit.Button(c.Key("mini"), "", kit.ButtonOpts{
+func (m *mini) button() {
+	kit.Button("", kit.ButtonOpts{
 		Variant: kit.Ghost, Size: kit.SizeSM, Icon: "picture-in-picture-2", A11yLabel: i18n.T("Mini player"), Keys: m.env.KeysOf("miniplayer.toggle"),
-	}).Clicked() {
-		m.toggle()
-	}
+	}).Key("mini").OnClick(m.toggle)
 }
 
 // toggle opens the mini player in place of the main window, or returns from

@@ -25,7 +25,7 @@ func (d *discover) registerPlayers() {
 	})
 	// A video plays alone as the queue, then the video view opens, from the
 	// control that asked, which gets the focus back when it closes.
-	p.RegisterVideo(func(v services.MusicVideo, opener *ui.Handle) {
+	p.RegisterVideo(func(v services.MusicVideo, opener ui.Element) {
 		d.env.Queue.PlayVideos([]services.MusicVideo{v}, 0, func() { d.env.Video.OpenFrom(opener) })
 	})
 	p.Register(services.ItemSong, func(it services.Item) {

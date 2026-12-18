@@ -11,7 +11,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
-// playlistsPage is the Playlists page's view state.
+// playlistsPage is the Playlists page's state that lasts between visits.
 type playlistsPage struct {
 	kit.PageFrame
 	cover coverList
@@ -20,37 +20,38 @@ type playlistsPage struct {
 // playlistsPage is LibraryPlaylistsPage: the header (title, count, the sort
 // control), then the cover grid inside one scroll container that scrolls the
 // header too.
-func (l *library) playlistsPage(c *ui.Context, r *ui.Route) {
-	q := playlistsSpec.parse(r)
+func (l *library) playlistsPage(r *ui.Route) {
+	q := ui.NewMemo(func() listQuery { return playlistsSpec.parse(r) })
 	pg := &l.playlists
 	list := l.playlistList(q)
 
-	subline := ""
-	if list.Total > 0 && !list.Pending() {
-		// translators: {0} is the number of playlists listed.
-		subline = i18n.T("{0, plural, one {# playlist} other {# playlists}}", "0", list.Total)
+	subline := func() string {
+		if list.Total() > 0 && !list.Pending() {
+			// translators: {0} is the number of playlists listed.
+			return i18n.T("{0, plural, one {# playlist} other {# playlists}}", "0", list.Total())
+		}
+		return ""
 	}
-	pg.Scroll(c, q.key(), func(pane *kit.Pane, _ float32) {
-		l.pageHead(c, headOpts{title: i18n.T("Playlists"), count: subline, actions: func() {
-			l.sortSelect(c, playlistsSpec, q)
+	pg.Scroll(func() string { return q.Get().key() }, func(pane *kit.Pane, _ func() float32) {
+		l.pageHead(headOpts{title: i18n.T("Playlists"), count: subline, actions: func() {
+			l.sortSelect(playlistsSpec, q)
 		}})
-		if l.gate(c, gateOpts{
-			total: list.Total, pending: list.Pending(), err: list.Err(), retry: list.Retry, retrying: list.Retrying(),
+		l.gate(gateOpts{
+			total: list.Total, pending: list.Pending, err: list.Err, retry: list.Retry, retrying: list.Retrying,
 			kind: kindPlaylists, frame: kit.FrameCovers,
 			empty: i18n.T("Playlists you make or add in Apple Music appear here after the next sync."),
-		}) {
-			return
-		}
-		coverGrid(l, c, &pg.cover, pane, list, i18n.T("Playlists in your library"), l.playlistTile())
+		}, func() {
+			coverGrid(l, &pg.cover, pane, list, i18n.T("Playlists in your library"), l.playlistTile())
+		})
 	})
 }
 
-// playlistList is the playlists of q in pages of 200 (key `["library",
-// "playlists", sort, desc, page]`).
-func (l *library) playlistList(q listQuery) *listView[services.Playlist] {
-	return usePaged(l, &l.playlists.cover.pager, func(n int) store.Key {
+// playlistList is the playlists of the query q gives in pages of 200 (key
+// `["library", "playlists", sort, desc, page]`).
+func (l *library) playlistList(q *ui.Memo[listQuery]) *listView[services.Playlist] {
+	return usePaged(l, q.Get, l.playlists.cover.pages, func(q listQuery, n int) store.Key {
 		return store.LibraryPlaylists(q.sort, q.desc, n)
-	}, func(ctx context.Context, off, lim int) (listPage[services.Playlist], error) {
+	}, func(ctx context.Context, q listQuery, off, lim int) (listPage[services.Playlist], error) {
 		p, err := l.lib.Playlists(ctx, q.sort, q.desc, off, lim)
 		return listPage[services.Playlist]{p.Items, p.Total}, err
 	})

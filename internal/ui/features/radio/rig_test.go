@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -211,20 +212,21 @@ func newRig(t *testing.T, path string, width, height int, setup ...func(*rig)) *
 		f(rg)
 	}
 	store.Set(env.Queries, store.KeyAuth, services.AuthStatus{State: rg.auth.state})
-	rg.tt = h.Tester(t, func(c *ui.Context) {
+	rg.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen clock never finishes a transition: every input would cost 20 frames
-		ui.Column(c).Fill().Children(func() {
-			rg.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			rg.router.View(func(rt *ui.Route) {
 				switch {
 				case rt.Match(radioPath):
-					rg.r.radioView(c, rt)
+					rg.r.radioView(rt)
 				case rt.Match(stationPath):
-					rg.r.stationView(c, rt)
+					rg.r.stationView(rt)
 				}
 			})
 		})
-		kit.Toaster(c)
-		kit.ConfirmHost(c)
+		kit.Toaster()
+		kit.ConfirmHost()
 	}, width, height)
 	return rg
 }
@@ -278,6 +280,7 @@ func (rg *rig) count(s string) int {
 
 func (rg *rig) click(s string) {
 	rg.t.Helper()
+	rg.frames()
 	if err := rg.tt.Click(s); err != nil {
 		rg.t.Fatalf("click %q: %v (texts %q)", s, err, rg.tt.Texts())
 	}
@@ -324,4 +327,12 @@ func itemsOf(stations ...services.Station) []services.Item {
 		out[i] = stationItemOf(s)
 	}
 	return out
+}
+
+// frames draws the frames a page needs to place what it made in the last one:
+// a list that fits its columns to its width makes its rows a frame after the
+// page that holds it.
+func (rg *rig) frames() {
+	rg.tt.Frame()
+	rg.tt.Frame()
 }

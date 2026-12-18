@@ -98,6 +98,13 @@ func New(env *module.Env) module.Module {
 
 func newLibrary(env *module.Env, lib libraryAPI, play playbackAPI) *library {
 	l := &library{env: env, lib: lib, play: play}
+	l.albums.cover.pager = newPager()
+	l.songs.list.pager = newPager()
+	l.playlists.cover.pager = newPager()
+	l.recent.cover.pager = newPager()
+	l.favourite.list.pager = newPager()
+	l.history.days = ui.NewSignal(historyPageDays)
+	l.artists.query, l.artists.cursor = ui.NewSignal(""), ui.NewSignal("")
 	if env.Surfaces != nil {
 		l.openAccount = env.Surfaces.OpenAccount
 	}
@@ -109,7 +116,7 @@ func (l *library) module() module.Module {
 	title := func(msg func() string) func(*ui.Route) string {
 		return func(*ui.Route) string { return msg() }
 	}
-	route := func(pattern string, msg func() string, build func(*ui.Context, *ui.Route)) module.Route {
+	route := func(pattern string, msg func() string, build func(*ui.Route)) module.Route {
 		return module.Route{Pattern: pattern, Title: title(msg), Build: build}
 	}
 	nav := func(msg func() string, icon, to string, order int) module.NavItem {
@@ -133,7 +140,7 @@ func (l *library) module() module.Module {
 			route(videosPath, videos, l.videosPage),
 			// Made for You is a sidebar section now; an old link (or a saved
 			// last page) opens Home.
-			{Pattern: madeForYou, Title: title(func() string { return "" }), Build: func(*ui.Context, *ui.Route) {
+			{Pattern: madeForYou, Title: title(func() string { return "" }), Build: func(*ui.Route) {
 				l.env.Nav.Replace("/")
 			}},
 			route(favouritePath, favourite, l.favouritePage),
@@ -151,7 +158,7 @@ func (l *library) module() module.Module {
 			nav(playlists, "list-music", playlistsPath, 70),
 		},
 		Actions: l.actions(),
-		Slots:   module.Slots{Activity: l.syncActivity()},
+		Slots:   module.Slots{Activity: l.syncActivity(), SidebarSection: l.announceSync},
 		Init:    l.init,
 	}
 }

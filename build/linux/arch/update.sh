@@ -29,7 +29,7 @@ sha=$(sha256sum "$pkg" | cut -d' ' -f1)
 
 # depends: what nfpm wrote into the package. The nfpm override lists only what
 # Sona links or loads by soname and no package that one of the others already
-# requires (gtk3 brings libepoxy, libegl/libgl and at-spi2-core).
+# requires (gtk4 brings libepoxy and libegl/libgl).
 pkginfo=$(tar --zstd -xOf "$pkg" .PKGINFO)
 mapfile -t depends < <(sed -n 's/^depend = //p' <<<"$pkginfo")
 ((${#depends[@]} > 0)) || { echo "update.sh: $pkg's .PKGINFO has no depend lines" >&2; exit 1; }
@@ -40,7 +40,7 @@ mapfile -t depends < <(sed -n 's/^depend = //p' <<<"$pkginfo")
 optdepends=(
   "gst-plugin-pipewire: native PipeWire audio output (PulseAudio's pulsesink otherwise)"
   "gst-plugins-bad: motion artwork (the H.264 parsers)"
-  "libayatana-appindicator: tray icon (Sona quits when its window closes without one)"
+  "at-spi2-core: screen reader support (the AT-SPI bus GTK 4 talks to)"
   "xdg-utils: handle music:// and other Apple Music links (xdg-mime)"
   "xdg-desktop-portal: file chooser for settings export and import"
   "gnome-keyring: keep the sign-in in the Secret Service (a file in the config directory otherwise)"
@@ -72,11 +72,12 @@ cat >"$out/PKGBUILD" <<EOF
 # contains a Widevine CDM: Sona downloads Google's CDM from Google's servers
 # itself on first start and verifies it.
 #
-# depends: namcap reports gtk3 and the gst-* plugins as "may not be needed".
-# That is a false positive: MyGo loads GTK by soname and GStreamer loads its
-# plugins at run time, so they never appear in the binary's link list. Keep
-# them. gtk3 also provides libepoxy, libegl, libgl and at-spi2-core, which
-# MyGo loads too, so they are not listed again.
+# depends: namcap reports gtk4, vulkan-icd-loader and the gst-* plugins as
+# "may not be needed". That is a false positive: MyGo loads GTK 4 (4.14 or
+# later) and the Vulkan loader by soname and GStreamer loads its plugins at
+# run time, so they never appear in the binary's link list. Keep them. gtk4
+# also provides libepoxy, libegl and libgl, which MyGo loads too, so they are
+# not listed again.
 
 pkgname=sona-bin
 pkgver=$pkgver

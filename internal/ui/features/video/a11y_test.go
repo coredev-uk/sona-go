@@ -23,7 +23,7 @@ func walkLabels(t *testing.T, tt *uitest.Session, limit int) []string {
 }
 
 type a11yNode struct {
-	role  ui.Role
+	role  ui.AccessRole
 	label string
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -156,15 +157,16 @@ func newGeneralRig(t *testing.T, caps services.Capabilities, prepare func(*confi
 	followShell(hn)
 	store.Set(hn.Env.Queries, store.KeyUpdates, up.status) // the updates module's mirror
 	store.Set(hn.Env.Queries, store.KeyCapabilities, caps)
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
-			kit.Toaster(c)
+			kit.Toaster()
 		})
 	}, 1132, 800)
 	g := &generalRig{rig: r, up: up, dt: dt}
@@ -275,7 +277,7 @@ func TestChangingLanguageSavesAndRefetchesEveryQuery(t *testing.T) {
 func TestOpenOnOffersTheRegisteredPagesAndTheChoiceIsWhereSonaOpens(t *testing.T) {
 	g := newGeneralRig(t, linuxCaps(), func(s *config.Settings) { s.Desktop.LastRoute = "/charts"; s.Desktop.ResumeLastRoute = true })
 	*stateOf[func(string) bool](g.s, "seam:hasRoute") = func(p string) bool { return p == "/library/albums" || p == "/library/songs" }
-	g.tt.Drain()
+	g.remake()
 	g.choose("start-page", "Songs")
 	g.until("start page", func() bool {
 		d := g.saved().Desktop
@@ -305,7 +307,7 @@ func TestOpenOnOffersThePageYouWereLastOnAndSavesItAsResume(t *testing.T) {
 		s.Desktop.LastRoute = "/library/songs"
 	})
 	*stateOf[func(string) bool](g.s, "seam:hasRoute") = func(p string) bool { return p == "/library/albums" || p == "/library/songs" }
-	g.tt.Drain()
+	g.remake()
 	g.until("page and summary", g.tt.Shows("Songs", "Opens on Songs"))
 	g.choose("start-page", "The page you were last on")
 	g.until("resume saved", func() bool {
@@ -451,7 +453,7 @@ func TestWindowSizeFigureIsInInk(t *testing.T) {
 	g.tt.Until("size", g.tt.Shows("Sona opens at the size you left it: 1280 × 800."))
 	g.reveal("window-size")
 	ink, muted := theme.C("ink"), theme.C("ink-muted")
-	closest := func(r ui.Rect, c ui.Color) float64 {
+	closest := func(r ui.Rect, c style.Color) float64 {
 		img := g.tt.Image()
 		s := float64(img.Bounds().Dx()) / 1132 // the rig's width
 		best := 1e9
@@ -913,7 +915,7 @@ func TestUpdateDownloadBarFitsBesideItsActions(t *testing.T) {
 	for _, width := range []int{1132, 640, 520} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			g := newGeneralRig(t, linuxCaps(), nil)
-			g.tt.SetSize(width, 800)
+			g.tt.Resize(float32(width), float32(800))
 			store.Set(g.h.Env.Queries, store.KeyUpdates, installing)
 			g.until("downloading", g.tt.Shows("Downloading…"))
 			g.toEnd()

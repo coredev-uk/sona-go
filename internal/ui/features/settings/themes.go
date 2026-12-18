@@ -2,13 +2,16 @@ package settings
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/keepfocus"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
@@ -172,176 +175,220 @@ func problemsText(ps []theme.Problem) string {
 	return text
 }
 
-// themeGallery is the choice of theme as cards, all in view at once: radio
-// buttons, so Tab reaches the chosen one and the arrow keys choose (each
-// choice saves at once). The built-ins come first, then the user's files:
-// a valid file as a card of its own, a refused one as a disabled card that
-// says why, a refused edit of a good file as the good version's card with a
-// note. It returns the group, which Find focuses.
-func (s *settings) themeGallery(c *ui.Context, disabled bool) ui.Element {
-	active := theme.Active()
+// galleryItem is one child of the gallery: a heading, a card (a theme, or the
+// earlier version of a file whose edit was refused) or the card of a refused
+// file. Comparable, so the gallery's list is made again only for what
+// changed.
+type galleryItem struct {
+	Heading     string // set for a heading
+	First       bool   // the heading that opens the gallery
+	Theme       *theme.Theme
+	Hint, Only  string
+	Description string // a refused edit's problems
+	File        string // a refused file with no earlier version
+	Problems    string
+}
+
+func (g galleryItem) key() string {
+	switch {
+	case g.Heading != "":
+		return "heading:" + g.Heading
+	case g.Theme != nil:
+		return "card:" + g.Theme.ID
+	}
+	return "refused:" + g.File
+}
+
+// galleryItems is what the gallery lists now: the built-ins first, then the
+// user's files: a valid file as a card of its own, a refused one as a
+// disabled card that says why, a refused edit of a good file as the good
+// version's card with a note.
+func galleryItems() []galleryItem {
 	all := theme.Themes()
 	entries := theme.UserEntries()
 	byFile := map[string]theme.UserEntry{}
 	for _, e := range entries {
 		byFile[e.File] = e
 	}
-	// A pinned theme draws its own look; the others the appearance now.
-	dark := theme.Dark()
-	sel, changed := active.ID, false
-	card := func(t *theme.Theme, hint, only, description string) {
-		if s.themeCard(c, &sel, t, hint, only, description, dark, disabled) {
-			changed = true
-		}
-	}
-	group := ui.RadioGroup(c.Key("themes"), func() {
-		heading := func(key, text string, first bool) {
-			top := float32(12)
-			if first {
-				top = 0
-			}
-			ui.Column(c.Key(key)).FillWidth().Padding(top, 0, 0, 0).Children(func() {
-				theme.Text(c, text, "label").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(4)
-			})
-		}
-		heading("sona", i18n.T("Sona's Own"), true)
-		for _, t := range all {
-			if t.Builtin && sonaThemes[t.ID] {
-				hint, only := themeHint(t)
-				card(t, hint, only, "")
-			}
-		}
-		heading("community", i18n.T("Community Palettes"), false)
-		for _, t := range all {
-			if t.Builtin && !sonaThemes[t.ID] {
-				hint, only := themeHint(t)
-				card(t, hint, only, "")
-			}
-		}
-		if len(entries) > 0 {
-			heading("yours", i18n.T("Your Themes"), false)
-		}
-		for _, t := range all {
-			if t.Builtin {
-				continue
-			}
+	items := []galleryItem{{Heading: i18n.T("Sona's Own"), First: true}}
+	for _, t := range all {
+		if t.Builtin && sonaThemes[t.ID] {
 			hint, only := themeHint(t)
-			description := ""
-			if e := byFile[t.File]; e.Kept {
-				hint = i18n.T("Your last edit was refused. This earlier version stays.")
-				description = problemsText(e.Problems)
-			}
-			card(t, hint, only, description)
+			items = append(items, galleryItem{Theme: t, Hint: hint, Only: only})
 		}
-		for _, e := range entries {
-			if e.Theme == nil {
-				s.refusedCard(c, e)
-			}
-		}
-	}).Row().Wrap().AlignItems(ui.Stretch).FillWidth().Gap(themeCardGap).Label(i18n.T("Theme"))
-	if changed && sel != active.ID {
-		next := sel
-		s.save(func(n *config.Settings) { n.ThemeID = next })
 	}
-	return group
+	items = append(items, galleryItem{Heading: i18n.T("Community Palettes")})
+	for _, t := range all {
+		if t.Builtin && !sonaThemes[t.ID] {
+			hint, only := themeHint(t)
+			items = append(items, galleryItem{Theme: t, Hint: hint, Only: only})
+		}
+	}
+	if len(entries) > 0 {
+		items = append(items, galleryItem{Heading: i18n.T("Your Themes")})
+	}
+	for _, t := range all {
+		if t.Builtin {
+			continue
+		}
+		hint, only := themeHint(t)
+		description := ""
+		if e := byFile[t.File]; e.Kept {
+			hint = i18n.T("Your last edit was refused. This earlier version stays.")
+			description = problemsText(e.Problems)
+		}
+		items = append(items, galleryItem{Theme: t, Hint: hint, Only: only, Description: description})
+	}
+	for _, e := range entries {
+		if e.Theme == nil {
+			items = append(items, galleryItem{File: e.File, Problems: problemsText(e.Problems)})
+		}
+	}
+	return items
+}
+
+// activeTheme is the ID of the theme drawn now, followed (the look changes
+// with the theme).
+func activeTheme() string {
+	theme.CurrentLook()
+	return theme.Active().ID
+}
+
+// themeGallery is the choice of theme as cards, all in view at once: radio
+// buttons, so Tab reaches the chosen one and the arrow keys choose (each
+// choice saves at once). The cards follow the user's files as they change
+// (a card is made again only when its own entry did), and the choice is
+// kept in a signal that follows the theme in use, so the focus stays on
+// the card chosen. It returns the group, which Find focuses.
+func (s *settings) themeGallery(off func() bool) ui.Element {
+	items := ui.NewMemoFunc(func() []galleryItem {
+		theme.CurrentLook()
+		return galleryItems()
+	}, slices.Equal)
+	sel := bound(activeTheme)
+	chosen := func() {
+		if next := sel.Peek(); next != theme.Active().ID {
+			s.save(func(n *config.Settings) { n.ThemeID = next })
+		}
+	}
+	return ui.RadioGroup(func() {
+		ui.For(items, galleryItem.key, func(it galleryItem) {
+			switch {
+			case it.Heading != "":
+				top := float32(12)
+				if it.First {
+					top = 0
+				}
+				ui.Column().Style(style.Width(style.Fill), style.Padding(top, 0, 0, 0)).Children(func() {
+					theme.Text(it.Heading, "label").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(4)
+				})
+			case it.Theme != nil:
+				s.themeCard(sel, it, off, chosen)
+			default:
+				s.refusedCard(it.File, it.Problems)
+			}
+		})
+	}).Key("themes").
+		Style(style.Direction(style.Horizontal), style.Wrap(true), style.Align(style.Stretch), style.Width(style.Fill), style.Gap(themeCardGap)).Label(i18n.T("Theme"))
 }
 
 // themeCard is one theme: its picture, its name (with a check when it is the
 // chosen one, which the ring says too: the ring alone would leave the choice
-// to colour) and its line. It reports a click or key that chose it.
-func (s *settings) themeCard(c *ui.Context, sel *string, t *theme.Theme, hint, only, description string, dark, disabled bool) bool {
+// to colour) and its line. chosen runs when a click or key chose it.
+func (s *settings) themeCard(sel *ui.Signal[string], it galleryItem, disabled func() bool, chosen func()) {
+	t := it.Theme
 	tk := theme.Current()
-	checked := *sel == t.ID
+	checked := func() bool { return sel.Get() == t.ID }
 	name := themeName(t)
-	spoken := i18n.Meta(hint, only)
-	if description != "" {
-		spoken += ". " + description
+	spoken := i18n.Meta(it.Hint, it.Only)
+	if it.Description != "" {
+		spoken += ". " + it.Description
 	}
-	r := ui.RadioBase(c.Key("card:"+t.ID), sel, t.ID).Width(themeCardWidth).Padding(8).Column().Gap(8).AlignItems(ui.Stretch).
-		Radius(tk.Radius["lg"]).Background(theme.C("surface")).Label(name).Description(spoken).Cursor(ui.CursorPointer)
-	switch {
-	case disabled:
-		r.Disabled(true).Opacity(0.5)
-	case r.Hovered():
-		r.Background(theme.C("hover"))
-	}
-	if checked {
-		r.Shadow(0, 0, 0, 2, theme.C("ink"))
-	}
+	ring := style.BoxShadow{Spread: 2, Color: theme.C("ink")}
+	hover := theme.C("hover")
+	r := ui.RadioBase(sel, t.ID).Key("card:"+t.ID).Style(style.Width(themeCardWidth), style.Padding(8), style.Direction(style.Vertical), style.Gap(8), style.Align(style.Stretch), style.Radius(tk.Radius["lg"]), style.Background(theme.C("surface")), style.Cursor(style.CursorPointer),
+		style.Dynamic(func() style.Attr {
+			var a []style.Attr
+			if disabled() {
+				a = append(a, style.Opacity(0.5))
+			} else {
+				a = append(a, style.Hover(style.Background(hover)))
+			}
+			if checked() {
+				a = append(a, style.Shadow(ring))
+			}
+			return style.Of(a...)
+		})).Label(name).Description(spoken).Disabled(disabled).OnChange(chosen)
+	keepfocus.Mark(r, "settings.theme."+t.ID)
 	r.Children(func() {
-		look := dark
+		look := theme.Dark()
 		if pd, pinned := t.Pinned(); pinned {
 			look = pd
 		}
-		shown := t
-		if checked {
-			shown = t.WithAccent(theme.ActiveAccent())
-		}
-		kit.ThemePreview(c.Key("picture"), shown.Tokens(look))
-		ui.Column(c.Key("words")).FillWidth().Padding(0, 2, 2, 2).Gap(2).Children(func() {
-			ui.Row(c.Key("name")).Gap(4).AlignItems(ui.Center).Children(func() {
-				if checked {
-					ui.Icon(c.Key("check"), theme.Icon("check")).FontSize(14).TextColor(theme.C("ink")).Shrink(0)
-				}
-				weight := 500
-				if checked {
-					weight = 600
-				}
-				theme.Text(c, name, "ui").FontWeight(weight).TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
+		// The picture of the chosen theme shows its accent.
+		ui.Show(checked, func() { kit.ThemePreview(t.WithAccent(theme.ActiveAccent()).Tokens(look)) }, func() { kit.ThemePreview(t.Tokens(look)) })
+		ui.Column().Key("words").Style(style.Width(style.Fill), style.Padding(0, 2, 2, 2), style.Gap(2)).Children(func() {
+			ui.Row().Key("name").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+				ui.Show(checked, func() {
+					ui.Icon(theme.Icon("check")).Key("check").Style(style.FontSize(14), style.TextColor(theme.C("ink")), style.NoShrink(true))
+				})
+				theme.Text(name, "ui").Style(style.Dynamic(func() style.Attr {
+					if checked() {
+						return style.FontWeight(600)
+					}
+					return style.FontWeight(500)
+				}), style.TextColor(theme.C("ink")), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
-			theme.Text(c.Key("hint"), hint, "secondary").TextColor(theme.C("ink-muted"))
-			if only != "" {
-				theme.Text(c.Key("only"), only, "secondary").TextColor(theme.C("ink-muted"))
+			theme.Text(it.Hint, "secondary").Style(style.TextColor(theme.C("ink-muted")))
+			if it.Only != "" {
+				theme.Text(it.Only, "secondary").Style(style.TextColor(theme.C("ink-muted")))
 			}
-			if description != "" {
-				theme.Text(c.Key("problems"), description, "secondary").TextColor(theme.C("ink-muted"))
+			if it.Description != "" {
+				theme.Text(it.Description, "secondary").Style(style.TextColor(theme.C("ink-muted")))
 			}
 		})
 	})
-	return r.Changed()
 }
 
 // refusedCard is a theme file that was refused and has no earlier good
 // version: a disabled card with the file's name and why it can't be used.
-func (s *settings) refusedCard(c *ui.Context, e theme.UserEntry) {
-	text := problemsText(e.Problems)
-	none := ""
-	r := ui.RadioBase(c.Key("refused:"+e.File), &none, "refused:"+e.File).FillWidth().Padding(12).Gap(10).AlignItems(ui.Start).
-		Radius(theme.Current().Radius["lg"]).Background(theme.C("danger-wash")).Border(1, theme.C("danger-line")).
-		Label(e.File).Description(text).Disabled(true)
-	r.Children(func() {
-		ui.Icon(c.Key("icon"), theme.Icon("triangle-alert")).FontSize(16).TextColor(theme.C("danger")).Shrink(0).Margin(2, 0, 0, 0)
-		ui.Column(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			theme.Text(c, e.File, "ui").FontWeight(500).TextColor(theme.C("ink")).SingleLine()
-			theme.Text(c.Key("problems"), text, "secondary").TextColor(theme.C("ink"))
+func (s *settings) refusedCard(file, text string) {
+	none := ui.NewSignal("")
+	ui.RadioBase(none, "refused:"+file).Key("refused:"+file).Style(style.Width(style.Fill), style.Padding(12), style.Gap(10), style.Align(style.Start), style.Radius(theme.Current().Radius["lg"]), style.Background(theme.C("danger-wash")), style.BorderWidth(1), style.BorderColor(theme.C("danger-line"))).
+		Label(file).Description(text).Disabled(true).Children(func() {
+		ui.Icon(theme.Icon("triangle-alert")).Key("icon").Style(style.FontSize(16), style.TextColor(theme.C("danger")), style.NoShrink(true), style.Margin(2, 0, 0, 0))
+		ui.Column().Key("words").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			theme.Text(file, "ui").Style(style.FontWeight(500), style.TextColor(theme.C("ink")), style.SingleLine(true))
+			theme.Text(text, "secondary").Style(style.TextColor(theme.C("ink")))
 		})
 	})
 }
 
 // themeFallbackNote says that the chosen theme is not there: its file is gone
 // or refused, and Sona's own shows until it is back.
-func themeFallbackNote(c *ui.Context) {
-	if want := theme.Requested(); want != theme.Active().ID {
-		ui.Row(c.Key("fallback")).Gap(6).AlignItems(ui.Start).Margin(6, 0, 0, 0).MaxWidth(rowTextWidth).Role(ui.RoleStatus).Children(func() {
-			ui.Icon(c.Key("icon"), theme.Icon("circle-alert")).FontSize(14).TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0).Shrink(0)
-			theme.Text(c, i18n.T("The theme “{id}” isn't available, so Sona's own is showing. It comes back with its file.", "id", want), "secondary").
-				TextColor(theme.C("ink-muted")).Shrink(1).MinWidth(0)
-		})
+func themeFallbackNote() {
+	missing := func() bool {
+		theme.CurrentLook()
+		return theme.Requested() != theme.Active().ID
 	}
+	ui.Show(missing, func() {
+		want := theme.Requested()
+		ui.Row().Key("fallback").Style(style.Gap(6), style.Align(style.Start), style.Margin(6, 0, 0, 0), style.MaxWidth(rowTextWidth)).Role(ui.RoleStatus).Children(func() {
+			ui.Icon(theme.Icon("circle-alert")).Key("icon").Style(style.FontSize(14), style.TextColor(theme.C("ink-muted")), style.Margin(2, 0, 0, 0), style.NoShrink(true))
+			theme.Text(i18n.T("The theme “{id}” isn't available, so Sona's own is showing. It comes back with its file.", "id", want), "secondary").
+				Style(style.TextColor(theme.C("ink-muted")), style.Shrink(1), style.MinWidth(0))
+		})
+	})
 }
 
 // themesFolderRow says where theme files go and opens the folder.
-func (s *settings) themesFolderRow(c *ui.Context) {
+func (s *settings) themesFolderRow() {
 	folder := s.themeService().Folder()
-	s.row(c, rowOpts{
+	s.row(rowOpts{
 		ID: "themes-folder", Title: i18n.T("Your own themes"),
 		Desc: i18n.T("Put a theme file, a .json, in {folder}. It shows here, and an edit shows as you save it.", "folder", folder), Ink: folder,
 	}, func() ui.Element {
-		b := kit.Button(c.Key("open"), i18n.T("Open themes folder"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "folder-open"})
-		if b.Clicked() {
-			s.openThemesFolder()
-		}
-		return b
+		return kit.Button(i18n.T("Open themes folder"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "folder-open"}).OnClick(s.openThemesFolder)
 	})
 }
 

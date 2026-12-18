@@ -2,7 +2,9 @@ package playlist
 
 import (
 	"context"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -110,45 +112,66 @@ func coverHint(o services.CoverOption) string {
 // playlist, then the choice of a new image. A choice applies at once, on
 // every surface that shows the playlist, so the dialog has no Save: Done
 // closes it.
-func (p *playlists) coverDialog(c *ui.Context) {
-	d := &p.dialogs
-	s := d.s
-	q := p.covers(s.id)
-	title := i18n.T("Playlist Cover")
-	// Where the cover lives is part of the choice: a notice says it before the
-	// tiles, and the dialog is described by it, so a screen reader hears it on
-	// arrival.
+func (p *playlists) coverDialog() {
+	p.dialog(slotCover, func() kit.DialogOpts {
+		return kit.DialogOpts{
+			Title: i18n.T("Playlist Cover"), Description: coverNoticeText(), HideHeader: true, MaxWidth: coverDialogW, Padding: 24, Gap: 20,
+		}
+	}, p.coverContent)
+}
+
+// coverNoticeText says where the cover lives, which is part of the choice: a
+// notice says it before the tiles, and the dialog is described by it, so a
+// screen reader hears it on arrival.
+func coverNoticeText() string {
 	// translators: Notice at the top of the playlist cover picker: the chosen cover is kept on this computer only; Apple Music and the user's other devices do not get it.
-	notice := i18n.T("Only in Sona: Apple Music can't keep covers set here.")
-	kit.Dialog(c.Key("playlist-dialog"), &d.open, kit.DialogOpts{
-		Title: title, Description: notice, HideHeader: true, MaxWidth: coverDialogW, Padding: 24, Gap: 20,
-	}, func() {
-		dialogHeader(c, title, "", false)
-		kit.InfoLine(c.Key("only-in-sona"), notice)
-		switch {
-		case q.HasData:
-			p.coverChoices(c, q.Data)
-			p.coverUpload(c, q.Data)
-		case q.Err != nil:
-			ui.Column(c.Key("failed")).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-				theme.Text(c.Key("message"), i18n.T("Couldn't load the covers. {reason}", "reason", i18n.ErrorText(services.CodeOf(q.Err))), "secondary").
-					TextColor(theme.C("ink-muted")).Role(ui.RoleStatus)
-				if kit.Button(c.Key("retry"), i18n.T("Try again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).Clicked() {
-					p.env.Queries.Invalidate(keyCovers(s.id))
-				}
+	return i18n.T("Only in Sona: Apple Music can't keep covers set here.")
+}
+
+// coverPhase is what the picker shows of the covers it asked for.
+type coverPhase int
+
+const (
+	coverLoading coverPhase = iota
+	coverFailed
+	coverReady
+)
+
+func (p *playlists) coverContent() {
+	d := &p.dialogs
+	id := d.s.id
+	q := ui.NewMemoFunc(func() store.Result[services.PlaylistCovers] { return p.covers(id) }, nil)
+	phase := ui.NewMemo(func() coverPhase {
+		switch r := q.Get(); {
+		case r.HasData:
+			return coverReady
+		case r.Err != nil:
+			return coverFailed
+		}
+		return coverLoading
+	})
+	dialogHeader(i18n.T("Playlist Cover"), "", false)
+	kit.InfoLine(coverNoticeText())
+	ui.DynamicOn(phase.Get, func(ph coverPhase) {
+		switch ph {
+		case coverReady:
+			p.coverChoices(q)
+			p.coverUpload(q)
+		case coverFailed:
+			ui.Column().Key("failed").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Start)).Children(func() {
+				theme.Text(func() string {
+					return i18n.T("Couldn't load the covers. {reason}", "reason", i18n.ErrorText(services.CodeOf(q.Get().Err)))
+				}, "secondary").Key("message").Style(style.TextColor(theme.C("ink-muted"))).Role(ui.RoleStatus)
+				kit.Button(i18n.T("Try again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM}).Key("retry").OnClick(func() {
+					p.env.Queries.Invalidate(keyCovers(id))
+				})
 			})
 		default:
-			theme.Text(c.Key("loading"), i18n.T("Loading covers…"), "secondary").TextColor(theme.C("ink-muted")).Role(ui.RoleStatus)
+			theme.Text(i18n.T("Loading covers…"), "secondary").Key("loading").Style(style.TextColor(theme.C("ink-muted"))).Role(ui.RoleStatus)
 		}
-		kit.DialogFooter(c, &d.open, false, func() {
-			if kit.Button(c.Key("done"), i18n.T("Done"), kit.ButtonOpts{}).Clicked() {
-				d.open = false
-			}
-		})
-		if d.coverSaid != "" {
-			c.Announce(d.coverSaid)
-			d.coverSaid = ""
-		}
+	})
+	kit.DialogFooter(d.opens[slotCover], false, func() {
+		kit.Button(i18n.T("Done"), kit.ButtonOpts{}).Key("done").OnClick(d.closeAll)
 	})
 }
 
@@ -156,73 +179,107 @@ func (p *playlists) coverDialog(c *ui.Context) {
 // its name under it and a ring and a check on the chosen one (more than the
 // ring's colour says it). Where Apple made the playlist no cover, a line
 // says why its designs are not there.
-func (p *playlists) coverChoices(c *ui.Context, data services.PlaylistCovers) {
+func (p *playlists) coverChoices(q *ui.Memo[store.Result[services.PlaylistCovers]]) {
 	d := &p.dialogs
-	tk := theme.Current()
-	current := data.Current
-	if d.coverPick != "" {
-		current = d.coverPick
+	win := ui.Current().Size()
+	options := ui.NewMemoFunc(func() []services.CoverOption {
+		o := q.Get().Data.Options
+		d.nav.Count, d.nav.Columns = len(o), coverColumnsIn(win.Get().Width)
+		return o
+	}, nil)
+	// current is the cover in force: the one just chosen until its answer
+	// comes, else the one the playlist has.
+	current := func() string {
+		if pick := d.coverPick.Get(); pick != "" {
+			return pick
+		}
+		return q.Get().Data.Current
 	}
-	d.nav.Count, d.nav.Columns = len(data.Options), coverColumnsIn(c)
-	ui.Scroll(c.Key("scroll")).FillWidth().MaxHeight(listMaxHeight(c, 720, coverChrome)).Children(func() {
-		ui.Row(c.Key("covers")).FillWidth().Wrap().Gap(coverGapPx).Padding(coverRing).Role(ui.RoleRadioGroup).Label(i18n.T("Cover")).Children(func() {
-			for i, o := range data.Options {
-				chosen := o.ID == current
-				label := coverLabel(o)
-				tile := ui.ButtonBase(c.Key("option:" + o.ID)).Column().Width(coverTileW).Gap(6).AlignItems(ui.Center).
-					Radius(tk.Radius["md"]).Cursor(ui.CursorPointer).Role(ui.RoleRadio).Checked(chosen).Label(label).Description(coverHint(o))
-				// The first stop is the chosen cover, once the dialog is in.
-				if chosen && !d.focused && d.age >= 2 {
-					d.focused = true
-					tile.Focus()
-				}
-				tile.Children(func() {
-					ring := ui.Box(c.Key("frame")).Size(coverTileW, coverTileW).Padding(coverFrame-2).Radius(tk.Radius["lg"]).
-						Border(2, ui.Transparent)
-					if chosen {
-						ring.Border(2, theme.C("ink"))
-					} else if tile.Hovered() {
-						ring.Border(2, theme.C("control-line"))
-					}
-					ring.Children(func() {
-						kit.Artwork(c.Key("art"), p.env.Art, o.Art.Medium, coverTileW-2*coverFrame, kit.ArtOpts{Edge: true})
-					})
-					ui.Row(c.Key("name")).Gap(4).AlignItems(ui.Center).MaxWidth(coverTileW).Children(func() {
-						t := tk.Type["secondary"]
-						if chosen {
-							ui.Icon(c.Key("check"), theme.Icon("check")).FontSize(14).TextColor(theme.C("ink")).Shrink(0)
-						}
-						lbl := ui.Text(c.Key("label"), label).FontSize(t.Size).FixedLineHeight(t.LineHeight).SingleLine()
-						if chosen {
-							lbl.FontWeight(600).TextColor(theme.C("ink"))
-						} else {
-							lbl.FontWeight(int(t.Weight)).TextColor(theme.C("ink-muted"))
-						}
-					})
-				})
-				d.nav.Claim(tile, i)
-				if tile.Clicked() && !d.busy {
-					p.chooseCover(o, label)
-					c.Invalidate()
-				}
-				d.nav.Keys(tile, i, nil)
+	currentNow := func() string {
+		if pick := d.coverPick.Peek(); pick != "" {
+			return pick
+		}
+		return q.Peek().Data.Current
+	}
+	hasDesigns := ui.NewMemo(func() bool {
+		for _, o := range q.Get().Data.Options {
+			if o.Kind == "pattern" {
+				return true
 			}
+		}
+		return false
+	})
+	ui.ScrollView().Key("scroll").Style(style.Width(style.Fill), style.MaxHeight(listMaxHeight(720, coverChrome))).Children(func() {
+		ui.Row().Key("covers").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(coverGapPx), style.Padding(coverRing)).Role(ui.RoleRadioGroup).Label(i18n.T("Cover")).Children(func() {
+			ui.For(options, func(o services.CoverOption) string { return o.ID }, func(o services.CoverOption) {
+				p.coverTile(o, options, current, currentNow)
+			})
 		})
 	})
-	d.nav.Tick(c)
-	for _, o := range data.Options {
-		if o.Kind == "pattern" {
-			return
-		}
-	}
-	theme.Text(c.Key("no-designs"), i18n.T("Apple Music's designs show once it makes this playlist's cover: when the playlist has songs and no photo of its own."), "secondary").
-		TextColor(theme.C("ink-muted"))
+	ui.Show(func() bool { return !hasDesigns.Get() }, func() {
+		theme.Text(i18n.T("Apple Music's designs show once it makes this playlist's cover: when the playlist has songs and no photo of its own."), "secondary").Key("no-designs").
+			Style(style.TextColor(theme.C("ink-muted")))
+	})
 }
 
-// coverColumnsIn is how many tiles fit across the dialog's content in the
-// window c draws: four unless the window is narrower than the dialog.
-func coverColumnsIn(c *ui.Context) int {
-	w, _ := c.Size()
+// coverTile is the radio button of cover option o among options.
+func (p *playlists) coverTile(o services.CoverOption, options *ui.Memo[[]services.CoverOption], current, now func() string) {
+	d := &p.dialogs
+	tk := theme.Current()
+	label := coverLabel(o)
+	chosen := func() bool { return current() == o.ID }
+	at := func() int {
+		return slices.IndexFunc(options.Get(), func(x services.CoverOption) bool { return x.ID == o.ID })
+	}
+	hovered := ui.NewSignal(false)
+	tile := ui.ButtonBase().Key("option:"+o.ID).Style(style.Direction(style.Vertical), style.Width(coverTileW), style.Gap(6), style.Align(style.Center),
+		style.Radius(tk.Radius["md"]), style.Cursor(style.CursorPointer)).Role(ui.RoleRadio).Checked(chosen).Label(label).Description(coverHint(o))
+	tile.OnHover(func(in bool) { hovered.Set(in) })
+	// The first stop is the chosen cover, once the dialog is in.
+	if !d.focused && now() == o.ID {
+		d.focused = true
+		tile.AutoFocus()
+	}
+	tile.Children(func() {
+		ink, line := theme.C("ink"), theme.C("control-line")
+		ui.Box().Key("frame").Style(style.Width(coverTileW), style.Height(coverTileW), style.Padding(coverFrame-2), style.Radius(tk.Radius["lg"]), style.BorderWidth(2),
+			style.BorderColor(func() style.Color {
+				switch {
+				case chosen():
+					return ink
+				case hovered.Get():
+					return line
+				}
+				return style.Transparent
+			})).Children(func() {
+			kit.Artwork(p.env.Art, o.Art.Medium, coverTileW-2*coverFrame, kit.ArtOpts{Edge: true}).Key("art")
+		})
+		ui.Row().Key("name").Style(style.Gap(4), style.Align(style.Center), style.MaxWidth(coverTileW)).Children(func() {
+			ui.Show(chosen, func() {
+				ui.Icon(theme.Icon("check")).Key("check").Style(style.FontSize(14), style.TextColor(ink), style.NoShrink(true))
+			})
+			t := tk.Type["secondary"]
+			ui.Text(label).Key("label").Style(style.FontSize(t.Size), style.FixedLineHeight(t.LineHeight), style.SingleLine(true),
+				style.Dynamic(func() style.Attr {
+					if chosen() {
+						return style.Of(style.FontWeight(600), style.TextColor(ink))
+					}
+					return style.Of(style.FontWeight(int(t.Weight)), style.TextColor(theme.C("ink-muted")))
+				}))
+		})
+	})
+	d.nav.Claim(tile, at)
+	tile.OnClick(func() {
+		if !d.busy.Get() {
+			p.chooseCover(o, label)
+		}
+	})
+	d.nav.Keys(tile, at, nil)
+}
+
+// coverColumnsIn is how many tiles fit across the dialog's content in a
+// window w wide: four unless the window is narrower than the dialog.
+func coverColumnsIn(w float32) int {
 	inner := min(coverDialogW, max(w-32, 0)) - 2*24 - 2*coverRing - 2
 	return max(1, min(coverColumns, int((inner+coverGapPx)/(coverTileW+coverGapPx))))
 }
@@ -230,63 +287,66 @@ func coverColumnsIn(c *ui.Context) int {
 // coverUpload is the choice of an image from a file, with the limits it
 // has to meet beside it, and the way to delete the one kept. Where the
 // platform has no file chooser it says so instead of showing a dead button.
-func (p *playlists) coverUpload(c *ui.Context, data services.PlaylistCovers) {
+func (p *playlists) coverUpload(q *ui.Memo[store.Result[services.PlaylistCovers]]) {
 	d := &p.dialogs
-	hasUpload := false
-	for _, o := range data.Options {
-		hasUpload = hasUpload || o.Kind == "upload"
-	}
-	limits := i18n.T("JPEG or PNG, up to {maxMiB} MB and {maxMpx} megapixels, at least {minEdge} px wide and tall. Sona crops it to a square from the centre.",
-		"maxMiB", data.Limits.MaxBytes>>20, "maxMpx", data.Limits.MaxMpx, "minEdge", data.Limits.MinEdge)
-	ui.Column(c.Key("upload")).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-		if !data.CanUpload {
-			theme.Text(c.Key("unavailable"), i18n.T("Choosing an image needs a file chooser, and this system has none."), "secondary").
-				TextColor(theme.C("ink-muted"))
-			p.coverError(c)
-			return
+	canUpload := ui.NewMemo(func() bool { return q.Get().Data.CanUpload })
+	hasUpload := ui.NewMemo(func() bool {
+		for _, o := range q.Get().Data.Options {
+			if o.Kind == "upload" {
+				return true
+			}
 		}
-		ui.Row(c.Key("buttons")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			label := i18n.T("Choose an image…")
-			if d.busy {
-				label = i18n.T("Preparing your image…")
-			}
-			choose := kit.Button(c.Key("choose"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "upload", Disabled: d.busy})
-			choose.Description(limits)
-			if choose.Clicked() {
-				p.uploadCover()
-				c.Invalidate()
-			}
-			if hasUpload {
-				remove := kit.Button(c.Key("remove"), i18n.T("Remove my image"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "trash", Disabled: d.busy})
-				if remove.Clicked() {
-					p.removeCoverImage()
-					c.Invalidate()
+		return false
+	})
+	limits := ui.NewMemo(func() string {
+		data := q.Get().Data
+		return i18n.T("JPEG or PNG, up to {maxMiB} MB and {maxMpx} megapixels, at least {minEdge} px wide and tall. Sona crops it to a square from the centre.",
+			"maxMiB", data.Limits.MaxBytes>>20, "maxMpx", data.Limits.MaxMpx, "minEdge", data.Limits.MinEdge)
+	})
+	ui.Column().Key("upload").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
+		ui.Show(canUpload, func() {
+			ui.Row().Key("buttons").Style(style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
+				label := func() string {
+					if d.busy.Get() {
+						return i18n.T("Preparing your image…")
+					}
+					return i18n.T("Choose an image…")
 				}
-			}
+				choose := kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "upload", Disabled: d.busy})
+				choose.Key("choose").Description(limits).OnClick(p.uploadCover)
+				ui.Show(hasUpload, func() {
+					kit.Button(i18n.T("Remove my image"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "trash", Disabled: d.busy}).
+						Key("remove").OnClick(p.removeCoverImage)
+				})
+			})
+			// The limits stay in view beside the button, not behind a failure.
+			theme.Text(limits, "meta").Key("limits").Style(style.TextColor(theme.C("ink-faint")))
+			p.coverError()
+		}, func() {
+			theme.Text(i18n.T("Choosing an image needs a file chooser, and this system has none."), "secondary").Key("unavailable").
+				Style(style.TextColor(theme.C("ink-muted")))
+			p.coverError()
 		})
-		// The limits stay in view beside the button, not behind a failure.
-		theme.Text(c.Key("limits"), limits, "meta").TextColor(theme.C("ink-faint"))
-		p.coverError(c)
 	})
 }
 
 // coverError is what the last change could not do, an alert beside the
 // controls (where the limits it may have broken are).
-func (p *playlists) coverError(c *ui.Context) {
+func (p *playlists) coverError() {
 	d := &p.dialogs
-	if d.coverErr == "" {
-		return
-	}
-	theme.Text(c.Key("error"), d.coverErr, "secondary").TextColor(theme.C("ink")).Role(ui.RoleAlert)
+	ui.Show(func() bool { return d.coverErr.Get() != "" }, func() {
+		theme.Text(d.coverErr, "secondary").Key("error").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleAlert)
+	})
 }
 
 // chooseCover applies option o as the open dialog's playlist's cover: the
 // choice shows at once and is taken back, with the reason, when it fails.
 func (p *playlists) chooseCover(o services.CoverOption, label string) {
 	d := &p.dialogs
-	id, gen := d.s.id, d.gen
-	d.coverPick, d.coverErr = o.ID, ""
-	d.busy = true
+	id, gen := d.s.id, d.gen.Get()
+	d.coverPick.Set(o.ID)
+	d.coverErr.Set("")
+	d.busy.Set(true)
 	go func() {
 		got, err := p.api.SetCover(context.Background(), id, o.ID)
 		p.env.Post(func() {
@@ -299,13 +359,13 @@ func (p *playlists) chooseCover(o services.CoverOption, label string) {
 // the open dialog's playlist's cover.
 func (p *playlists) uploadCover() {
 	d := &p.dialogs
-	id, gen := d.s.id, d.gen
+	id, gen := d.s.id, d.gen.Get()
 	prev, prevArt := "", ""
-	if q := p.covers(id); q.HasData {
-		prev, prevArt = q.Data.Current, uploadArt(q.Data)
+	if data, ok := store.Peek[services.PlaylistCovers](p.env.Queries, keyCovers(id)); ok {
+		prev, prevArt = data.Current, uploadArt(data)
 	}
-	d.coverErr = ""
-	d.busy = true
+	d.coverErr.Set("")
+	d.busy.Set(true)
 	go func() {
 		got, err := p.api.UploadCover(context.Background(), id)
 		p.env.Post(func() {
@@ -333,9 +393,9 @@ func uploadArt(c services.PlaylistCovers) string {
 // removeCoverImage deletes the open dialog's playlist's kept image.
 func (p *playlists) removeCoverImage() {
 	d := &p.dialogs
-	id, gen := d.s.id, d.gen
-	d.coverErr = ""
-	d.busy = true
+	id, gen := d.s.id, d.gen.Get()
+	d.coverErr.Set("")
+	d.busy.Set(true)
 	go func() {
 		got, err := p.api.RemoveCoverUpload(context.Background(), id)
 		p.env.Post(func() {
@@ -354,20 +414,20 @@ func (p *playlists) coverDone(gen int, id string, got services.PlaylistCovers, e
 	} else {
 		p.env.Queries.Invalidate(keyCovers(id))
 	}
-	if d.gen != gen {
+	if d.gen.Get() != gen {
 		if err != nil && what != "" {
 			kit.ToastFailure(what, err)
 		}
 		return
 	}
-	d.busy = false
-	d.coverPick = ""
+	d.busy.Set(false)
+	d.coverPick.Set("")
 	switch {
-	case err != nil && d.open:
-		d.coverErr = i18n.ErrorText(services.CodeOf(err))
+	case err != nil && d.isOpen():
+		d.coverErr.Set(i18n.ErrorText(services.CodeOf(err)))
 	case err != nil && what != "":
 		kit.ToastFailure(what, err)
-	case err == nil:
-		d.coverSaid = said
+	case err == nil && said != "" && d.ctx != nil:
+		d.ctx.Announce(said)
 	}
 }

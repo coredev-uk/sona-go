@@ -3,9 +3,11 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -42,139 +44,165 @@ type DialogOpts struct {
 	// Top places the panel that far from the top instead of centring it
 	// (the command palette: 14 vh).
 	Top float32
+	// Panel, when set, runs as the panel is made, to give it key handlers
+	// or observe its input.
+	Panel func(panel ui.Element)
 }
 
-// Dialog shows a modal dialog over the window while *open is true: a scrim
+// Dialog shows a modal dialog over the window while open is true: a scrim
 // (black at 50 % in light, 70 % in dark; never blurred), the panel centred
 // (max 32 rem, rounded 8, 1 px border, the float shadow, fading and
 // zooming in over 200 ms unless motion is reduced) with a top-right X
-// "Close" button, and build for its content. Escape or a click on the scrim
-// sets *open to false, as does the X; Dismissed on the returned panel
-// reports it. The page behind is inert, Tab stays inside, and closing gives
-// the focus back to the element that had it. It returns the panel, a zero
-// Element while closed.
+// "Close" button, and build for its content, made each time it opens.
+// Escape or a click on the scrim sets open to false, as does the X. The
+// page behind is inert, Tab stays inside, and closing gives the focus back
+// to the element that had it.
 //
-//	kit.Dialog(c, &s.renaming, kit.DialogOpts{Title: i18n.T("Rename playlist")}, func() {…})
-func Dialog(c *ui.Context, open *bool, o DialogOpts, build func()) ui.Element {
-	if !*open {
-		return ui.Element{}
-	}
-	dialogsBuilt++
-	tk := theme.Current()
-	scrim := theme.C("scrim")
-	maxW := o.MaxWidth
-	if maxW == 0 {
-		maxW = 512
-	}
-	pad, gap := o.Padding, o.Gap
-	if pad == 0 && !o.Bare {
-		pad = 24
-	}
-	if gap == 0 && !o.Bare {
-		gap = 16
-	}
-	surface := theme.C("background")
-	if o.Raised {
-		surface = theme.C("raised")
-	}
-	var panel ui.Element
-	ui.DialogBase(c, open, func(back, p ui.Element) {
-		panel = p
-		w, _ := c.Size()
-		back.Background(scrim)
+//	kit.Dialog(renaming, kit.DialogOpts{Title: i18n.T("Rename playlist")}, func() {…})
+func Dialog(open *ui.Signal[bool], o DialogOpts, build func()) {
+	DialogFunc(open, func() DialogOpts { return o }, build)
+}
+
+// DialogFunc is Dialog with options read as the dialog opens: for a dialog
+// whose title follows what it shows.
+func DialogFunc(open *ui.Signal[bool], opts func() DialogOpts, build func()) {
+	c := ui.Current()
+	dialogCounted(c, open)
+	ui.DialogBase(open, func(back, p ui.Element) {
+		o := opts()
+		tk := theme.Current()
+		maxW := o.MaxWidth
+		if maxW == 0 {
+			maxW = 512
+		}
+		pad, gap := o.Padding, o.Gap
+		if pad == 0 && !o.Bare {
+			pad = 24
+		}
+		if gap == 0 && !o.Bare {
+			gap = 16
+		}
+		surface := theme.C("background")
+		if o.Raised {
+			surface = theme.C("raised")
+		}
+		size := c.Size()
+		back.Style(s.Background(theme.C("scrim")))
 		if o.Top > 0 {
-			back.AlignItems(ui.Center).Justify(ui.Start).Padding(o.Top, 0, 0, 0)
+			back.Style(s.Align(s.Center), s.Justify(s.Start), s.Padding(o.Top, 0, 0, 0))
 		}
 		sh := tk.Shadow["float"]
-		p.Width(min(maxW, max(w-32, 0))).Padding(pad).Gap(gap).Radius(tk.Radius["lg"]).Background(surface).
-			Border(1, theme.C("border")).Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color).Label(o.Title).Description(o.Description)
+		p.Style(
+			s.Width(func() float32 { return min(maxW, max(size.Get().Width-32, 0)) }),
+			s.Padding(pad), s.Gap(gap), s.Radius(tk.Radius["lg"]), s.Background(surface),
+			s.BorderWidth(1), s.BorderColor(theme.C("border")),
+			s.Shadow(s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}),
+		)
+		p.Label(o.Title).Description(o.Description)
 		if o.Bare {
-			p.Clip()
+			p.Style(s.Overflow(s.Clip))
 		}
 		if o.Alert {
 			p.Role(ui.RoleAlertDialog)
 		}
 		if !theme.ReducedMotion() {
 			m := tk.Motion["float"]
-			p.Transition(ui.ElementTransition{Enter: &ui.Motion{Scale: 0.95}, Duration: 200 * time.Millisecond, Ease: m.Ease})
+			p.Style(ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: m.Ease}}),
+				s.Enter(s.Opacity(0), s.Scale(0.95)))
+		}
+		if o.Panel != nil {
+			o.Panel(p)
 		}
 		p.Children(func() {
 			if !o.HideHeader && (o.Title != "" || o.Description != "") {
-				dialogHeader(c, o.Title, o.Description, o.Compact, o.HeadingTitle)
+				dialogHeader(o.Title, o.Description, o.Compact, o.HeadingTitle)
 			}
 			build()
 			if !o.HideClose {
-				if closeButton(c).Clicked() {
-					*open = false
-				}
+				closeButton().OnClick(func() { open.Set(false) })
 			}
 		})
 	})
-	return panel
 }
 
-// dialogsBuilt counts the dialogs built since TakeDialogsBuilt, and
-// dialogsShown how many the frame before that built. Main thread only, like
-// every view.
-var dialogsBuilt, dialogsShown int
+// dialogsOpen counts the dialogs open now and dialogsVersion is what
+// DialogShown follows. Main thread only, like every view.
+var (
+	dialogsOpen    int
+	dialogsVersion store.Version
+)
 
-// TakeDialogsBuilt returns how many dialogs (Dialog, ConfirmHost, the
-// palette) were built since it was last called, and resets the count. The
-// shell calls it once at the end of each frame: a modal open in the frame
-// that just ended is a modal covering the page.
-func TakeDialogsBuilt() int {
-	n := dialogsBuilt
-	dialogsBuilt, dialogsShown = 0, n
-	return n
+// dialogCounted keeps open in the count of dialogs open while it is true.
+func dialogCounted(c *ui.Context, open *ui.Signal[bool]) {
+	counted := false
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on != counted {
+			counted = on
+			if on {
+				dialogsOpen++
+			} else {
+				dialogsOpen--
+			}
+			dialogsVersion.Bump()
+		}
+	})
+	ui.OnCleanup(func() {
+		// The dialog's component went with it open.
+		if counted {
+			counted = false
+			dialogsOpen--
+			c.Post(dialogsVersion.Bump)
+		}
+	})
 }
 
-// DialogShown reports whether the last frame the shell finished had a dialog
-// open: what a dialog that waits for the window to be idle (What's New) asks
-// before it opens. The frame being built is not counted, so a dialog that
-// builds before the asker does not hide it.
-func DialogShown() bool { return dialogsShown > 0 }
+// DialogsOpen is how many dialogs (Dialog, ConfirmHost, the palette) are
+// open now. Followed.
+func DialogsOpen() int { dialogsVersion.Track(); return dialogsOpen }
+
+// DialogShown reports whether a dialog is open: what a dialog that waits for
+// the window to be idle (What's New) asks before it opens, and what the
+// shell asks to know a modal covers the page. Followed.
+func DialogShown() bool { return DialogsOpen() > 0 }
 
 // closeButton is the dialog's top-right X, named "Close", with the focus
 // ring; it sits in the corner whatever the content does.
-func closeButton(c *ui.Context) ui.Element {
-	b := ui.ButtonBase(c.Key("dialog:close")).Label(i18n.T("Close")).Absolute().Top(16).Right(16).Size(20, 20).
-		Radius(theme.Current().Radius["sm"]).Opacity(0.7)
-	if b.Hovered() {
-		b.Opacity(1)
-	}
-	b.TextColor(theme.C("muted-foreground")).Center().Children(func() {
-		theme.Glyph(c, "x", 16, theme.GlyphOpts{Color: theme.C("muted-foreground"), Inherit: true})
+func closeButton() ui.Element {
+	b := ui.ButtonBase().Key("dialog:close").Label(i18n.T("Close")).Style(
+		s.Position(s.Absolute), s.Top(16), s.Right(16), s.Radius(theme.Current().Radius["sm"]), s.Opacity(0.7),
+		s.Hover(s.Opacity(1)), s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center),
+		s.TextColor(theme.C("muted-foreground")))
+	b.Children(func() {
+		theme.Glyph("x", 16, theme.GlyphOpts{Color: theme.C("muted-foreground"), Inherit: true})
 	})
 	return b
 }
 
-func dialogHeader(c *ui.Context, title, description string, compact, heading bool) {
+func dialogHeader(title, description string, compact, heading bool) {
 	gap, fg := float32(8), theme.C("muted-foreground")
 	if compact {
 		gap, fg = 6, theme.C("ink-muted")
 	}
-	ui.Column(c.Key("dialog:header")).Gap(gap).Children(func() {
+	ui.Column().Key("dialog:header").Style(s.Gap(gap)).Children(func() {
 		if title != "" {
-			t := theme.Text(c.Key("t"), title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
+			t := theme.Text(title, "heading").Style(s.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(2)
 			if !compact && !heading {
-				t.FontSize(18).FixedLineHeight(18).FontWeight(600)
+				t.Style(s.FontSize(18), s.FixedLineHeight(18), s.FontWeight(600))
 			}
 		}
 		if description != "" {
-			theme.Text(c.Key("d"), description, "body").TextColor(fg)
+			theme.Text(description, "body").Style(s.TextColor(fg))
 		}
 	})
 }
 
 // DialogFooter lays out a dialog's buttons right-aligned, 8 apart. With
-// showClose it ends in an outline "Close" button that sets *open to false.
-func DialogFooter(c *ui.Context, open *bool, showClose bool, build func()) {
-	ui.Row(c.Key("dialog:footer")).Gap(8).Justify(ui.End).AlignItems(ui.Center).FillWidth().Children(func() {
+// showClose it ends in an outline "Close" button that sets open to false.
+func DialogFooter(open *ui.Signal[bool], showClose bool, build func()) {
+	ui.Row().Key("dialog:footer").Style(s.Gap(8), s.Justify(s.End), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 		build()
 		if showClose {
-			if Button(c.Key("footer-close"), i18n.T("Close"), ButtonOpts{Variant: Outline}).Clicked() {
-				*open = false
-			}
+			Button(i18n.T("Close"), ButtonOpts{Variant: Outline}).OnClick(func() { open.Set(false) })
 		}
 	})
 }
@@ -205,35 +233,24 @@ type ConfirmOptions struct {
 
 type confirmRequest struct {
 	ConfirmOptions
-	done  func(bool)
-	focus FocusStep
-	busy  bool // confirmed and held: done has been told
+	done func(bool)
+	// busy: confirmed and held, done has been told.
+	busy *ui.Signal[bool]
 }
 
-// FocusStep counts the frames of a FocusWhenShown: the zero value is a focus
-// not yet given.
-type FocusStep uint8
+// pendingConfirm is the question ConfirmHost shows, and confirmVersion what
+// ConfirmHost and ConfirmPending follow. Main thread only, like every view
+// and callback.
+var (
+	pendingConfirm *confirmRequest
+	confirmVersion store.Version
+)
 
-// FocusWhenShown focuses e once, in the second frame it is built, for the
-// control a dialog or overlay opens on. MyGo notes the element that had the
-// focus as an overlay appears, after the overlay's content is built, to give
-// it back as the overlay closes: a control that takes the focus (AutoFocus)
-// in that first frame is taken for the opener, and the focus is lost when
-// the overlay goes. Keep one FocusStep per opening of the overlay.
-func FocusWhenShown(c *ui.Context, e ui.Element, step *FocusStep) {
-	switch *step {
-	case 0:
-		*step = 1
-		c.Invalidate()
-	case 1:
-		*step = 2
-		e.Focus()
-	}
+// setConfirm replaces the pending question.
+func setConfirm(p *confirmRequest) {
+	pendingConfirm = p
+	confirmVersion.Bump()
 }
-
-// pendingConfirm is the question ConfirmHost shows. Main thread only, like
-// every view and callback.
-var pendingConfirm *confirmRequest
 
 // Confirm asks the user to confirm an action that cannot be undone from
 // Sona and calls done with true when they confirm, false when they cancel,
@@ -242,32 +259,29 @@ var pendingConfirm *confirmRequest
 // OverlayLayer). Main thread only.
 func Confirm(o ConfirmOptions, done func(ok bool)) {
 	if p := pendingConfirm; p != nil {
-		pendingConfirm = nil
-		if p.done != nil && !p.busy {
+		setConfirm(nil)
+		if p.done != nil && !p.busy.Peek() {
 			p.done(false)
 		}
 	}
-	pendingConfirm = &confirmRequest{ConfirmOptions: o, done: done}
+	setConfirm(&confirmRequest{ConfirmOptions: o, done: done, busy: ui.NewSignal(false)})
 }
 
 // settleConfirm answers the pending question. A confirmed Hold question
 // stays up, busy.
 func settleConfirm(ok bool) {
 	p := pendingConfirm
-	if p == nil {
-		return
-	}
-	if p.busy {
+	if p == nil || p.busy.Peek() {
 		return
 	}
 	if ok && p.Hold {
-		p.busy = true
+		p.busy.Set(true)
 		if p.done != nil {
 			p.done(true)
 		}
 		return
 	}
-	pendingConfirm = nil
+	setConfirm(nil)
 	if p.done != nil {
 		p.done(ok)
 	}
@@ -276,8 +290,8 @@ func settleConfirm(ok bool) {
 // CancelConfirm settles the pending question false (the window it was asked
 // in is going away). A held question is dropped; it was answered already.
 func CancelConfirm() {
-	if p := pendingConfirm; p != nil && p.busy {
-		pendingConfirm = nil
+	if p := pendingConfirm; p != nil && p.busy.Peek() {
+		setConfirm(nil)
 		return
 	}
 	settleConfirm(false)
@@ -290,66 +304,78 @@ func ConfirmCancel() { settleConfirm(false) }
 
 // ConfirmClose ends a held question that worked: the dialog closes.
 func ConfirmClose() {
-	if p := pendingConfirm; p != nil && p.busy {
-		pendingConfirm = nil
+	if p := pendingConfirm; p != nil && p.busy.Peek() {
+		setConfirm(nil)
 	}
 }
 
 // ConfirmRelease ends the busy state of a held question that failed: the
 // question is asked again, enabled, and answers through the same callback.
 func ConfirmRelease() {
-	if p := pendingConfirm; p != nil && p.busy {
-		p.busy = false
-		p.focus = 0
+	if p := pendingConfirm; p != nil && p.busy.Peek() {
+		p.busy.Set(false)
 	}
 }
 
 // ConfirmPending reports whether a question is waiting for an answer.
-func ConfirmPending() bool { return pendingConfirm != nil }
+// Followed.
+func ConfirmPending() bool { confirmVersion.Track(); return pendingConfirm != nil }
 
-// ConfirmHost renders the pending Confirm question as an alertdialog (no X
+// ConfirmHost shows the pending Confirm question as an alertdialog (no X
 // button, max 420 DIPs): its title and body, an outline "Cancel" and the
 // confirming button, which has the focus. Mount it once, in the shell.
-func ConfirmHost(c *ui.Context) {
-	p := pendingConfirm
-	if p == nil {
-		return
-	}
-	open := true
-	Dialog(c.Key("confirm"), &open, DialogOpts{
-		Title: p.Title, Description: p.Body, MaxWidth: 420, Padding: 20, Gap: 20, HideClose: true, Alert: true, Compact: true,
-	}, func() {
-		ui.Row(c.Key("confirm:buttons")).Gap(8).Justify(ui.End).FillWidth().Children(func() {
-			cancel := p.CancelLabel
-			if cancel == "" {
-				cancel = i18n.T("Cancel")
+func ConfirmHost() {
+	ui.DynamicOn(func() *confirmRequest { confirmVersion.Track(); return pendingConfirm }, func(p *confirmRequest) {
+		if p == nil {
+			return
+		}
+		open := ui.NewSignal(true)
+		ui.Watch(open.Get, func(on, _ bool) {
+			if on || pendingConfirm != p {
+				return
 			}
-			if Button(c.Key("confirm:cancel"), cancel, ButtonOpts{Variant: Outline, Size: SizeSM, Disabled: p.busy}).Clicked() {
-				settleConfirm(false)
+			if p.busy.Peek() {
+				open.Set(true) // a busy question ignores Escape and the scrim
+				return
 			}
-			v := Default
-			if p.Destructive {
-				v = Destructive
-			}
-			label, icon := p.ConfirmLabel, ""
-			if p.busy {
-				label, icon = p.BusyLabel, "loader-circle"
-				if label == "" {
-					label = p.ConfirmLabel
-				}
-			}
-			ok := Button(c.Key("confirm:ok"), label, ButtonOpts{Variant: v, Size: SizeSM, Icon: icon, Spin: p.busy, Disabled: p.busy})
-			if !p.busy {
-				FocusWhenShown(c, ok, &p.focus)
-			}
-			if ok.Clicked() {
-				settleConfirm(true)
-			}
+			settleConfirm(false)
+		})
+		Dialog(open, DialogOpts{
+			Title: p.Title, Description: p.Body, MaxWidth: 420, Padding: 20, Gap: 20, HideClose: true, Alert: true, Compact: true,
+		}, func() {
+			ui.Row().Key("confirm:buttons").Style(s.Gap(8), s.Justify(s.End), s.Width(s.Fill)).Children(func() {
+				// The buttons are made again as the question turns busy or is
+				// released: the confirming button takes the focus each time it
+				// is asked.
+				ui.Dynamic(func() {
+					busy := p.busy.Get()
+					cancel := p.CancelLabel
+					if cancel == "" {
+						cancel = i18n.T("Cancel")
+					}
+					Button(cancel, ButtonOpts{Variant: Outline, Size: SizeSM, Disabled: busy}).OnClick(func() {
+						settleConfirm(false)
+					})
+					v := Default
+					if p.Destructive {
+						v = Destructive
+					}
+					label, icon := p.ConfirmLabel, ""
+					if busy {
+						label, icon = p.BusyLabel, "loader-circle"
+						if label == "" {
+							label = p.ConfirmLabel
+						}
+					}
+					ok := Button(label, ButtonOpts{Variant: v, Size: SizeSM, Icon: icon, Spin: busy, Disabled: busy})
+					if !busy {
+						ok.AutoFocus()
+					}
+					ok.OnClick(func() { settleConfirm(true) })
+				})
+			})
 		})
 	})
-	if !open && pendingConfirm == p {
-		settleConfirm(false) // a busy question ignores it
-	}
 }
 
 // PopoverOpts shapes a Popover.
@@ -364,13 +390,12 @@ type PopoverOpts struct {
 	End bool
 }
 
-// Popover shows a panel below anchor while *open is true (above it where
+// Popover shows a panel below anchor while open is true (above it where
 // there is no room): popover colours, 1 px border, radius 8, the float
-// shadow, 4 DIPs from the anchor, fading in. A press outside it or Escape
-// sets *open to false; the press goes on to what is under the pointer, and
-// closing gives the focus back. It returns the panel, a zero Element while
-// closed.
-func Popover(c *ui.Context, anchor ui.Element, open *bool, o PopoverOpts, build func()) ui.Element {
+// shadow, 4 DIPs from the anchor, fading in; build makes its content each
+// time it opens. A press outside it or Escape sets open to false; the press
+// goes on to what is under the pointer, and closing gives the focus back.
+func Popover(anchor ui.Element, open *ui.Signal[bool], o PopoverOpts, build func()) {
 	tk := theme.Current()
 	w, pad := o.Width, o.Padding
 	if w == 0 {
@@ -379,17 +404,20 @@ func Popover(c *ui.Context, anchor ui.Element, open *bool, o PopoverOpts, build 
 	if pad == 0 {
 		pad = 16
 	}
-	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
+	place := ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4}
+	if o.End {
+		place.Align = s.End
+	}
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		sh := tk.Shadow["float"]
-		panel.Width(w).Padding(pad).Margin(4, 0, 0, 0).Radius(tk.Radius["lg"]).Background(theme.C("popover")).
-			Border(1, theme.C("border")).Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color).TextColor(theme.C("popover-foreground"))
-		if o.End {
-			panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd)
-		}
+		panel.Style(s.Width(w), s.Padding(pad), s.Radius(tk.Radius["lg"]), s.Background(theme.C("popover")),
+			s.BorderWidth(1), s.BorderColor(theme.C("border")), s.TextColor(theme.C("popover-foreground")),
+			s.Shadow(s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
 		if !theme.ReducedMotion() {
 			m := tk.Motion["float"]
-			panel.Transition(ui.ElementTransition{Enter: &ui.Motion{Scale: 0.95}, Duration: m.Duration, Ease: m.Ease})
+			panel.Style(ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}}),
+				s.Enter(s.Opacity(0), s.Scale(0.95)))
 		}
 		build()
-	})
+	}, place)
 }

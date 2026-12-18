@@ -118,14 +118,14 @@ func names(songs []services.Song) []string {
 // The page asks for the view every frame: it is worked out again only when
 // the sort, the query or the tracks change.
 func TestPageViewIsMemoised(t *testing.T) {
-	var pg page
+	pg := &page{query: ui.NewSignal("")}
 	songs := viewSongs()
 	first := pg.view(songs, nil)
 	if len(first.songs) != 4 || first.order != nil || &first.songs[0] != &songs[0] {
 		t.Fatalf("with no sort and no query the page lists the tracks themselves: %+v", first)
 	}
 
-	pg.sort.Key = kit.SortTitle
+	pg.sort.Set(kit.SortTitle, false)
 	sorted := pg.view(songs, nil)
 	if got := names(sorted.songs); !slices.Equal(got, []string{"alpha", "Bravo", "Charlie", "Échelle"}) || !slices.Equal(sorted.order, []int{1, 2, 0, 3}) {
 		t.Fatalf("sorted: %v %v", got, sorted.order)
@@ -134,7 +134,7 @@ func TestPageViewIsMemoised(t *testing.T) {
 		t.Error("the view was worked out again for nothing")
 	}
 
-	pg.query = "salt"
+	pg.query.Set("salt")
 	narrowed := pg.view(songs, nil)
 	if got := names(narrowed.songs); !slices.Equal(got, []string{"alpha", "Échelle"}) {
 		t.Errorf("narrowed: %v", got)
@@ -146,20 +146,6 @@ func TestPageViewIsMemoised(t *testing.T) {
 	// Other tracks (an edit made a new list) are listed afresh.
 	if got := names(pg.view(songs[:3], nil).songs); !slices.Equal(got, []string{"alpha"}) {
 		t.Errorf("after the tracks changed: %v", got)
-	}
-}
-
-func TestPageEnterResetsTheViewPerPlaylist(t *testing.T) {
-	var pg page
-	pg.enter("p.1")
-	pg.sort.Key, pg.sort.Desc, pg.query = kit.SortArtist, true, "salt"
-	pg.enter("p.1")
-	if pg.sort.Key != kit.SortArtist || !pg.sort.Desc || pg.query != "salt" {
-		t.Errorf("the same playlist lost its view: %+v %q", pg.sort, pg.query)
-	}
-	pg.enter("p.2")
-	if pg.sort.Key != "" || pg.sort.Desc || pg.query != "" {
-		t.Errorf("another playlist kept the view: %+v %q", pg.sort, pg.query)
 	}
 }
 
@@ -618,7 +604,7 @@ func TestPageCatalogPlaylistSortsAndFiltersToo(t *testing.T) {
 func TestPageWithNoSongsHasNoFinder(t *testing.T) {
 	r := newPageRig(t, "p.1", libraryDetail("p.1", "Road Trip"))
 	r.shows("This playlist is empty")
-	if r.tt.HasText("Find in playlist") {
+	if hasNamed(r.tt, "Find in playlist") {
 		t.Error("a field to search no songs")
 	}
 }
@@ -705,5 +691,43 @@ func TestPageHeaderPlayNamesTheSongsFound(t *testing.T) {
 	got := r.play.played()
 	if want := []string{"[b d] start=0 from=playlist:p.1"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A page that is made again as Back shows it (or as the look changes) comes
+// back where it was: scrolled, sorted and narrowed as it was left, and not
+// the page of another playlist.
+func TestPageKeepsItsScrollSortAndQueryWhenMadeAgain(t *testing.T) {
+	r := newPageRig(t, "p.1", libraryDetail("p.1", "Big Mix", bigSongs(300)...), libraryDetail("p.2", "Other", pgSong("o1", "Other song", "Artist", "Album")))
+	r.shows("Track 001", "Find in playlist")
+	r.click("Title")
+	r.click("Title")
+	r.tt.Settle()
+	r.shows("Track 300")
+	r.find("track 2")
+	r.tt.Until("the count", r.tt.Shows("162 of 300 songs"))
+	r.tt.Scroll(ui.Point{X: 600, Y: 500}, 0, 1500)
+	r.tt.Settle()
+	at := r.p.kept.At("/playlist/p.1", nil).pos.Y()
+	if at < 1000 {
+		t.Fatalf("the page is at %v, want it scrolled", at)
+	}
+
+	r.router.Replace("/playlist/p.2")
+	r.tt.Until("the other playlist", r.tt.Shows("Other song"))
+	if r.tt.HasText("162 of 300 songs") {
+		t.Error("the other playlist kept the first one's query")
+	}
+	r.router.Replace("/playlist/p.1")
+	r.tt.Until("the page again", r.tt.Shows("162 of 300 songs"))
+	r.tt.Settle()
+	if got := r.p.kept.At("/playlist/p.1", nil).pos.Y(); got != at {
+		t.Errorf("the page came back at %v, want %v", got, at)
+	}
+	if got := sortOfHeader(t, access.Read(t, r.tt.Tester), "Title"); got == "" {
+		t.Error("the sort was not kept")
+	}
+	if got := r.order("Track 296", "Track 295", "Track 294"); !slices.Equal(got, []string{"Track 296", "Track 295", "Track 294"}) {
+		t.Errorf("the songs are not in the sort's order: %v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -269,11 +270,12 @@ func TestARisingLetterMovesInSubPixelSteps(t *testing.T) {
 	s := NewSweepText([]lyrics.Word{{Begin: 0, End: 900 * ms, Text: "HHHH"}}, "", size, 700, 70, 400)
 	w := &s.words[0]
 	at := time.Duration(0)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
-				s.Paint(p, r.X, r.Y, ui.RGB(0, 0, 0), ui.Color{}, SweepClock{T: at}, false)
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
+				s.Paint(p, r.X, r.Y, style.RGB(0, 0, 0), style.Color{}, SweepClock{T: at}, false)
 			})
 		})
 	}, 420, 100)
@@ -326,12 +328,13 @@ func TestLettersAtRestStaySharp(t *testing.T) {
 	defer theme.SetMode(theme.ModeSystem)
 	s := NewSweepText([]lyrics.Word{{Begin: 0, End: 400 * ms, Text: "Hamburg "}, {Begin: 5 * time.Second, End: 5400 * ms, Text: "fonts"}}, "", 40, 650, 50, 400)
 	at := time.Duration(-time.Second)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(0, 0, 0), 0)
-				s.Paint(p, r.X, r.Y, ui.RGB(255, 255, 255), ui.Color{}, SweepClock{T: at}, false)
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, style.RGB(0, 0, 0), 0)
+				s.Paint(p, r.X, r.Y, style.RGB(255, 255, 255), style.Color{}, SweepClock{T: at}, false)
 			})
 		})
 	}, 420, 80)

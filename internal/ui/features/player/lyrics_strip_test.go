@@ -157,14 +157,14 @@ func TestTheStripsScrubberSeeksOnAClickADragAndTheArrows(t *testing.T) {
 		t.Fatal("the strip has no scrubber")
 	}
 	y := b.Y + b.H/2
-	r.tt.ClickAt(b.X+b.W/2, y)
+	r.tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: y})
 	fake.Wait(t, 1)
 	seeks := fake.Seeks()
 	if len(seeks) != 1 || seeks[0] < 110_000 || seeks[0] > 130_000 {
 		t.Fatalf("a click half way along a 4:00 song sought %v ms", seeks)
 	}
 
-	r.tt.Press(b.X+b.W/4, y)
+	r.tt.Press(ui.Point{X: b.X + b.W/4, Y: y}, 0)
 	for i := 1; i <= 4; i++ {
 		r.tt.Move(b.X+b.W/4+float32(i)*b.W/16, y)
 		r.tt.Frame()
@@ -172,7 +172,7 @@ func TestTheStripsScrubberSeeksOnAClickADragAndTheArrows(t *testing.T) {
 	if got := fake.Seeks(); len(got) != 1 {
 		t.Fatalf("seeks while the pointer is held: %v", got)
 	}
-	r.tt.Release(b.X+b.W/2, y)
+	r.tt.Release(ui.Point{X: b.X + b.W/2, Y: y})
 	r.tt.Frame()
 	r.tt.Frame()
 	fake.Wait(t, 1)
@@ -201,7 +201,7 @@ func TestTheStripsScrubberIsDisabledWhereTheSongCannotSeek(t *testing.T) {
 		t.Fatalf("the scrubber is not disabled for a live item: %+v (found %v)", n, ok)
 	}
 	b, _ := r.tt.Find("Seek")
-	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	r.tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	fake.Quiet(t, "clicking a live item's scrubber")
 	if got := fake.Seeks(); len(got) != 0 {
 		t.Errorf("a live item's scrubber sought %v", got)

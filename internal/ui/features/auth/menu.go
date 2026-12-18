@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -55,10 +56,10 @@ func stateLine(s services.AuthStatus) string {
 // topBar is Slots.TopBarAccount: the avatar with its menu, and the account
 // dialog the menu and every "Sign in" action open. They sit in a row of their
 // own so the dialog's layer takes no room in the top bar.
-func (f *feature) topBar(c *ui.Context) {
-	ui.Row(c.Key("auth:slot")).AlignItems(ui.Center).Children(func() {
-		f.accountMenu(c)
-		f.dialog(c)
+func (f *feature) topBar() {
+	ui.Row().Key("auth:slot").Style(style.Align(style.Center)).Children(func() {
+		f.accountMenu()
+		f.dialog()
 	})
 }
 
@@ -67,63 +68,72 @@ func (f *feature) topBar(c *ui.Context) {
 // keyring), signing in or the account's settings (the account dialog),
 // private listening, and signing out. Enter, Space or a click open it; the
 // arrows move; Escape closes it and gives the focus back to the avatar.
-func (f *feature) accountMenu(c *ui.Context) {
-	res := account.UseStatus(f.d)
-	priv := store.UsePrivate(f.env.Queries, f.env.Core)
-	known := res.HasData
-	status := res.Data // zero until Go answers
-	line := ""
-	if known {
-		line = stateLine(status)
+func (f *feature) accountMenu() {
+	res := account.QueryStatus(f.d)
+	priv := ui.NewMemoFunc(func() store.Result[services.PrivateState] {
+		return store.UsePrivate(f.env.Queries, f.env.Core)
+	}, nil)
+	signedIn := func() bool { return account.HasAccount(res.Get().Data.State) }
+	attention := func() bool { return account.NeedsAttention(res.Get().Data) }
+	// line is where the account stands, "" until Go answers.
+	line := func() string {
+		if r := res.Get(); r.HasData {
+			return stateLine(r.Data)
+		}
+		return ""
 	}
-	avatar := f.avatar(c, account.HasAccount(status.State), account.NeedsAttention(status), f.menu.IsOpen())
-	if avatar.Clicked() {
+	// The menu is shown before the avatar is dressed: its open state exists
+	// from Show on, and the avatar follows it.
+	avatar := ui.ButtonBase().Key("auth:avatar")
+	f.menu.Show(kit.MenuOpts{ID: "auth:menu", Label: i18n.T("Account"), Width: 288}, avatar, func() []kit.MenuItem {
+		r := res.Get()
+		return f.menuItems(r.Data, r.HasData, line(), priv.Get())
+	})
+	f.dressAvatar(avatar, signedIn, attention)
+	avatar.OnClick(func() {
 		if f.menu.IsOpen() {
 			f.menu.Close()
 		} else {
 			f.menu.OpenFrom(avatar.FocusVisible())
 		}
-	}
+	})
 	// The state line is the avatar's description (read after its name) and,
-	// with the name, its tooltip (hidden while the menu, which says it too,
-	// is open). The tooltip would describe the avatar by itself with its first
-	// line, the name, read twice: TooltipDescribed describes it by the line.
-	if !f.menu.IsOpen() {
+	// with the name, its tooltip. The tooltip would describe the avatar by
+	// itself with its first line, the name, read twice: TooltipDescribed
+	// describes it by the line.
+	kit.TooltipDescribed(avatar, func() string {
 		tip := i18n.T("Account")
-		if line != "" {
-			tip += "\n" + line
+		if l := line(); l != "" {
+			tip += "\n" + l
 		}
-		kit.TooltipDescribed(c, avatar, tip, line)
-	} else {
-		avatar.Description(line)
-	}
-	f.menu.Show(c, kit.MenuOpts{ID: "auth:menu", Label: i18n.T("Account"), Width: 288}, avatar, f.menuItems(status, known, line, priv))
+		return tip
+	}, line)
 }
 
-// avatar is the round avatar button: the active tone when signed in, muted
-// otherwise, a red dot at its top end while the account needs attention.
-func (f *feature) avatar(c *ui.Context, signedIn, attention, open bool) ui.Element {
+// dressAvatar makes btn the round avatar button: the active tone when signed
+// in, muted otherwise, a red dot at its top end while the account needs
+// attention.
+func (f *feature) dressAvatar(btn ui.Element, signedIn, attention func() bool) {
 	tk := theme.Current()
-	bg, fg := theme.C("hover"), theme.C("ink-muted")
-	if signedIn {
-		bg, fg = theme.C("active"), theme.C("ink")
-	}
-	if open {
-		// The avatar the menu hangs from reads as held: the active tone and
-		// the ink glyph, signed in or not.
-		bg, fg = theme.C("active"), theme.C("ink")
-	}
-	btn := ui.ButtonBase(c.Key("auth:avatar")).Label(i18n.T("Account")).HasPopup(ui.PopupMenu).Expanded(open).
-		Size(avatarSize, avatarSize).Radius(tk.Radius["full"]).Background(bg).TextColor(fg).Center()
+	// The avatar the menu hangs from reads as held: the active tone and the
+	// ink glyph, signed in or not.
+	held := func() bool { return signedIn() || f.menu.IsOpen() }
+	tone := style.Dynamic(func() style.Attr {
+		if held() {
+			return style.Of(style.Background(theme.C("active")), style.TextColor(theme.C("ink")))
+		}
+		return style.Of(style.Background(theme.C("hover")), style.TextColor(theme.C("ink-muted")))
+	})
+	btn.Role(ui.RoleMenuButton).Label(i18n.T("Account")).HasPopup(ui.PopupMenu).Expanded(f.menu.IsOpen).
+		Style(style.Width(avatarSize), style.Height(avatarSize), style.Radius(tk.Radius["full"]), tone, style.Align(style.Center), style.Justify(style.Center))
 	theme.Fade(btn, "feedback")
 	btn.Children(func() {
-		ui.Icon(c.Key("auth:avatar-icon"), theme.Icon("user")).FontSize(16).TextColor(fg)
-		if attention {
-			ui.Box(c.Key("auth:attention")).Absolute().Top(-2).Right(-2).Size(10, 10).Radius(tk.Radius["full"]).
-				Background(theme.C("danger")).Border(2, theme.C("surface"))
-		}
+		ui.Icon(theme.Icon("user")).Key("auth:avatar-icon").Style(style.FontSize(16))
+		ui.Show(attention, func() {
+			ui.Box().Key("auth:attention").Style(style.Position(style.Absolute), style.Top(-2), style.Right(-2), style.Width(10), style.Height(10),
+				style.Radius(tk.Radius["full"]), style.Background(theme.C("danger")), style.BorderWidth(2), style.BorderColor(theme.C("surface")))
+		})
 	})
-	return btn
 }
 
 // stateGlyph is the glyph that leads the menu's state line: the avatar's
@@ -213,7 +223,11 @@ func (f *feature) privateItems(priv store.Result[services.PrivateState]) []kit.M
 		Key: "private", Kind: kit.MenuCheckbox, Label: i18n.T("Private listening"),
 		Checked: priv.HasData && st.On, Disabled: !priv.HasData,
 		KeepOpen: true,
-		Run:      func() { kit.SetPrivate(f.env.Queries, f.env.Core, !st.On) },
+		Run: func() {
+			// What the state is as the row is chosen, not as the menu's rows were last made.
+			now, _ := store.Peek[services.PrivateState](f.env.Queries, store.KeyPrivate)
+			kit.SetPrivate(f.env.Queries, f.env.Core, !now.On)
+		},
 	}
 	if forced {
 		row.Reason = i18n.T("On because Sona was started with SONA_PRIVATE=1")

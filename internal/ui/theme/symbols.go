@@ -2,6 +2,7 @@ package theme
 
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -84,7 +85,7 @@ func SymbolName(name string) (string, bool) {
 type GlyphOpts struct {
 	// Color is the glyph's colour. An SF Symbol is drawn in it, as it does
 	// not take the text colour around it.
-	Color ui.Color
+	Color style.Color
 	// Inherit leaves the Lucide icon in the text colour around it, which
 	// Color then only repeats for the symbol: a button's icon keeps easing
 	// with its face.
@@ -104,8 +105,8 @@ type GlyphOpts struct {
 // assistive technology does not see; name one that means something with
 // Role(ui.RoleImage).Label(…).
 //
-//	theme.Glyph(c, "search", 16, theme.GlyphOpts{Color: theme.C("ink-faint")})
-func Glyph(c *ui.Context, name string, size float32, o GlyphOpts) ui.Element {
+//	theme.Glyph("search", 16, theme.GlyphOpts{Color: theme.C("ink-faint")})
+func Glyph(name string, size float32, o GlyphOpts) ui.Element {
 	svg := Icon(name)
 	if o.Filled && (!o.SolidOnly || HasSolid(name)) {
 		svg = IconFilled(name)
@@ -114,28 +115,28 @@ func Glyph(c *ui.Context, name string, size float32, o GlyphOpts) ui.Element {
 		if sym, ok := SymbolName(name); ok {
 			// The glyph keeps the Lucide icon's box; the symbol is drawn over
 			// symbolScale of it, centred, so that its ink is as large.
-			box := ui.Box(c).Size(size, size).Shrink(0)
+			box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true))
 			box.Children(func() {
 				tune := symbolTune[sym]
 				side := size * symbolScale
 				if tune.scale != 0 {
 					side *= tune.scale
 				}
-				s := sfsymbols.Symbol(c, sym).Size(side).Color(o.Color).Weight(symbolWeight).Natural().Fallback(svg)
+				sy := sfsymbols.Symbol(sym).Size(side).Color(o.Color).Weight(symbolWeight).Natural().Fallback(svg)
 				if o.Filled {
-					s = s.Fill()
+					sy = sy.Fill()
 				}
 				// A symbol names itself ("play.fill") as an image, which a
 				// button with a label would read out with it ("plus Add"): it is
 				// cleared, so the symbol is the decoration a Lucide icon is.
-				s.Role(ui.RoleAuto).Label("").Absolute().Left((size-side)/2 + size*tune.shift).Top((size - side) / 2)
+				sy.Label("").Style(style.Position(style.Absolute), style.Left((size-side)/2+size*tune.shift), style.Top((size-side)/2))
 			})
 			return box
 		}
 	}
-	e := ui.Icon(c, svg).FontSize(size)
+	e := ui.Icon(svg).Style(style.FontSize(size))
 	if !o.Inherit {
-		e.TextColor(o.Color)
+		e.Style(style.TextColor(o.Color))
 	}
 	return e
 }

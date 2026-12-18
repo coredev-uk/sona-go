@@ -68,8 +68,8 @@ func wideApp(t *testing.T, fake *fakeArt, items []services.Item, ratio float32) 
 	if fake != nil {
 		src = fake
 	}
-	a, tt := newItemsApp(t, 240+48, 400, src, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: ratio, First: true})
+	a, tt := newItemsApp(t, 240+48, 400, src, func(ctx ItemsCtx) {
+		WideRow(st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: ratio, First: true})
 	})
 	return a, tt, st
 }
@@ -113,8 +113,8 @@ func TestWideRowFillsEveryFrameAtTheRatioWhateverTheBannersShape(t *testing.T) {
 func TestWideRowMixedBannersShareOneFrame(t *testing.T) {
 	st := &WideRowState{}
 	items := []services.Item{wideItem("1", artPath("1", 1000, 250), ""), wideItem("2", artPath("2", 400, 400), "")}
-	a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
+	a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
 	})
 	a.load(t, tt, 1)
 	if got := a.fake.requests(); !slices.Equal(got, [][2]int{{240, 120}, {240, 120}}) {
@@ -200,8 +200,8 @@ func TestWideRowLaysOutAsManyCardsAsFitAndPagesThroughTheRest(t *testing.T) {
 		items = append(items, wideItem(strconv.Itoa(i), artPath(strconv.Itoa(i), 1000, 250), ""))
 	}
 	st := &WideRowState{}
-	a, tt := newItemsApp(t, 3*240+2*24+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, items, ctx, WideRowOpts{Title: "Bricks", Min: 240, Ratio: 2, First: true})
+	a, tt := newItemsApp(t, 3*240+2*24+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(st, items, ctx, WideRowOpts{Title: "Bricks", Min: 240, Ratio: 2, First: true})
 	})
 	a.load(t, tt, 0)
 	for _, name := range []string{"Item 1", "Item 2", "Item 3"} {
@@ -219,35 +219,35 @@ func TestWideRowLaysOutAsManyCardsAsFitAndPagesThroughTheRest(t *testing.T) {
 	_ = prev
 	// Disabled at the start: the click does nothing.
 	_ = tt.Click("Previous in Bricks")
-	if st.Page != 0 {
-		t.Errorf("Previous at the start moved to page %d", st.Page)
+	if st.Page() != 0 {
+		t.Errorf("Previous at the start moved to page %d", st.Page())
 	}
 	if err := tt.Click("Next in Bricks"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if st.Page != 1 || !tt.HasText("2 of 2") || !tt.HasText("Item 4") || !tt.HasText("Item 5") || tt.HasText("Item 1") {
-		t.Errorf("page %d shows %q", st.Page, tt.Texts())
+	if st.Page() != 1 || !tt.HasText("2 of 2") || !tt.HasText("Item 4") || !tt.HasText("Item 5") || tt.HasText("Item 1") {
+		t.Errorf("page %d shows %q", st.Page(), tt.Texts())
 	}
 	// Disabled at the end.
 	_ = tt.Click("Next in Bricks")
-	if st.Page != 1 {
-		t.Errorf("Next at the end moved to page %d", st.Page)
+	if st.Page() != 1 {
+		t.Errorf("Next at the end moved to page %d", st.Page())
 	}
 	if err := tt.Click("Previous in Bricks"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if st.Page != 0 || !tt.HasText("1 of 2") {
-		t.Errorf("Previous went to page %d", st.Page)
+	if st.Page() != 0 || !tt.HasText("1 of 2") {
+		t.Errorf("Previous went to page %d", st.Page())
 	}
 }
 
 func TestWideRowAnUntitledRowIsFeaturedAndHasAHeadingOnlyWhenPaged(t *testing.T) {
 	one := []services.Item{wideItem("1", artPath("1", 1000, 250), "")}
 	st := &WideRowState{}
-	a, tt := newItemsApp(t, 240+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, one, ctx, WideRowOpts{Min: 240, Ratio: 2, First: true})
+	a, tt := newItemsApp(t, 240+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(st, one, ctx, WideRowOpts{Min: 240, Ratio: 2, First: true})
 	})
 	a.load(t, tt, 0)
 	if _, ok := tt.Find("Featured"); !ok {
@@ -259,9 +259,9 @@ func TestWideRowAnUntitledRowIsFeaturedAndHasAHeadingOnlyWhenPaged(t *testing.T)
 	}
 	// Two cards in one column are two pages: the heading appears.
 	two := append(one, wideItem("2", artPath("2", 1000, 250), ""))
-	a.build = func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, two, ctx, WideRowOpts{Min: 240, Ratio: 2, First: true})
-	}
+	_, tt = newItemsApp(t, 240+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(&WideRowState{}, two, ctx, WideRowOpts{Min: 240, Ratio: 2, First: true})
+	})
 	tt.Frame()
 	tt.Frame()
 	if n := countText(tt, "Featured"); n != 3 || !tt.HasText("1 of 2") {
@@ -276,8 +276,8 @@ func TestWideRowCardPlaysOpensAndOffersItsMenu(t *testing.T) {
 	web := services.Item{Kind: services.ItemLink, Name: "Concert", URL: "https://example.com/c", Wide: services.Art{Medium: artPath("w", 1000, 250)}}
 	items := []services.Item{wideItem("1", artPath("1", 1000, 250), ""), web}
 	st := &WideRowState{}
-	a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
+	a, tt := newItemsApp(t, 2*240+24+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(st, items, ctx, WideRowOpts{Title: "Row", Min: 240, Ratio: 2, First: true})
 	})
 	a.load(t, tt, 0)
 	if _, ok := tt.Find("More for Item 1"); !ok {
@@ -330,7 +330,7 @@ func TestWideRowPlayButtonShowsOnHoverAtTheBannersBottomLeft(t *testing.T) {
 		t.Errorf("the play button shows before the card is hovered: %v", at())
 	}
 	card, _ := tt.Find("Item 1")
-	tt.Move(card.X+card.W/2, card.Y+card.H/4)
+	tt.MoveTo(pt(card.X+card.W/2, card.Y+card.H/4))
 	tt.Frame()
 	tt.Advance(time.Second)
 	if got := at(); !near(got, want) {
@@ -346,8 +346,8 @@ func TestWideRowPageCountIsReadOnceAsThePageTurns(t *testing.T) {
 		items = append(items, wideItem(strconv.Itoa(i), artPath(strconv.Itoa(i), 1000, 250), ""))
 	}
 	st := &WideRowState{}
-	a, tt := newItemsApp(t, 3*240+2*24+48, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		WideRow(c, st, items, ctx, WideRowOpts{Title: "Bricks", Min: 240, Ratio: 2, First: true})
+	a, tt := newItemsApp(t, 3*240+2*24+48, 400, nil, func(ctx ItemsCtx) {
+		WideRow(st, items, ctx, WideRowOpts{Title: "Bricks", Min: 240, Ratio: 2, First: true})
 	})
 	a.load(t, tt, 0)
 	tt.UseScreenReader()

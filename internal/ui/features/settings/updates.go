@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -14,12 +15,21 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// updateState outlives a frame: a manual check in flight and its failure, and
-// the running version's release notes being fetched.
+// updateState outlives the section: a manual check in flight and its failure,
+// and the running version's release notes being fetched.
 type updateState struct {
-	checking bool
-	failure  string
-	notes    bool
+	checking *ui.Signal[bool]
+	failure  *ui.Signal[string]
+	notes    *ui.Signal[bool]
+}
+
+// updateStateOf is the section's update state, its signals made on first use.
+func (s *settings) updateStateOf() *updateState {
+	us := stateOf[updateState](s, "updates")
+	if us.checking == nil {
+		us.checking, us.failure, us.notes = ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(false)
+	}
+	return us
 }
 
 // whyNotSelf explains an install that can't update itself, on the
@@ -95,111 +105,109 @@ func (s *settings) updateVerdict(st services.UpdateStatus) verdict {
 }
 
 // updatesGroup is the start-up update check and its latest result.
-func (s *settings) updatesGroup(c *ui.Context, cfg config.Settings) {
-	s.group(c, "general-updates", i18n.T("Updates"), "", func() {
-		s.switchRow(c, rowOpts{
+func (s *settings) updatesGroup(st func() config.Settings) {
+	s.group("general-updates", i18n.T("Updates"), "", func() {
+		s.switchRow(rowOpts{
 			ID: "updates-check", Title: i18n.T("Check for updates when Sona starts"),
 			Desc: i18n.T("Asks GitHub for the newest Sona release once the window has opened. Nothing about you, your account or your library is sent."),
-		}, cfg.Updates.Check, false, func(on bool) {
-			s.save(func(st *config.Settings) { st.Updates.Check = on })
+		}, func() bool { return st().Updates.Check }, false, func(on bool) {
+			s.save(func(n *config.Settings) { n.Updates.Check = on })
 		})
-		s.switchRow(c, rowOpts{
+		s.switchRow(rowOpts{
 			ID: "updates-whatsnew", Title: i18n.T("Show what's new after an update"),
 			Desc: i18n.T("Opens the release notes the first time Sona starts after an update. Asks GitHub for them once the window has opened."),
-		}, cfg.Updates.WhatsNew, false, func(on bool) {
-			s.save(func(st *config.Settings) { st.Updates.WhatsNew = on })
+		}, func() bool { return st().Updates.WhatsNew }, false, func(on bool) {
+			s.save(func(n *config.Settings) { n.Updates.WhatsNew = on })
 		})
-		us := stateOf[updateState](s, "updates")
-		s.row(c, rowOpts{
+		us := s.updateStateOf()
+		s.row(rowOpts{
 			ID: "updates-notes", Title: i18n.T("Release notes"),
 			Desc: i18n.T("What changed in the version of Sona you are running."),
 		}, func() ui.Element {
-			b := kit.Button(c.Key("current-notes"), i18n.T("Show"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "sparkles", Disabled: us.notes})
-			if b.Clicked() {
+			return kit.Button(i18n.T("Show"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "sparkles", Disabled: us.notes}).OnClick(func() {
 				s.showCurrentNotes(us)
-			}
-			return b
+			})
 		})
-		st := s.updateStatus()
-		if caps := s.caps(); caps.HasData && selfUpdating(findContext{caps: &caps.Data}) {
-			s.switchRow(c, rowOpts{
+		ui.Show(func() bool { caps := s.caps(); return caps.HasData && selfUpdating(findContext{caps: &caps.Data}) }, func() {
+			s.switchRow(rowOpts{
 				ID: "updates-prereleases", Title: i18n.T("Test versions"),
 				Desc: i18n.T("Also offers release candidates and other test versions, so a test build updates to the next one."),
-			}, cfg.Updates.Prereleases, false, func(on bool) {
-				s.save(func(st *config.Settings) { st.Updates.Prereleases = on })
+			}, func() bool { return st().Updates.Prereleases }, false, func(on bool) {
+				s.save(func(n *config.Settings) { n.Updates.Prereleases = on })
 			})
-		}
-		if st.HasData {
-			s.updateStatusRow(c, st.Data)
-		}
+		})
+		res := ui.NewMemoFunc(s.updateStatus, nil)
+		ui.Show(func() bool { return res.Get().HasData }, func() { s.updateStatusRow(func() services.UpdateStatus { return res.Get().Data }) })
 	})
 }
 
-// updateStatusRow is the verdict with View release and Check now.
-func (s *settings) updateStatusRow(c *ui.Context, st services.UpdateStatus) {
-	us := stateOf[updateState](s, "updates")
-	v := s.updateVerdict(st)
-	c = c.Key("update-status")
-	s.line(c)
-	ui.Row(c).FillWidth().Padding(rowPadY, 0).AlignItems(ui.Start).Justify(ui.SpaceBetween).Gap(rowGap).Children(func() {
-		ui.Column(c.Key("text")).Shrink(1).MinWidth(0).Children(func() {
+// updateStatusRow is the verdict with View release and Check now. st is the
+// status as a function: the words and buttons follow it.
+func (s *settings) updateStatusRow(st func() services.UpdateStatus) {
+	us := s.updateStateOf()
+	v := func() verdict { return s.updateVerdict(st()) }
+	s.line()
+	ui.Row().Key("update-status").Style(style.Width(style.Fill), style.Padding(rowPadY, 0), style.Align(style.Start), style.Justify(style.SpaceBetween), style.Gap(rowGap)).Children(func() {
+		ui.Column().Key("text").Style(style.Shrink(1), style.MinWidth(0)).Children(func() {
 			// The status is the words, not the row: the buttons beside them
 			// change with them ("Check now" to "Checking…") and are not news.
 			// A status is read when its text changes, whole.
-			ui.Column(c.Key("said")).Role(ui.RoleStatus).Label(i18n.T("Updates")).Children(func() {
-				ui.Row(c.Key("line")).Gap(8).AlignItems(ui.Start).Children(func() {
-					if v.ok > 0 {
-						ui.Icon(c, theme.Icon("circle-check")).FontSize(16).TextColor(theme.C("positive")).Margin(1, 0, 0, 0).Shrink(0)
+			ui.Column().Key("said").Role(ui.RoleStatus).Label(i18n.T("Updates")).Children(func() {
+				ui.Row().Key("line").Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+					ui.Show(func() bool { return v().ok > 0 }, func() {
+						ui.Icon(theme.Icon("circle-check")).Style(style.FontSize(16), style.TextColor(theme.C("positive")), style.Margin(1, 0, 0, 0), style.NoShrink(true))
+					})
+					ui.Show(func() bool { return v().ok < 0 || us.failure.Get() != "" }, func() {
+						ui.Icon(theme.Icon("circle-alert")).Style(style.FontSize(16), style.TextColor(theme.C("danger")), style.Margin(1, 0, 0, 0), style.NoShrink(true))
+					})
+					line := func() string {
+						if f := us.failure.Get(); f != "" {
+							return i18n.T("Couldn't check: {failure}", "failure", f)
+						}
+						return v().text
 					}
-					if v.ok < 0 || us.failure != "" {
-						ui.Icon(c, theme.Icon("circle-alert")).FontSize(16).TextColor(theme.C("danger")).Margin(1, 0, 0, 0).Shrink(0)
-					}
-					line := v.text
-					if us.failure != "" {
-						line = i18n.T("Couldn't check: {failure}", "failure", us.failure)
-					}
-					t := theme.Text(c, line, "secondary").TextColor(theme.C("ink")).Shrink(1).MinWidth(0)
-					if st.Available {
-						t.FontWeight(500)
-					}
+					theme.Text(line, "secondary").Style(style.TextColor(theme.C("ink")), style.Shrink(1), style.MinWidth(0),
+						style.Dynamic(func() style.Attr {
+							if st().Available {
+								return style.FontWeight(500)
+							}
+							return style.Of()
+						}))
 				})
-				if v.detail != "" && us.failure == "" {
-					theme.Text(c, v.detail, "secondary").TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0).MaxWidth(448)
-				}
+				ui.Show(func() bool { return v().detail != "" && us.failure.Get() == "" }, func() {
+					theme.Text(func() string { return v().detail }, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.Margin(4, 0, 0, 0), style.MaxWidth(448))
+				})
 			})
-			if st.Installing && st.Total > 0 {
-				kit.ProgressBar(c.Key("progress"), float64(st.Downloaded)/float64(st.Total), kit.ProgressOpts{A11yLabel: i18n.T("Update download")}).MaxWidth(280).Margin(6, 0, 0, 0)
-			}
+			ui.Show(func() bool { u := st(); return u.Installing && u.Total > 0 }, func() {
+				kit.ProgressBar(func() float64 { u := st(); return float64(u.Downloaded) / max(float64(u.Total), 1) }, kit.ProgressOpts{A11yLabel: i18n.T("Update download")}).
+					Style(style.MaxWidth(280), style.Margin(6, 0, 0, 0))
+			})
 		})
-		ui.Row(c.Key("actions")).Shrink(0).Gap(8).Children(func() {
-			if st.Available && st.Notes != "" && !st.Installing {
-				if kit.Button(c.Key("notes"), i18n.T("What's new"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "sparkles"}).Clicked() {
-					s.env.Surfaces.OpenReleaseNotes()
+		ui.Row().Key("actions").Style(style.NoShrink(true), style.Gap(8)).Children(func() {
+			ui.Show(func() bool { u := st(); return u.Available && u.Notes != "" && !u.Installing }, func() {
+				kit.Button(i18n.T("What's new"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "sparkles"}).OnClick(func() { s.env.Surfaces.OpenReleaseNotes() })
+			})
+			ui.Show(func() bool { u := st(); return u.Available && !u.Installing }, func() {
+				kit.Button(i18n.T("View release"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "external-link"}).OnClick(s.openRelease)
+			})
+			ui.Show(func() bool { u := st(); return u.Available && u.SelfUpdate && !u.Installed }, func() {
+				label := func() string {
+					if st().Installing {
+						return i18n.T("Downloading…")
+					}
+					return i18n.T("Install and restart")
 				}
-			}
-			if st.Available && !st.Installing {
-				if kit.Button(c.Key("release"), i18n.T("View release"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "external-link"}).Clicked() {
-					s.openRelease()
+				kit.Button(label, kit.ButtonOpts{Size: kit.SizeSM, Icon: "arrow-down", Disabled: func() bool { return st().Installing }}).OnClick(s.installNow)
+			})
+			ui.Show(func() bool { return st().Checkable }, func() {
+				label := func() string {
+					if us.checking.Get() {
+						return i18n.T("Checking…")
+					}
+					return i18n.T("Check now")
 				}
-			}
-			if st.Available && st.SelfUpdate && !st.Installed {
-				label := i18n.T("Install and restart")
-				if st.Installing {
-					label = i18n.T("Downloading…")
-				}
-				if kit.Button(c.Key("install"), label, kit.ButtonOpts{Size: kit.SizeSM, Icon: "arrow-down", Disabled: st.Installing}).Clicked() {
-					s.installNow()
-				}
-			}
-			if st.Checkable {
-				label := i18n.T("Check now")
-				if us.checking {
-					label = i18n.T("Checking…")
-				}
-				if kit.Button(c.Key("check"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw", Spin: us.checking, Disabled: us.checking}).Clicked() {
-					s.checkNow(us)
-				}
-			}
+				kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-cw", Spin: us.checking, Disabled: us.checking}).OnClick(func() { s.checkNow(us) })
+			})
 		})
 	})
 }
@@ -227,14 +235,15 @@ func (s *settings) installNow() {
 
 // checkNow runs the check; its result replaces the cached status.
 func (s *settings) checkNow(us *updateState) {
-	us.checking, us.failure = true, ""
+	us.checking.Set(true)
+	us.failure.Set("")
 	u := s.updates
 	go func() {
 		st, err := u.Check(context.Background())
 		s.env.Post(func() {
-			us.checking = false
+			us.checking.Set(false)
 			if err != nil {
-				us.failure = i18n.ErrorMessage(err)
+				us.failure.Set(i18n.ErrorMessage(err))
 				s.env.Queries.Invalidate(store.KeyUpdates)
 				return
 			}
@@ -247,12 +256,12 @@ func (s *settings) checkNow(us *updateState) {
 // in the What's New dialog; a release with none says so, and a failed fetch
 // toasts.
 func (s *settings) showCurrentNotes(us *updateState) {
-	us.notes = true
+	us.notes.Set(true)
 	u := s.updates
 	go func() {
 		w, err := u.CurrentNotes(context.Background())
 		s.env.Post(func() {
-			us.notes = false
+			us.notes.Set(false)
 			switch {
 			case err != nil:
 				kit.ToastFailure(i18n.T("Couldn't load the release notes"), err)

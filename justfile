@@ -54,12 +54,13 @@ gallery *args:
     if [ "${1:-}" = -background ]; then flags=-background; shift; fi
     exec bin/devloop{{ exe }} -target ./cmd/uigallery $flags -- "$@"
 
-# No inspector (mygo_noinspector) and MyGo's production mode (build/ldflags.sh;
+# No inspector (mygo_noinspector), no web view code (mygo_nowebview: every
+# window is native UI) and MyGo's production mode (build/ldflags.sh;
 # without the Last.fm and Discord credentials: no -trimpath here, which would
 # leave them in the build info).
 [doc("Builds the production binary, bin/sona (bin\\sona.exe on Windows)")]
 build *args:
-    go build -tags mygo_noinspector,sqlite_fts5 -ldflags "$(bash build/ldflags.sh --no-credentials --goos "$(go env GOOS)")" -o bin/sona{{ exe }} ./cmd/sona "$@"
+    go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -ldflags "$(bash build/ldflags.sh --no-credentials --goos "$(go env GOOS)")" -o bin/sona{{ exe }} ./cmd/sona "$@"
 
 # The documentation site (site/, Astro Starlight) with live reload.
 docs *args:

@@ -2,6 +2,7 @@ package kit
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -36,13 +37,7 @@ type Transport struct {
 // run starts fn off the main thread.
 func (t Transport) run(what string, fn func(ctx context.Context) error) {
 	go func() {
-		if err := fn(context.Background()); err != nil {
-			if t.Fail == nil {
-				ToastFailure(what, err)
-				return
-			}
-			t.Fail(what, err)
-		}
+		t.finish(what, fn(context.Background()))
 	}()
 }
 
@@ -87,7 +82,34 @@ func (t Transport) SeekBy(delta time.Duration, now time.Time, refuse func() bool
 func (t Transport) SetVolume(v float64) {
 	v = min(max(v, 0), 1)
 	t.Play.Patch(func(s *services.PlaybackState) { s.Volume = v })
-	t.run(i18n.T("Couldn't change the volume"), func(ctx context.Context) error { return t.Svc.SetVolume(ctx, v) })
+	what, svc := i18n.T("Couldn't change the volume"), t.Svc
+	t.volumes().Put(func() { t.finish(what, svc.SetVolume(context.Background(), v)) })
+}
+
+// volumeQueues holds one in-order sender of volume changes per mirror: the
+// bar, the video view and the mini player share a Playback, so their changes
+// share a queue. Goroutines of their own would reach the service out of
+// order, and the last write would not always be the final volume.
+var volumeQueues sync.Map // *store.Playback → *store.Latest[func()]
+
+func (t Transport) volumes() *store.Latest[func()] {
+	if q, ok := volumeQueues.Load(t.Play); ok {
+		return q.(*store.Latest[func()])
+	}
+	q, _ := volumeQueues.LoadOrStore(t.Play, &store.Latest[func()]{Send: func(f func()) { f() }})
+	return q.(*store.Latest[func()])
+}
+
+// finish reports a failed command.
+func (t Transport) finish(what string, err error) {
+	if err == nil {
+		return
+	}
+	if t.Fail == nil {
+		ToastFailure(what, err)
+		return
+	}
+	t.Fail(what, err)
 }
 
 // ToggleMute mutes, or returns to the volume before.

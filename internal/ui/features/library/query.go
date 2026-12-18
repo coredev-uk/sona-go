@@ -48,9 +48,12 @@ type listQuery struct {
 
 // parse reads the page's query. A sort the list does not know falls back to
 // the list's default; ?desc is a boolean or dropped.
-func (s listSpec) parse(r *ui.Route) listQuery {
+func (s listSpec) parse(r *ui.Route) listQuery { return s.parseWith(r.Query) }
+
+// parseWith is parse over any reader of the URL's parameters.
+func (s listSpec) parseWith(param func(name string) string) listQuery {
 	q := listQuery{sort: s.sorts[0].key}
-	if v := r.Query("sort"); v != "" {
+	if v := param("sort"); v != "" {
 		for _, o := range s.sorts {
 			if o.key == v {
 				q.sort = v
@@ -58,20 +61,20 @@ func (s listSpec) parse(r *ui.Route) listQuery {
 		}
 	}
 	q.desc = !s.noDefaultDesc && startsDesc(q.sort)
-	switch r.Query("desc") {
+	switch param("desc") {
 	case "true":
 		q.desc = true
 	case "false":
 		q.desc = false
 	}
 	if s.types {
-		switch t := r.Query("type"); t {
+		switch t := param("type"); t {
 		case "albums", "singles":
 			q.kind = t
 		}
 	}
 	if s.find {
-		q.find = r.Query("q")
+		q.find = param("q")
 	}
 	return q
 }

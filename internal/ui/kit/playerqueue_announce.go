@@ -11,7 +11,7 @@ import (
 // TrackAnnouncer is the track announcer (v0.2.0's TrackAnnouncer): it tells
 // screen readers, politely and once, that a new track plays. The player bar
 // and the mini player each hold one, as only the window that is shown is read.
-// The zero value is ready. Main thread only.
+// The zero value is ready. Main thread only; Watch keeps it current.
 type TrackAnnouncer struct {
 	// seen is the ID of the last track announced.
 	seen string
@@ -19,6 +19,16 @@ type TrackAnnouncer struct {
 	// failure announced: empty while nothing fails.
 	failedID  string
 	failedErr string
+}
+
+// Watch announces what the playback state says, now and as it changes, for as
+// long as the component calling it lasts (Announce, then AnnounceFailure).
+// state reads the followed playback state (Playback.State).
+func (a *TrackAnnouncer) Watch(state func() services.PlaybackState) {
+	ui.WatchFunc(state, func(s, _ services.PlaybackState) {
+		a.Announce(s)
+		a.AnnounceFailure(s)
+	}, nil)
 }
 
 // AnnouncedTrack is the track a track change should announce, or nil. seen is
@@ -37,8 +47,10 @@ func AnnouncedTrack(seen string, s services.PlaybackState) *services.QueueItem {
 
 // Announce says that a new track plays: track changes only, never play/pause
 // or seeking, and it says when the song plays as its 30-second preview. Call
-// it every frame the window builds.
-func (a *TrackAnnouncer) Announce(c *ui.Context, s services.PlaybackState) {
+// it with the playback state as it changes (Watch does), in a handler or
+// where the window's context is current.
+func (a *TrackAnnouncer) Announce(s services.PlaybackState) {
+	c := ui.Current()
 	t := AnnouncedTrack(a.seen, s)
 	if t == nil {
 		return
@@ -72,9 +84,10 @@ func FailureLine(cur *services.QueueItem) string {
 
 // AnnounceFailure tells screen readers, politely and once, that the playing
 // item failed (the line under the title is a status, but a screen reader
-// reads a status only when it changes). Call it every frame the window
-// builds, after Announce.
-func (a *TrackAnnouncer) AnnounceFailure(c *ui.Context, s services.PlaybackState) {
+// reads a status only when it changes). Call it as Announce is called, after
+// it.
+func (a *TrackAnnouncer) AnnounceFailure(s services.PlaybackState) {
+	c := ui.Current()
 	if s.Current == nil || s.State != store.StateError || s.Error == "" || s.AuthRequired || s.NoCDM {
 		a.failedID, a.failedErr = "", ""
 		return

@@ -2,8 +2,9 @@ package kit
 
 import (
 	"math"
-	"unicode/utf16"
+	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -35,7 +36,7 @@ type GradientOpts struct {
 	Width float32
 	// Base is the text's colour; Fill the colour of the part the gradient
 	// has reached.
-	Base, Fill ui.Color
+	Base, Fill style.Color
 	// Progress is how much of the text's length (every wrapped line's boxes
 	// in reading order) the fill has reached, 0 to 1.
 	Progress float32
@@ -47,42 +48,69 @@ type GradientOpts struct {
 	RTL bool
 }
 
-// gradientShape is the text shaped for a width: the layout, its size, its
+// shapedText is a text shaped by ui.ShapeRichTextWith, with what the fills
+// need of its layout. MyGo's layout type cannot be named outside MyGo, so the
+// layout is kept in the closures that paint it and read its boxes.
+type shapedText struct {
+	w, h  float32
+	lines []textLine
+	// paint paints the text at (x, y) in one colour.
+	paint func(p *ui.Painter, x, y float32, c style.Color)
+	// selection is the boxes of the runes start to end (counted in runes), one
+	// for each line they fall on.
+	selection func(start, end int) []ui.Rect
+}
+
+// textLine is a line of a shaped text: where it starts down the layout and the
+// y of its baseline.
+type textLine struct{ y, baseline float32 }
+
+// shapeText shapes spans in attrs, wrapped at width (0 for one line).
+func shapeText(spans []ui.Span, attrs style.Attr, width float32) *shapedText {
+	l := ui.ShapeRichTextWith(spans, attrs, ui.TextShape{Width: width})
+	st := &shapedText{w: l.Width, h: l.Height, lines: make([]textLine, len(l.Lines))}
+	for i, ln := range l.Lines {
+		st.lines[i] = textLine{y: ln.Y, baseline: ln.Baseline}
+	}
+	st.paint = func(p *ui.Painter, x, y float32, c style.Color) { p.Text(l, x, y, c) }
+	st.selection = func(start, end int) []ui.Rect {
+		rs := l.Selection(start, end)
+		out := make([]ui.Rect, len(rs))
+		for i, r := range rs {
+			out[i] = ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}
+		}
+		return out
+	}
+	return st
+}
+
+// textAttrs are the style of a text of the theme's face at size and weight (0:
+// 400), italic or not, with the line height of lineHeight DIPs (0: 1.3 ×
+// size) and the OpenType features given.
+func textAttrs(size float32, weight int, italic bool, lineHeight float32, features string) style.Attr {
+	if weight == 0 {
+		weight = 400
+	}
+	if lineHeight == 0 {
+		lineHeight = 1.3 * size
+	}
+	return style.Of(style.Font(theme.FontFamily), style.FontSize(size), style.FontWeight(weight), style.Italic(italic),
+		style.LineHeight(lineHeight/size), style.FontFeatures(features))
+}
+
+// gradientShape is the text shaped for a width: the text, its size, its
 // lines and the boxes of its lines in reading order, with the scratch its
 // painting reuses.
 type gradientShape struct {
-	key       gradientKey
-	layout    *ui.TextLayout
-	w, h      float32
-	lines     []ui.TextLine
+	shapedText
 	rects     []fillBox
 	segs, row []mediaSeg
 }
 
-type gradientKey struct {
-	text                     string
-	size, weight, lineHeight float32
-	width                    float32
-}
-
-func (o GradientOpts) font() ui.Font {
-	weight := int(o.Weight)
-	if weight == 0 {
-		weight = 400
-	}
-	lh := o.LineHeight
-	if lh == 0 {
-		lh = 1.3 * o.Size
-	}
-	return ui.Font{Family: theme.FontFamily, Size: o.Size, Weight: weight, LineHeight: lh / o.Size}
-}
-
 func shapeGradient(text string, o GradientOpts) *gradientShape {
-	s := &gradientShape{key: gradientKey{text, o.Size, o.Weight, o.LineHeight, o.Width}}
-	s.layout = ui.ShapeRichTextWith([]ui.Span{{Text: text}}, o.font(), ui.TextShape{Width: o.Width})
-	s.w, s.h = s.layout.Size()
-	s.lines = s.layout.Lines()
-	s.rects = plainBoxes(s.layout.SelectionRects(ui.TextInputRange{Start: 0, End: len(utf16.Encode([]rune(text)))}), s.lines)
+	s := &gradientShape{}
+	s.shapedText = *shapeText([]ui.Span{{Text: text}}, textAttrs(o.Size, int(o.Weight), false, o.LineHeight, ""), o.Width)
+	s.rects = plainBoxes(s.selection(0, utf8.RuneCountInString(text)), s.lines)
 	return s
 }
 
@@ -93,13 +121,8 @@ func shapeGradient(text string, o GradientOpts) *gradientShape {
 // frames with the painter (GradientText itself builds once). It is
 // decoration around the text: give the element a Label to name it for
 // assistive technology, as the text is not a MyGo text element.
-func GradientText(c *ui.Context, text string, o GradientOpts) ui.Element {
-	box := ui.Box(c)
-	st := ui.Local(box, "gradient", func() *gradientShape { return nil })
-	if *st == nil || (*st).key != (gradientKey{text, o.Size, o.Weight, o.LineHeight, o.Width}) {
-		*st = shapeGradient(text, o)
-	}
-	s := *st
+func GradientText(text string, o GradientOpts) ui.Element {
+	s := shapeGradient(text, o)
 	w := s.w
 	if o.Width > 0 {
 		w = o.Width
@@ -108,15 +131,14 @@ func GradientText(c *ui.Context, text string, o GradientOpts) ui.Element {
 	if edge == 0 {
 		edge = o.Size / 2
 	}
-	box.Size(w, s.h).Draw(func(p *ui.Painter, r ui.Rect) {
+	return ui.Box().Style(style.Width(w), style.Height(s.h)).Draw(func(p *ui.Painter, r ui.Rect) {
 		if o.Progress <= 0 || o.Fill.A == 0 {
-			p.TextLayout(s.layout, r.X, r.Y, o.Base)
+			s.paint(p, r.X, r.Y, o.Base)
 			return
 		}
 		s.segs = mediaSegments(s.segs[:0], s.rects, r.X, r.Y, o.Progress, edge, o.RTL, o.Base, o.Fill)
-		s.row = mediaBands(p, s.layout, s.lines, s.segs, s.row, r.X, r.Y, max(w, s.w), s.h, o.Size, o.Base)
+		s.row = mediaBands(p, s.paint, s.lines, s.segs, s.row, r.X, r.Y, max(w, s.w), s.h, o.Size, o.Base)
 	})
-	return box
 }
 
 // fillBox is one box of a run of text that a fill reaches: in the layout's
@@ -132,7 +154,7 @@ type fillBox struct {
 
 // plainBoxes are rects as fill boxes whose ink stays inside them, each on
 // its line of lines.
-func plainBoxes(rects []ui.Rect, lines []ui.TextLine) []fillBox {
+func plainBoxes(rects []ui.Rect, lines []textLine) []fillBox {
 	out := make([]fillBox, len(rects))
 	for i, r := range rects {
 		out[i].r = r
@@ -142,10 +164,10 @@ func plainBoxes(rects []ui.Rect, lines []ui.TextLine) []fillBox {
 }
 
 // lineAt is the index of the layout's line that starts nearest y.
-func lineAt(lines []ui.TextLine, y float32) (at int) {
+func lineAt(lines []textLine, y float32) (at int) {
 	best := float32(math.MaxFloat32)
 	for i, ln := range lines {
-		if d := float32(math.Abs(float64(ln.Rect.Y - y))); d < best {
+		if d := float32(math.Abs(float64(ln.y - y))); d < best {
 			best, at = d, i
 		}
 	}
@@ -158,7 +180,7 @@ func lineAt(lines []ui.TextLine, y float32) (at int) {
 // box's index and line.
 type mediaSeg struct {
 	r         ui.Rect
-	c         ui.Color
+	c         style.Color
 	box, line int
 }
 
@@ -175,7 +197,7 @@ type mediaSeg struct {
 // its right, by its stretches in order from left to right, neighbours meeting
 // exactly. A fill with alpha (a line fading in) is mixed into the base, never
 // drawn over it.
-func mediaSegments(segs []mediaSeg, boxes []fillBox, ox, oy float32, progress, edge float32, rtl bool, base, fill ui.Color) []mediaSeg {
+func mediaSegments(segs []mediaSeg, boxes []fillBox, ox, oy float32, progress, edge float32, rtl bool, base, fill style.Color) []mediaSeg {
 	const far = math.MaxFloat32
 	if fill.A == 0 {
 		progress = 0
@@ -194,7 +216,7 @@ func mediaSegments(segs []mediaSeg, boxes []fillBox, ox, oy float32, progress, e
 		first := len(segs)
 		// The part of the reading span from…to that falls in this box, grown
 		// where it reaches the box's ends by the ink that overhangs them.
-		add := func(from, to float32, c ui.Color) {
+		add := func(from, to float32, c style.Color) {
 			lo, hi := max(from-offset, 0), min(to-offset, r.W)
 			if hi <= lo {
 				return
@@ -256,14 +278,14 @@ func boxSegs(segs []mediaSeg, k int) []mediaSeg {
 // the colour it is given) in the colours of segs (left to right, apart or
 // meeting) and in base where none lies: each stretch is one clip, and
 // neighbours of one colour share theirs, so that every pixel is painted once.
-func mediaRow(p *ui.Painter, segs []mediaSeg, x0, x1, top, bottom float32, base ui.Color, draw func(ui.Color)) {
+func mediaRow(p *ui.Painter, segs []mediaSeg, x0, x1, top, bottom float32, base style.Color, draw func(style.Color)) {
 	from, col, at := x0, base, x0
 	flush := func(to float32) {
 		if to > from {
 			p.Clip(spanRect(from, to, top, bottom), 0, func() { draw(col) })
 		}
 	}
-	put := func(x float32, c ui.Color) {
+	put := func(x float32, c style.Color) {
 		if c != col {
 			flush(x)
 			from, col = x, c
@@ -290,21 +312,22 @@ func mediaRow(p *ui.Painter, segs []mediaSeg, x0, x1, top, bottom float32, base 
 // may be for some of its boxes only) and in base elsewhere, every pixel once:
 // each of its lines is a band, from its top to the next line's (the first
 // and the last run on margin DIPs), painted as a row of the stretches on that
-// line. row is scratch for the rows; mediaBands returns it to be used again.
-func mediaBands(p *ui.Painter, layout *ui.TextLayout, lines []ui.TextLine, segs, row []mediaSeg, x, y, w, h, margin float32, base ui.Color) []mediaSeg {
+// line. paint paints the text in one colour (shapedText.paint). row is scratch
+// for the rows; mediaBands returns it to be used again.
+func mediaBands(p *ui.Painter, paint func(p *ui.Painter, x, y float32, c style.Color), lines []textLine, segs, row []mediaSeg, x, y, w, h, margin float32, base style.Color) []mediaSeg {
 	if len(lines) == 0 {
-		p.TextLayout(layout, x, y, base)
+		paint(p, x, y, base)
 		return row
 	}
-	draw := func(c ui.Color) { p.TextLayout(layout, x, y, c) }
+	draw := func(c style.Color) { paint(p, x, y, c) }
 	for i := range lines {
-		top := y + lines[i].Rect.Y
+		top := y + lines[i].y
 		if i == 0 {
 			top = y - margin
 		}
 		bottom := y + h + margin
 		if i+1 < len(lines) {
-			bottom = y + lines[i+1].Rect.Y
+			bottom = y + lines[i+1].y
 		}
 		row = row[:0]
 		for _, s := range segs {
@@ -348,12 +371,12 @@ func spanTo(a, b float32) float32 {
 // mediaTint is fill at strength a (0 to 1, times its own alpha) composited
 // over base: what the fill drawn over the base would show where the glyphs
 // cover the pixel, painted in one pass instead.
-func mediaTint(base, fill ui.Color, a float32) ui.Color {
+func mediaTint(base, fill style.Color, a float32) style.Color {
 	af := min(max(a, 0), 1) * float32(fill.A) / 255
 	ab := float32(base.A) / 255
 	ao := af + ab*(1-af)
 	if ao <= 0 {
-		return ui.Transparent
+		return style.Transparent
 	}
 	c := base.Mix(fill, af/ao)
 	c.A = uint8(ao*255 + 0.5)
@@ -361,7 +384,7 @@ func mediaTint(base, fill ui.Color, a float32) ui.Color {
 }
 
 // mediaAlpha is c with its alpha scaled by a (0 to 1).
-func mediaAlpha(c ui.Color, a float32) ui.Color {
+func mediaAlpha(c style.Color, a float32) style.Color {
 	c.A = uint8(float32(c.A)*min(max(a, 0), 1) + 0.5)
 	return c
 }

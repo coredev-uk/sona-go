@@ -15,7 +15,7 @@ priority: "optional"
 maintainer: "Core <core@coredev.uk>"
 description: |
   Native Apple Music client.
-  Drawn on the GPU with MyGo (GTK3), with full-track playback through the
+  Drawn on the GPU with MyGo (GTK 4), with full-track playback through the
   Widevine CDM, which Sona downloads from Google at runtime (never
   bundled), GStreamer decoding and PipeWire/PulseAudio output, MPRIS
   media controls and music:// link handling.
@@ -79,32 +79,37 @@ contents:
     type: config|noreplace
     packager: rpm
 
-# Runtime: MyGo loads GTK3, libepoxy (GL), EGL (libglvnd) and AT-SPI
-# (accessibility) by soname with purego, so none of them shows up in ldd and
-# each must be declared here. libepoxy dlopens libOpenGL.so.0 or libGL.so.1
-# itself (libopengl0 | libgl1) and aborts without one, and EGL draws through
-# Mesa's DRI drivers, llvmpipe included (libgl1-mesa-dri, mesa-dri-drivers).
-# Nothing else on a minimal install brings them in. No WebKitGTK, GTK4,
-# libsoup or Node. GStreamer
+# Runtime: MyGo loads GTK 4 (4.14 or later), the Vulkan loader, libepoxy (GL)
+# and EGL (libglvnd) by soname with purego, so none of them shows up in ldd
+# and each must be declared here. GTK 4 draws through Vulkan (the loader finds
+# the GPU's driver; with none, MyGo draws on the CPU), libepoxy dlopens
+# libOpenGL.so.0 or libGL.so.1 itself (libopengl0 | libgl1) and aborts without
+# one, and EGL draws through Mesa's DRI drivers (libgl1-mesa-dri,
+# mesa-dri-drivers). The distro's GTK package may bring some of them in; each
+# is named so that none depends on that. No WebKitGTK, libsoup or Node, and
+# no tray or accessibility library: MyGo's tray (StatusNotifierItem) and GTK
+# 4's AT-SPI bridge speak D-Bus themselves. GStreamer
 # core + base (appsrc, audioconvert, audioresample, volume) + good
 # (autoaudiosink) + an AAC decoder (avdec_aac from libav) + a PipeWire or
 # PulseAudio sink for the playback host.
-# What Sona works without is recommended, not required: the tray's
-# appindicator (Sona quits when its window closes without a tray), the bad
-# plugins' video parsers (motion artwork only), PipeWire output, xdg-utils
-# (music:// links) and the desktop portal (file chooser). A Secret Service is
-# suggested: without one the sign-in is kept in a file in the config directory.
-# libsecret and libxtst are no dependency at all: Sona's keyring is go-keyring
-# over D-Bus, and MyGo uses XTest only in its GUI tests.
+# What Sona works without is recommended, not required: AT-SPI's bus launcher
+# and registry (at-spi2-core: screen readers), the bad plugins' video parsers
+# (motion artwork only), PipeWire output, xdg-utils (music:// links) and the
+# desktop portal (file chooser). The tray needs a panel that shows
+# StatusNotifierItems (GNOME: the AppIndicator extension), not a package. A
+# Secret Service is suggested: without one the sign-in is kept in a file in
+# the config directory. libsecret and libxtst are no dependency at all:
+# Sona's keyring is go-keyring over D-Bus, and MyGo uses XTest only in its
+# GUI tests.
 # The Widevine CDM is no dependency: Sona downloads it from Google at
 # runtime and never ships it.
 depends:
-  - libgtk-3-0
+  - libgtk-4-1 (>= 4.14)
+  - libvulkan1
   - libepoxy0
   - libegl1
   - libopengl0 | libgl1
   - libgl1-mesa-dri
-  - at-spi2-core
   - libgstreamer1.0-0
   - libgstreamer-plugins-base1.0-0
   - gstreamer1.0-plugins-base
@@ -112,7 +117,7 @@ depends:
   - gstreamer1.0-libav
   - gstreamer1.0-pipewire | gstreamer1.0-pulseaudio
 recommends:
-  - libayatana-appindicator3-1
+  - at-spi2-core
   - gstreamer1.0-plugins-bad
   - gstreamer1.0-pipewire
   - xdg-utils
@@ -126,18 +131,18 @@ overrides:
     # gstreamer1-plugin-libav is in Fedora proper since 41 (RPM Fusion before).
     # gstreamer1-plugins-bad-free carries the video parsers.
     depends:
-      - gtk3
+      - gtk4 >= 4.14
+      - vulkan-loader
       - libepoxy
       - libglvnd-egl
       - libglvnd-opengl
       - mesa-dri-drivers
-      - at-spi2-core
       - gstreamer1
       - gstreamer1-plugins-base
       - gstreamer1-plugins-good
       - gstreamer1-plugin-libav
     recommends:
-      - libayatana-appindicator-gtk3
+      - at-spi2-core
       - gstreamer1-plugins-bad-free
       - pipewire-gstreamer
       - xdg-utils
@@ -148,21 +153,22 @@ overrides:
     # nfpm's Arch packager writes depends only (no optdepends); the AUR
     # PKGBUILD (build/linux/arch/update.sh) takes these depends from the built
     # package and declares the optional ones itself. The first five are what
-    # namcap sees linked or used; the rest are loaded at run time: gtk3 by
-    # MyGo, with its own requirements (libepoxy, libegl/libgl for GL,
-    # at-spi2-core for AT-SPI), which are therefore not listed again; the
-    # gst-* packages by GStreamer's plugin registry. Left out, as features
-    # Sona works without: gst-plugins-bad (motion artwork), the tray's
-    # libayatana-appindicator, gst-plugin-pipewire. libsecret and libxtst are
-    # no dependency here at all: Sona's keyring is go-keyring over D-Bus, and
-    # MyGo uses XTest only in its GUI tests.
+    # namcap sees linked or used; the rest are loaded at run time: gtk4 (4.14
+    # or later; Arch's has an epoch) and the Vulkan loader by MyGo, with
+    # gtk4's own requirements (libepoxy, libegl/libgl for GL), which are
+    # therefore not listed again; the gst-* packages by GStreamer's plugin
+    # registry. Left out, as features Sona works without: gst-plugins-bad
+    # (motion artwork), at-spi2-core (screen readers), gst-plugin-pipewire.
+    # libsecret and libxtst are no dependency here at all: Sona's keyring is
+    # go-keyring over D-Bus, and MyGo uses XTest only in its GUI tests.
     depends:
       - glibc
       - glib2
       - gst-plugins-base-libs
       - libstdc++
       - hicolor-icon-theme
-      - gtk3
+      - gtk4>=1:4.14
+      - vulkan-icd-loader
       - gstreamer
       - gst-plugins-base
       - gst-plugins-good

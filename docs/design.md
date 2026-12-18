@@ -196,12 +196,12 @@ The sidebar lets the OS's window material through: Liquid Glass on macOS 26, the
 - Durations live in `tokens.json`. The backdrop crossfade is 300ms.
 - Lyrics share two more: `climb` (600ms, `out` curve: each line glides to its place after a 60ms wait per line it trails the sung one, 4 lines at most) and `drift` (40s, `in-out`, full screen only: the wash moves a few percent and back). Both are poses (`AnimatePose`): transforms and fades that only paint.
 - Easing is `cubic-bezier(0.16, 1, 0.3, 1)` (exponential out, the `out` curve). No bounce, no layout animation, no scroll-linked effects.
-- **Motion paints only.** An element's `Loop` or `AnimationFrame` makes MyGo build and lay out the whole view each frame (~2 ms, thousands of allocations). A Draw callback instead works its pose out from the clock and asks for the next paint (`kit.AnimationFrames`; `kit.AmbientFrames` for slow motion).
+- **Motion paints only.** A fade, pose or loop that animates a style, and a Draw callback, never remake the view; a `ui.Dynamic` woken by a timer would, so none is. A Draw callback works its pose out from the clock and asks for the next paint (`kit.AnimationFrames`; `kit.AmbientFrames` for slow motion).
   - Long work shows a still icon and progress that moves when the work does (library sync: the bell's bar, the notification row's bar and count).
   - A spinner (`kit.ButtonOpts.Spin`, `kit.SpinIcon`) is paint-only: the icon is drawn rotated by the frame's clock, once a second; still under reduced motion. Use it only for waits of a second or two (it keeps the window painting at 60 fps).
 - **Slow motion is capped at 60 paints a second** (30 on a CPU rasteriser) via `kit.AmbientFrames`: the gap's dots, the equaliser, the spinner, the skeleton pulse, the seek playhead. What the eye follows closely keeps the display's rate (`kit.AnimationFrames`): the lyric sweep's letters, anything that follows the pointer or a drag.
-- **Video** paints alone. A motion cover (Linux) paints each decoded frame from `Draw` at the clip's own frame time; the music video surface paints each picture it takes (≤ 60/s, none while paused). On macOS and Windows a motion cover is MyGo's `ui.Video`, which builds per frame until MyGo can paint system pictures (architecture.md, "System players").
-- The desktop's reduced-motion preference, the Reduced motion setting and reduce-effects all make the kit skip transitions and animations (`theme.ReducedMotion()`).
+- **Video** paints alone. A motion cover (Linux) paints each decoded frame from `Draw` at the clip's own frame time; the music video surface paints each picture it takes (≤ 60/s, none while paused). On macOS and Windows a motion cover is MyGo's `ui.Video`, whose frames repaint only the elements showing it (`docs/architecture.md`, "System players").
+- The desktop's reduced-motion preference, the Reduced motion setting and reduce-effects all make the kit skip transitions and animations (`theme.ReducedMotion()`). `theme.Apply` hands the two settings to MyGo (`ui.Context.SetMotion`), so its own router transitions, list moves and smooth scrolls stop with them.
 
 ## Reduce effects
 
@@ -427,7 +427,7 @@ Unless a cell says otherwise: Shift+Enter does what Enter does or nothing, Space
 
 - An empty route keeps its frame: the h1, any column header row, then one dashed-border block (1px `--line`, radius 8) with a 16/600 sentence-case title, one sentence in the product's words, at most one action.
 - Loading: the final layout with flat `--hover` bars at the real text sizes; no shimmer, no layout shift when data lands.
-- **A slow answer says so; a quick one is never seen loading.** A list whose query changes under it keeps what it shows and draws its loading layout only if the answer is still out after 200 ms (`kit.LoadingDelay`). The wait is counted from the query, which text asks for only after 150 ms of rest (`kit.TypingRest`). Once drawn, the layout stays until an answer lands, with no minimum time on screen. A page's first read draws it at once. Search results never draw it over the last ones. Both waits are one frame asked for at their end (`Context.After`), never a per-frame timer.
+- **A slow answer says so; a quick one is never seen loading.** A list whose query changes under it keeps what it shows and draws its loading layout only if the answer is still out after 200 ms (`kit.LoadingDelay`). The wait is counted from the query, which text asks for only after 150 ms of rest (`kit.TypingRest`). Once drawn, the layout stays until an answer lands, with no minimum time on screen. A page's first read draws it at once. Search results never draw it over the last ones. Both waits are one timer set for their end (`After`), never a per-frame timer.
 - Errors live inside the block that failed: what failed, when data was last good, a Retry text button. `--danger` only on a small icon.
 
 ## Selectable text
@@ -889,7 +889,7 @@ What the account played most in a year, month or all time, as Apple keeps it (`d
 - **Remember Last Year?** (a year with a year before): three pairs (Top Artist, Song, Album), this year's beside the prior year's, years labelled above names (art 48px); under 640px the kind heads its pair.
 - **Milestones**: compact cells under a hairline: value 24/650 tabular over its kind at 13 muted (`10,000` / `minutes`), then "Reached Aug 18" at 12 muted (the year only for All Time; Apple's date is a day without time, read in UTC). A finished year shows only what was reached; the running year also shows the next of each kind with what is left ("7,660 to go"; "In progress" for a month). Where the last row would hold one cell alone, a row holds one fewer. Text, not links.
 - **States**: signed out: Home's ledger band, "Replay needs Apple Music" with Sign in. Error: the block with Try again inside the page. Offline with no copy: says so. A copy Apple couldn't renew says how old it is. A period with a note: the dashed block "No Replay for November 2025" with Apple's sentence; an account with no Replay yet says so in one sentence, with no invented percentage.
-- Every Apple name is shown as Apple sends it. Nothing animates or lays out per frame.
+- Every Apple name is shown as Apple sends it. Nothing animates or lays out while the page is at rest.
 
 ### Highlight Reel
 

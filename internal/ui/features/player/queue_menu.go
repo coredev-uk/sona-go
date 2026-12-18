@@ -16,25 +16,28 @@ func (p *player) openRowMenu(uid uint64, x, y float32, keyboard bool) {
 	p.queue.menu.OpenAt(x, y, keyboard)
 }
 
-// rowMenu draws the row menu (QueueRowMenu.tsx) while it is open: Play,
+// rowMenu makes the row menu (QueueRowMenu.tsx), once per list: Play,
 // Play next and Move to end (each only where it changes something), then
 // Remove. It follows its song by uid if the queue moves under it, and goes
 // when the song is no longer upcoming. When it closes the focus returns to
 // the row, not to where the pointer was.
-func (p *player) rowMenu(c *ui.Context, st *queueList, items []services.QueueItem, index int) {
+func (p *player) rowMenu(st *queueList) {
 	m := &p.queue.menu
-	uid := p.queue.menuUID
-	qi := indexOfUID(items, uid)
-	if m.IsOpen() && qi <= index {
-		m.Close()
+	name := func() string {
+		if qi := indexOfUID(p.queueNow().items, p.queue.menuUID); qi >= 0 {
+			return p.queueNow().items[qi].Name
+		}
+		return ""
 	}
-	var rows []kit.MenuItem
-	name := ""
-	if m.IsOpen() {
-		it := items[qi]
-		name = it.Name
-		g := &st.g
-		next, end := menuMoves(qi, index, g.userEnd, it.Auto)
+	m.Show(kit.MenuOpts{ID: "queue-row-menu", Label: i18n.T("More for {name}", "name", ""), LabelOf: func() string { return i18n.T("More for {name}", "name", name()) }, Width: 192}, ui.Element{}, func() []kit.MenuItem {
+		v := p.queueNow()
+		uid := p.queue.menuUID
+		qi := indexOfUID(v.items, uid)
+		if qi <= v.index {
+			return nil
+		}
+		it := v.items[qi]
+		next, end := menuMoves(qi, v.index, v.geom.userEnd, it.Auto)
 		// The entry's place is read when a row is chosen: the queue may have
 		// moved since the menu opened.
 		at := func() (int, services.QueueItem, bool) {
@@ -45,11 +48,11 @@ func (p *player) rowMenu(c *ui.Context, st *queueList, items []services.QueueIte
 			}
 			return i, cur[i], true
 		}
-		rows = append(rows, kit.MenuItem{Key: "play", Label: i18n.T("Play"), Icon: "play", Run: func() {
+		rows := []kit.MenuItem{{Key: "play", Label: i18n.T("Play"), Icon: "play", Run: func() {
 			if i, _, ok := at(); ok {
 				p.jumpTo(i)
 			}
-		}})
+		}}}
 		if next {
 			rows = append(rows, kit.MenuItem{Key: "next", Label: i18n.T("Play next"), Icon: "list-start", Run: func() {
 				if i, cur, ok := at(); ok {
@@ -65,19 +68,26 @@ func (p *player) rowMenu(c *ui.Context, st *queueList, items []services.QueueIte
 				}
 			}})
 		}
-		rows = append(rows,
+		return append(rows,
 			kit.MenuItem{Key: "sep", Kind: kit.MenuSeparator},
 			kit.MenuItem{Key: "remove", Label: i18n.T("Remove"), Icon: "x", Run: func() {
 				if i, _, ok := at(); ok {
 					p.removeAt(i)
 				}
 			}})
-	}
-	m.Show(c, kit.MenuOpts{ID: "queue-row-menu", Label: i18n.T("More for {name}", "name", name), Width: 192}, ui.Element{}, rows)
-
-	open := m.IsOpen()
-	if st.menuWas && !open {
-		p.focusRow(st, items, indexOfUID(items, uid))
-	}
-	st.menuWas = open
+	})
+	// The song went, or is no longer upcoming, with the menu open.
+	ui.WatchFunc(p.qv.Get, func(v, _ queueView) {
+		if m.IsOpen() {
+			if qi := indexOfUID(v.items, p.queue.menuUID); qi <= v.index {
+				m.Close()
+			}
+		}
+	}, sameQueueView)
+	ui.Watch(m.IsOpen, func(open, was bool) {
+		if was && !open {
+			v := p.qv.Peek()
+			p.focusRow(st, v.items, indexOfUID(v.items, p.queue.menuUID))
+		}
+	})
 }

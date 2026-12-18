@@ -89,10 +89,16 @@ func (f *fakeStateAPI) log() []string {
 	return out
 }
 
-func newStates() (*ItemStates, *fakeStateAPI, *store.Client) {
+// newStates is the item states over a query client whose Poster queues what
+// answers and writes post, as the app's runs them on the main thread: a test
+// runs them with mt.run, on its own goroutine, where it reads. A Poster that
+// ran them at once would write MyGo's signals from the goroutine of the
+// answer, beside the test's own.
+func newStates() (*ItemStates, *fakeStateAPI, *store.Client, *mainThread) {
 	api := &fakeStateAPI{}
-	q := store.NewClient(func(fn func()) { fn() })
-	return NewItemStates(q, func(fn func()) { fn() }, api), api, q
+	mt := newMainThread()
+	q := store.NewClient(mt.post)
+	return NewItemStates(q, mt.post, api), api, q, mt
 }
 
 // The loads run in bubbles where the batch's timer is on a fake clock that
@@ -100,7 +106,7 @@ func newStates() (*ItemStates, *fakeStateAPI, *store.Client) {
 // pass between two goroutines starting on a busy machine.
 func TestLoadsInTheSameFrameAreOneStatesCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, api, _ := newStates()
+		s, api, _, _ := newStates()
 		var wg sync.WaitGroup
 		for _, id := range []string{"1", "2", "3"} {
 			wg.Add(1)
@@ -127,7 +133,7 @@ func TestLoadsInTheSameFrameAreOneStatesCall(t *testing.T) {
 }
 
 func TestChangeShowsAtOnceAndRestoresOnFailure(t *testing.T) {
-	s, api, q := newStates()
+	s, api, q, _ := newStates()
 	api.failID = "bad"
 	good, bad := StateItem{ID: "good"}, StateItem{ID: "bad", Source: services.SourceLibrary}
 	st, err := s.Change(context.Background(), StateSongs, good, StateChange(RateFavorite))
@@ -154,7 +160,7 @@ func TestChangeShowsAtOnceAndRestoresOnFailure(t *testing.T) {
 // the older state back (v0.2.0's cancelQueries before setQueryData).
 func TestLateRefetchDoesNotOverwriteAnOptimisticRating(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, api, q := newStates()
+		s, api, q, mt := newStates()
 		api.gate, api.entered = make(chan struct{}), make(chan struct{}, 1)
 		item := StateItem{ID: "late"}
 		fetch := func() store.Result[services.ItemState] { return s.Use(StateSongs, item) }
@@ -177,7 +183,8 @@ func TestLateRefetchDoesNotOverwriteAnOptimisticRating(t *testing.T) {
 			t.Fatalf("the rating was not written: %+v", r)
 		}
 		close(api.gate)
-		synctest.Wait() // the late answer has come in, and been dropped
+		synctest.Wait() // the late answer has come in
+		mt.run(t, 0)    // and been posted: dropped
 		if r := fetch(); !r.HasData || r.Data.Rating != 1 {
 			t.Errorf("the late answer overwrote the rating: %+v", r)
 		}
@@ -186,7 +193,7 @@ func TestLateRefetchDoesNotOverwriteAnOptimisticRating(t *testing.T) {
 
 func TestBulkRateAddRemove(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, api, _ := newStates()
+		s, api, _, _ := newStates()
 		items := []KindedItem{{StateSongs, StateItem{ID: "1", CatalogID: "c1"}}, {StateAlbums, StateItem{ID: "2", CatalogID: "c2"}}, {StateSongs, StateItem{ID: "3"}}}
 		s.RateMany(items, RateFavorite, "3 items")
 		synctest.Wait() // the calls the goroutines make have been made
@@ -222,7 +229,7 @@ func TestBulkRateAddRemove(t *testing.T) {
 }
 
 func TestALateLoadDoesNotOverwriteAChange(t *testing.T) {
-	s, api, q := newStates()
+	s, api, q, _ := newStates()
 	api.gate, api.entered = make(chan struct{}), make(chan struct{}, 1)
 	it := StateItem{ID: "1"}
 	loaded := make(chan services.ItemState, 1)
@@ -254,19 +261,20 @@ func TestALateLoadDoesNotOverwriteAChange(t *testing.T) {
 	}
 }
 
+// A view reads the state when it changes, so nothing calls Use again by
+// itself: the layer asks again once the state turns stale while it is read.
 func TestAStateIsAskedAgainAfterItsStaleTimeEvenOnScreen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, api, _ := newStates()
-		now := time.Now()
-		s.now = func() time.Time { return now }
+		s, api, _, mt := newStates()
 		it := StateItem{ID: "1"}
 		use := func() store.Result[services.ItemState] { return s.Use(StateSongs, it) }
 		// idle runs the bubble's clock past the batch's timer and lets every
-		// goroutine that started finish: what a frame was going to ask has been
+		// goroutine that started finish: what was going to be asked has been
 		// asked by now.
 		idle := func() {
 			time.Sleep(time.Second)
 			synctest.Wait()
+			mt.run(t, 0) // the answers that came in reach the main thread
 		}
 		use()
 		idle()
@@ -276,8 +284,8 @@ func TestAStateIsAskedAgainAfterItsStaleTimeEvenOnScreen(t *testing.T) {
 		if api.asked() != 1 {
 			t.Fatalf("asked %d times", api.asked())
 		}
-		// Frames inside the stale time ask nothing, however many.
-		now = now.Add(stateStale - time.Second)
+		// Reads inside the stale time ask nothing, however many.
+		time.Sleep(stateStale - 5*time.Second)
 		for range 5 {
 			use()
 		}
@@ -285,14 +293,15 @@ func TestAStateIsAskedAgainAfterItsStaleTimeEvenOnScreen(t *testing.T) {
 		if api.asked() != 1 {
 			t.Fatalf("asked again inside the stale time: %d", api.asked())
 		}
-		// Past it, the next frame asks once; the per-frame call does not keep
-		// the state young.
-		now = now.Add(2 * time.Second)
-		use()
+		// Past it, the state is asked once, with nobody calling Use.
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
 		idle()
 		if api.asked() != 2 {
 			t.Fatalf("asked %d times after the stale time, want 2", api.asked())
 		}
+		// The answer is read again (the view's binding runs again): asked
+		// again only a stale time later.
 		for range 5 {
 			use()
 		}
@@ -307,6 +316,7 @@ func TestAStateIsAskedAgainAfterItsStaleTimeEvenOnScreen(t *testing.T) {
 func toastTitles() []string {
 	toasts.mu.Lock()
 	defer toasts.mu.Unlock()
+	toasts.drain = nil // a Toaster an earlier test left mounted would take the toasts
 	var out []string
 	for _, t := range toasts.queue {
 		out = append(out, t.Title)
@@ -317,7 +327,7 @@ func toastTitles() []string {
 
 func TestAddToastsUseTheSingleItemWords(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, _, _ := newStates()
+		s, _, _, _ := newStates()
 		toastTitles()
 		s.Add(StateSongs, StateItem{ID: "1", CatalogID: "c1"}, "Airbag")
 		synctest.Wait() // the goroutine that adds has raised its toast
@@ -335,7 +345,7 @@ func TestAddToastsUseTheSingleItemWords(t *testing.T) {
 // A state Go announces (`sona like`) shows at once and outdates a load begun
 // before it.
 func TestRememberShowsAGoSideChange(t *testing.T) {
-	s, _, q := newStates()
+	s, _, q, _ := newStates()
 	s.Remember(services.ItemState{Kind: StateSongs, ID: "x", InLibrary: true, Rating: 1})
 	r := store.Use(q, StateKey(StateSongs, "x"), func(context.Context) (services.ItemState, error) {
 		return services.ItemState{}, errors.New("not cached")
@@ -351,11 +361,12 @@ func TestRememberShowsAGoSideChange(t *testing.T) {
 
 // Follow takes the event from the bus.
 func TestFollowRemembersTheItemStateEvent(t *testing.T) {
-	s, _, q := newStates()
+	s, _, q, mt := newStates()
 	bus := store.NewBus(nil)
-	bus.SetPoster(func(fn func()) { fn() })
+	bus.SetPoster(mt.post)
 	s.Follow(bus)
 	bus.Emit(services.EventItemState, services.ItemState{Kind: StateAlbums, ID: "a", Rating: -1})
+	mt.run(t, 1) // the event reaches the main thread
 	r := store.Use(q, StateKey(StateAlbums, "a"), func(context.Context) (services.ItemState, error) {
 		return services.ItemState{}, errors.New("not cached")
 	})
@@ -366,7 +377,7 @@ func TestFollowRemembersTheItemStateEvent(t *testing.T) {
 
 // A state Go announced (`sona like`) changes the favourite songs list too.
 func TestRememberRefreshesTheFavouriteSongs(t *testing.T) {
-	s, _, q := newStates()
+	s, _, q, _ := newStates()
 	key := store.Key{"library", "favorite-songs"}
 	store.Set(q, key, 1)
 	s.Remember(services.ItemState{Kind: StateSongs, ID: "x", Rating: 1})

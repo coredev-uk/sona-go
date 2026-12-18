@@ -227,40 +227,37 @@ def sona_bus_names():
 
 
 def check_tray():
-    """Sona's tray item (libayatana-appindicator3's StatusNotifierItem: Title
-    "Sona", its dbusmenu) is in the shell's watcher; returns (Sona's bus
-    names, the watcher's items) for the desktop's own check that the shell
-    took it. The library's object path is /org/ayatana/NotificationItem/<id>,
-    not /StatusNotifierItem."""
+    """Sona's tray item (MyGo's own StatusNotifierItem: Title "Sona", its
+    dbusmenu) is in the shell's watcher; returns (Sona's bus names, the
+    watcher's items) for the desktop's own check that the shell took it. MyGo
+    gives the item a connection of its own that owns
+    org.kde.StatusNotifierItem-<pid>-<n>-<unique name>, exports the item at
+    /StatusNotifierItem and its menu at /MenuBar, and registers the bus name
+    alone with the watcher (internal/linux/tray.go)."""
     machine.wait_until_succeeds(as_alice("busctl --user status org.kde.StatusNotifierWatcher"), timeout=60)
     deadline = time.monotonic() + 60
     while True:
         names = sona_bus_names()
         items = tray_items()
         for item in items:
+            # The watcher lists "<bus name><object path>"; a bare bus name is
+            # the item at /StatusNotifierItem.
             service, slash, rest = item.partition("/")
-            path = slash + rest
-            if not path:
-                path = "/StatusNotifierItem"
-            # The watcher lists "<bus name><object path>" (Plasma's) or, as the
-            # client registered by path (libayatana-appindicator does) and the
-            # watcher kept it so (the AppIndicator extension's), the path alone:
-            # the item is then at one of Sona's names.
-            for service in [service] if service else names:
-                if service not in names:
-                    continue
-                try:
-                    title = busctl_json(f"get-property {service} {path} org.kde.StatusNotifierItem Title")["data"]
-                    menu = busctl_json(f"get-property {service} {path} org.kde.StatusNotifierItem Menu")["data"]
-                except Exception:
-                    continue
-                if title == "Sona":
-                    # Depth 8 rather than -1 (all), which busctl would read as an option.
-                    layout = user(f"busctl --user call {service} {menu} com.canonical.dbusmenu GetLayout iias 0 8 0")
-                    for label in ["Show Sona", "Mini Player", "Quit Sona"]:
-                        assert label in layout, layout
-                    machine.log(f"tray: Sona's names {names}, watcher's items {items}; menu {layout.strip()}")
-                    return names, items
+            path = (slash + rest) or "/StatusNotifierItem"
+            if service not in names:
+                continue
+            try:
+                title = busctl_json(f"get-property {service} {path} org.kde.StatusNotifierItem Title")["data"]
+                menu = busctl_json(f"get-property {service} {path} org.kde.StatusNotifierItem Menu")["data"]
+            except Exception:
+                continue
+            if title == "Sona":
+                # Depth 8 rather than -1 (all), which busctl would read as an option.
+                layout = user(f"busctl --user call {service} {menu} com.canonical.dbusmenu GetLayout iias 0 8 0")
+                for label in ["Show Sona", "Mini Player", "Quit Sona"]:
+                    assert label in layout, layout
+                machine.log(f"tray: Sona's names {names}, watcher's items {items}; menu {layout.strip()}")
+                return names, items
         if time.monotonic() > deadline:
             raise Exception(f"no tray item: Sona owns {names}, the watcher lists {items}")
         time.sleep(1)

@@ -33,9 +33,6 @@ type feature struct {
 
 	// menu is the avatar's menu.
 	menu kit.Menu
-	// shown is whether the dialog was open in the last frame: it takes the
-	// focus when it opens, and tells Surfaces when the user closes it.
-	shown bool
 	// last is the status the previous "auth:changed" (or Init) saw: what the
 	// invalidations compare with. It is not read back from the query: other
 	// handlers of the event write the new status there first.

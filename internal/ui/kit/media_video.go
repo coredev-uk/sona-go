@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/media"
@@ -46,7 +47,18 @@ type VideoFeed struct {
 	shown   uint64 // how many pictures were shown since Start
 
 	drawn atomic.Int64 // when VideoSurface last painted (unix ns)
+	// waking is set while a picture skipped for want of a paint waits for the
+	// box to be woken (active), until it has painted.
+	waking atomic.Bool
+
+	// ver changes when a picture is the first, of another size or gone: what
+	// lays the video out by PictureSize follows it.
+	ver store.Version
 }
+
+// wake tells what follows the feed that the picture came, changed size or
+// went, from wherever a signal may not be written (a Draw, a cleanup).
+func (v *VideoFeed) wake() { v.post(v.ver.Bump) }
 
 // NewVideoFeed returns a feed of src (*video.Surface) that publishes through
 // post (the app's Poster). It takes nothing until Start.
@@ -80,11 +92,17 @@ func (v *VideoFeed) Restart() {
 
 // HasPicture reports whether a picture is on show (false before the first
 // and after the video ended). Main thread.
-func (v *VideoFeed) HasPicture() bool { return v.picture }
+// Followed.
+func (v *VideoFeed) HasPicture() bool {
+	v.ver.Track()
+	return v.picture
+}
 
 // PictureSize is the size in pixels of the picture on show, 0×0 when there
-// is none. Main thread.
+// is none. Main thread. Followed: it changes with the first picture, one of
+// another size and the end of the video, not with each picture.
 func (v *VideoFeed) PictureSize() (w, h int) {
+	v.ver.Track()
 	if !v.picture {
 		return 0, 0
 	}
@@ -95,16 +113,44 @@ func (v *VideoFeed) PictureSize() (w, h int) {
 // whose count stops moving has stalled. Main thread.
 func (v *VideoFeed) Pictures() uint64 { return v.shown }
 
-func (v *VideoFeed) active() bool {
+// drawnLately reports whether VideoSurface painted the video within drawnFor.
+func (v *VideoFeed) drawnLately() bool {
 	return time.Since(time.Unix(0, v.drawn.Load())) < drawnFor
 }
 
-// show is the main thread's: the next picture goes into the bitmap.
+// active is the feed's: pictures are handed over only while the video is drawn.
+// A picture skipped for want of a paint is shown when the box paints again
+// (Feed.Refresh), and a retained box paints only when it is told to: so the
+// feed has it woken, once until it has painted, instead of leaving the picture
+// waiting for a paint that nothing asks for (a video that starts more than
+// drawnFor after its view was built).
+func (v *VideoFeed) active() bool {
+	if v.drawnLately() {
+		return true
+	}
+	if v.waking.CompareAndSwap(false, true) {
+		v.wake()
+	}
+	return false
+}
+
+// show is the main thread's, as a posted function: the next picture goes into
+// the bitmap, and what follows the feed is woken if it is the first or of
+// another size.
 func (v *VideoFeed) show(p media.Picture) {
+	if v.take(p) {
+		v.ver.Bump()
+	}
+}
+
+// take puts the picture into the bitmap, and reports whether it is the first or
+// of another size than the one on show.
+func (v *VideoFeed) take(p media.Picture) (resized bool) {
 	img := p.YUV()
 	if img == nil {
-		return // the feed hands over whole pictures only
+		return false // the feed hands over whole pictures only
 	}
+	resized = !v.picture || p.Width != v.w || p.Height != v.h
 	if v.bmp == nil {
 		// UpdateYUV gives the bitmap its picture and its size.
 		v.bmp = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
@@ -113,21 +159,26 @@ func (v *VideoFeed) show(p media.Picture) {
 	v.picture, v.seq = true, p.Seq
 	v.w, v.h = p.Width, p.Height
 	v.shown++
+	return resized
 }
 
 // polled shows a picture that painting took, which no build follows: the view
 // is built for one that is the first or of another size (PictureSize is what
 // it lays the video out by).
 func (v *VideoFeed) polled(p media.Picture) {
-	resized := !v.picture || p.Width != v.w || p.Height != v.h
-	v.show(p)
-	if resized {
-		v.post(func() {})
+	if v.take(p) {
+		v.wake()
 	}
 }
 
 // clear is the main thread's: the video ended, the picture comes down.
-func (v *VideoFeed) clear() { v.picture, v.bmp, v.w, v.h = false, nil, 0, 0 }
+func (v *VideoFeed) clear() {
+	had := v.picture
+	v.picture, v.bmp, v.w, v.h = false, nil, 0, 0
+	if had {
+		v.wake()
+	}
+}
 
 // VideoOpts are the options of VideoSurface.
 type VideoOpts struct {
@@ -142,19 +193,24 @@ type VideoOpts struct {
 // takes the picture waiting (Feed.Poll): while pictures keep coming it asks
 // to be painted again at up to 60 a second, so each picture is a frame that
 // paints the video and builds nothing. The first picture, one after a pause,
-// and one of another size wake the window through the poster, and the view
-// builds for them. The box fills its parent: size the parent.
-func VideoSurface(c *ui.Context, v *VideoFeed, o VideoOpts) ui.Element {
-	box := ui.Box(c).Fill()
+// and one of another size wake what follows the feed (PictureSize, which lays
+// the video out), and the view updates for them. The box fills its parent: size the parent.
+func VideoSurface(v *VideoFeed, o VideoOpts) ui.Element {
+	box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	if o.A11yLabel != "" {
 		box.Label(o.A11yLabel)
 	}
+	ui.Effect(func() {
+		v.ver.Track()
+		box.Repaint()
+	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		// Painting: the video is on screen. Pictures skipped while it
 		// was not are shown now.
-		resumed := !v.active()
+		resumed := !v.drawnLately()
 		v.drawn.Store(time.Now().UnixNano())
 		if resumed {
+			v.waking.Store(false)
 			v.feed.Refresh()
 		}
 		pic, ok, again := v.feed.Poll()

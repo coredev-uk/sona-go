@@ -8,27 +8,22 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 )
 
-// told is what a live line last said, to announce only what changed.
-type told struct {
-	seen bool
-	msg  string
-}
-
-// tell announces msg when it changes, as an aria-live="polite" region does:
+// tell announces msg as it changes, as an aria-live="polite" region does:
 // the first sight of a line is not announced (the page already reads it),
-// later changes are. An empty msg says nothing.
-func (s *settings) tell(c *ui.Context, key, msg string) {
-	t := stateOf[told](s, "told:"+key)
-	if !t.seen {
-		t.seen, t.msg = true, msg
-		return
-	}
-	if msg != t.msg {
-		t.msg = msg
-		if msg != "" {
-			c.Announce(msg)
+// later changes are. An empty msg says nothing. Call it as the section is
+// made.
+func (s *settings) tell(msg func() string) {
+	c := ui.Current()
+	seen := false
+	ui.Watch(msg, func(m, _ string) {
+		if !seen {
+			seen = true
+			return
 		}
-	}
+		if m != "" {
+			c.Announce(m)
+		}
+	})
 }
 
 // shortcuts is every registered shortcut with its effective keys

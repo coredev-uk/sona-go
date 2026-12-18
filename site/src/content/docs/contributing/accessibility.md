@@ -176,7 +176,7 @@ How Sona uses each state:
 - **`role="tabpanel"`**: `kit.TabPanel` is a `RoleTabPanel` named by its tab. Nothing builds one yet: Now Playing's panes are tabs with no panel, because the pane order does not build the panel before its tab.
 - **`aria-controls`**:
   - `Controls(target)` on a disclosure that shows or hides a region it owns: `kit.Notes`' "Read more", a read-only sidebar section's fold, a Home index line;
-  - a disclosure whose region another component builds sets no `Controls` (a shelf's "Show all", the player bar's Queue toggle and the panel the shell builds beside the page): MyGo's vet refuses an element kept past its build pass, and a handle cannot stand in for it.
+  - a disclosure whose region another component makes sets no `Controls` (a shelf's "Show all", the player bar's Queue toggle and the panel the shell makes beside the page): the element is not at hand where the disclosure is made.
 - **`aria-sort`**: on the column header of the track list's sorted column, `ui.SortNone` on its other sortable headers. MyGo keeps a column header's children, so the sort button sits inside the header and carries no value of its own.
 - **Table counts**: the track list's table is `Multiselectable(true)`, with `RowCount` (songs and the header row) and `ColumnCount`. Each row says `RowIndex` (its song's place, from 2 under the header at 1) and each cell its `ColumnIndex` among the columns shown, so a virtualised list of 2,000 builds only the rows in view and a screen reader still hears the true row and total.
 
@@ -211,7 +211,7 @@ How Sona uses each state:
 
 **In Sona**
 
-- Focus return: MyGo notes the opener after the overlay's content is built, so a control that takes the focus in the overlay's first frame (`AutoFocus`) would be taken for it. Use `kit.FocusWhenShown`, which focuses one frame later.
+- Focus return: a dialog or overlay names its focus target with `AutoFocus()` in its own content (`kit.Dialog`, `kit.Menu`); MyGo's modal layer returns the focus to the opener when it closes.
 - The queue is one Tab stop with arrow keys inside:
   - ↑/↓ one row, Home/End the current and the last song, Alt+↑/↓ moves a song, Delete removes it, Enter plays it;
   - Escape in the queue closes it and returns the focus to the player bar's queue toggle;
@@ -258,7 +258,7 @@ How Sona uses each state:
 
 - Track changes are announced politely ("Now playing: {song} by {artist}", or "Now playing a preview: …", [`kit/playerqueue_announce.go`](https://github.com/coredev-uk/sona-go/blob/main/internal/ui/kit/playerqueue_announce.go)) once the engine reports the track as playing. The track restored paused at launch, play/pause, seeking and repeating the same track stay quiet.
 - Moving a queue song says its new place. Remove says nothing, and Play next and Play last from an item's menu raise a toast. A playlist editor's Alt+↑/↓ says the new place too.
-- A control that does not apply to what plays uses `ButtonOpts.Reason`: Previous, Next, Shuffle, Repeat and the AutoPlay toggle on a live station, and Shuffle, Repeat and AutoPlay on a station of songs. A shortcut for one does nothing and says the same reason once in a toast (`kit.Unavailable`). The toast stays about 4 s and the reason is not raised again while it shows, so a key held longer is read again about every 4 s.
+- A control that does not apply to what plays uses `ButtonOpts.Reason`: Previous, Next, Shuffle, Repeat and the AutoPlay toggle on a live station, and Shuffle, Repeat and AutoPlay on a station of songs. A shortcut for one does nothing and says the same reason once in a toast (`kit.Unavailable`). The toast stays about 4 s and the reason is not raised again while it shows. A key held down says it once (the dispatcher runs a shortcut for its auto-repeat only where `Shortcut.Repeat` is set), except Seek, which repeats, so its reason is read again about every 4 s.
 - Errors, warnings, update and diagnostics verdicts, the scrobbler account line, busy steps of sign-in and setup, and filter results with no match are announced as they appear or change:
   - errors are alerts;
   - the verdicts, the video's loading and buffering, the shortcut filter's and the playlist picker's empty notes and the sign-in notice are statuses that MyGo reads when their text changes (the first appearance through `kit.AnnounceMounted`);
@@ -333,6 +333,7 @@ Where CI runs them:
 
 - The `ui.Tester` checks are `go test`s, so they run wherever CI runs the Go tests: Linux on every pull request, macOS in the nightly and on dispatch. Windows builds and vets them but does not run them.
 - The e2e check runs on Linux only (headless sway, AT-SPI), in the CI "E2E (headless sway)" job.
+- The e2e check reads each element's role by the name GTK 4 reports on the AT-SPI bus (`window`, `group`, `region`, `button`, `toggle button`, `heading`…): a menu button is a `button` with the has-popup state, and the player bar is a `region`.
 - The Orca walk runs in the CI "Orca walk (headless sway)" job, on dispatch only (`only` = `orca` or `all`), and with `orca-walk`.
 
 ### Listening with Orca
@@ -427,8 +428,6 @@ MyGo v0.9.0 closed two gaps. A `RoleStatus` is now read when its text changes, a
 | No `Key`s for F13 to F24 | A shortcut cannot be bound to them | `kit.ParseChord` has no names for them | MyGo upstream, #318 B2 |
 | `Expanded(false)` on a plain button reads as no state | A closed plain button says nothing about being expandable | `HasPopup` on menu buttons | MyGo upstream, #318 B3 |
 | No text input hints (`required`, `inputMode`, `spellcheck`) | A field cannot say it is required, numeric or spell-checked | None | MyGo upstream, #318 B6 |
-| The focus of an overlay's first frame | `AutoFocus` in an overlay is taken for the opener | `kit.FocusWhenShown` | MyGo upstream, #318 B7 |
-| No way to read the tree and press by it (tests only) | `uitest/access` reads the Tester by reflection | `Tester.AccessAll` only | MyGo upstream, #318 B8 |
 | A tab cannot name its panel (`Controls`) | Now Playing's tabs do not say which panel they own | `kit.TabPanel` has the role | Sona |
 | `?` needs the focus in the window (Linux, macOS) | `?` does nothing until something has the focus | Press Tab first, or use the palette (Ctrl+K) | MyGo upstream, not in #318 |
 | A confirmation over the first-run setup returns the focus to the setup's first control | The focus is not where the user was | None | Sona |
@@ -447,13 +446,11 @@ Detail for the rows that need more:
   - the command's label says where the key is on those platforms ("Keyboard shortcuts (? where US and UK keyboards have it)");
   - on a layout that puts another key there (German: Shift+-) the help answers to that key.
 - **`?` needs the focus**: at the start press Tab first (or use the palette, Ctrl+K), as MyGo shows no key to the window while nothing has the focus.
-- **Overlay first frame**: a control with `AutoFocus` in an overlay is taken for the opener, so closing the overlay has nowhere to return the focus; `kit.FocusWhenShown` focuses one frame later.
-- **No tree read**:
-  - only `Tester.AccessAll` exists (names and bounds, no node IDs, parents or actions), so `uitest/access` still reads the Tester by reflection;
-  - `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
+- **Reading the tree in tests**:
+  - `uitest/access` reads the tree from `tt.Access()` and `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
   - the hidden buttons of a row cannot be pressed by a test the way a screen reader presses them: `access.Node.Can(access.Press)` is what the tests check.
 - **A tab cannot name its panel**: Now Playing's panes are tabs with no panel, and a tab says which panel it owns (`Controls`) only when the panel is built before it in the same pass, which the pane order does not allow.
-- **Confirmation over the setup**: probably the same cause as #318 B7, not confirmed.
+- **Confirmation over the setup**: the cause is not found.
 - **Now Playing opened by a key**: Escape leaves the focus on nothing, Orca says nothing and the next Tab starts at the sidebar. MyGo has no way to read which element has the focus, to remember it.
 - **A shortcut that shows a panel**: Q opens the queue silently (the Queue toggle says "pressed" when it is pressed).
 - **Regions**:

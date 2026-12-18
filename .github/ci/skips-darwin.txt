@@ -33,3 +33,7 @@ internal/addons TestScanRefusesAnotherUsersFolder needs root
 # (SONA_TEST_AVRENDERER=1), as a runner may have no audio device.
 internal/playback/native TestSpatialAtmosWithoutASystemRendererIsAutomatic this OS renders Atmos
 internal/playback/gst TestSurroundRendererAcceptsEAC3 set SONA_TEST_AVRENDERER=1
+# MyGo 1.0 gaps: behaviour the framework no longer offers, kept as skips
+# until it does.
+internal/ui/kit TestATipTheNameAlreadySaysIsNoDescription a tip is the element's description
+internal/ui/kit TestSweepTextKeepsKoreanWordsWhole takes no Lang

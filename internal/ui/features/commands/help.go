@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -14,23 +15,16 @@ import (
 )
 
 // helpSheet is the "?" sheet: every shortcut by group with its current keys,
-// under a filter that narrows them as you type.
+// under a filter that narrows them as you type. Its state is signals made with
+// the module; the dialog's content is made each time it opens.
 type helpSheet struct {
-	open bool
-	// frames counts the frames the sheet has been open; the filter takes the
-	// focus on the second, once the dialog has noted where the focus was.
-	frames int
-	// slash is "?" where it comes with no Key (GTK, AppKit), which the
-	// sheet observes to close on its own chord.
-	slash kit.ShiftSlash
-	// chord notes a press of Shift and the slash key, whatever has the focus.
-	chord bool
-	// query is the filter's text; last the one the list was built for and
-	// announced the count of.
-	query, last string
-	// scroll is how far the list is scrolled: it goes back to the top with
-	// the query, and Up at the top returns the focus to the filter.
-	scroll ui.ScrollState
+	open *ui.Signal[bool]
+	// query is the filter's text.
+	query *ui.Signal[string]
+}
+
+func newHelpSheet() helpSheet {
+	return helpSheet{open: ui.NewSignal(false), query: ui.NewSignal("")}
 }
 
 // narrow is the window width below which the groups list in one column.
@@ -51,100 +45,136 @@ type helpGroup struct {
 	keysW float32
 }
 
-// show draws the sheet while it is open: a dialog (820 wide, at most 80 % of
-// the window high, 10 % from the top so the filter stays where it is as the
-// list shortens) with the title and the filter, the groups, and a foot with
-// the line about Settings and the keys that move around. The filter takes
-// the focus on opening; Down moves into the list, which scrolls with the
-// arrows and Page Down, and Up at its top comes back.
-func (h *helpSheet) show(c *ui.Context, env *module.Env) {
-	if !h.open {
-		h.frames, h.query, h.last, h.chord = 0, "", "", false
-		h.scroll = ui.ScrollState{}
-		h.slash.Take(c) // a "?" that came as it closed another way is not the next opening's
-		return
-	}
-	w, wh := c.Size()
-	closeOwn := func() {
-		keys := env.KeysOf("commands.help")
-		// "?" pressed in the filter is text to MyGo, so the chord never
-		// reaches the sheet from there, where the focus starts: the dialog
-		// notes the press itself (observe), and it is the chord while the
-		// filter holds nothing but it; a "?" after other text is text.
-		q := strings.TrimSpace(h.query)
-		chord := slices.ContainsFunc(keys, kit.IsShiftSlashChord) && (q == "?" || (h.chord && q == ""))
-		h.chord = false
-		if h.slash.Pressed(c, keys...) || chord {
-			h.open = false
+// show makes the sheet once: a dialog (820 wide, at most 80 % of the window
+// high, 10 % from the top so the filter stays where it is as the list
+// shortens) with the title and the filter, the groups, and a foot with the
+// line about Settings and the keys that move around. The filter takes the
+// focus on opening; Down moves into the list, which scrolls with the arrows
+// and Page Down, and Up at its top comes back.
+func (h *helpSheet) show(env *module.Env) {
+	c := ui.Current()
+	size := c.Size()
+	// The filter starts empty each time.
+	ui.Watch(h.open.Get, func(on, _ bool) {
+		if !on {
+			h.query.Set("")
 		}
-	}
-	panel := kit.Dialog(c.Key("help"), &h.open, kit.DialogOpts{
-		Title: i18n.T("Keyboard Shortcuts"), Description: plainAbout(), HideHeader: true, MaxWidth: 820, Top: wh * 0.1, Padding: 0, Gap: 0, Bare: true, Raised: true,
-	}, func() {
-		closeOwn() // the sheet's own chord closes it again, which only the dialog sees
-		var field ui.Element
-		ui.Row(c.Key("help:head")).FillWidth().Padding(18, 56, 16, 24).Gap(16).AlignItems(ui.Center).Children(func() {
-			theme.Text(c.Key("title"), i18n.T("Keyboard Shortcuts"), "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2).Grow(1).MinWidth(0)
-			ui.Row(c.Key("help:filter")).Width(268).MinWidth(150).Shrink(1).Children(func() {
-				field = kit.SearchField(c.Key("filter"), &h.query, kit.SearchFieldOpts{Placeholder: i18n.T("Filter shortcuts")})
-			})
-		})
-		down := field.Shortcut(0, ui.KeyDown)
-		ui.Box(c.Key("help:sep")).Height(1).FillWidth().Background(theme.C("line"))
-
-		shown := h.filter(env)
-		h.announce(c, shown)
-		list := ui.Scroll(c.Key("help:list")).TrackScroll(&h.scroll).Role(ui.RoleGroup).Label(i18n.T("Shortcuts")).
-			FillWidth().MinHeight(min(wh*0.8, 720)/2).MaxHeight(min(wh*0.8, 720)-104).Padding(8, 24, 4)
-		list.Children(func() {
-			if len(shown) == 0 {
-				h.none(c)
-				return
-			}
-			h.groups(c, shown, w)
-		})
-		switch {
-		case down:
-			list.Focus()
-		case h.scroll.Y <= 0 && list.Shortcut(0, ui.KeyUp):
-			field.Focus()
-		}
-		if h.frames++; h.frames == 2 {
-			field.Focus()
-		} else if h.frames < 2 {
-			c.AnimationFrame()
-		}
-
-		ui.Box(c.Key("help:sep2")).Height(1).FillWidth().Background(theme.C("line"))
-		ui.Row(c.Key("help:foot")).Height(40).FillWidth().Padding(0, 24).Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("about")).Grow(1).MinWidth(0).Children(func() { h.about(c, env) })
-			hint := func(key, label string, chord string) {
-				ui.Row(c.Key("hint:" + key)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					kit.Keycaps(c, chord)
-					theme.Text(c.Key("l"), label, "meta").TextColor(theme.C("ink-faint")).SingleLine()
-				})
-			}
-			hint("list", i18n.T("Browse"), "ArrowDown")
-			hint("close", i18n.T("Close"), "Escape")
-		})
 	})
-	panel.ObserveInput(h.observe)
+	kit.DialogFunc(h.open, func() kit.DialogOpts {
+		return kit.DialogOpts{
+			Title: i18n.T("Keyboard Shortcuts"), Description: plainAbout(), HideHeader: true, MaxWidth: 820, Top: size.Peek().Height * 0.1, Padding: 0, Gap: 0, Bare: true, Raised: true,
+			Panel: func(panel ui.Element) { panel.ObserveInput(h.observe(env, c)) },
+		}
+	}, func() { h.content(env, size) })
 }
 
-// observe is the dialog's ObserveInput: it lets the ShiftSlash see "?" by
-// position and notes any press of Shift and the slash key (by position or
-// with its Key) for closeOwn.
-func (h *helpSheet) observe(ev ui.InputEvent) {
-	h.slash.Observe(ev)
-	if ev.Kind == ui.InputKeyDown && ev.Mods == ui.Shift && !ev.Repeat &&
-		(ev.Key == ui.KeySlash || (ev.Key == ui.KeyUnknown && ev.Code == ui.CodeSlash)) {
-		h.chord = true
+// close closes the sheet.
+func (h *helpSheet) close() { h.open.Set(false) }
+
+// content is the dialog's content, made as it opens.
+func (h *helpSheet) content(env *module.Env, size ui.Reader[ui.Size]) {
+	// The sheet's own chord closes it again, which only the dialog sees (see
+	// observe). "?" typed into the filter is text to MyGo: it is the chord
+	// while the filter holds nothing but it (a "?" after other text is text).
+	bound := func() bool { return slices.ContainsFunc(env.KeysOf("commands.help"), kit.IsShiftSlashChord) }
+	ui.Watch(func() bool { return strings.TrimSpace(h.query.Get()) == "?" }, func(chord, _ bool) {
+		chord = chord && bound()
+		if chord {
+			h.close()
+		}
+	})
+
+	scroll := ui.NewScrollState()
+	shown := ui.NewMemoFunc(func() []helpGroup { return filterGroups(env, h.query.Get()) }, nil)
+	ui.Watch(h.query.Get, func(q, was string) {
+		if q == was {
+			return
+		}
+		scroll.ScrollTo(0, 0)
+		if strings.TrimSpace(q) == "" {
+			return
+		}
+		n := 0
+		for _, g := range filterGroups(env, q) {
+			n += len(g.list)
+		}
+		if n > 0 {
+			ui.Current().Announce(i18n.T("{count, plural, one {# shortcut} other {# shortcuts}}", "count", n))
+		}
+	})
+
+	var field, list ui.Element
+	ui.Row().Key("help:head").Style(style.Width(style.Fill), style.Padding(18, 56, 16, 24), style.Gap(16), style.Align(style.Center)).Children(func() {
+		theme.Text(i18n.T("Keyboard Shortcuts"), "heading").Key("title").Style(style.TextColor(theme.C("ink")), style.Grow(1), style.MinWidth(0)).Role(ui.RoleHeading).Level(2)
+		ui.Row().Key("help:filter").Style(style.Width(268), style.MinWidth(150), style.Shrink(1)).Children(func() {
+			f := kit.SearchField(h.query, kit.SearchFieldOpts{Placeholder: i18n.T("Filter shortcuts")})
+			f.Key("filter").AutoFocus()
+			field = f.Element
+		})
+	})
+	field.OnShortcut(0, ui.KeyDown, func() { list.Focus() })
+	ui.Box().Key("help:sep").Style(style.Height(1), style.Width(style.Fill), style.Background(theme.C("line")))
+
+	wide := ui.NewMemo(func() bool { return size.Get().Width >= narrow })
+	list = ui.ScrollView().Key("help:list").TrackScroll(scroll).Role(ui.RoleGroup).Label(i18n.T("Shortcuts")).
+		Style(style.Width(style.Fill), style.Padding(8, 24, 4),
+			style.MinHeight(func() float32 { return min(size.Get().Height*0.8, 720) / 2 }),
+			style.MaxHeight(func() float32 { return min(size.Get().Height*0.8, 720) - 104 }))
+	list.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyUp && ev.Mods == 0 && scroll.Y() <= 0 {
+			field.Focus()
+			return true
+		}
+		return false
+	})
+	list.Children(func() {
+		ui.Dynamic(func() {
+			groups := shown.Get()
+			if len(groups) == 0 {
+				h.none()
+				return
+			}
+			h.groups(groups, wide.Get())
+		})
+	})
+
+	ui.Box().Key("help:sep2").Style(style.Height(1), style.Width(style.Fill), style.Background(theme.C("line")))
+	ui.Row().Key("help:foot").Style(style.Height(40), style.Width(style.Fill), style.Padding(0, 24), style.Gap(16), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("about").Style(style.Grow(1), style.MinWidth(0)).Children(func() { h.about(env) })
+		hint := func(key, label string, chord string) {
+			ui.Row().Key("hint:"+key).Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				kit.Keycaps(chord)
+				theme.Text(label, "meta").Style(style.TextColor(theme.C("ink-faint")), style.SingleLine(true))
+			})
+		}
+		hint("list", i18n.T("Browse"), "ArrowDown")
+		hint("close", i18n.T("Close"), "Escape")
+	})
+}
+
+// observe is the dialog's ObserveInput: a press of Shift and the slash key
+// (by position or with its Key) closes the sheet when "?" is its chord, unless
+// it is text: typed into a filter that holds something.
+func (h *helpSheet) observe(env *module.Env, c *ui.Context) func(ui.InputEvent) {
+	return func(ev ui.InputEvent) {
+		if ev.Kind != ui.InputKeyDown || ev.Mods != ui.Shift || ev.Repeat ||
+			(ev.Key != ui.KeySlash && (ev.Key != ui.KeyUnknown || ev.Code != ui.CodeSlash)) {
+			return
+		}
+		if c.FocusTakesText() && strings.TrimSpace(h.query.Peek()) != "" {
+			return
+		}
+		if slices.ContainsFunc(env.KeysOf("commands.help"), kit.IsShiftSlashChord) {
+			// After the press went on: the window's own "?" would toggle the
+			// sheet open again if it were closed before it saw the key.
+			c.Post(h.close)
+		}
 	}
 }
 
 // about is the line in the foot: "Change any of them in Settings.", the
 // word a link to the shortcut settings where that page exists.
-func (h *helpSheet) about(c *ui.Context, env *module.Env) {
+func (h *helpSheet) about(env *module.Env) {
 	msg := i18n.T("Change any of them in <0>Settings</0>.")
 	before, name, after, _ := i18n.SplitLink(msg)
 	// Spaces at the seams become the row's gap: the text measures without them.
@@ -153,43 +183,43 @@ func (h *helpSheet) about(c *ui.Context, env *module.Env) {
 		gap = 4
 	}
 	before = strings.TrimSpace(before)
-	ui.Row(c.Key("about:line")).AlignItems(ui.Center).Gap(gap).Children(func() {
-		theme.Text(c.Key("a"), before, "secondary").TextColor(theme.C("ink-muted")).SingleLine().Shrink(0)
+	ui.Row().Key("about:line").Style(style.Align(style.Center), style.Gap(gap)).Children(func() {
+		theme.Text(before, "secondary").Key("a").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.Shrink(0))
 		if name != "" { // a translation that lost its tags has no link
-			ui.Row(c.Key("link")).AlignItems(ui.Center).Children(func() { h.link(c, env, name, after) })
+			ui.Row().Key("link").Style(style.Align(style.Center)).Children(func() { h.link(env, name, after) })
 		}
 	})
 }
 
 // link is the word that links to Settings (plain text where that page does
 // not exist), and what follows it.
-func (h *helpSheet) link(c *ui.Context, env *module.Env, name, after string) {
+func (h *helpSheet) link(env *module.Env, name, after string) {
 	if env.Routed("/settings") {
-		link := ui.ButtonBase(c.Key("settings")).Role(ui.RoleLink).Label(name).Cursor(ui.CursorPointer)
+		link := ui.ButtonBase().Key("settings").Role(ui.RoleLink).Label(name).Style(style.Cursor(style.CursorPointer))
 		link.Children(func() {
-			theme.Text(c, name, "secondary").TextColor(theme.C("ink")).Underline().SingleLine().Shrink(0)
+			theme.Text(name, "secondary").Style(style.TextColor(theme.C("ink")), style.Underline(true), style.SingleLine(true), style.Shrink(0))
 		})
-		if link.Clicked() {
-			h.open = false
+		link.OnClick(func() {
+			h.close()
 			env.Nav.Push("/settings?section=shortcuts")
-		}
+		})
 	} else {
-		theme.Text(c.Key("s"), name, "secondary").TextColor(theme.C("ink-muted")).SingleLine().Shrink(0)
+		theme.Text(name, "secondary").Key("s").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.Shrink(0))
 	}
-	theme.Text(c.Key("b"), after, "secondary").TextColor(theme.C("ink-muted")).SingleLine().Shrink(0)
+	theme.Text(after, "secondary").Key("b").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.Shrink(0))
 }
 
-// filter is the groups with the shortcuts the query leaves, in the order of
-// groups; groups with none are left out. A shortcut matches when every word
-// of the query is in its label, its keywords, its group's title or the
-// chords it answers to now (spelt as the caps show them and as they are
-// spoken), ignoring case and accents.
-func (h *helpSheet) filter(env *module.Env) []helpGroup {
+// filterGroups is the groups with the shortcuts the query leaves, in the
+// order of groups; groups with none are left out. A shortcut matches when
+// every word of the query is in its label, its keywords, its group's title
+// or the chords it answers to now (spelt as the caps show them and as they
+// are spoken), ignoring case and accents.
+func filterGroups(env *module.Env, query string) []helpGroup {
 	var all []module.BoundShortcut
 	if env.Shortcuts != nil {
 		all = env.Shortcuts()
 	}
-	words := strings.Fields(i18n.Fold(h.query))
+	words := strings.Fields(i18n.Fold(query))
 	var out []helpGroup
 	for _, g := range module.ShortcutGroups {
 		var list []module.BoundShortcut
@@ -256,47 +286,26 @@ func keycapsWidth(chords []string) float32 {
 	return w
 }
 
-// announce says how many shortcuts a typed query leaves, once for each
-// change of the query. A query that leaves none says so through the status
-// in its place (none).
-func (h *helpSheet) announce(c *ui.Context, shown []helpGroup) {
-	if h.query == h.last {
-		return
-	}
-	h.last = h.query
-	h.scroll.Y = 0
-	if strings.TrimSpace(h.query) == "" {
-		return
-	}
-	n := 0
-	for _, g := range shown {
-		n += len(g.list)
-	}
-	if n > 0 {
-		c.Announce(i18n.T("{count, plural, one {# shortcut} other {# shortcuts}}", "count", n))
-	}
-}
-
 // none is the list when the filter leaves nothing. Its first line is a
 // status: announced as it appears, and read by MyGo as the query changes it.
-func (h *helpSheet) none(c *ui.Context) {
-	ui.Column(c.Key("help:none")).FillWidth().Padding(56, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-		msg := i18n.T("No shortcuts match “{term}”", "term", strings.TrimSpace(h.query))
-		st := theme.Text(c.Key("t"), msg, "label").TextColor(theme.C("ink")).Role(ui.RoleStatus)
-		kit.AnnounceMounted(c, st, msg)
-		theme.Text(c.Key("d"), i18n.T("Try part of a command's name, or a key."), "secondary").TextColor(theme.C("ink-muted"))
+func (h *helpSheet) none() {
+	ui.Column().Key("help:none").Style(style.Width(style.Fill), style.Padding(56, 0), style.Gap(4), style.Align(style.Center)).Children(func() {
+		msg := i18n.T("No shortcuts match “{term}”", "term", strings.TrimSpace(h.query.Peek()))
+		theme.Text(msg, "label").Key("t").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleStatus)
+		kit.AnnounceMounted(msg)
+		theme.Text(i18n.T("Try part of a command's name, or a key."), "secondary").Key("d").Style(style.TextColor(theme.C("ink-muted")))
 	})
 }
 
 // groups lists the groups in two columns (one when the window is narrow),
 // the first filled before the second and a group never split.
-func (h *helpSheet) groups(c *ui.Context, sections []helpGroup, width float32) {
+func (h *helpSheet) groups(sections []helpGroup, wide bool) {
 	rows := 0
 	for _, s := range sections {
 		rows += len(s.list) + 1
 	}
 	cols := [][]helpGroup{sections}
-	if width >= narrow {
+	if wide {
 		cols = [][]helpGroup{nil, nil}
 		n := 0
 		for _, s := range sections {
@@ -308,11 +317,11 @@ func (h *helpSheet) groups(c *ui.Context, sections []helpGroup, width float32) {
 			n += len(s.list) + 1
 		}
 	}
-	ui.Row(c.Key("help:cols")).Gap(40).AlignItems(ui.Start).FillWidth().Children(func() {
+	ui.Row().Key("help:cols").Style(style.Gap(40), style.Align(style.Start), style.Width(style.Fill)).Children(func() {
 		for i, col := range cols {
-			ui.Column(c.Key("col:" + string(rune('0'+i)))).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Column().Key("col:"+string(rune('0'+i))).Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
 				for _, s := range col {
-					h.section(c, s)
+					h.section(s)
 				}
 			})
 		}
@@ -321,18 +330,18 @@ func (h *helpSheet) groups(c *ui.Context, sections []helpGroup, width float32) {
 
 // section is one group: its title over a hairline, then a row for each
 // shortcut, its label and its caps (or "Not set") in the group's key column.
-func (h *helpSheet) section(c *ui.Context, g helpGroup) {
-	ui.Column(c.Key("g:"+string(g.group))).FillWidth().Padding(0, 0, 24).Role(ui.RoleGroup).Label(module.GroupTitle(g.group)).Children(func() {
-		theme.Text(c.Key("h"), module.GroupTitle(g.group), "body").FontWeight(600).TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(3).Padding(0, 0, 6)
-		ui.Box(c.Key("rule")).Height(1).FillWidth().Background(theme.C("line"))
+func (h *helpSheet) section(g helpGroup) {
+	ui.Column().Key("g:"+string(g.group)).Style(style.Width(style.Fill), style.Padding(0, 0, 24)).Role(ui.RoleGroup).Label(module.GroupTitle(g.group)).Children(func() {
+		theme.Text(module.GroupTitle(g.group), "body").Key("h").Style(style.FontWeight(600), style.TextColor(theme.C("ink")), style.Padding(0, 0, 6)).Role(ui.RoleHeading).Level(3)
+		ui.Box().Key("rule").Style(style.Height(1), style.Width(style.Fill), style.Background(theme.C("line")))
 		for _, s := range g.list {
-			ui.Row(c.Key("s:"+s.ID)).MinHeight(helpRowHeight).FillWidth().Padding(2, 0).Gap(16).AlignItems(ui.Center).Role(ui.RoleListItem).Label(s.Label()).Children(func() {
-				theme.Text(c.Key("l"), s.Label(), "body").TextColor(theme.C("ink")).Grow(1).MinWidth(0)
-				ui.Row(c.Key("keys")).Width(g.keysW).MinWidth(g.keysW).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key("s:"+s.ID).Style(style.MinHeight(helpRowHeight), style.Width(style.Fill), style.Padding(2, 0), style.Gap(16), style.Align(style.Center)).Role(ui.RoleListItem).Label(s.Label()).Children(func() {
+				theme.Text(s.Label(), "body").Key("l").Style(style.TextColor(theme.C("ink")), style.Grow(1), style.MinWidth(0))
+				ui.Row().Key("keys").Style(style.Width(g.keysW), style.MinWidth(g.keysW), style.NoShrink(true), style.Align(style.Center)).Children(func() {
 					if len(s.Keys) > 0 {
-						kit.Keycaps(c.Key("k"), s.Keys...)
+						kit.Keycaps(s.Keys...)
 					} else {
-						theme.Text(c.Key("n"), i18n.T("Not set"), "meta").TextColor(theme.C("ink-faint")).SingleLine()
+						theme.Text(i18n.T("Not set"), "meta").Key("n").Style(style.TextColor(theme.C("ink-faint")), style.SingleLine(true))
 					}
 				})
 			})

@@ -14,7 +14,7 @@ also contains code from other projects, under their own licences:
 
 The Linux release packages install `LICENSE` and `LICENSE.chromium` under
 `/usr/share/doc/sona/`; the Windows ones carry them in `licenses\`. Go modules Sona depends on, MyGo (the native UI, MIT) among them, keep their
-licences in their own sources (`go.mod`). At run time Sona loads GTK3 and
+licences in their own sources (`go.mod`). At run time Sona loads GTK 4 and
 GStreamer (LGPL) from the system or, in the macOS app and the Windows
 packages, from the bundled GStreamer (below).
 

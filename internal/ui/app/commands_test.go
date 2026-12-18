@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/ui/features/commands"
+	"github.com/coredev-uk/sona-go/internal/ui/keepfocus"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
@@ -101,13 +103,11 @@ func layerModule(clicked *int, open func() bool) module.Factory {
 	return func(*module.Env) module.Module {
 		return module.Module{
 			ID: "layer",
-			Routes: []module.Route{{Pattern: "/", Build: func(c *ui.Context, _ *ui.Route) {
-				if kit.Button(c.Key("go"), "Go", kit.ButtonOpts{}).Clicked() {
-					*clicked++
-				}
+			Routes: []module.Route{{Pattern: "/", Build: func(_ *ui.Route) {
+				kit.Button("Go", kit.ButtonOpts{}).OnClick(func() { *clicked++ })
 			}}},
 			Nav:   []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "Home" }, Icon: "music", To: "/", Order: 1}},
-			Slots: module.Slots{Layer: func(*ui.Context) {}, LayerOpen: open},
+			Slots: module.Slots{Layer: func() {}, LayerOpen: open},
 		}
 	}
 }
@@ -132,14 +132,14 @@ func TestAClosedLayerDoesNotTakeTheWindowsClicks(t *testing.T) {
 
 // slashModule is a page with a button and a text field, the shell's help
 // (commands.New) beside it.
-func slashModule(text *string) module.Factory {
+func slashModule(text *ui.Signal[string]) module.Factory {
 	return func(*module.Env) module.Module {
 		return module.Module{
 			ID: "slash",
-			Routes: []module.Route{{Pattern: "/", Build: func(c *ui.Context, _ *ui.Route) {
-				ui.Column(c).Gap(8).Children(func() {
-					kit.Button(c.Key("go"), "Go", kit.ButtonOpts{})
-					ui.TextInput(c.Key("field"), text).Label("Field")
+			Routes: []module.Route{{Pattern: "/", Build: func(_ *ui.Route) {
+				ui.Column().Style(style.Gap(8)).Children(func() {
+					kit.Button("Go", kit.ButtonOpts{})
+					ui.TextInput(text).Key("field").Label("Field")
 				})
 			}}},
 			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "Home" }, Icon: "music", To: "/", Order: 1}},
@@ -160,8 +160,8 @@ func helpOpen(tt *uitest.Session) bool { return tt.HasText("Change any of them i
 // with nothing focused (the start, a click on the background), from a
 // focused button, and the help's own "?" closes it again.
 func TestQuestionMarkByPositionOpensAndClosesTheHelp(t *testing.T) {
-	text := ""
-	_, tt := newShell(t, Options{}, slashModule(&text), commands.New)
+	text := ui.NewSignal("")
+	_, tt := newShell(t, Options{}, slashModule(text), commands.New)
 	tt.Frame()
 	tt.Key(0, ui.KeyTab) // MyGo shows the window no key while nothing has the focus
 	questionMark(tt)
@@ -189,7 +189,7 @@ func TestQuestionMarkByPositionOpensAndClosesTheHelp(t *testing.T) {
 	}
 
 	// A click on the background takes the focus from the button.
-	tt.ClickAt(1000, 700)
+	tt.ClickAt(ui.Point{X: 1000, Y: 700})
 	tt.Frame()
 	questionMark(tt)
 	if !helpOpen(tt) {
@@ -199,8 +199,8 @@ func TestQuestionMarkByPositionOpensAndClosesTheHelp(t *testing.T) {
 
 // A "?" typed in a text field is text, not the help.
 func TestQuestionMarkByPositionStaysOutOfTextFields(t *testing.T) {
-	text := ""
-	_, tt := newShell(t, Options{}, slashModule(&text), commands.New)
+	text := ui.NewSignal("")
+	_, tt := newShell(t, Options{}, slashModule(text), commands.New)
 	tt.Frame()
 	if err := tt.Click("Field"); err != nil {
 		t.Fatal(err)
@@ -209,8 +209,8 @@ func TestQuestionMarkByPositionStaysOutOfTextFields(t *testing.T) {
 	tt.Type("?")
 	tt.CodeUp(ui.Shift, ui.CodeSlash)
 	tt.Frame()
-	if helpOpen(tt) || text != "?" {
-		t.Fatalf("typing ? in a field: help open %v, text %q", helpOpen(tt), text)
+	if helpOpen(tt) || text.Peek() != "?" {
+		t.Fatalf("typing ? in a field: help open %v, text %q", helpOpen(tt), text.Peek())
 	}
 }
 
@@ -227,8 +227,8 @@ func TestQuestionMarkByPositionFollowsTheBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := 0
-	var text string
-	_, tt := newShell(t, Options{Settings: st}, shortcutModule(&ran), slashModule(&text), commands.New)
+	text := ui.NewSignal("")
+	_, tt := newShell(t, Options{Settings: st}, shortcutModule(&ran), slashModule(text), commands.New)
 	tt.Frame()
 	tt.Key(0, ui.KeyTab) // MyGo shows the window no key while nothing has the focus
 	questionMark(tt)
@@ -245,17 +245,15 @@ func focusPagesModule() module.Factory {
 		return module.Module{
 			ID: "focuspages",
 			Routes: []module.Route{
-				{Pattern: "/one", Build: func(c *ui.Context, _ *ui.Route) {
-					ui.Column(c).Gap(8).Children(func() {
-						if kit.Button(c.Key("next"), "Next page", kit.ButtonOpts{}).Clicked() {
-							env.Actions.Navigate("/two")
-						}
-						kit.Button(c.Key("stay"), "Stay here", kit.ButtonOpts{})
+				{Pattern: "/one", Build: func(_ *ui.Route) {
+					ui.Column().Style(style.Gap(8)).Children(func() {
+						kit.Button("Next page", kit.ButtonOpts{}).OnClick(func() { env.Actions.Navigate("/two") })
+						keepfocus.Mark(kit.Button("Stay here", kit.ButtonOpts{}), "test.stay")
 					})
 				}},
-				{Pattern: "/two", Build: func(c *ui.Context, _ *ui.Route) {
-					ui.Column(c).Gap(8).Children(func() {
-						kit.Button(c.Key("here"), "On page two", kit.ButtonOpts{})
+				{Pattern: "/two", Build: func(_ *ui.Route) {
+					ui.Column().Style(style.Gap(8)).Children(func() {
+						kit.Button("On page two", kit.ButtonOpts{})
 					})
 				}},
 			},

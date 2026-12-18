@@ -267,7 +267,7 @@ func videoPlayers(video bool) *ItemPlayers {
 	p := &ItemPlayers{Capabilities: func() *services.Capabilities {
 		return &services.Capabilities{Playback: services.PlaybackCapabilities{Video: video}}
 	}}
-	p.RegisterVideo(func(services.MusicVideo, *ui.Handle) {})
+	p.RegisterVideo(func(services.MusicVideo, ui.Element) {})
 	return p
 }
 

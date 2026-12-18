@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // The accents are the spot colour ("amber", "amber-ink", "on-amber" and, with
@@ -102,7 +102,7 @@ func (t *Theme) overlay(a *accentValues) *Theme {
 // AccentColors are the accent's fill and the glyph colour on it in one
 // variant: what a swatch shows. An ID the theme does not offer ("" among
 // them) gives the theme's own.
-func (t *Theme) AccentColors(id string, dark bool) (fill, glyph ui.Color) {
+func (t *Theme) AccentColors(id string, dark bool) (fill, glyph s.Color) {
 	tk := t.WithAccent(id).Tokens(dark)
 	return tk.Color["amber"], tk.Color["on-amber"]
 }

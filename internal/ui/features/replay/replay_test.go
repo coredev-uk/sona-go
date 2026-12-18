@@ -3,6 +3,8 @@ package replay
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -91,10 +93,23 @@ func TestValuesAreMinutesOrPlays(t *testing.T) {
 	}
 }
 
+// zoneChild names the child process TestAMilestoneIsReachedOnAppleSDayInEveryZone
+// runs itself in.
+const zoneChild = "SONA_REPLAY_ZONE_CHILD"
+
 // Apple's date is a day at midnight UTC: no zone may move it to the day before.
+// The test runs again in a child process running it alone, which puts the
+// local zone eight hours west: writing time.Local here would race the
+// goroutines earlier tests leave running (timers, workers), which read it.
 func TestAMilestoneIsReachedOnAppleSDayInEveryZone(t *testing.T) {
-	was := time.Local
-	t.Cleanup(func() { time.Local = was })
+	if os.Getenv(zoneChild) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAMilestoneIsReachedOnAppleSDayInEveryZone$", "-test.count=1")
+		cmd.Env = append(os.Environ(), zoneChild+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("in a zone eight hours west: %v\n%s", err, out)
+		}
+		return
+	}
 	time.Local = time.FixedZone("west", -8*3600)
 	m := services.ReplayMilestone{Reached: utc(2025, time.August, 18)}
 	got, exact := reachedText(m, services.ReplayPeriod{Kind: services.ReplayYear}, 0)

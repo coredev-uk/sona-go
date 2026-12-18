@@ -84,8 +84,8 @@ Inside the tagged packages, what differs is in `_linux`, `_darwin` and `_windows
 **Linux packages.**
 
 - The `.deb` and `.rpm` (not the Arch package or the AppImage) install an AppArmor profile, `/etc/apparmor.d/sona` (`build/linux/apparmor/sona`), that lets `/usr/bin/sona` create the user namespaces the playback host's sandbox needs; Ubuntu 23.10 and later refuse them otherwise. `postinstall.sh` loads it and `preremove.sh` unloads it. An AppImage cannot carry a profile, so on Ubuntu its playback host lacks the private filesystem view and, below Landlock ABI 9, can reach the session bus: Diagnostics says so.
-- The packages declare what Sona links or loads by soname: GTK3, libepoxy, EGL, AT-SPI and GStreamer's core, base, good and libav plugins with a PipeWire or PulseAudio sink (`build/linux/nfpm/nfpm.yaml`). That includes the GL stack a minimal install lacks: libepoxy aborts at start without `libOpenGL.so.0` or `libGL.so.1`, and EGL draws through Mesa's DRI drivers, llvmpipe included.
-- What Sona works without is a Recommends on the `.deb` and `.rpm` (the tray's libayatana-appindicator, the bad plugins' video parsers for motion artwork, PipeWire output, `xdg-utils`, `xdg-desktop-portal`) and a Suggests (`gnome-keyring`: without a Secret Service the sign-in is kept in a file in the config directory). The Arch package uses `optdepends` (`build/linux/arch/update.sh`). The Nix package and the Flatpak have no optional dependencies.
+- The packages declare what Sona links or loads by soname: GTK 4.14 or later, the Vulkan loader, libepoxy, EGL and GStreamer's core, base, good and libav plugins with a PipeWire or PulseAudio sink (`build/linux/nfpm/nfpm.yaml`; `libgtk-4-1 (>= 4.14)`, `gtk4 >= 4.14`, `gtk4>=1:4.14`). That includes the GL stack a minimal install lacks: libepoxy aborts at start without `libOpenGL.so.0` or `libGL.so.1`, and EGL draws through Mesa's DRI drivers. No package carries a Vulkan driver: the loader finds the GPU's, and without one Sona draws on the CPU.
+- What Sona works without is a Recommends on the `.deb` and `.rpm` (AT-SPI's `at-spi2-core` for screen readers, the bad plugins' video parsers for motion artwork, PipeWire output, `xdg-utils`, `xdg-desktop-portal`) and a Suggests (`gnome-keyring`: without a Secret Service the sign-in is kept in a file in the config directory). The Arch package uses `optdepends` (`build/linux/arch/update.sh`). The Nix package and the Flatpak have no optional dependencies.
 - No package depends on libsecret or libxtst: the keyring is go-keyring over D-Bus, and MyGo uses XTest only in its GUI tests.
 
 ## Output detection (Spatial Audio)
@@ -136,11 +136,13 @@ A real Windows build cross-compiles from Linux with zig as the C compiler (`nix 
 
 ```sh
 GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC='zig cc -target x86_64-windows-gnu' \
-  go build -tags mygo_noinspector,sqlite_fts5 \
+  go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 \
   -ldflags '-H windowsgui -X github.com/egoist/mygo.production=1' ./cmd/sona
 ```
 
 zig ignores the `-mwindows` Go passes for `-H windowsgui`. Wrap it to pass `-Wl,--subsystem,windows` instead, or the exe opens a console.
+
+`mygo_nowebview` leaves MyGo's web view code out of every release build, since every Sona window is native UI: WebView2's loader on Windows (whose names antivirus heuristics flag), the WebKitGTK loader on Linux, WebKit's on macOS. `build/windows/package.sh` refuses a `sona.exe` that still names `WebView2Loader`, and `build/linux/release/smoke.sh` a Linux binary that still names `libwebkitgtk`. A window that shows a web page panics in such a build.
 
 ## Title bar and window controls
 
@@ -170,7 +172,7 @@ Settings → General → Title bar overrides the choice from the next start. "so
      ```
 
   2. Run the app on `WAYLAND_DISPLAY=gnome-0` with `XDG_CURRENT_DESKTOP=GNOME` and the tiling variables unset.
-  3. To try layouts, set `gtk-decoration-layout` in the app's `$XDG_CONFIG_HOME/gtk-3.0/settings.ini`: `appmenu:close` (GNOME's default) or `close,minimize,maximize:`.
+  3. To try layouts, set `gtk-decoration-layout` in the app's `$XDG_CONFIG_HOME/gtk-4.0/settings.ini`: `appmenu:close` (GNOME's default) or `close,minimize,maximize:`.
   4. Check the buttons, a double click on the top bar (maximise and restore), dragging, resizing from the edges and corners, and Close against the close action.
   
   The `OverviewActive` property of `org.gnome.Shell` leaves the overview, and `org.gnome.Shell.Screenshot` takes screenshots from a caller owning `org.freedesktop.impl.portal.desktop.gnome`.
@@ -183,7 +185,7 @@ Settings → General → Title bar overrides the choice from the next start. "so
 
 `devenv shell` works on Apple Silicon (`aarch64-darwin`). Intel Macs are not supported: the pinned nixpkgs and devenv 2.4 dropped them.
 
-- The Linux-only packages (GTK3 and the GL libraries, PipeWire, playerctl, gcc, dbus) and `LD_LIBRARY_PATH` are left out. MyGo draws through AppKit there.
+- The Linux-only packages (GTK 4 and the Vulkan and GL libraries, PipeWire, playerctl, gcc, dbus) and `LD_LIBRARY_PATH` are left out. MyGo draws through AppKit there.
 - GStreamer keeps core, base, good (`osxaudiosink`), bad and libav, on the same plugin path as on Linux.
 - `MACOSX_DEPLOYMENT_TARGET` is nixpkgs' (14.0), and `GOFLAGS` adds `-ldflags=-extldflags=-mmacosx-version-min=14.0`, which overrides the 10.13 some cgo directives pass to the linker (without it, ld warns about every cgo object). A `-ldflags` of your own replaces GOFLAGS': add `-extldflags=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET` to it.
 

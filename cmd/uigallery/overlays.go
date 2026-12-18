@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -19,18 +20,21 @@ func init() {
 }
 
 var overlaysState = struct {
-	dialog, popover bool
-	confirmed       string
+	dialog, popover *ui.Signal[bool]
+	confirmed       *ui.Signal[string]
 	menu            kit.Menu
 	ctx             kit.Menu
-	checked         bool
-	radio           int
+	checked         *ui.Signal[bool]
+	radio           *ui.Signal[int]
 	palette         kit.Palette
-	ran             string
+	ran             *ui.Signal[string]
 	am              *kit.ActionMenus
 	reg             *kit.ActionRegistry
 	sel             *gallerySelection
-}{}
+}{
+	dialog: ui.NewSignal(false), popover: ui.NewSignal(false), confirmed: ui.NewSignal(""),
+	checked: ui.NewSignal(false), radio: ui.NewSignal(0), ran: ui.NewSignal(""),
+}
 
 // gallerySelection treats the first and last rows as a multi-selection, so
 // the menu of either shows the bulk actions.
@@ -43,93 +47,90 @@ func (s *gallerySelection) GroupWith(key string) ([]kit.Item, []int, bool) {
 	return []kit.Item{s.rows[0], s.rows[len(s.rows)-1]}, []int{0, len(s.rows) - 1}, true
 }
 
-func overlaysDialogs(c *ui.Context, _ *gallery) {
+// ranNote shows what the last action or command did, once there is one.
+func ranNote() {
 	s := &overlaysState
-	kit.OverlayLayer(c)
-	note(c, "kit.Dialog: scrim black at 50 % (70 % in dark), centred panel, X Close, Escape and scrim click close, focus returns to the opener.")
-	panel(c, func() {
-		ui.Row(c).Gap(12).Children(func() {
-			if kit.Button(c.Key("open-dialog"), "Rename playlist…", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
-				s.dialog = true
-			}
-			if kit.Button(c.Key("open-confirm"), "Delete from library…", kit.ButtonOpts{Variant: kit.Destructive}).Clicked() {
+	ui.Show(func() bool { return s.ran.Get() != "" }, func() { theme.Text(s.ran, "secondary").Style(style.TextColor(theme.C("ink-muted"))) })
+}
+
+func overlaysDialogs(_ *gallery) {
+	s := &overlaysState
+	kit.OverlayLayer()
+	note("kit.Dialog: scrim black at 50 % (70 % in dark), centred panel, X Close, Escape and scrim click close, focus returns to the opener.")
+	panel(func() {
+		ui.Row().Style(style.Gap(12)).Children(func() {
+			kit.Button("Rename playlist…", kit.ButtonOpts{Variant: kit.Outline}).Key("open-dialog").OnClick(func() { s.dialog.Set(true) })
+			kit.Button("Delete from library…", kit.ButtonOpts{Variant: kit.Destructive}).Key("open-confirm").OnClick(func() {
 				kit.Confirm(kit.ConfirmOptions{
 					Title: "Delete “OK Computer” from your library?", Body: "It also leaves any playlists it's in.",
 					ConfirmLabel: "Delete", Destructive: true,
 				}, func(ok bool) {
-					s.confirmed = map[bool]string{true: "confirmed", false: "cancelled"}[ok]
+					s.confirmed.Set(map[bool]string{true: "confirmed", false: "cancelled"}[ok])
 				})
-			}
-			if s.confirmed != "" {
-				note(c, s.confirmed)
-			}
+			})
+			ui.Show(func() bool { return s.confirmed.Get() != "" }, func() { theme.Text(s.confirmed, "secondary").Style(style.TextColor(theme.C("ink-muted"))) })
 		})
 	})
-	kit.Dialog(c, &s.dialog, kit.DialogOpts{Title: "Rename playlist", Description: "Pick a name that says what is in it."}, func() {
-		name := "Evening"
-		ui.TextInput(c, &name).Label("Name")
-		kit.DialogFooter(c, &s.dialog, true, func() {
-			if kit.Button(c.Key("save"), "Save", kit.ButtonOpts{Size: kit.SizeSM}).Clicked() {
-				s.dialog = false
-			}
+	name := ui.NewSignal("Evening")
+	kit.Dialog(s.dialog, kit.DialogOpts{Title: "Rename playlist", Description: "Pick a name that says what is in it."}, func() {
+		ui.TextInput(name).Label("Name")
+		kit.DialogFooter(s.dialog, true, func() {
+			kit.Button("Save", kit.ButtonOpts{Size: kit.SizeSM}).Key("save").OnClick(func() { s.dialog.Set(false) })
 		})
 	})
 }
 
-func overlaysMenus(c *ui.Context, _ *gallery) {
+func overlaysMenus(_ *gallery) {
 	s := &overlaysState
-	note(c, "kit.Menu: arrows, Home/End and type-ahead move; Right opens a sub-menu; Escape closes and the focus goes back to the trigger.")
-	items := []kit.MenuItem{
-		{Key: "label", Kind: kit.MenuLabel, Label: "View"},
-		{Key: "queue", Kind: kit.MenuCheckbox, Label: "Show queue", Checked: s.checked, Hint: "Ctrl+Q", Run: func() { s.checked = !s.checked }},
-		{Key: "sep", Kind: kit.MenuSeparator},
-		{Key: "r0", Kind: kit.MenuRadio, Label: "Compact", Checked: s.radio == 0, Run: func() { s.radio = 0 }},
-		{Key: "r1", Kind: kit.MenuRadio, Label: "Roomy", Checked: s.radio == 1, Run: func() { s.radio = 1 }},
-		{Key: "sub", Kind: kit.MenuSub, Label: "Sort by", Sub: []kit.MenuItem{{Key: "t", Label: "Title"}, {Key: "a", Label: "Artist"}}},
-		{Key: "off", Label: "Disabled", Disabled: true},
-		{Key: "del", Label: "Delete", Icon: "trash", Destructive: true},
+	note("kit.Menu: arrows, Home/End and type-ahead move; Right opens a sub-menu; Escape closes and the focus goes back to the trigger.")
+	items := func() []kit.MenuItem {
+		checked, radio := s.checked.Get(), s.radio.Get()
+		return []kit.MenuItem{
+			{Key: "label", Kind: kit.MenuLabel, Label: "View"},
+			{Key: "queue", Kind: kit.MenuCheckbox, Label: "Show queue", Checked: checked, Hint: "Ctrl+Q", Run: func() { s.checked.Set(!checked) }},
+			{Key: "sep", Kind: kit.MenuSeparator},
+			{Key: "r0", Kind: kit.MenuRadio, Label: "Compact", Checked: radio == 0, Run: func() { s.radio.Set(0) }},
+			{Key: "r1", Kind: kit.MenuRadio, Label: "Roomy", Checked: radio == 1, Run: func() { s.radio.Set(1) }},
+			{Key: "sub", Kind: kit.MenuSub, Label: "Sort by", Sub: []kit.MenuItem{{Key: "t", Label: "Title"}, {Key: "a", Label: "Artist"}}},
+			{Key: "off", Label: "Disabled", Disabled: true},
+			{Key: "del", Label: "Delete", Icon: "trash", Destructive: true},
+		}
 	}
-	panel(c, func() {
-		ui.Row(c).Gap(12).Children(func() {
-			more := kit.Button(c.Key("menu-trigger"), "Menu", kit.ButtonOpts{Variant: kit.Outline, Icon: "ellipsis"})
-			if more.Clicked() {
+	panel(func() {
+		ui.Row().Style(style.Gap(12)).Children(func() {
+			more := kit.Button("Menu", kit.ButtonOpts{Variant: kit.Outline, Icon: "ellipsis"}).Key("menu-trigger")
+			more.OnClick(func() {
 				if s.menu.IsOpen() {
 					s.menu.Close()
 				} else {
 					s.menu.OpenFrom(more.FocusVisible())
 				}
-			}
-			s.menu.Show(c, kit.MenuOpts{ID: "gallery-menu", Label: "Menu", Width: 224}, more, items)
+			})
+			s.menu.Show(kit.MenuOpts{ID: "gallery-menu", Label: "Menu", Width: 224}, more, items)
 
-			area := ui.Box(c.Key("ctx")).Size(240, 64).Radius(8).Border(1, theme.C("line")).Center().Focusable().Label("Right-click here")
-			if area.RightClicked() {
-				x, y, _ := area.PointerPosition()
-				wx, wy := area.LocalToWindow(x, y)
-				s.ctx.OpenAt(wx, wy, false)
-			}
-			area.Children(func() { text(c, "Right-click here", "secondary").TextColor(theme.C("ink-muted")) })
-			s.ctx.Show(c, kit.MenuOpts{ID: "gallery-ctx", Label: "Context menu", Width: 224}, area, items)
+			area := ui.Box().Key("ctx").Style(style.Width(240), style.Height(64), style.Radius(8), style.BorderWidth(1), style.BorderColor(theme.C("line")), style.Align(style.Center), style.Justify(style.Center)).Focusable().Label("Right-click here")
+			s.ctx.OpenOn(area)
+			area.Children(func() { text("Right-click here", "secondary").Style(style.TextColor(theme.C("ink-muted"))) })
+			s.ctx.Show(kit.MenuOpts{ID: "gallery-ctx", Label: "Context menu", Width: 224}, area, items)
 
-			pop := kit.Button(c.Key("pop"), "Popover", kit.ButtonOpts{Variant: kit.Outline})
-			if pop.Clicked() {
-				s.popover = !s.popover
-			}
-			kit.Popover(c, pop, &s.popover, kit.PopoverOpts{}, func() {
-				text(c, "Popover", "heading").TextColor(theme.C("ink"))
-				note(c, "Opens below its anchor; a press outside or Escape closes it.")
+			pop := kit.Button("Popover", kit.ButtonOpts{Variant: kit.Outline}).Key("pop")
+			pop.OnClick(func() { s.popover.Update(func(o bool) bool { return !o }) })
+			kit.Popover(pop, s.popover, kit.PopoverOpts{}, func() {
+				text("Popover", "heading").Style(style.TextColor(theme.C("ink")))
+				note("Opens below its anchor; a press outside or Escape closes it.")
 			})
 		})
 	})
 }
 
-func overlaysActions(c *ui.Context, _ *gallery) {
+func overlaysActions(_ *gallery) {
 	s := &overlaysState
 	if s.reg == nil {
 		rating := kit.MenuData{ID: "rating", Load: func(context.Context, []kit.Item) any { return 1 }}
 		s.reg = kit.NewActionRegistry(
 			kit.ActionDef{
 				ID: "player.play-next", Target: kit.KindSong, Group: kit.GroupQueue, Order: 10, Icon: "list-start",
-				Label: func(*kit.ActionContext) string { return "Play next" }, Run: func(a *kit.ActionContext) { s.ran = "Play next: " + a.Item().Name() },
+				Label: func(*kit.ActionContext) string { return "Play next" }, Run: func(a *kit.ActionContext) { s.ran.Set("Play next: " + a.Item().Name()) },
 			},
 			kit.ActionDef{
 				ID: "player.add-to-queue", Target: kit.KindSong, Group: kit.GroupQueue, Order: 20, Icon: "list-end",
@@ -158,71 +159,61 @@ func overlaysActions(c *ui.Context, _ *gallery) {
 			ID: "player.play-next.many", Target: kit.KindSelection, Kinds: []kit.ItemKind{kit.KindSong},
 			Group: kit.GroupQueue, Order: 10, Icon: "list-start",
 			Label: func(*kit.ActionContext) string { return "Play next" },
-			Run:   func(a *kit.ActionContext) { s.ran = "Play next: " + kit.DescribeItems(a.Items) },
+			Run:   func(a *kit.ActionContext) { s.ran.Set("Play next: " + kit.DescribeItems(a.Items)) },
 		})
 		s.am = kit.NewActionMenus(s.reg, s.sel)
 	}
-	note(c, "kit.ActionMenus: the row's More button (hover), right-click and Shift+F10 open the registry's actions for the item, grouped, with menu data loaded when it opens.")
-	panel(c, func() {
+	note("kit.ActionMenus: the row's More button (hover), right-click and Shift+F10 open the registry's actions for the item, grouped, with menu data loaded when it opens.")
+	panel(func() {
 		for _, name := range []string{"Airbag", "Paranoid Android", "Karma Police"} {
 			it := kit.SongItem(services.Song{ID: name, Name: name})
 			t := kit.ActionTarget{Item: it, Name: name, Key: name}
-			row := ui.Row(c.Key("row:"+name)).Focusable().Height(40).Padding(0, 8).AlignItems(ui.Center).Label(name).Radius(6)
-			if row.Hovered() {
-				row.Background(theme.C("hover"))
-			}
+			row := ui.Row().Key("row:"+name).Focusable().Style(style.Height(40), style.Padding(0, 8), style.Align(style.Center), style.Radius(6)).Label(name)
+			hot := kit.RowHover(row)
 			row.Children(func() {
-				text(c, name, "body").TextColor(theme.C("ink")).Grow(1)
-				s.am.Trigger(c, row, t, kit.TriggerOpts{Visible: row.Hovered() || row.FocusWithin()})
+				text(name, "body").Style(style.TextColor(theme.C("ink")), style.Grow(1))
+				s.am.Trigger(row, t, kit.TriggerOpts{Visible: hot})
 			})
 		}
-		s.am.Popup(c)
-		if s.ran != "" {
-			note(c, s.ran)
-		}
+		s.am.Popup()
+		ranNote()
 	})
 }
 
-func overlaysToasts(c *ui.Context, _ *gallery) {
-	kit.OverlayLayer(c)
-	note(c, "kit.Toaster: bottom right, 88 above the bottom, popover colours; titles and descriptions are announced politely.")
-	panel(c, func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			if kit.Button(c.Key("t-ok"), "Success", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+func overlaysToasts(_ *gallery) {
+	kit.OverlayLayer()
+	note("kit.Toaster: bottom right, 88 above the bottom, popover colours; titles and descriptions are announced politely.")
+	panel(func() {
+		ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
+			kit.Button("Success", kit.ButtonOpts{Variant: kit.Outline}).Key("t-ok").OnClick(func() {
 				kit.ToastSuccessf("Added “Airbag” to your library", "")
-			}
-			if kit.Button(c.Key("t-err"), "Error", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+			})
+			kit.Button("Error", kit.ButtonOpts{Variant: kit.Outline}).Key("t-err").OnClick(func() {
 				kit.ToastErrorf("Couldn't favourite “Karma Police”", "Check your connection and try again.")
-			}
-			if kit.Button(c.Key("t-load"), "Loading", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+			})
+			kit.Button("Loading", kit.ButtonOpts{Variant: kit.Outline}).Key("t-load").OnClick(func() {
 				kit.ShowToast(kit.ToastSpec{ID: "sync", Title: "Syncing your library", Kind: kit.ToastLoading, Duration: -1})
-			}
-			if kit.Button(c.Key("t-unavail"), "Unavailable (one at a time)", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+			})
+			kit.Button("Unavailable (one at a time)", kit.ButtonOpts{Variant: kit.Outline}).Key("t-unavail").OnClick(func() {
 				kit.Unavailable("Not available while listening to a live station")
-			}
-			if kit.Button(c.Key("t-close"), "Close all", kit.ButtonOpts{Variant: kit.Ghost}).Clicked() {
-				kit.CloseToast("")
-			}
+			})
+			kit.Button("Close all", kit.ButtonOpts{Variant: kit.Ghost}).Key("t-close").OnClick(func() { kit.CloseToast("") })
 		})
 	})
 }
 
-func overlaysPalette(c *ui.Context, _ *gallery) {
+func overlaysPalette(_ *gallery) {
 	s := &overlaysState
-	note(c, "kit.Palette: the base of the command palette; the commands feature supplies the sections.")
-	panel(c, func() {
-		if kit.Button(c.Key("pal"), "Open the palette", kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
-			s.palette.Open()
-		}
-		if s.ran != "" {
-			note(c, s.ran)
-		}
+	note("kit.Palette: the base of the command palette; the commands feature supplies the sections.")
+	panel(func() {
+		kit.Button("Open the palette", kit.ButtonOpts{Variant: kit.Outline}).Key("pal").OnClick(s.palette.Open)
+		ranNote()
 	})
-	s.palette.Show(c, func(q string) []kit.PaletteSection {
+	s.palette.Show(func(q string) []kit.PaletteSection {
 		cmds := []kit.PaletteEntry{
-			{Key: "queue", Label: "Show or hide the queue", Icon: "list-music", Keys: []string{"Ctrl+Q"}, Run: func() { s.ran = "queue" }},
-			{Key: "next", Label: "Next track", Icon: "fast-forward", Keys: []string{"Ctrl+ArrowRight"}, Run: func() { s.ran = "next" }},
-			{Key: "albums", Label: "Library · Albums", Icon: "disc-3", Run: func() { s.ran = "albums" }},
+			{Key: "queue", Label: "Show or hide the queue", Icon: "list-music", Keys: []string{"Ctrl+Q"}, Run: func() { s.ran.Set("queue") }},
+			{Key: "next", Label: "Next track", Icon: "fast-forward", Keys: []string{"Ctrl+ArrowRight"}, Run: func() { s.ran.Set("next") }},
+			{Key: "albums", Label: "Library · Albums", Icon: "disc-3", Run: func() { s.ran.Set("albums") }},
 		}
 		if q == "" {
 			return []kit.PaletteSection{{Title: "Playback", Entries: cmds}}

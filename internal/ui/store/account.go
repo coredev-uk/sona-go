@@ -136,8 +136,9 @@ func UseNewReleases(cl *Client, core *services.Core) Result[services.NewReleases
 	}, Options{Stale: Forever})
 }
 
-// Peek is the data cached under key, without starting a fetch or marking the
-// query in use (a shortcut's When, an event handler).
+// Peek is the data cached under key, without starting a fetch, holding the
+// query or following it: for a handler, a shortcut's When, or a goroutine.
+// A binding reads with Get or Use. Any goroutine.
 func Peek[T any](cl *Client, key Key) (T, bool) {
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
@@ -151,7 +152,7 @@ func Peek[T any](cl *Client, key Key) (T, bool) {
 
 // SetIfEmpty writes data under key only while the query holds none, so a
 // snapshot that arrives after an event never replaces the newer data; it
-// reports whether it wrote.
+// reports whether it wrote. Any goroutine.
 func SetIfEmpty[T any](cl *Client, key Key, v T) bool {
 	cl.mu.Lock()
 	if e := cl.peekLocked(key); e != nil && e.has {
@@ -160,8 +161,8 @@ func SetIfEmpty[T any](cl *Client, key Key, v T) bool {
 			return false
 		}
 	}
-	cl.setLocked(key, v)
+	e := cl.setLocked(key, v)
 	cl.mu.Unlock()
-	cl.post(func() {})
+	cl.post(e.ver.Bump)
 	return true
 }

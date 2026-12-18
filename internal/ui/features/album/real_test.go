@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -22,6 +23,7 @@ func TestRealServices(t *testing.T) {
 		t.Fatalf("module %+v", mod)
 	}
 	env.Actions = kit.NewActionRegistry(mod.Actions...)
+	env.Actions.SetPoster(h.Main.Post)
 	page, err := services.Service[services.LibraryService](env.Core).Albums(context.Background(), "title", false, "", 0, 1)
 	if err != nil || len(page.Items) == 0 {
 		t.Fatalf("library albums: %v %v", page, err)
@@ -31,11 +33,11 @@ func TestRealServices(t *testing.T) {
 	env.Nav = router
 	env.HasRoute = func(string) bool { return true }
 	mod = New(env) // after the actions are in: its menus read them
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			router.View(c, func(rt *ui.Route) {
+	tt := h.Tester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			router.View(func(rt *ui.Route) {
 				if rt.Match("/album/{id}") {
-					mod.Routes[0].Build(c, rt)
+					mod.Routes[0].Build(rt)
 				}
 			})
 		})

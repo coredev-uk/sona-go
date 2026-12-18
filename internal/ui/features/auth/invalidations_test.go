@@ -11,6 +11,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
 
 // cachedKeys is a cache with one query of each shape, for invalidation-plan
@@ -104,12 +105,15 @@ func (l *fetchLog) has(path string) bool {
 // staleAfter is which of cached the invalidation list marks stale.
 func staleAfter(t *testing.T, invalidate []store.Key, cached []store.Key) []string {
 	t.Helper()
-	cl := store.NewClient(nil)
+	// The fetches post their answers: they are run here, on the test's
+	// goroutine, as the app's Poster runs them on the main thread.
+	var main uitest.MainThread
+	cl := store.NewClient(main.Post)
 	for _, k := range cached {
 		store.Set(cl, k, 1)
 	}
 	cl.Invalidate(invalidate...)
-	return staleKeys(t, cl, cached, &fetchLog{}, nil)
+	return staleKeys(t, cl, cached, &fetchLog{}, func() { main.Drain() })
 }
 
 func TestAuthInvalidations(t *testing.T) {

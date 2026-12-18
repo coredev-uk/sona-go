@@ -2,8 +2,10 @@ package artist
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -23,70 +25,20 @@ const (
 	prefetch = 10
 )
 
-// viewState is the see-all page's view state.
+// viewState is the see-all page's view state. It outlives the page's
+// elements, which the shell makes again when the look changes.
 type viewState struct {
 	id, view string
-	pos      ui.ScrollState
-	width    float32
-	track    kit.WidthTracker
+	pos      *ui.ScrollState
 	// depth is how many pages are asked for: it grows as the list scrolls
 	// (v0.2.0's infinite query).
-	depth int
+	depth *ui.Signal[int]
 	// rangeEnd is the last row the list built, as it reported it.
-	rangeEnd int
+	rangeEnd *ui.Signal[int]
 
 	tracks tracksState
 	grid   kit.ItemGridState
 	menus  *kit.ActionMenus
-	// items are each loaded page's tiles as items, kept while the page's
-	// size and ends stand (a refetch can change a page without changing how
-	// many there are).
-	items [][]services.Item
-}
-
-// syncItems brings the per-page items up to date with pages.
-func (vs *viewState) syncItems(pages []services.ArtistViewPage) {
-	vs.items = vs.items[:min(len(vs.items), len(pages))]
-	for k, p := range pages {
-		if k < len(vs.items) && sameEnds(vs.items[k], p) {
-			continue
-		}
-		if k < len(vs.items) {
-			vs.items[k] = pageItems(p)
-		} else {
-			vs.items = append(vs.items, pageItems(p))
-		}
-	}
-}
-
-// sameEnds reports whether items are still page p's: the same count, the
-// same first and last.
-func sameEnds(items []services.Item, p services.ArtistViewPage) bool {
-	n, first, last := pageEnds(p)
-	return len(items) == n && (n == 0 || (items[0].ID == first && items[n-1].ID == last))
-}
-
-// pageEnds is how many items a page holds and the IDs of its first and last.
-func pageEnds(p services.ArtistViewPage) (n int, first, last string) {
-	switch p.Kind {
-	case services.ShelfAlbums:
-		if n = len(p.Albums); n > 0 {
-			first, last = p.Albums[0].ID, p.Albums[n-1].ID
-		}
-	case services.ShelfPlaylists:
-		if n = len(p.Playlists); n > 0 {
-			first, last = p.Playlists[0].ID, p.Playlists[n-1].ID
-		}
-	case services.ShelfVideos:
-		if n = len(p.Videos); n > 0 {
-			first, last = videoItem(p.Videos[0], "").ID, videoItem(p.Videos[n-1], "").ID
-		}
-	case services.ShelfArtists:
-		if n = len(p.Artists); n > 0 {
-			first, last = p.Artists[0].ID, p.Artists[n-1].ID
-		}
-	}
-	return n, first, last
 }
 
 // locate finds row i of the pages' lists, whose lengths are lens: the page
@@ -101,15 +53,16 @@ func locate(lens []int, i int) (page, at int, ok bool) {
 	return 0, 0, false
 }
 
-// viewRouteTitle names the page for assistive technology and history.
+// viewRouteTitle names the page for assistive technology and history. It
+// follows the artist's name as the page's own query brings it.
 func (a *artist) viewRouteTitle(r *ui.Route) string {
 	view := r.Param("view")
 	if !isArtistView(view) {
 		return i18n.T("Not found")
 	}
 	name := i18n.T("this artist")
-	if res := a.catalog(r.Param("id")); res.HasData {
-		name = res.Data.Artist.Name
+	if page, ok := store.Get[services.CatalogArtist](a.env.Queries, store.CatalogArtist(r.Param("id"))); ok {
+		name = page.Artist.Name
 	}
 	title, _ := viewTitle(view, name)
 	return title
@@ -167,58 +120,90 @@ func pageItems(p services.ArtistViewPage) []services.Item {
 	return items
 }
 
+// viewPagesOf is every page of a view loaded so far, with what the list
+// shows of them: how many items each holds and in all.
+type viewPagesOf struct {
+	pages    []services.ArtistViewPage
+	fetching bool
+	more     bool
+	err      error
+	lens     []int
+	total    int
+}
+
+// loading is how many placeholder rows or tiles follow the loaded ones.
+func (v viewPagesOf) loading() int {
+	switch {
+	case len(v.pages) == 0:
+		return loadingFirst
+	case v.fetching:
+		return loadingNext
+	}
+	return 0
+}
+
 // viewPage is ArtistViewPage: an artist shelf in full ("See all"): songs as a
 // track list, the rest as a cover grid, fetched page by page as it scrolls.
-func (a *artist) viewPage(c *ui.Context, r *ui.Route) {
+func (a *artist) viewPage(r *ui.Route) {
 	id, view := r.Param("id"), r.Param("view")
-	vs := &a.view
-	if vs.id != id || vs.view != view {
-		*vs = viewState{id: id, view: view}
+	if a.view == nil || a.view.id != id || a.view.view != view {
+		a.view = &viewState{id: id, view: view, pos: ui.NewScrollState(), depth: ui.NewSignal(1), rangeEnd: ui.NewSignal(0)}
 	}
+	vs := a.view
+	a.useRestricted()
 	known := isArtistView(view)
-	name := ""
+	name := func() string { return "" }
 	if known {
-		if res := a.catalog(id); res.HasData {
-			name = res.Data.Artist.Name
+		cat := a.catalog(id)
+		name = func() string {
+			if res := cat.Get(); res.HasData {
+				return res.Data.Artist.Name
+			}
+			return ""
 		}
 	}
-	title := i18n.T("Not Found")
-	if known {
-		n := name
+	title := func() string {
+		if !known {
+			return i18n.T("Not Found")
+		}
+		n := name()
 		if n == "" {
 			n = i18n.T("this artist")
 		}
-		title, _ = viewTitle(view, n)
+		t, _ := viewTitle(view, n)
+		return t
 	}
-	a.scaffold(c, &vs.pos, &vs.track, &vs.width, func(pane *kit.Pane) {
-		a.viewHeader(c, id, name, title)
+	a.scaffold(vs.pos, func(pane *kit.Pane, _ *ui.Memo[geometry]) {
+		a.viewHeader(id, name, title)
 		if !known {
-			kit.EmptyState(c, i18n.T("There's no such list"),
+			kit.EmptyState(i18n.T("There's no such list"),
 				i18n.T("This artist page doesn't have a list called “{view}”.", "view", view),
 				kit.EmptyOpts{Action: new(a.backToArtists())})
 			return
 		}
-		a.viewBody(c, vs, id, view, name, title, pane)
+		a.viewBody(vs, id, view, name, title, pane)
 	})
 }
 
 // viewHeader is the page's header: the view's title with a subline linking
 // to the artist (the name, or "Artist" until it loads).
-func (a *artist) viewHeader(c *ui.Context, id, name, title string) {
+func (a *artist) viewHeader(id string, name, title func() string) {
 	tk := theme.Current()
-	subline := name
-	if subline == "" {
-		subline = i18n.T("Artist")
+	subline := func() string {
+		if n := name(); n != "" {
+			return n
+		}
+		return i18n.T("Artist")
 	}
-	ui.Row(c.Key("header")).FillWidth().AlignItems(ui.End).Margin(0, 0, 24, 0).Shrink(0).Children(func() {
-		ui.Column(c).MinWidth(0).Shrink(1).Children(func() {
-			theme.StyleText(ui.Text(c, title), "title").
-				TextColor(theme.C("ink")).SingleLine().Role(ui.RoleHeading).Level(1)
+	ui.Row().Key("header").Style(style.Width(style.Fill), style.Align(style.End), style.Margin(0, 0, 24, 0), style.NoShrink(true)).Children(func() {
+		ui.Column().Style(style.MinWidth(0), style.Shrink(1)).Children(func() {
+			theme.StyleText(ui.Text(title), "title").
+				Style(style.TextColor(theme.C("ink")), style.SingleLine(true)).Role(ui.RoleHeading).Level(1)
 			s := tk.Type["secondary"]
 			if a.env.Routed(artistPath(id)) {
-				ui.Link(c, subline, artistPath(id)).FontSize(s.Size).TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0)
+				ui.Link(subline, artistPath(id)).Style(style.FontSize(s.Size), style.TextColor(theme.C("ink-muted")), style.Margin(4, 0, 0, 0))
 			} else {
-				ui.Text(c, subline).FontSize(s.Size).FixedLineHeight(s.LineHeight).TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0)
+				ui.Text(subline).Style(style.FontSize(s.Size), style.FixedLineHeight(s.LineHeight), style.TextColor(theme.C("ink-muted")), style.Margin(4, 0, 0, 0))
 			}
 		})
 	})
@@ -226,81 +211,88 @@ func (a *artist) viewHeader(c *ui.Context, id, name, title string) {
 
 // viewBody is the list under the header: loading, failed, the songs or the
 // tiles, and the empty state.
-func (a *artist) viewBody(c *ui.Context, vs *viewState, id, view, name, title string, pane *kit.Pane) {
-	pages, fetching, more, err := a.viewPages(id, view, max(1, vs.depth))
-	vs.depth = max(vs.depth, 1)
-	if err != nil {
-		kit.QueryError(c, a.env.Queries, i18n.T("Couldn't load this list"), store.Result[struct{}]{Err: err, Fetching: fetching}, keyArtistView(id, view))
-		return
-	}
-	first := len(pages) == 0
-	loading := 0
-	switch {
-	case first:
-		loading = loadingFirst
-	case fetching:
-		loading = loadingNext
-	}
+func (a *artist) viewBody(vs *viewState, id, view string, name, title func() string, pane *kit.Pane) {
+	res := ui.NewMemoFunc(func() viewPagesOf {
+		pages, fetching, more, err := a.viewPages(id, view, max(1, vs.depth.Get()))
+		v := viewPagesOf{pages: pages, fetching: fetching, more: more, err: err, lens: make([]int, len(pages))}
+		for k, p := range pages {
+			v.lens[k] = len(p.Songs) + len(p.Albums) + len(p.Playlists) + len(p.Videos) + len(p.Artists)
+			v.total += v.lens[k]
+		}
+		return v
+	}, func(x, y viewPagesOf) bool { return reflect.DeepEqual(x, y) })
 	// Fetch the next page when the last loaded rows come into view (the
 	// last range the list reported, which a page arriving does not change).
-	total := 0
-	for _, p := range pages {
-		total += len(p.Songs) + len(p.Albums) + len(p.Playlists) + len(p.Videos) + len(p.Artists)
-	}
-	if vs.rangeEnd >= total-prefetch && more && !fetching && vs.depth <= len(pages) {
-		vs.depth = len(pages) + 1
-		c.Invalidate()
-	}
-	onRange := func(_, end int) { vs.rangeEnd = end }
-
-	if view == services.ViewTopSongs {
-		lens := make([]int, len(pages))
-		for k, p := range pages {
-			lens[k] = len(p.Songs)
+	ui.Watch(func() bool {
+		v := res.Get()
+		return vs.rangeEnd.Get() >= v.total-prefetch && v.more && !v.fetching && vs.depth.Get() <= len(v.pages)
+	}, func(need, _ bool) {
+		if need {
+			vs.depth.Set(len(res.Peek().pages) + 1)
 		}
-		o := a.trackOpts(kit.MenusIn(&vs.tracks.menus, a.env.Actions, &vs.tracks.Sel))
-		o.Label = title
-		o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Album: true}
-		o.OnPlay = func(i int) {
-			var songs []services.Song
-			for _, p := range pages {
-				songs = append(songs, p.Songs...)
-			}
-			a.env.Queue.PlaySongs(songs, i, from(id))
-		}
-		o.Pane, o.OnRange = pane, onRange
-		// Rows index the pages as this frame has them: a refetch that
-		// changed their sizes cannot leave a row out of range.
-		kit.TrackList(c, &vs.tracks.TrackListState, total+loading, func(i int) *services.Song {
-			if k, j, ok := locate(lens, i); ok {
-				return &pages[k].Songs[j]
-			}
-			return nil
-		}, o)
-	} else {
-		vs.syncItems(pages)
-		lens := make([]int, len(vs.items))
-		for k, it := range vs.items {
-			lens[k] = len(it)
-		}
-		tileMin := float32(160)
-		if view == services.ViewMusicVideos || view == services.ViewTopMusicVideos {
-			tileMin = 240
-		}
-		ctx := a.itemsCtx(kit.MenusIn(&vs.menus, a.env.Actions, &vs.grid.Sel))
-		kit.ItemGrid(c, &vs.grid, total+loading, func(i int) *services.Item {
-			if k, j, ok := locate(lens, i); ok {
-				return &vs.items[k][j]
-			}
-			return nil
-		}, ctx, kit.ItemGridOpts{Label: title, Min: tileMin, Pane: pane, OnRange: onRange})
+	})
+	onRange := func(_, end int) { vs.rangeEnd.Set(end) }
+	count := func() int {
+		v := res.Get()
+		return v.total + v.loading()
 	}
 
-	if !first && total == 0 {
-		text := i18n.T("Apple Music has nothing in this list for this artist in your storefront.")
-		if name != "" {
-			text = i18n.T("Apple Music has nothing in this list for {name} in your storefront.", "name", name)
+	ui.Show(func() bool { return res.Get().err != nil }, func() {
+		kit.QueryError(a.env.Queries, i18n.T("Couldn't load this list"), func() store.Result[struct{}] {
+			v := res.Get()
+			return store.Result[struct{}]{Err: v.err, Fetching: v.fetching}
+		}, keyArtistView(id, view))
+	}, func() {
+		if view == services.ViewTopSongs {
+			o := a.trackOpts(kit.MenusIn(&vs.tracks.menus, a.env.Actions, &vs.tracks.Sel))
+			o.Label = title()
+			o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Album: true}
+			o.OnPlay = func(i int) {
+				var songs []services.Song
+				for _, p := range res.Peek().pages {
+					songs = append(songs, p.Songs...)
+				}
+				a.env.Queue.PlaySongs(songs, i, from(id))
+			}
+			o.Pane, o.OnRange = pane, onRange
+			// Rows index the pages as the list has them: a refetch that
+			// changed their sizes cannot leave a row out of range.
+			kit.TrackList(&vs.tracks.TrackListState, count, func(i int) *services.Song {
+				v := res.Get()
+				if k, j, ok := locate(v.lens, i); ok {
+					return &v.pages[k].Songs[j]
+				}
+				return nil
+			}, o)
+		} else {
+			items := ui.NewMemoFunc(func() [][]services.Item {
+				pages := res.Get().pages
+				out := make([][]services.Item, len(pages))
+				for k, p := range pages {
+					out[k] = pageItems(p)
+				}
+				return out
+			}, nil)
+			tileMin := float32(160)
+			if view == services.ViewMusicVideos || view == services.ViewTopMusicVideos {
+				tileMin = 240
+			}
+			ctx := a.itemsCtx(kit.MenusIn(&vs.menus, a.env.Actions, &vs.grid.Sel))
+			kit.ItemGrid(&vs.grid, count, func(i int) *services.Item {
+				v := res.Get()
+				if k, j, ok := locate(v.lens, i); ok {
+					return &items.Get()[k][j]
+				}
+				return nil
+			}, ctx, kit.ItemGridOpts{Label: title(), Min: tileMin, Pane: pane, OnRange: onRange})
 		}
-		kit.EmptyState(c, i18n.T("Nothing here yet"), text, kit.EmptyOpts{}).Margin(8, 0, 0, 0)
-	}
+		ui.Show(func() bool { v := res.Get(); return len(v.pages) > 0 && v.total == 0 }, func() {
+			kit.EmptyState(i18n.T("Nothing here yet"), func() string {
+				if n := name(); n != "" {
+					return i18n.T("Apple Music has nothing in this list for {name} in your storefront.", "name", n)
+				}
+				return i18n.T("Apple Music has nothing in this list for this artist in your storefront.")
+			}, kit.EmptyOpts{}).Style(style.Margin(8, 0, 0, 0))
+		})
+	})
 }

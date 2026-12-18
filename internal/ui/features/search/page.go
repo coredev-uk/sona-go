@@ -1,6 +1,7 @@
 package search
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -28,149 +29,196 @@ func skeletonRows(total, cols int) []int {
 	return rows
 }
 
-// pages is the state of the feature's pages.
+// pages is the state of the feature's pages: what lasts across visits (the
+// kit's list states, the scroll places, the results kept on screen).
 type pages struct {
 	search  searchView
 	group   groupView
 	profile profileView
 }
 
-// pageView is the view state every search page keeps: the scroll frame and
-// the field's request to focus the first result.
+// pageView is the view state every search page keeps: the scroll place and the
+// frame's elements, and the field's request to focus the first result.
 type pageView struct {
-	kit.PageFrame
-	// outer is the width the page has with its rail; laidY is the scroll
-	// offset the last layout was built at and builtY the one this frame is
-	// built at: the places the last layout gave are in content terms by
-	// laidY.
-	outer, laidY, builtY float32
-	// anchors are the places in the content the rail jumps to, by id;
-	// focusID the one that holds the focus after a jump.
-	anchors  map[string]float32
-	focusID  string
-	focusNow bool
-
-	wantFocus, claimed bool
+	// Pos is the scroll place, made by the first frame.
+	Pos *ui.ScrollState
+	// box is the scroll container, as of the page made last; width and
+	// outerW are its width and the width the page has with its rail, as
+	// laid out (0 before the first frame).
+	box           ui.Element
+	width, outerW *ui.Signal[float32]
+	// anchors are the places in the content the rail jumps to, by id.
+	anchors map[string]ui.Element
+	// claims are the results that take the focus Down asks for, first in
+	// the page first.
+	claims []*claim
 }
 
-// claim is true once per frame for the first focusable result built, when
-// the field asked to move into the results.
-func (pv *pageView) claim() bool {
-	if pv.wantFocus && !pv.claimed {
-		pv.claimed = true
-		return true
-	}
-	return false
+type claim struct{ focus func() }
+
+// claim registers focus as how the page's result that could take the focus
+// Down asks for does it; the first made is the one asked, and a result that
+// goes takes its claim with it.
+func (pv *pageView) claim(focus func()) {
+	c := &claim{focus}
+	pv.claims = append(pv.claims, c)
+	ui.OnCleanup(func() {
+		for i, o := range pv.claims {
+			if o == c {
+				pv.claims = append(pv.claims[:i], pv.claims[i+1:]...)
+				return
+			}
+		}
+	})
+}
+
+// followResults moves the focus into the page's first result as the field
+// asks (Down with its list closed).
+func (s *search) followResults(pv *pageView) {
+	first := true
+	ui.Watch(s.field.toResults.Get, func(_, _ int) {
+		if first {
+			first = false
+			return
+		}
+		if len(pv.claims) > 0 {
+			pv.claims[0].focus()
+		}
+	})
 }
 
 // railWidth is the result groups' rail, beside the results column from
 // narrow up.
 const railWidth = 200
 
-// Gutter is the page's side padding: it follows the width the page has with
-// its rail, the width of the last frame.
-func (pv *pageView) Gutter() float32 { return kit.PageGutter(pv.outer) }
+// narrow reports whether the page is narrower than the wide layout (the
+// gutters shrink, the rail becomes a row of chips). Followed.
+func (pv *pageView) narrow() bool {
+	w := pv.outerW.Get()
+	return w > 0 && w < kit.PageNarrow
+}
 
-// Inner is the width of the page's content at the last frame's width.
+// Gutter is the page's side padding: it follows the width the page has with
+// its rail. Followed.
+func (pv *pageView) Gutter() float32 { return kit.PageGutter(pv.outerW.Get()) }
+
+// Inner is the width of the page's content. Followed.
 func (pv *pageView) Inner() float32 {
-	return pv.Width - 2*pv.Gutter() - theme.Current().Metric["scrollbar"]
+	return pv.width.Get() - 2*pv.Gutter() - theme.Current().Metric["scrollbar"]
 }
 
 // framePage builds a page's frame, as PageFrame.Scroll does (one scroll
 // container holding the page's column, the header scrolling with the
-// content): when rail is not nil and the page is wide, it builds into a
-// column left of the scroll container, which does not scroll with the
+// content): when rail is not nil and hasRail holds on a wide page, it builds
+// into a column left of the scroll container, which does not scroll with the
 // content. identity names what the page lists: a change starts from the top.
-func (s *search) framePage(c *ui.Context, pv *pageView, identity string, rail func(), body func(pane *kit.Pane)) {
-	if pv.Shown != identity {
-		if pv.Shown != "" {
-			pv.Pos = ui.ScrollState{}
-		}
-		pv.Shown = identity
-		clear(pv.anchors)
-		pv.focusID = ""
+func (s *search) framePage(pv *pageView, identity func() string, rail func(), hasRail func() bool, body func(pane *kit.Pane)) {
+	if pv.Pos == nil {
+		pv.Pos = ui.NewScrollState()
 	}
-	pv.laidY = pv.builtY
-	gutter := pv.Gutter()
-	showRail := rail != nil && !(pv.outer > 0 && pv.outer < kit.PageNarrow)
-	var b ui.Rect
-	outer := ui.Row(c).Grow(1).Basis(0).MinHeight(0).MinWidth(0).AlignItems(ui.Stretch)
-	outer.Children(func() {
-		if showRail {
-			ui.Column(c.Key("rail-slot")).Width(railWidth+gutter).Shrink(0).Padding(kit.PagePadTop, 0, kit.PagePadBottom, gutter).Children(rail)
+	pv.anchors = map[string]ui.Element{}
+	pv.claims = nil
+	pv.width, pv.outerW = ui.NewSignal(float32(0)), ui.NewSignal(float32(0))
+	ui.Watch(identity, func(id, prev string) {
+		if prev != "" && id != prev {
+			pv.Pos.ScrollTo(0, 0)
+			clear(pv.anchors)
 		}
-		b = kit.PageScroll(c, &pv.Pos, gutter, body)
 	})
-	pv.builtY = pv.Pos.Y
-	ob := outer.Bounds()
-	if b.W != pv.Width || b.H != pv.Height || b.Y != pv.Top || ob.W != pv.outer {
-		pv.Width, pv.Height, pv.Top, pv.outer = b.W, b.H, b.Y, ob.W
-		c.Invalidate() // the columns follow the width
-	}
+	outer := ui.Row().Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0), style.Align(style.Stretch))
+	// Size makes a reader of its own on each call: ask once.
+	outerSize := outer.Size()
+	ui.Watch(func() float32 { return outerSize.Get().Width }, func(w, _ float32) { pv.outerW.Set(w) })
+	outer.Children(func() {
+		if rail != nil {
+			ui.Show(func() bool { return hasRail() && !pv.narrow() }, func() {
+				ui.Column().Key("rail-slot").Style(style.Width(func() float32 { return railWidth + pv.Gutter() }), style.NoShrink(true),
+					style.Dynamic(func() style.Attr {
+						return style.Padding(kit.PagePadTop, 0, kit.PagePadBottom, pv.Gutter())
+					})).Children(rail)
+			})
+		}
+		box := kit.PageScroll(pv.Pos, pv.Gutter, body)
+		pv.box = box
+		boxSize := box.Size()
+		ui.Watch(func() float32 { return boxSize.Get().Width }, func(w, _ float32) { pv.width.Set(w) })
+	})
 }
 
-// anchored marks e as a place the rail jumps to: its place in the page's
-// content is kept for the jump, and it takes the keyboard focus after one
-// (a TabStop(false), so Tab never stops at it).
-func (pv *pageView) anchored(e ui.Element, id, label string) ui.Element {
-	if b := e.Bounds(); b.H > 0 {
-		// The last layout's place, whether or not it is on screen.
-		if pv.anchors == nil {
-			pv.anchors = map[string]float32{}
+// anchored marks e as a place the rail jumps to.
+func (pv *pageView) anchored(e ui.Element, id string) ui.Element {
+	pv.anchors[id] = e
+	ui.OnCleanup(func() {
+		if pv.anchors[id] == e {
+			delete(pv.anchors, id)
 		}
-		pv.anchors[id] = b.Y - pv.Top + pv.laidY
-	}
-	if pv.focusID == id {
-		// While it has the focus it is a group named label, so that what the
-		// focus lands on is read.
-		e.TabStop(false).FocusRing(false).Role(ui.RoleGroup).Label(label)
-		switch {
-		case pv.focusNow:
-			e.Focus()
-			pv.focusNow = false
-		case !e.Focused():
-			pv.focusID = ""
-		}
-	}
+	})
 	return e
 }
 
 // jump scrolls the anchor to the top of the page (the room of the title's
-// line above it) and moves the focus to it.
-func (pv *pageView) jump(id string) {
-	if y, ok := pv.anchors[id]; ok {
-		pv.Pos.Y = max(0, y-kit.PagePadTop)
+// line above it) and moves the focus to it: as a group named label, so that
+// what the focus lands on is read, and not a Tab stop.
+func (pv *pageView) jump(id, label string) {
+	e, ok := pv.anchors[id]
+	if !ok {
+		return
 	}
-	pv.focusID, pv.focusNow = id, true
+	e.TabStop(false)
+	e.FocusRing(false)
+	e.Role(ui.RoleGroup)
+	e.Label(label)
+	top := e.Bounds().Y - pv.box.Bounds().Y + pv.Pos.Y()
+	pv.Pos.ScrollTo(0, max(0, top-kit.PagePadTop))
+	e.Focus(ui.FocusOptions{PreventScroll: true})
 }
 
 // current is the anchor the view is at: the last whose place is within a
-// header's height of the top, of ids in page order.
+// header's height of the top, of ids in page order. Followed (it moves with
+// the scroll).
 func (pv *pageView) current(ids []string) string {
+	y := pv.Pos.Y()
 	cur := ""
 	for _, id := range ids {
-		if y, ok := pv.anchors[id]; ok && y <= pv.Pos.Y+kit.PagePadTop+24 {
-			cur = id
+		if e, ok := pv.anchors[id]; ok {
+			if b := e.Bounds(); b.H > 0 && b.Y-pv.box.Bounds().Y+y <= y+kit.PagePadTop+24 {
+				cur = id
+			}
 		}
 	}
 	return cur
 }
 
-// grid lays n cells out in cols equal columns (auto-fill: the last row's
+// gridRow is one row of a grid: the cells it holds, in cols columns.
+type gridRow[T any] struct {
+	at    int
+	cols  int
+	cells []T
+}
+
+// grid lays the items out in cols equal columns (auto-fill: the last row's
 // empty cells keep the others' width). It is one list named label, whose
 // items are the cells.
-func grid(c *ui.Context, key, label string, cols int, gapX, gapY float32, n int, cell func(i int)) {
-	ui.Column(c.Key(key)).FillWidth().Gap(gapY).Role(ui.RoleList).Label(label).Children(func() {
-		for r := 0; r*cols < n; r++ {
-			ui.Row(c.Key(r)).FillWidth().Gap(gapX).AlignItems(ui.Start).Children(func() {
-				for i := r * cols; i < (r+1)*cols; i++ {
-					col := ui.Column(c.Key(i)).Grow(1).Basis(0).MinWidth(0)
-					if i < n {
-						col.Role(ui.RoleListItem).Children(func() { cell(i) })
+func grid[T any](key, label string, cols func() int, gapX, gapY float32, items func() []T, cell func(it T)) {
+	rows := ui.NewMemoFunc(func() []gridRow[T] {
+		all, n := items(), max(1, cols())
+		out := make([]gridRow[T], 0, (len(all)+n-1)/n)
+		for at := 0; at < len(all); at += n {
+			out = append(out, gridRow[T]{at: at / n, cols: n, cells: all[at:min(at+n, len(all))]})
+		}
+		return out
+	}, nil)
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(gapY)).Role(ui.RoleList).Label(label).Children(func() {
+		ui.For(rows, func(r gridRow[T]) int { return r.at }, func(r gridRow[T]) {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(gapX), style.Align(style.Start)).Children(func() {
+				for i := range r.cols {
+					col := ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0))
+					if i < len(r.cells) {
+						col.Role(ui.RoleListItem).Children(func() { cell(r.cells[i]) })
 					}
 				}
 			})
-		}
+		})
 	})
 }
 
@@ -184,22 +232,30 @@ func (s *search) itemMenus(m **kit.ActionMenus, sel kit.SelectionScope) *kit.Act
 }
 
 // songList is the songs of a result as v0.2.0's TrackList: number, artwork,
-// artist and album columns. pending adds loading rows after the songs.
-func (s *search) songList(c *ui.Context, st *kit.TrackListState, menus **kit.ActionMenus, pane *kit.Pane,
-	ctx kit.ItemsCtx, songs []services.Song, pending int, album bool, label string, onPlay func(i int),
+// artist and album columns. pending adds loading rows after the songs. songs
+// and pending are followed. The list is made again when album, whether the
+// Album column shows, changes.
+func (s *search) songList(pv *pageView, st *kit.TrackListState, menus **kit.ActionMenus, pane *kit.Pane,
+	ctx kit.ItemsCtx, songs func() []services.Song, pending func() int, album func() bool, label string, onPlay func(i int), onRange ...func(start, end int),
 ) {
 	at := func(i int) *services.Song {
-		if i < len(songs) {
-			return &songs[i]
+		if all := songs(); i < len(all) {
+			return &all[i]
 		}
 		return nil
 	}
-	o := s.env.TrackOpts(s.itemMenus(menus, &st.Sel), ctx.Restricted)
-	o.Label = label
-	o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Artist: true, Album: album}
-	o.OnPlay = onPlay
-	o.Pane = pane
-	kit.TrackList(c, st, len(songs)+pending, at, o)
+	ui.DynamicOn(album, func(album bool) {
+		o := s.env.TrackOpts(s.itemMenus(menus, &st.Sel), ctx.Restricted)
+		o.Label = label
+		o.Columns = kit.TrackColumns{RowNumbers: true, Artwork: true, Artist: true, Album: album}
+		o.OnPlay = onPlay
+		o.Pane = pane
+		if len(onRange) > 0 {
+			o.OnRange = onRange[0]
+		}
+		kit.TrackList(st, func() int { return len(songs()) + pending() }, at, o)
+		pv.claim(func() { st.Nav().Want(0) })
+	})
 }
 
 // searchView is the search page's state.
@@ -211,9 +267,8 @@ type searchView struct {
 	libMenus        *kit.ActionMenus
 	libSongMenus    *kit.ActionMenus
 	songs, libSongs kit.TrackListState
-	shelves         map[string]*kit.CoverShelfState
 	browse          kit.ItemGridState
-	allSongs        bool
+	allSongs        *ui.Signal[bool]
 
 	// The last catalog and library results shown, kept on screen while the
 	// next ones load (keepPreviousData).
@@ -221,92 +276,157 @@ type searchView struct {
 	hasPrev bool
 	prevLib services.LibrarySearch
 	hasLib  bool
-	// announced is the outcome of the search last read out.
-	announced outcome
 }
 
-func (v *searchView) shelf(key string) *kit.CoverShelfState { return kit.Entry(&v.shelves, key) }
-
 // outcome names what a search found: the term and scope searched, and
-// whether anything came back.
+// whether anything came back. The zero outcome is none yet.
 type outcome struct {
 	scope, q string
 	none     bool
 }
 
 // announce reads out what a search found, once, when its results arrive
-// (the results are Busy until then). The text is made only when it is said.
-func (v *searchView) announce(c *ui.Context, o outcome, text func() string) {
-	if v.announced == o {
-		return
-	}
-	v.announced = o
-	c.Announce(text())
+// (the results are Busy until then). text makes the words only when they are
+// said.
+func announce(of func() outcome, text func(o outcome) string) {
+	c := ui.Current()
+	ui.Watch(of, func(o, prev outcome) {
+		if o != (outcome{}) && o != prev {
+			c.Announce(text(o))
+		}
+	})
 }
 
 // resultsFor is what is said when a search found something.
-func resultsFor(q string) func() string {
-	return func() string { return i18n.T("Results for “{q}”", "q", q) }
-}
+func resultsFor(q string) string { return i18n.T("Results for “{q}”", "q", q) }
 
 // searching says the page's next results are loading while the last ones stay
 // on screen: a status of no size, read as "Searching" (the results are Busy).
-func searching(c *ui.Context) {
-	ui.Box(c.Key("searching")).Size(0, 0).Role(ui.RoleStatus).Label(i18n.T("Searching"))
+func searching() {
+	ui.Box().Key("searching").Style(style.Width(0), style.Height(0)).Role(ui.RoleStatus).Label(i18n.T("Searching"))
+}
+
+// pageKey is what the results column is made for.
+type pageKey struct{ q, scope string }
+
+// railState is what the rail and the narrow row list: the groups found.
+type railState struct {
+	entries []railEntry
+	loading bool
+}
+
+func (a railState) equal(b railState) bool {
+	if a.loading != b.loading || len(a.entries) != len(b.entries) {
+		return false
+	}
+	for i := range a.entries {
+		if a.entries[i] != b.entries[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // searchPage is v0.2.0's SearchPage: the term as the title with the scope
 // switch, then the recent searches and browse categories, or the results
 // with the rail of their groups beside them.
-func (s *search) searchPage(c *ui.Context, r *ui.Route) {
-	q, scope := routeParams(r)
+func (s *search) searchPage(r *ui.Route) {
 	v := &s.pages.search
-	v.wantFocus, v.claimed = s.field.takeResultsFocus(), false
-	// What the term found is read before the frame is built: the rail beside
+	// The kit's list states belong to one making of the page; what lasts across
+	// visits is the scroll place, the results kept on screen and the toggle.
+	*v = searchView{allSongs: v.allSongs, prev: v.prev, hasPrev: v.hasPrev, prevLib: v.prevLib, hasLib: v.hasLib, pageView: pageView{Pos: v.Pos}}
+	q := ui.NewMemo(func() string { return cleanTerm(r.Query("q")) })
+	scope := ui.NewMemo(func() string { return cleanScope(r.Query("scope")) })
+	s.followResults(&v.pageView)
+
+	// What the term found is read before the frame is made: the rail beside
 	// the results lists its groups.
-	var cat catalogState
-	var lib libraryState
-	var rail func()
-	var entries []railEntry
-	loading := false
-	switch {
-	case q == "":
-	case scope == scopeLibrary:
-		lib = s.libraryState(q)
-		entries, loading = lib.entries(), lib.loading()
-	default:
-		cat = s.catalogState(q)
-		entries, loading = cat.entries(), cat.loading()
-	}
-	switch {
-	case loading:
-		rail = func() { railSkeleton(c) }
-	case len(entries) > 1:
-		rail = func() { s.railList(c, &v.pageView, entries) }
-	}
-	s.framePage(c, &v.pageView, scope+"\x00"+q, rail, func(pane *kit.Pane) {
-		s.queryHeader(c, q, scope)
-		if len(entries) > 1 && v.outer > 0 && v.outer < kit.PageNarrow {
-			s.chipRow(c, &v.pageView, entries)
+	cat := ui.NewMemoFunc(func() catalogState {
+		if q.Get() == "" || scope.Get() == scopeLibrary {
+			return catalogState{}
 		}
+		return s.catalogState(q.Get())
+	}, nil)
+	lib := ui.NewMemoFunc(func() libraryState {
+		if q.Get() == "" || scope.Get() != scopeLibrary {
+			return libraryState{}
+		}
+		return s.libraryState(q.Get())
+	}, nil)
+	rail := ui.NewMemoFunc(func() railState {
 		switch {
-		case q == "":
-			v.announced = outcome{}
-			shown := s.recentShelf(c, &v.pageView, scope)
-			if scope == scopeLibrary {
-				if shown {
-					ui.Box(c).Height(40)
-				}
-				kit.EmptyState(c, i18n.T("Search your library"),
-					i18n.T("Songs, albums, artists and playlists synced to this computer, matched as you type each word."), kit.EmptyOpts{})
-			} else if _, known := s.authStatus(); known {
-				s.browseShelf(c, pane, !shown)
-			}
-		case scope == scopeLibrary:
-			s.libraryResults(c, pane, q, lib)
-		default:
-			s.catalogResults(c, pane, q, cat)
+		case q.Get() == "":
+			return railState{}
+		case scope.Get() == scopeLibrary:
+			ls := lib.Get()
+			return railState{ls.entries(), ls.loading()}
 		}
+		cs := cat.Get()
+		return railState{cs.entries(), cs.loading()}
+	}, railState.equal)
+	entries := func() []railEntry { return rail.Get().entries }
+	hasRail := func() bool { rs := rail.Get(); return rs.loading || len(rs.entries) > 1 }
+	s.announceResults(q, scope, cat, lib)
+
+	s.framePage(&v.pageView, func() string { return scope.Get() + "\x00" + q.Get() }, func() {
+		ui.Show(func() bool { return rail.Get().loading }, func() { railSkeleton() }, func() { s.railList(&v.pageView, entries) })
+	}, hasRail, func(pane *kit.Pane) {
+		s.queryHeader(q, scope)
+		ui.Show(func() bool { return len(entries()) > 1 && v.narrow() }, func() { s.chipRow(&v.pageView, entries) })
+		ui.DynamicOn(func() pageKey { return pageKey{q.Get(), scope.Get()} }, func(k pageKey) {
+			switch {
+			case k.q == "":
+				s.emptyBody(pane, k.scope)
+			case k.scope == scopeLibrary:
+				s.libraryResults(pane, k.q, lib)
+			default:
+				s.catalogResults(pane, k.q, cat)
+			}
+		})
+	})
+}
+
+// announceResults reads out the outcome of the search shown, when it is known.
+func (s *search) announceResults(q, scope *ui.Memo[string], cat *ui.Memo[catalogState], lib *ui.Memo[libraryState]) {
+	announce(func() outcome {
+		switch {
+		case q.Get() == "":
+		case scope.Get() == scopeLibrary:
+			if ls := lib.Get(); ls.fetched && !ls.loading() && !ls.failed() {
+				return outcome{scopeLibrary, q.Get(), ls.empty()}
+			}
+		default:
+			if cs := cat.Get(); cs.res.HasData {
+				return outcome{scopeCatalog, q.Get(), len(cs.data.Sections) == 0}
+			}
+		}
+		return outcome{}
+	}, func(o outcome) string {
+		if !o.none {
+			return resultsFor(o.q)
+		}
+		if o.scope == scopeLibrary {
+			return i18n.T("Nothing in your library for “{q}”", "q", o.q)
+		}
+		return i18n.T("Nothing on Apple Music for “{q}”", "q", o.q)
+	})
+}
+
+// emptyBody is the page with no term: the recent searches, then the browse
+// categories (Apple Music) or what the library search is.
+func (s *search) emptyBody(pane *kit.Pane, scope string) {
+	v := &s.pages.search
+	shown := ui.NewMemo(func() bool { return len(recentEntries(s.recent().Data, scope)) > 0 })
+	s.recentShelf(&v.pageView, scope, shown)
+	if scope == scopeLibrary {
+		ui.Show(shown.Get, func() { ui.Box().Style(style.Height(40)) })
+		kit.EmptyState(i18n.T("Search your library"),
+			i18n.T("Songs, albums, artists and playlists synced to this computer, matched as you type each word."), kit.EmptyOpts{})
+		return
+	}
+	known := ui.NewMemo(func() bool { _, known := s.authStatus(); return known })
+	ui.Show(known.Get, func() {
+		ui.Show(shown.Get, func() { s.browseShelf(pane, false) }, func() { s.browseShelf(pane, true) })
 	})
 }
 
@@ -320,35 +440,55 @@ func (s *search) opened(q, scope string) func(services.Item) {
 }
 
 // browseShelf is v0.2.0's Browse: the categories of the empty search page.
-func (s *search) browseShelf(c *ui.Context, pane *kit.Pane, first bool) {
+func (s *search) browseShelf(pane *kit.Pane, first bool) {
 	v := &s.pages.search
 	title := i18n.T("Browse Categories")
-	res := s.browse()
-	kit.Shelf(c, kit.ShelfOpts{Title: title, First: first}, func() {
-		switch {
-		case res.Err != nil && !res.HasData:
-			kit.QueryError(c, s.env.Queries, i18n.T("Couldn't load the categories"), res, keyBrowse)
-		case !res.HasData:
-			cols, tile := kit.CoverColumns(v.Inner(), 160)
-			ui.Column(c.Key("browse-loading")).FillWidth().Gap(24).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-				for r, n := range skeletonRows(browseSkeleton, cols) {
-					ui.Row(c.Key(r)).Gap(24).Children(func() {
-						for i := range n {
-							kit.Skeleton(c.Key(i), tile, tile)
-						}
-					})
-				}
-			})
-		default:
-			items := res.Data
-			ctx := s.env.ItemsCtx(nil)
-			ctx.OnOpen = func(it services.Item) { s.rememberItem(it, itemSource(it)) }
-			kit.ItemGrid(c, &v.browse, len(items), func(i int) *services.Item { return &items[i] }, ctx,
-				kit.ItemGridOpts{Label: title, Pane: pane})
-			if len(items) > 0 && v.claim() {
-				v.browse.Nav().Want(0)
+	res := ui.NewMemoFunc(func() store.Result[[]services.Item] { return s.browse() }, nil)
+	kit.Shelf(kit.ShelfOpts{Title: title, First: first}, func() {
+		ui.DynamicOn(func() string {
+			r := res.Get()
+			switch {
+			case r.Err != nil && !r.HasData:
+				return "failed"
+			case !r.HasData:
+				return "loading"
 			}
-		}
+			return "grid"
+		}, func(state string) {
+			switch state {
+			case "failed":
+				kit.QueryError(s.env.Queries, i18n.T("Couldn't load the categories"), res.Get, keyBrowse)
+			case "loading":
+				s.browseSkeleton(v)
+			default:
+				ctx := s.env.ItemsCtx(nil)
+				ctx.OnOpen = func(it services.Item) { s.rememberItem(it, itemSource(it)) }
+				items := func() []services.Item { return res.Get().Data }
+				kit.ItemGrid(&v.browse, func() int { return len(items()) }, func(i int) *services.Item {
+					if all := items(); i < len(all) {
+						return &all[i]
+					}
+					return nil
+				}, ctx, kit.ItemGridOpts{Label: title, Pane: pane})
+				v.claim(func() { v.browse.Nav().Want(0) })
+			}
+		})
+	})
+}
+
+// browseSkeleton is the browse categories while they load.
+func (s *search) browseSkeleton(v *searchView) {
+	ui.DynamicOn(func() int { cols, _ := kit.CoverColumns(v.Inner(), 160); return cols }, func(cols int) {
+		_, tile := kit.CoverColumns(v.Inner(), 160)
+		ui.Column().Key("browse-loading").Style(style.Width(style.Fill), style.Gap(24)).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+			for r, n := range skeletonRows(browseSkeleton, cols) {
+				ui.Row().Key(r).Style(style.Gap(24)).Children(func() {
+					for range n {
+						kit.Skeleton(tile, tile)
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -360,6 +500,7 @@ type catalogState struct {
 	show bool
 }
 
+// catalogState reads the store: call it in a memo.
 func (s *search) catalogState(q string) catalogState {
 	v := &s.pages.search
 	res := s.catalog(q)
@@ -388,59 +529,71 @@ func (cs catalogState) entries() []railEntry {
 	return out
 }
 
-// catalogResults is v0.2.0's CatalogResults.
-func (s *search) catalogResults(c *ui.Context, pane *kit.Pane, q string, cs catalogState) {
-	v := &s.pages.search
-	res, data := cs.res, cs.data
-	switch {
-	case cs.loading():
-		s.resultsSkeleton(c)
-		return
-	case res.Err != nil && !res.HasData:
-		code := services.CodeOf(res.Err)
+// catalogKind is the state of the Apple Music results of q.
+func (s *search) catalogKind(cat *ui.Memo[catalogState]) func() string {
+	signedIn := ui.NewMemo(func() bool {
 		state, _ := s.authStatus()
-		if !account.HasAccount(state) && (code == services.CodeNotFound || code == services.CodeUnauthorized) {
+		return account.HasAccount(state)
+	})
+	return func() string {
+		cs := cat.Get()
+		res := cs.res
+		switch {
+		case cs.loading():
+			return "loading"
+		case res.Err != nil && !res.HasData:
+			code := services.CodeOf(res.Err)
+			if !signedIn.Get() && (code == services.CodeNotFound || code == services.CodeUnauthorized) {
+				return "signin"
+			}
+			return "failed"
+		case len(cs.data.Sections) == 0:
+			return "none"
+		}
+		return "results"
+	}
+}
+
+// catalogResults is v0.2.0's CatalogResults.
+func (s *search) catalogResults(pane *kit.Pane, q string, cat *ui.Memo[catalogState]) {
+	v := &s.pages.search
+	ui.DynamicOn(s.catalogKind(cat), func(kind string) {
+		switch kind {
+		case "loading":
+			s.resultsSkeleton()
+		case "signin":
 			var action *kit.EmptyAction
 			if s.env.Surfaces != nil {
 				action = &kit.EmptyAction{Label: i18n.T("Sign in"), Run: s.env.Surfaces.OpenAccount}
 			}
-			s.noResults(c, i18n.T("Sign in to search Apple Music"),
+			s.noResults(i18n.T("Sign in to search Apple Music"),
 				i18n.T("Searching the catalogue needs your account's storefront. Your library on this computer can be searched either way."),
 				action)
-			return
-		}
-		kit.QueryError(c, s.env.Queries, i18n.T("Couldn't search Apple Music"), res, keyCatalogSearch(q))
-		return
-	case len(data.Sections) == 0:
-		empty := i18n.T("Nothing on Apple Music for “{q}”", "q", q)
-		if res.HasData {
-			v.announce(c, outcome{scopeCatalog, q, true}, func() string { return empty })
-		} else {
-			searching(c)
-		}
-		s.noResults(c, empty,
-			i18n.T("Check the spelling, try fewer words, or search your library instead."),
-			&kit.EmptyAction{Label: i18n.T("Search your library"), Run: func() { s.env.Nav.Replace(searchLocation(q, scopeLibrary)) }})
-		return
-	}
-
-	if res.HasData {
-		v.announce(c, outcome{scopeCatalog, q, false}, resultsFor(q))
-	} else {
-		searching(c) // the last term's results stay on screen meanwhile
-	}
-	ctx := s.env.ItemsCtx(s.itemMenus(&v.menus, nil))
-	ctx.OnOpen = s.opened(q, scopeCatalog)
-	ui.Column(c.Key("results")).FillWidth().Busy(!res.HasData).Children(func() {
-		for i, sec := range data.Sections {
-			s.catalogSection(c, pane, ctx, q, sec, i == 0)
+		case "failed":
+			kit.QueryError(s.env.Queries, i18n.T("Couldn't search Apple Music"), func() store.Result[services.SearchResults] { return cat.Get().res }, keyCatalogSearch(q))
+		case "none":
+			ui.Show(func() bool { return !cat.Get().res.HasData }, searching)
+			s.noResults(i18n.T("Nothing on Apple Music for “{q}”", "q", q),
+				i18n.T("Check the spelling, try fewer words, or search your library instead."),
+				&kit.EmptyAction{Label: i18n.T("Search your library"), Run: func() { s.env.Nav.Replace(searchLocation(q, scopeLibrary)) }})
+		default:
+			ui.Show(func() bool { return !cat.Get().res.HasData }, searching) // the last term's results stay on screen meanwhile
+			ctx := s.env.ItemsCtx(s.itemMenus(&v.menus, nil))
+			ctx.OnOpen = s.opened(q, scopeCatalog)
+			sections := func() []services.SearchSection { return cat.Get().data.Sections }
+			ui.Column().Key("results").Style(style.Width(style.Fill)).Busy(func() bool { return !cat.Get().res.HasData }).Children(func() {
+				ui.For(sections, func(sec services.SearchSection) string { return sec.Group }, func(sec services.SearchSection) {
+					first := func() bool { all := sections(); return len(all) > 0 && all[0].Group == sec.Group }
+					s.catalogSection(pane, ctx, q, sec, first)
+				})
+			})
 		}
 	})
 }
 
 // catalogSection is v0.2.0's CatalogSection: the Top results as the best
 // match and rows, Songs as a track list, every other group as an item shelf.
-func (s *search) catalogSection(c *ui.Context, pane *kit.Pane, ctx kit.ItemsCtx, q string, sec services.SearchSection, first bool) {
+func (s *search) catalogSection(pane *kit.Pane, ctx kit.ItemsCtx, q string, sec services.SearchSection, first func() bool) {
 	v := &s.pages.search
 	title := groupTitle(sec.Group)
 	more := ""
@@ -450,10 +603,10 @@ func (s *search) catalogSection(c *ui.Context, pane *kit.Pane, ctx kit.ItemsCtx,
 	switch sec.Group {
 	case "top":
 		items := sec.Items[:min(len(sec.Items), topRows)]
-		s.groupBlock(c, &v.pageView, sec.Group, title, first, func() {
-			kit.Shelf(c, kit.ShelfOpts{Title: title, First: true}, func() {
+		s.groupBlock(&v.pageView, sec.Group, title, first, func() {
+			kit.Shelf(kit.ShelfOpts{Title: title, First: true}, func() {
 				if len(items) > 0 {
-					s.topResults(c, ctx, q, items)
+					s.topResults(ctx, q, items)
 				}
 			})
 		})
@@ -466,23 +619,18 @@ func (s *search) catalogSection(c *ui.Context, pane *kit.Pane, ctx kit.ItemsCtx,
 				from = append(from, it)
 			}
 		}
-		s.groupBlock(c, &v.pageView, sec.Group, title, first, func() {
-			kit.Shelf(c, kit.ShelfOpts{Title: title, First: true, More: s.seeAll(more)}, func() {
-				s.songList(c, &v.songs, &v.songMenus, pane, ctx, songs, 0, v.Inner() >= songAlbumFrom, i18n.T("Songs matching {q}", "q", q), func(i int) {
-					s.opened(q, scopeCatalog)(from[i])
-					s.env.Queue.PlaySongs(songs, i, searchFrom)
-				})
-				if v.claim() {
-					v.songs.Nav().Want(0)
-				}
+		s.groupBlock(&v.pageView, sec.Group, title, first, func() {
+			kit.Shelf(kit.ShelfOpts{Title: title, First: true, More: s.seeAll(more)}, func() {
+				s.songList(&v.pageView, &v.songs, &v.songMenus, pane, ctx, func() []services.Song { return songs }, func() int { return 0 },
+					func() bool { return v.Inner() >= songAlbumFrom }, i18n.T("Songs matching {q}", "q", q), func(i int) {
+						s.opened(q, scopeCatalog)(from[i])
+						s.env.Queue.PlaySongs(songs, i, searchFrom)
+					})
 			})
 		})
 	default:
-		st := v.shelf(sec.Group)
-		s.itemBlock(c, &v.pageView, st, sec.Group, title, sec.Items, ctx, more, first)
-		if len(sec.Items) > 0 && v.claim() {
-			st.Row.Nav().Want(0)
-		}
+		st := new(kit.CoverShelfState) // a shelf's state belongs to the shelf made
+		s.itemBlock(&v.pageView, st, sec.Group, title, func() []services.Item { return sec.Items }, ctx, more, first)
 	}
 }
 
@@ -503,6 +651,7 @@ type libraryState struct {
 	fetched, fetching bool
 }
 
+// libraryState reads the store: call it in a memo.
 func (s *search) libraryState(q string) libraryState {
 	v := &s.pages.search
 	res := s.librarySearch(q, libraryPerKind)
@@ -545,87 +694,92 @@ func (ls libraryState) entries() []railEntry {
 
 // libraryResults is v0.2.0's LibraryResults: songs, artists, albums and
 // playlists synced to this computer.
-func (s *search) libraryResults(c *ui.Context, pane *kit.Pane, q string, ls libraryState) {
+func (s *search) libraryResults(pane *kit.Pane, q string, lib *ui.Memo[libraryState]) {
 	v := &s.pages.search
-	switch {
-	case ls.failed():
-		kit.QueryFailed(c, s.env.Queries, i18n.T("Couldn't search your library"), ls.err, store.LibrarySearch(q, libraryPerKind))
-		return
-	case ls.loading():
-		s.resultsSkeleton(c)
-		return
-	case ls.empty():
-		empty := i18n.T("Nothing in your library for “{q}”", "q", q)
-		if ls.fetched {
-			v.announce(c, outcome{scopeLibrary, q, true}, func() string { return empty })
-		} else {
-			searching(c)
+	ui.DynamicOn(func() string {
+		switch ls := lib.Get(); {
+		case ls.failed():
+			return "failed"
+		case ls.loading():
+			return "loading"
+		case ls.empty():
+			return "none"
 		}
-		s.noResults(c, empty,
-			i18n.T("Only what is synced to this computer is searched. Try Apple Music for everything else."),
-			&kit.EmptyAction{Label: i18n.T("Search Apple Music"), Run: func() { s.env.Nav.Replace(searchLocation(q, scopeCatalog)) }})
-		return
-	}
-	if ls.fetched {
-		v.announce(c, outcome{scopeLibrary, q, false}, resultsFor(q))
-	} else {
-		searching(c) // the last term's results stay on screen meanwhile
-	}
-	artists, albums, playlists, _ := libraryCards(ls.res)
-	ctx := s.env.ItemsCtx(s.itemMenus(&v.libMenus, nil))
-	ctx.OnOpen = s.opened(q, scopeLibrary)
-	ui.Column(c.Key("results")).FillWidth().Busy(!ls.fetched).Children(func() {
-		s.libraryShelves(c, pane, ctx, q, ls.res, artists, albums, playlists)
+		return "results"
+	}, func(kind string) {
+		switch kind {
+		case "failed":
+			kit.QueryFailed(s.env.Queries, i18n.T("Couldn't search your library"), func() error { return lib.Get().err }, store.LibrarySearch(q, libraryPerKind))
+		case "loading":
+			s.resultsSkeleton()
+		case "none":
+			ui.Show(func() bool { return !lib.Get().fetched }, searching)
+			s.noResults(i18n.T("Nothing in your library for “{q}”", "q", q),
+				i18n.T("Only what is synced to this computer is searched. Try Apple Music for everything else."),
+				&kit.EmptyAction{Label: i18n.T("Search Apple Music"), Run: func() { s.env.Nav.Replace(searchLocation(q, scopeCatalog)) }})
+		default:
+			ui.Show(func() bool { return !lib.Get().fetched }, searching) // the last term's results stay on screen meanwhile
+			ctx := s.env.ItemsCtx(s.itemMenus(&v.libMenus, nil))
+			ctx.OnOpen = s.opened(q, scopeLibrary)
+			ui.Column().Key("results").Style(style.Width(style.Fill)).Busy(func() bool { return !lib.Get().fetched }).Children(func() {
+				s.libraryShelves(pane, ctx, q, lib)
+			})
+		}
 	})
 }
 
 // libraryShelves are the library results' shelves: songs, then the artists,
 // albums and playlists that were found.
-func (s *search) libraryShelves(c *ui.Context, pane *kit.Pane, ctx kit.ItemsCtx, q string, r services.LibrarySearch, artists, albums, playlists []services.Item) {
+func (s *search) libraryShelves(pane *kit.Pane, ctx kit.ItemsCtx, q string, lib *ui.Memo[libraryState]) {
 	v := &s.pages.search
-	first := true
-	if len(r.Songs) > 0 {
-		shown := r.Songs
-		if !v.allSongs {
-			shown = shown[:min(len(shown), songRows)]
+	res := func() services.LibrarySearch { return lib.Get().res }
+	cards := ui.NewMemoFunc(func() [3][]services.Item {
+		artists, albums, playlists, _ := libraryCards(res())
+		return [3][]services.Item{artists, albums, playlists}
+	}, nil)
+	ui.Show(func() bool { return len(res().Songs) > 0 }, func() {
+		songs := func() []services.Song {
+			all := res().Songs
+			if !v.allSongs.Get() {
+				return all[:min(len(all), songRows)]
+			}
+			return all
 		}
-		count := len(r.Songs)
-		s.groupBlock(c, &v.pageView, "lib:song", groupTitle("song"), true, func() {
-			kit.Shelf(c, kit.ShelfOpts{Title: groupTitle("song"), First: true, Actions: func() {
-				if count <= songRows {
-					return
-				}
-				label := i18n.T("Show all {songCount}", "songCount", count)
-				if v.allSongs {
-					label = i18n.T("Show fewer")
-				}
-				if kit.ShelfToggle(c, label, v.allSongs).Clicked() {
-					v.allSongs = !v.allSongs
-				}
-			}}, func() {
-				s.songList(c, &v.libSongs, &v.libSongMenus, pane, ctx, shown, 0, v.Inner() >= songAlbumFrom, i18n.T("Library songs matching {q}", "q", q), func(i int) {
-					s.rememberTerm(q, scopeLibrary)
-					s.env.Queue.PlaySongs(r.Songs, i, searchFrom)
+		s.groupBlock(&v.pageView, "lib:song", groupTitle("song"), func() bool { return true }, func() {
+			kit.Shelf(kit.ShelfOpts{Title: groupTitle("song"), First: true, Actions: func() {
+				ui.Show(func() bool { return len(res().Songs) > songRows }, func() {
+					kit.ShelfToggle(func() string {
+						if v.allSongs.Get() {
+							return i18n.T("Show fewer")
+						}
+						return i18n.T("Show all {songCount}", "songCount", len(res().Songs))
+					}, v.allSongs.Get).OnClick(func() { v.allSongs.Set(!v.allSongs.Peek()) })
 				})
-				if v.claim() {
-					v.libSongs.Nav().Want(0)
-				}
+			}}, func() {
+				s.songList(&v.pageView, &v.libSongs, &v.libSongMenus, pane, ctx, songs, func() int { return 0 },
+					func() bool { return v.Inner() >= songAlbumFrom }, i18n.T("Library songs matching {q}", "q", q), func(i int) {
+						s.rememberTerm(q, scopeLibrary)
+						s.env.Queue.PlaySongs(res().Songs, i, searchFrom)
+					})
 			})
 		})
-		first = false
-	}
-	for _, sec := range []struct {
-		key   string
-		items []services.Item
-	}{{"artist", artists}, {"album", albums}, {"playlist", playlists}} {
-		if len(sec.items) == 0 {
-			continue
+	})
+	for i, key := range []string{"artist", "album", "playlist"} {
+		items := func() []services.Item { return cards.Get()[i] }
+		first := func() bool {
+			if len(res().Songs) > 0 {
+				return false
+			}
+			for j := range i {
+				if len(cards.Get()[j]) > 0 {
+					return false
+				}
+			}
+			return true
 		}
-		st := v.shelf("lib:" + sec.key)
-		s.itemBlock(c, &v.pageView, st, "lib:"+sec.key, groupTitle(sec.key), sec.items, ctx, "", first)
-		if v.claim() {
-			st.Row.Nav().Want(0)
-		}
-		first = false
+		ui.Show(func() bool { return len(items()) > 0 }, func() {
+			st := new(kit.CoverShelfState)
+			s.itemBlock(&v.pageView, st, "lib:"+key, groupTitle(key), items, ctx, "", first)
+		})
 	}
 }

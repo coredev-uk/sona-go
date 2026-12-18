@@ -1,7 +1,7 @@
 build-essential
 pkg-config
-libgtk-3-dev
-libayatana-appindicator3-dev
+libgtk-4-1
+libvulkan1
 libepoxy-dev
 libgl-dev
 libgstreamer1.0-dev
@@ -15,7 +15,6 @@ dbus
 dbus-daemon
 dbus-bin
 at-spi2-core
-libatk-bridge2.0-0t64
 libegl1
 libegl-mesa0
 libgl1-mesa-dri

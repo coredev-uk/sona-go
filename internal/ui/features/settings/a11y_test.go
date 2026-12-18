@@ -200,6 +200,8 @@ func TestA11yAnnouncements(t *testing.T) {
 		caps := linuxCaps()
 		r := newRigCaps(t, 1132, 1400, nil, &caps)
 		r.router.Replace(settingsPath + "?section=connections")
+		// The first fetch has landed (a later Set would be overwritten).
+		r.tt.Until("the first fetch", func() bool { _, ok := store.Peek[services.ScrobbleStatus](r.h.Env.Queries, keyScrobble); return ok })
 		st := services.ScrobbleStatus{Unencrypted: true, LastFM: services.ScrobblerStatus{Available: true, Connected: true}}
 		store.Set(r.h.Env.Queries, keyScrobble, st)
 		r.tt.Until("the warning", r.tt.Shows("Your scrobbler sign-ins are stored unencrypted"))

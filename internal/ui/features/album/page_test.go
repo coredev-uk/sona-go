@@ -14,6 +14,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
 
@@ -598,13 +599,13 @@ func TestClassicalUpcomingAlbumNamesTheWorkUnderEachGroup(t *testing.T) {
 	)
 }
 
-// A list of more than kit.VirtualFrom songs is built by row and has no
+// A list of more than virtualFrom songs is built by row and has no
 // headings: its songs keep their order and each says when it is out.
 func TestLongUpcomingAlbumKeepsRowsSayingWhen(t *testing.T) {
 	p := saltFlats(func(p *services.CatalogAlbum) {
 		p.Album.Prerelease, p.Album.ReleaseAt, p.Album.ReleaseDate = true, modelNow.Add(48*time.Hour).UnixMilli(), "2026-11-06"
 		p.Tracks = nil
-		for i := 1; i <= kit.VirtualFrom+1; i++ {
+		for i := 1; i <= virtualFrom+1; i++ {
 			p.Tracks = append(p.Tracks, track(i, fmt.Sprintf("Song %03d", i), func(s *services.Song) { s.Playable = i%2 == 0 }))
 		}
 	})
@@ -741,21 +742,20 @@ func TestMultiDiscAlbumsIndexTheirDiscs(t *testing.T) {
 	r.click("Disc 2 · 20 songs, 1 hr, 7 min")
 	r.tt.Until("the second disc", func() bool { return r.a.tracks.Nav().Focus() == 20 })
 	r.tt.Settle()
-	if r.a.Pos.Y <= 0 {
-		t.Fatalf("the page did not scroll to the disc: %v", r.a.Pos.Y)
+	if r.a.Pos.Y() <= 0 {
+		t.Fatalf("the page did not scroll to the disc: %v", r.a.Pos.Y())
 	}
 	// The disc's heading sits 16 DIPs from the pane's top: the page has
 	// scrolled to its block's top less 16 (the heading block is the disc and
 	// its 46-high heading above the row).
-	o, count, at := &r.a.list.opts, r.a.list.count, r.a.list.at
-	if got, want := r.a.Pos.Y+16, r.a.tracks.BlockTop(o, count, at, 20); got < want-1 || got > want+1 {
-		t.Errorf("scrolled to %v+16, the disc's block starts at %v", r.a.Pos.Y, want)
+	if got, want := r.a.Pos.Y()+16, r.a.tracks.BlockTop(20); got < want-1 || got > want+1 {
+		t.Errorf("scrolled to %v+16, the disc's block starts at %v", r.a.Pos.Y(), want)
 	}
 	// And on screen: row 21 sits under the heading (46 DIPs), which is 16
 	// below the top; row 1 was under the first disc's heading (34 DIPs) below
 	// the table's header at its content offset.
 	second, _ := r.tt.Find("Song 21")
-	wantY := first.Y - (r.a.tracks.BlockTop(o, count, at, 0) + 34) + 16 + 46
+	wantY := first.Y - (r.a.tracks.BlockTop(0) + 34) + 16 + 46
 	if second.Y < wantY-1.5 || second.Y > wantY+1.5 {
 		t.Errorf("row 21 at y=%v, want %v (heading 16 from the top)", second.Y, wantY)
 	}
@@ -821,10 +821,10 @@ func TestMarginHoldsBesideTheSongsOnlyWhenItFits(t *testing.T) {
 		r.addCatalog(saltFlats(longRecord))
 		r.shows("Released")
 		r.tt.Settle()
-		r.tt.Scroll(600, 50, 0, 600)
+		r.tt.Scroll(ui.Point{X: 600, Y: 50}, 0, 600)
 		r.tt.Settle()
 		a, _ := r.tt.Find("Released")
-		r.tt.Scroll(600, 50, 0, 600)
+		r.tt.Scroll(ui.Point{X: 600, Y: 50}, 0, 600)
 		r.tt.Settle()
 		b, ok := r.tt.Find("Released")
 		return a.Y, b.Y, ok
@@ -846,11 +846,11 @@ func TestMarginIsReleasedWhenTheSongsEnd(t *testing.T) {
 	r.addCatalog(saltFlats(longRecord))
 	r.shows("Released")
 	r.tt.Settle()
-	r.tt.Scroll(600, 300, 0, 600)
+	r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 600)
 	r.tt.Settle()
 	held, _ := r.tt.Find("Released")
 	for range 3 {
-		r.tt.Scroll(600, 300, 0, 4000)
+		r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 4000)
 		r.tt.Settle()
 	}
 	if got, _ := r.tt.Find("Released"); got.Y >= held.Y {
@@ -884,7 +884,7 @@ func TestCatalogueSections(t *testing.T) {
 		p.Similar = []services.Album{{ID: "300", Name: "Dust", Artist: "Cy Moor"}}
 	}))
 	r.shows("Other Versions", "Music Videos", "More to Hear", "More by Mia Vale", "Featured in Playlists", "You Might Also Like")
-	r.tt.Scroll(600, 300, 0, 2400)
+	r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 2400)
 	r.tt.Settle()
 	r.wantTexts("Salt Flats (Deluxe)", "Low Tide (Video)", "Salt Flats, the story", "Record Club", "Blue Hour", "2021", "Road Trip", "Dust", "Cy Moor")
 	// See all of the artist's albums.
@@ -902,7 +902,7 @@ func TestSectionTilesOpenPagesAndPlay(t *testing.T) {
 		p.MoreByArtist = []services.Album{{ID: "200", Name: "Blue Hour", Artist: "Mia Vale"}}
 	}))
 	r.shows("The story")
-	r.tt.Scroll(600, 300, 0, 1400)
+	r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 1400)
 	r.tt.Settle()
 	// A radio episode plays from its tile.
 	r.click("Play The story")
@@ -914,10 +914,15 @@ func TestSectionTilesOpenPagesAndPlay(t *testing.T) {
 	// cards do), and playing opens the video view.
 	r.wantNoTexts("Play Low Tide (Video)")
 	var played []string
-	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { played = append(played, v.ID) })
+	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { played = append(played, v.ID) })
 	r.h.Env.Players.Capabilities = func() *services.Capabilities {
 		return &services.Capabilities{Playback: services.PlaybackCapabilities{Available: true, Video: true}}
 	}
+	// The tiles are made as the page is: it is made again as its album is.
+	r.h.Env.Queries.Invalidate(store.CatalogAlbum("100"))
+	r.tt.Settle()
+	r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 1400)
+	r.tt.Settle()
 	r.tt.Until("the video's play control", r.tt.Shows("Play Low Tide (Video)"))
 	r.click("Play Low Tide (Video)")
 	if len(played) != 1 || played[0] != "v1" {
@@ -994,7 +999,7 @@ func TestLayoutFollowsWindowResizes(t *testing.T) {
 	}
 	// The sidebar or the queue taking room changes the content's width; the
 	// layout follows it, not the window.
-	r.tt.SetSize(700, 1000)
+	r.tt.Resize(700, 1000)
 	r.tt.Until("the narrow layout", func() bool {
 		rel, _ := r.tt.Find("Released")
 		song, _ := r.tt.Find("Low Tide")
@@ -1031,16 +1036,16 @@ func TestAnotherAlbumStartsAtItsTop(t *testing.T) {
 	r.addCatalog(saltFlats(long("101")))
 	r.shows("Album 100")
 	r.tt.Settle()
-	r.tt.Scroll(600, 300, 0, 600)
+	r.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 600)
 	r.tt.Settle()
-	if r.a.Pos.Y <= 0 {
-		t.Fatalf("the first album did not scroll: %v", r.a.Pos.Y)
+	if r.a.Pos.Y() <= 0 {
+		t.Fatalf("the first album did not scroll: %v", r.a.Pos.Y())
 	}
 	r.router.Push("/album/101")
 	r.tt.Until("the other album", r.tt.Shows("Album 101"))
 	r.tt.Settle()
-	if r.a.Pos.Y != 0 {
-		t.Errorf("the other album starts at %v, not at its top", r.a.Pos.Y)
+	if r.a.Pos.Y() != 0 {
+		t.Errorf("the other album starts at %v, not at its top", r.a.Pos.Y())
 	}
 	if r.a.tracks.Nav().Focus() != 0 {
 		t.Errorf("the other album's list kept the focus at %d", r.a.tracks.Nav().Focus())
@@ -1109,7 +1114,7 @@ func TestCompilationBylineIsTextNotAVariousArtistsPage(t *testing.T) {
 	}))
 	r.shows("Various Artists")
 	tr := access.Read(t, r.tt.Tester)
-	for _, role := range []ui.Role{ui.RoleLink, ui.RoleMenuButton} {
+	for _, role := range []ui.AccessRole{ui.RoleLink, ui.RoleMenuButton} {
 		if _, ok := tr.Find(role, "Various Artists"); ok {
 			t.Errorf("Various Artists is a %v:\n%s", role, tr.Dump())
 		}
@@ -1137,5 +1142,31 @@ func TestHeaderMenuTargetsTheLibraryAlbumItself(t *testing.T) {
 	r.tt.Until("the action ran", func() bool { return len(got) == 1 })
 	if a := got[0]; a.ID != "l.9" || a.Source != services.SourceLibrary || a.LibraryID != "l.9" {
 		t.Errorf("the menu acted on %+v, want the library album l.9", a)
+	}
+}
+
+// The page made again (the shell does it for a theme or language change and
+// for Back) opens where it was left.
+func TestPageMadeAgainKeepsItsScrollPlace(t *testing.T) {
+	r := newRig(t, "/album/100", 1132, 500)
+	r.follow = true
+	r.addCatalog(saltFlats(longRecord))
+	r.shows("Song 01")
+	r.tt.Scroll(ui.Point{X: 600, Y: 250}, 0, 600)
+	r.tt.Settle()
+	y := r.a.Pos.Y()
+	if y <= 0 {
+		t.Fatalf("the page did not scroll: %v", y)
+	}
+	old := r.a.pageState
+	t.Cleanup(func() { theme.SetMode(theme.ModeLight) })
+	theme.SetMode(theme.ModeDark)
+	r.tt.Frame()
+	r.tt.Settle()
+	if r.a.pageState == old {
+		t.Fatal("the page was not made again")
+	}
+	if got := r.a.Pos.Y(); got != y {
+		t.Errorf("made again at %v, was left at %v", got, y)
 	}
 }

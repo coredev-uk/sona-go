@@ -98,8 +98,8 @@ func TestA11yPaletteAndHelp(t *testing.T) {
 		}
 		r.tt.Key(0, ui.KeyEscape)
 		r.settle()
-		if r.m.help.open || !r.tt.Focused("Opener") {
-			t.Errorf("Escape: open %v, focus back %v", r.m.help.open, r.tt.Focused("Opener"))
+		if r.m.help.open.Get() || !r.tt.Focused("Opener") {
+			t.Errorf("Escape: open %v, focus back %v", r.m.help.open.Get(), r.tt.Focused("Opener"))
 		}
 	})
 }

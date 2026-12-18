@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
@@ -59,7 +61,7 @@ func (r *rig) key(k ui.Key) {
 // step goes to the next page and lets its transition run out.
 func (r *rig) step() {
 	r.key(ui.KeyRight)
-	if r.r.reel.shifting(r.tt.Now()) {
+	if r.r.reel.shifting(r.clock()) {
 		r.after(shiftFor)
 	}
 }
@@ -260,6 +262,30 @@ func TestReelKeysMovePauseRestartAndLeave(t *testing.T) {
 	}
 }
 
+// A key held down sends its auto-repeat on: Space held pauses the deck once
+// and Space held again resumes it once, as one press each, not a pause and a
+// resume in turn for as long as the key is down.
+func TestReelHeldSpacePausesOnce(t *testing.T) {
+	reducedMotion(t)
+	r := startedRig(t, 1280, 720)
+	hold := func(k ui.Key) {
+		r.tt.KeyPress(0, k)
+		for range 3 { // the press and three repeats toggle an even number of times, so a toggle per repeat would show as no pause
+			r.tt.KeyRepeat(0, k)
+		}
+		r.tt.KeyRelease(0, k)
+		r.tt.Frame()
+	}
+	hold(ui.KeySpace)
+	if !r.r.reel.paused {
+		t.Fatal("Space held did not leave the deck paused")
+	}
+	hold(ui.KeySpace)
+	if r.r.reel.paused {
+		t.Fatal("Space held again did not resume the deck")
+	}
+}
+
 // A page arriving by the clock or Next comes after a transition; Right
 // during one jumps to its page, Left goes back a page; neither plays one.
 func TestReelKeysDuringATransitionJumpToThePage(t *testing.T) {
@@ -270,8 +296,8 @@ func TestReelKeysDuringATransitionJumpToThePage(t *testing.T) {
 	}
 	r.after(shiftFor)
 	r.key(ui.KeyRight)
-	if r.at() != pageArtist || !d.shifting(r.tt.Now()) {
-		t.Fatalf("Next: %v (shifting %v)", r.at(), d.shifting(r.tt.Now()))
+	if r.at() != pageArtist || !d.shifting(r.clock()) {
+		t.Fatalf("Next: %v (shifting %v)", r.at(), d.shifting(r.clock()))
 	}
 	gen := d.gen
 	r.key(ui.KeyRight)
@@ -337,7 +363,7 @@ func TestReelMinutesCountUpOnce(t *testing.T) {
 func TestReelWordsWaitForTheTransition(t *testing.T) {
 	r := startedRig(t, 1280, 720)
 	d := &r.r.reel
-	if !d.shifting(r.tt.Now()) || d.released == d.gen {
+	if !d.shifting(r.clock()) || d.released == d.gen {
 		t.Fatal("the year's words entered under its transition")
 	}
 	if !d.countAt.Equal(d.arrived.Add(shiftFor)) {
@@ -697,7 +723,7 @@ func TestReelInlinePicturesStandInTheirLines(t *testing.T) {
 			if len(para.Sentences) == 0 {
 				continue
 			}
-			for _, st := range []paraStyle{g.leadStyle(ui.Color{}), g.bodyStyle(ui.Color{})} {
+			for _, st := range []paraStyle{g.leadStyle(style.Color{}), g.bodyStyle(style.Color{})} {
 				ps := shapeParagraph(para.Sentences, st, g.wordsW, false)
 				for i, o := range ps.objs {
 					if o.rect.X < 0 || o.rect.Y < 0 || o.rect.X+o.rect.W > ps.w+0.5 || o.rect.Y+o.rect.H > ps.h+0.5 {
@@ -715,17 +741,45 @@ func TestReelInlinePicturesStandInTheirLines(t *testing.T) {
 	}
 }
 
+// An inline object takes nothing from the system: its line has the
+// interface font's own extent, not that of the fallback font the system
+// picks for a character the font lacks (the object replacement character was
+// one, and the lines with pictures grew by whatever fonts were installed),
+// and the words after it stand clear of the object's own width.
+func TestReelInlineObjectsTakeNothingFromTheSystem(t *testing.T) {
+	if err := theme.RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	const w = 30
+	for _, size := range []float32{28, 48, 69} {
+		look := style.Of(style.Font(theme.FontFamily), style.FontSize(size), style.FontWeight(500))
+		plain := ui.ShapeText("Hg", look, 0).Lines[0]
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: "H"}, {Text: reelObject, ObjectWidth: w, ObjectHeight: 10, ObjectDescent: 4}, {Text: "g"}}, look, ui.TextShape{})
+		if len(l.Lines) != 1 || len(l.Lines[0].Glyphs) != 3 {
+			t.Fatalf("size %v: %d lines, want one of three glyphs", size, len(l.Lines))
+		}
+		line := l.Lines[0]
+		if line.Ascent != plain.Ascent || line.Descent != plain.Descent {
+			t.Errorf("size %v: the line with an object extends %v above and %v below the baseline, the font's own %v and %v", size, line.Ascent, line.Descent, plain.Ascent, plain.Descent)
+		}
+		obj, after := line.Glyphs[1], line.Glyphs[2]
+		if !obj.Object || after.X-obj.X < w-0.5 {
+			t.Errorf("size %v: the word after the object starts %v after it, the object is %v wide", size, after.X-obj.X, float32(w))
+		}
+	}
+}
+
 // An accent that does not read on the stage moves to one that does; a grey
 // cover's is ink.
 func TestReelAccentReadsOnTheStage(t *testing.T) {
 	r := newReplay(nil, nil)
-	if c := r.accentOf("#808080"); c != (ui.Color{}) {
+	if c := r.accentOf("#808080"); c != (style.Color{}) {
 		t.Errorf("a grey cover's accent: %v", c)
 	}
-	if c := r.accentOf(""); c != (ui.Color{}) {
+	if c := r.accentOf(""); c != (style.Color{}) {
 		t.Errorf("no colour's accent: %v", c)
 	}
-	if c := r.accentOf("#1a2a8a"); c == (ui.Color{}) {
+	if c := r.accentOf("#1a2a8a"); c == (style.Color{}) {
 		t.Error("a blue cover has no accent")
 	}
 }
@@ -908,10 +962,8 @@ func TestReelSoundStopsOnceHoweverItCloses(t *testing.T) {
 // shown again the page asks for its song again; neither stops the sound.
 func TestReelSoundFallsSilentWhileTheWindowIsHidden(t *testing.T) {
 	reducedMotion(t)
-	r := startedRig(t, 1280, 720, sounding)
-	motion := kit.NewTestMotionPolicy(r.h.Main.Post, nil)
-	r.h.Env.Motion = motion
-	t.Cleanup(motion.Close)
+	var motion *kit.MotionPolicy
+	r := startedRig(t, 1280, 720, sounding, withMotion(&motion))
 	d := &r.r.reel
 	song := d.pages[d.at].Song
 	r.asked(song)
@@ -1086,15 +1138,15 @@ func TestReelKeyBoundToNoneDoesNothing(t *testing.T) {
 func TestReelSkippedTransitionCountsAtOnce(t *testing.T) {
 	r := startedRig(t, 1280, 720)
 	d := &r.r.reel
-	if !d.shifting(r.tt.Now()) {
+	if !d.shifting(r.clock()) {
 		t.Fatal("the year page is not in its transition")
 	}
 	r.key(ui.KeyRight)
 	if r.at() != pageYear || d.shift {
 		t.Fatalf("Right during the transition: %v, shift %v", r.at(), d.shift)
 	}
-	if d.countAt.After(r.tt.Now()) {
-		t.Errorf("the count waits %v after the words entered", d.countAt.Sub(r.tt.Now()))
+	if d.countAt.After(r.clock()) {
+		t.Errorf("the count waits %v after the words entered", d.countAt.Sub(r.clock()))
 	}
 }
 
@@ -1103,15 +1155,21 @@ func TestReelSkippedTransitionCountsAtOnce(t *testing.T) {
 func TestReelRefetchWithOtherPagesKeepsTheKind(t *testing.T) {
 	reducedMotion(t)
 	r := startedRig(t, 1280, 720)
-	r.stepTo(pageMilestones)
+	r.stepTo(pageAlbum)
 	d := &r.r.reel
-	// Earlier the deck had no guess page: the page at this index was another.
-	d.pages = slices.DeleteFunc(slices.Clone(d.pages), func(p reelPage) bool { return p.Kind == pageGuess })
-	was, gen := d.kind(), d.gen
-	d.told.guess = "other" // the pages are told again
-	r.tt.Frame()
+	// Read again, the reel has no song: no guess or song page, so the page at
+	// this index is another.
+	was, gen, n := d.kind(), d.gen, len(d.pages)
+	rl := yearReel()
+	rl.Song = nil
+	rl.FetchedAt++
+	store.Set(r.h.Env.Queries, keyReel(2025), rl)
+	r.tt.Drain()
+	if len(d.pages) >= n || slices.Contains(kinds(d.pages), pageGuess) {
+		t.Fatalf("the pages were not told again: %v", kinds(d.pages))
+	}
 	if r.at() != was || d.gen == gen {
-		t.Errorf("on %v (gen %d to %d), want %v afresh", r.at(), gen, d.gen, was)
+		t.Errorf("on %v (gen %d to %d), want %v afresh: %v at %d", r.at(), gen, d.gen, was, kinds(d.pages), d.at)
 	}
 }
 

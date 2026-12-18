@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -13,46 +14,26 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// queueRowIn is what one row of the queue shows (QueueRow's props).
-type queueRowIn struct {
-	item *services.QueueItem
-	qi   int
-	// start is the current song's queue index, userEnd where the user's
-	// part ends and n the queue's length.
-	start, userEnd, n int
-	// pos and size are the row's place among the rows of its list (the
-	// queue, or the station's part under its heading), from 1: the list
-	// builds only the rows in view, so the siblings do not say it.
-	pos, size int
-	// num is the song's place in the running order after the playing one, from
-	// 1 (the playing song has none).
-	num              int
-	current, playing bool
-	// upNext is the song after the current one.
-	upNext bool
-	// tab is the list's Tab stop (roving focus).
-	tab bool
-	// dragged: the row is being dragged to a new place.
-	dragged bool
-	// autoPlay is an AutoPlay song: not what the user chose, so it is set back.
-	autoPlay bool
-	// withheld: Go skips it, as the account restricts explicit content.
-	withheld bool
-	// inView: on Now Playing's wash, where hover and focus fills are ink at
-	// 6%, not the opaque hover token.
-	inView bool
+// rowPlace is where a row stands in the queue now: its index, whether it is
+// the song after the current one, and the other things that move with the
+// queue. Its place in its list is the list's: each group is a list of its
+// own, which tells the place as it makes the row.
+type rowPlace struct {
+	qi, start, userEnd, n int
+	num                   int
+	upNext, autoPlay      bool
+	withheld              bool
 }
 
 // rowLabel is the row's name for assistive technology.
-func rowLabel(r *queueRowIn) string {
-	it := r.item
+func rowLabel(it *services.QueueItem, withheld, upNext bool) string {
 	var l string
 	switch {
-	case it.Video && r.withheld:
+	case it.Video && withheld:
 		l = i18n.T("{name}, {artist}, music video, skipped: explicit", "name", it.Name, "artist", it.Artist)
 	case it.Video:
 		l = i18n.T("{name}, {artist}, music video", "name", it.Name, "artist", it.Artist)
-	case r.withheld:
+	case withheld:
 		l = i18n.T("{name}, {artist}, skipped: explicit", "name", it.Name, "artist", it.Artist)
 	default:
 		l = i18n.T("{name}, {artist}", "name", it.Name, "artist", it.Artist)
@@ -60,7 +41,7 @@ func rowLabel(r *queueRowIn) string {
 	if it.IsUpload() {
 		l = kit.UploadedLabel(l)
 	}
-	if r.upNext {
+	if upNext {
 		return i18n.T("Up next: {label}", "label", l)
 	}
 	return l
@@ -92,214 +73,277 @@ func rowPayload(it *services.QueueItem, qi int) *kit.DragPayload {
 	}
 }
 
+// placeOf is where the entry uid stands in the queue now (followed).
+func (p *player) placeOf(uid uint64) rowPlace {
+	v := p.queueNow()
+	qi, ok := v.byUID[uid]
+	if !ok {
+		return rowPlace{qi: -1}
+	}
+	it := &v.items[qi]
+	pl := rowPlace{qi: qi, start: v.start, userEnd: v.geom.userEnd, n: len(v.items), num: qi - v.start, upNext: qi == v.start+1}
+	pl.autoPlay = qi != v.index && it.Auto && v.station != nil && v.station.AutoPlay
+	pl.withheld = it.Explicit && p.restricted()
+	return pl
+}
+
 // queueRow is QueueRow: 52 high, the song's number in the running order, the
 // cover, the title and the artist, then the duration (the song's menu and
 // Remove buttons while the pointer or the focus is on the row). The song
 // playing is a row of its own, 72 high, with a larger cover and the
 // equaliser. Rows of the user's songs drag by their grip, which takes the
-// number's place while the pointer or the focus is on the row.
-func (p *player) queueRow(c *ui.Context, st *queueList, r queueRowIn) {
-	it, qi := r.item, r.qi
+// number's place while the pointer or the focus is on the row. A row is made
+// for an entry and follows where the entry goes in the queue.
+func (p *player) queueRow(st *queueList, l queueLine, row ui.ListRow, size func() int, inView bool) {
+	c := ui.Current()
+	v := p.qv.Peek()
+	qi0, ok := v.byUID[l.uid]
+	if !ok {
+		return
+	}
+	item := v.items[qi0]
+	it, uid, current := &item, item.UID, l.cur
+	place := ui.NewMemo(func() rowPlace { return p.placeOf(uid) })
 	tk := theme.Current()
 	radius := tk.Radius["md"]
 	rowH := float32(queueRowH)
-	if r.current {
+	if current {
 		radius, rowH = tk.Radius["lg"], queueNowH
 	}
-	movable := !r.current && !it.Auto
-	lbl := rowLabel(&r)
-	// bg is the row's fill, chosen once the row knows whether it is hot; the
-	// wrapper paints it.
-	var bg ui.Color
-	links := &rowLinks{}
+	movable := !current && !it.Auto
+	hover, focused := ui.NewSignal(false), ui.NewSignal(false)
+	hot := func() bool { return hover.Get() || focused.Get() }
+	dragged := func() bool {
+		return kit.DragActive(func(pl *kit.DragPayload) bool {
+			return pl.Origin != nil && pl.Origin.List == queueDropID && pl.Origin.Index == place.Peek().qi
+		})
+	}
+	links := newRowLinks()
 
-	_, src := kit.DragItem(c, kit.DragOpts{
-		Key: it.UID, Scope: st, Index: qi, Art: p.env.Art, Row: true,
+	wrap, src := kit.DragItem(kit.DragOpts{
+		Key: it.UID, Scope: st, Art: p.env.Art, Row: true,
 		Payload: func() *kit.DragPayload {
 			if !movable {
 				return nil
 			}
-			return rowPayload(it, qi)
+			return rowPayload(it, place.Peek().qi)
 		},
 		Outer: func(w ui.Element) {
-			w.Height(rowH).FillWidth().Shrink(0).Radius(radius).Role(ui.RoleNone)
-			switch {
-			case r.dragged:
-				w.Opacity(0.6)
-			case r.withheld:
-				w.Opacity(0.5)
-			}
-			if r.withheld {
-				w.Tooltip(i18n.T("Explicit content is restricted on this account; it will be skipped"))
-			}
-			w.Draw(func(pt *ui.Painter, rc ui.Rect) {
-				if bg.A > 0 {
-					pt.Fill(rc, bg, radius)
+			w.Style(style.Height(rowH), style.Width(style.Fill), style.NoShrink(true), style.Radius(radius),
+				style.Opacity(func() float32 {
+					switch {
+					case dragged():
+						return 0.6
+					case place.Get().withheld:
+						return 0.5
+					}
+					return 1
+				}),
+				style.Background(func() style.Color {
+					switch {
+					case dragged():
+						return theme.C("active")
+					case hot() && inView:
+						return theme.C("ink").Alpha(0.06)
+					case hot():
+						return theme.C("hover")
+					case current && inView:
+						return theme.C("ink").Alpha(0.05)
+					case current:
+						return theme.C("hover")
+					}
+					return style.Transparent
+				})).Role(ui.RoleNone)
+			w.Tooltip(func() string {
+				if place.Get().withheld {
+					return i18n.T("Explicit content is restricted on this account; it will be skipped")
+				}
+				return ""
+			})
+			w.OnHover(func(in bool) {
+				hover.Set(in)
+				if !in {
+					links.over.Set(-1)
 				}
 			})
 		},
 		Source: func(s ui.Element) {
-			s.PaddingX(8).Gap(10).Radius(radius).Role(ui.RoleListItem).Label(lbl).PositionInSet(r.pos, r.size)
-			if !r.current {
-				s.Description(rowHelp(r.inView, it.Auto))
+			s.Style(style.PaddingX(8), style.Gap(10), style.Radius(radius), style.Cursor(func() style.CursorShape {
+				if links.over.Get() >= 0 {
+					return style.CursorPointer
+				}
+				return 0
+			})).Role(ui.RoleListItem).Focusable()
+			s.Label(func() string { pl := place.Get(); return rowLabel(it, pl.withheld, pl.upNext) })
+			if !current {
+				s.Description(rowHelp(inView, it.Auto))
 			} else {
 				// The song playing is the list's current item.
-				s.Current(ui.CurrentItem).Background(ui.Transparent)
-			}
-			if r.tab {
-				s.Focusable()
+				s.Current(ui.CurrentItem).Style(style.Background(style.Transparent))
 			}
 		},
 	}, func(w, s ui.Element) {
-		hot := w.Hovered() || s.FocusWithin()
-		switch {
-		case r.dragged:
-			bg = theme.C("active")
-		case hot && r.inView:
-			bg = theme.C("ink").Alpha(0.06)
-		case hot:
-			bg = theme.C("hover")
-		case r.current && r.inView:
-			bg = theme.C("ink").Alpha(0.05)
-		case r.current:
-			bg = theme.C("hover")
-		default:
-			bg = ui.Transparent
-		}
-		links.reset(s)
-		p.rowContent(c, links, &r, hot, movable)
+		p.rowContent(links, place, it, current, movable, inView, hot, dragged)
 	})
-
-	if st.want == qi+1 {
-		// Focus scrolls the row into view only when the focus moves to
-		// it. A move target is the row that already holds the focus when
-		// a keyboard move reorders it, which Focus leaves where it is: so
-		// the scroll stays explicit.
-		src.Focus().ScrollIntoView()
-		st.want = 0
-	}
-	if src.FocusWithin() {
-		if f := p.queue.focus; f == nil || f.uid != it.UID || f.qi != qi {
-			p.queue.focus = &focusTarget{uid: it.UID, qi: qi}
+	st.rows[uid] = wrap
+	ui.OnCleanup(func() { delete(st.rows, uid) })
+	// The row's own element would be a second list item around ours: the
+	// item is the focusable one, with its place in its group's list.
+	row.Element().Role(ui.RoleNone)
+	ui.Watch(func() [2]int { return [2]int{row.Index() + 1, size()} }, func(ps, _ [2]int) { src.PositionInSet(ps[0], ps[1]) })
+	src.OnFocus(func(on bool) {
+		focused.Set(on)
+		if on {
+			p.queue.focus = &focusTarget{uid: uid, qi: place.Peek().qi}
+			st.focusedUID, st.focusedGroup = uid, l.group
+			return
 		}
-		st.focusedNow = it.UID
-	}
-	link := links.under()
-	if link != nil {
-		src.Cursor(ui.CursorPointer)
-	}
-	if src.Clicked() {
-		switch {
-		case link != nil:
-			link()
-		case !src.Focused():
-			p.focusRow(st, p.env.Play.Queue().Items, qi)
+		// A focus that left for another element is not one to hand on; a row
+		// that went with it is (handOverFocus).
+		c.Post(func() {
+			if src.Valid() && st.focusedUID == uid {
+				st.focusedUID = 0
+			}
+		})
+	})
+	// Focus scrolls the row into view only when the focus moves to it. A move
+	// target is the row that already holds the focus when a keyboard move
+	// reorders it, which Focus leaves where it is: so the scroll stays
+	// explicit.
+	ui.Watch(func() bool { return st.want.Get() == uid }, func(is, _ bool) {
+		if is {
+			st.want.Set(0)
+			src.Focus()
+			src.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
-	}
-	if src.DoubleClicked() && link == nil {
-		p.jumpTo(qi)
-	}
-	if r.current {
+	})
+	src.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerMove:
+			links.over.Set(links.at(ev.Window))
+		case ui.PointerPress:
+			switch ev.Button {
+			case 0:
+				links.press = ev.Window
+				if ev.Clicks == 2 && links.at(ev.Window) < 0 {
+					p.jumpTo(place.Peek().qi)
+				}
+			case 1:
+				if !current {
+					p.openRowMenu(uid, ev.Window.X, ev.Window.Y, false)
+				}
+			}
+		}
+	})
+	src.OnClick(func() {
+		if i := links.at(links.press); i >= 0 {
+			links.items[i].open()
+			return
+		}
+		if !src.Focused() {
+			src.Focus()
+		}
+	})
+	if current {
 		// The playing song's row opens the song's menu, as the bar and the
 		// cover do (the queue's own menu is for the songs still to play).
-		p.playingMenu(c, src, it, &p.menus.queue)
+		p.playingMenu(src, &p.menus.queue)
 	}
-	if !r.current && src.RightClicked() {
-		x, y, _ := src.PointerPosition()
-		wx, wy := src.LocalToWindow(x, y)
-		p.openRowMenu(it.UID, wx, wy, false)
-	}
-	if src.Focused() {
-		p.rowKeys(st, src, &r)
-	}
+	p.rowKeys(st, src, place, it, current)
 }
 
 // rowContent is the inside of a row.
-func (p *player) rowContent(c *ui.Context, links *rowLinks, r *queueRowIn, hot, movable bool) {
-	it := r.item
+func (p *player) rowContent(links *rowLinks, place *ui.Memo[rowPlace], it *services.QueueItem, current, movable, inView bool, hot, dragged func() bool) {
 	ink, muted, faint := theme.C("ink"), theme.C("ink-muted"), theme.C("ink-faint")
-	if r.current {
-		p.playingRowContent(c, links, r)
+	if current {
+		p.playingRowContent(links, it)
 		return
 	}
+	auto := func() bool { return place.Get().autoPlay }
 	// The place in the running order: its number, or the grip while the
 	// pointer or the focus is on a row that moves.
-	ui.Row(c.Key("num")).Width(24).Shrink(0).AlignItems(ui.Center).Children(func() {
-		if hot && movable && !r.dragged {
-			ui.Icon(c.Key("grip"), theme.Icon("grip-vertical")).FontSize(14).TextColor(faint).Margin(0, 0, 0, -2).IgnoreInput(true).Cursor(ui.CursorGrab)
-			return
-		}
-		figuresLabel(c.Key("n"), strconv.Itoa(r.num), "meta").TextColor(faint)
+	ui.Row().Key("num").Style(style.Width(24), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+		ui.Show(func() bool { return hot() && movable && !dragged() }, func() {
+			ui.Icon(theme.Icon("grip-vertical")).Key("grip").Style(style.FontSize(14), style.TextColor(faint), style.Margin(0, 0, 0, -2), style.Cursor(style.CursorGrab)).IgnoreInput(true)
+		}, func() {
+			figuresLabel(func() string { return strconv.Itoa(place.Get().num) }, "meta").Style(style.TextColor(faint))
+		})
 	})
-	art := kit.Artwork(c.Key("art"), p.env.Art, it.Art.Small, 36, kit.ArtOpts{})
-	if r.autoPlay && !hot {
-		art.Opacity(0.7)
+	kit.Artwork(p.env.Art, it.Art.Small, 36, kit.ArtOpts{}).Key("art").Style(style.NoShrink(true), style.Opacity(func() float32 {
+		if auto() && !hot() {
+			return 0.7
+		}
+		return 1
+	}))
+	pick := func(a, b style.Color) func() style.Color {
+		return func() style.Color {
+			if auto() {
+				return b
+			}
+			return a
+		}
 	}
-	nameColor, artistColor := ink, muted
-	if r.autoPlay {
-		nameColor, artistColor = muted, faint
-	}
-	ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Justify(ui.Center).Children(func() {
-		ui.Row(c.Key("name")).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+	ui.Column().Key("text").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.Center)).Children(func() {
+		ui.Row().Key("name").Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+			p.nameLink(links, it, pick(ink, muted), false)
 			if it.Video {
-				p.nameLink(c, links, it, nameColor, false)
-				ui.Icon(c.Key("video"), theme.Icon("clapperboard")).FontSize(14).TextColor(muted).Shrink(0).
+				ui.Icon(theme.Icon("clapperboard")).Key("video").Style(style.FontSize(14), style.TextColor(muted), style.NoShrink(true)).
 					Role(ui.RoleImage).Label(i18n.T("Music video"))
 				return
 			}
-			p.nameLink(c, links, it, nameColor, false)
 			if it.IsUpload() {
-				kit.UploadedBadge(c.Key("uploaded"))
+				kit.UploadedBadge()
 			}
 		})
-		p.rowArtist(c, links, it, artistColor)
+		p.rowArtist(links, it, pick(muted, faint))
 	})
-	if !hot {
-		figuresLabel(c.Key("dur"), i18n.FormatDuration(time.Duration(it.DurationMs)*time.Millisecond), "meta").TextColor(faint).Shrink(0)
-	}
+	ui.Show(func() bool { return !hot() }, func() {
+		figuresLabel(func() string { return i18n.FormatDuration(time.Duration(it.DurationMs) * time.Millisecond) }, "meta").Style(style.TextColor(faint), style.NoShrink(true))
+	})
 	// More and Remove show while the row is hot. At rest they are built all
 	// the same, over the duration and unseen (the pointer goes through them,
 	// Tab skips them), so that a screen reader finds and presses them.
-	actions := ui.Row(c.Key("actions")).Gap(12).AlignItems(ui.Center).Shrink(0)
-	if !hot {
-		actions.Absolute().Right(8).Top((queueRowH - 24) / 2).IgnoreInput(true).Opacity(0)
-	}
-	menuOpen := p.queue.menu.IsOpen() && p.queue.menuUID == it.UID
-	actions.Children(func() {
-		if clicked, b := p.rowButton(c, "more", "ellipsis", i18n.T("More for {name}", "name", it.Name), ui.RoleMenuButton, menuOpen); clicked {
+	ui.Row().Key("actions").Style(style.Gap(12), style.Align(style.Center), style.NoShrink(true), style.Position(style.Absolute), style.Right(8), style.Top((queueRowH-24)/2),
+		style.Opacity(func() float32 {
+			if hot() {
+				return 1
+			}
+			return 0
+		})).IgnoreInput(func() bool { return !hot() }).Children(func() {
+		menuOpen := func() bool { return p.queue.menu.IsOpen() && p.queue.menuUID == it.UID }
+		p.rowButton("more", "ellipsis", i18n.T("More for {name}", "name", it.Name), ui.RoleMenuButton, menuOpen, func(b ui.Rect) {
 			p.openRowMenu(it.UID, b.X, b.Y+b.H, false) // below the button
-		}
-		if clicked, _ := p.rowButton(c, "remove", "x", i18n.T("Remove {name} from the queue", "name", it.Name), ui.RoleButton, false); clicked {
-			p.removeAt(r.qi)
-		}
+		})
+		p.rowButton("remove", "x", i18n.T("Remove {name} from the queue", "name", it.Name), ui.RoleButton, nil, func(ui.Rect) {
+			p.removeAt(place.Peek().qi)
+		})
 	})
 }
 
 // playingRowContent is the inside of the playing song's row: a larger cover,
 // the title in amber ink over the artist and the album, the equaliser at the
 // end. The song playing has no Remove; its menu is the bar's (playingMenu).
-func (p *player) playingRowContent(c *ui.Context, links *rowLinks, r *queueRowIn) {
-	it := r.item
-	kit.Artwork(c.Key("art"), p.env.Art, it.Art.Small, queueNowArt, kit.ArtOpts{})
-	ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Justify(ui.Center).Children(func() {
-		ui.Row(c.Key("name")).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+func (p *player) playingRowContent(links *rowLinks, it *services.QueueItem) {
+	kit.Artwork(p.env.Art, it.Art.Small, queueNowArt, kit.ArtOpts{}).Key("art")
+	play, muted := theme.C("play-ink"), theme.C("ink-muted")
+	ui.Column().Key("text").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.Center)).Children(func() {
+		ui.Row().Key("name").Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+			p.nameLink(links, it, func() style.Color { return play }, true)
 			if it.Video {
-				p.nameLink(c, links, it, theme.C("play-ink"), true)
-				ui.Icon(c.Key("video"), theme.Icon("clapperboard")).FontSize(14).TextColor(theme.C("ink-muted")).Shrink(0).
+				ui.Icon(theme.Icon("clapperboard")).Key("video").Style(style.FontSize(14), style.TextColor(muted), style.NoShrink(true)).
 					Role(ui.RoleImage).Label(i18n.T("Music video"))
 				return
 			}
-			p.nameLink(c, links, it, theme.C("play-ink"), true)
 			if it.IsUpload() {
-				kit.UploadedBadge(c.Key("uploaded"))
+				kit.UploadedBadge()
 			}
 		})
-		p.rowArtist(c, links, it, theme.C("ink-muted"))
+		p.rowArtist(links, it, func() style.Color { return muted })
 		if it.Album != "" && !it.Video {
-			p.rowAlbum(c, links, it)
+			p.rowAlbum(links, it)
 		}
 	})
-	kit.EqualiserBars(c.Key("eq"), r.playing, p.env.Motion).Margin(0, 6, 0, 0)
+	kit.EqualiserBars(p.playingOrLoading, p.env.Motion).Style(style.Margin(0, 6, 0, 0))
 }
 
 // queueNowArt is the cover of the playing song's row.
@@ -311,57 +355,44 @@ const queueNowArt = 56
 // matched against (and that shows the link's underline and pointer while the
 // pointer is over it); the row stays the list's one Tab stop.
 type rowLinks struct {
-	// x, y is the pointer in window coordinates, when it is over the row.
-	x, y  float32
-	over  bool
+	// over is the link the pointer is over (-1 none); press where the last
+	// press was, in window coordinates.
+	over  *ui.Signal[int]
+	press ui.Point
 	items []rowLink
 }
 
 type rowLink struct {
-	at   ui.Rect
+	el   ui.Element
 	open func()
 }
 
-// reset starts a build of the row, whose source is src.
-func (l *rowLinks) reset(src ui.Element) {
-	l.items = l.items[:0]
-	x, y, ok := src.PointerPosition()
-	l.over = ok
-	if ok {
-		l.x, l.y = src.LocalToWindow(x, y)
-	}
-}
+func newRowLinks() *rowLinks { return &rowLinks{over: ui.NewSignal(-1)} }
 
 // add makes el, text as last laid out, a link that open follows.
 func (l *rowLinks) add(el ui.Element, open func()) {
-	el.Role(ui.RoleLink)
-	at := el.Bounds()
-	if l.over && at.Contains(l.x, l.y) {
-		el.Underline()
-	}
-	l.items = append(l.items, rowLink{at, open})
+	i := len(l.items)
+	el.Role(ui.RoleLink).Style(style.Underline(func() bool { return l.over.Get() == i }))
+	l.items = append(l.items, rowLink{el, open})
 }
 
-// under is the link the pointer is over, if any.
-func (l *rowLinks) under() func() {
-	if !l.over {
-		return nil
-	}
-	for _, it := range l.items {
-		if it.at.Contains(l.x, l.y) {
-			return it.open
+// at is the link at a point of the window, -1 for none.
+func (l *rowLinks) at(p ui.Point) int {
+	for i, it := range l.items {
+		if it.el.Bounds().Contains(p) {
+			return i
 		}
 	}
-	return nil
+	return -1
 }
 
 // nameLink is a song's or music video's title: a link to its page (the song
 // in its album, the video's own page) when that page is ported, as the bar's
 // title is, else plain text. A live station's row has no page to link.
-func (p *player) nameLink(c *ui.Context, links *rowLinks, it *services.QueueItem, col ui.Color, current bool) {
-	t := label(c.Key("name"), it.Name, "ui").TextColor(col)
+func (p *player) nameLink(links *rowLinks, it *services.QueueItem, col func() style.Color, current bool) {
+	t := label(it.Name, "ui").Style(style.TextColor(col))
 	if current {
-		t.FontWeight(600)
+		t.Style(style.FontWeight(600))
 	}
 	path := ""
 	if !it.Live {
@@ -377,8 +408,8 @@ func (p *player) nameLink(c *ui.Context, links *rowLinks, it *services.QueueItem
 // the bar's is. A song credited to several artists stays plain text here: the
 // bar's menu of them is a button, which would take the press from the row's
 // drag.
-func (p *player) rowArtist(c *ui.Context, links *rowLinks, it *services.QueueItem, col ui.Color) {
-	t := label(c.Key("artist"), it.Artist, "sub").TextColor(col)
+func (p *player) rowArtist(links *rowLinks, it *services.QueueItem, col func() style.Color) {
+	t := label(it.Artist, "sub").Style(style.TextColor(col))
 	open := p.env.ArtistOpener()
 	artists := p.env.SongArtists.OfPlaying(it)
 	if open == nil || len(artists) != 1 || artists[0].ID == "" {
@@ -390,8 +421,8 @@ func (p *player) rowArtist(c *ui.Context, links *rowLinks, it *services.QueueIte
 
 // rowAlbum is the playing row's album: a link to the album when it is ported,
 // as the bar's is.
-func (p *player) rowAlbum(c *ui.Context, links *rowLinks, it *services.QueueItem) {
-	t := label(c.Key("album"), it.Album, "meta").TextColor(theme.C("ink-faint"))
+func (p *player) rowAlbum(links *rowLinks, it *services.QueueItem) {
+	t := label(it.Album, "meta").Style(style.TextColor(theme.C("ink-faint")))
 	path := "/album/" + url.PathEscape(it.AlbumID)
 	if it.AlbumID == "" || !p.env.Routed(path) {
 		return
@@ -399,72 +430,53 @@ func (p *player) rowAlbum(c *ui.Context, links *rowLinks, it *services.QueueItem
 	links.add(t, func() { p.env.Nav.Push(path) })
 }
 
-// rowArrows are the keys that move the list's focus, named as queue_logic's
-// rowForKey knows them.
-var rowArrows = [...]struct {
-	key  ui.Key
-	name string
-}{{ui.KeyDown, "ArrowDown"}, {ui.KeyUp, "ArrowUp"}, {ui.KeyHome, "Home"}, {ui.KeyEnd, "End"}}
-
-// rowKeys is the keyboard of the focused row: Enter plays, Delete removes,
-// Alt+Up and Alt+Down move the user's song a step, the Menu key and Shift+F10
-// open its menu, and the arrows, Home and End move the list's focus.
-func (p *player) rowKeys(st *queueList, src ui.Element, r *queueRowIn) {
-	it, qi := r.item, r.qi
-	switch {
-	case src.Shortcut(0, ui.KeyEnter):
-		p.jumpTo(qi)
-	case src.Shortcut(0, ui.KeyDelete), src.Shortcut(0, ui.KeyBackspace):
-		p.removeAt(qi)
-	case src.Shortcut(ui.Alt, ui.KeyUp):
-		p.keyMove("ArrowUp", it, r)
-	case src.Shortcut(ui.Alt, ui.KeyDown):
-		p.keyMove("ArrowDown", it, r)
-	case !r.current && (src.Shortcut(0, ui.KeyContextMenu) || src.Shortcut(ui.Shift, ui.KeyF10)):
-		b := src.Bounds()
-		p.openRowMenu(it.UID, b.X+min(48, b.W/2), b.Y+min(b.H, 40), true)
-	default:
-		for _, a := range rowArrows {
-			if !src.Shortcut(0, a.key) {
-				continue
-			}
-			if to, ok := rowForKey(a.name, qi, r.start, r.n); ok {
-				p.focusRow(st, p.env.Play.Queue().Items, to)
-			}
-			return
+// rowKeys is the keyboard of a row: Enter plays, Delete removes, Alt+Up and
+// Alt+Down move the user's song a step, the Menu key and Shift+F10 open its
+// menu. The arrows move the list's focus (it is a focus group), Home and End
+// are the list's.
+func (p *player) rowKeys(st *queueList, src ui.Element, place *ui.Memo[rowPlace], it *services.QueueItem, current bool) {
+	_ = st
+	src.OnShortcut(0, ui.KeyEnter, func() { p.jumpTo(place.Peek().qi) })
+	src.OnShortcut(0, ui.KeyDelete, func() { p.removeAt(place.Peek().qi) })
+	src.OnShortcut(0, ui.KeyBackspace, func() { p.removeAt(place.Peek().qi) })
+	src.OnShortcut(ui.Alt, ui.KeyUp, func() { p.keyMove("ArrowUp", it, place.Peek()) })
+	src.OnShortcut(ui.Alt, ui.KeyDown, func() { p.keyMove("ArrowDown", it, place.Peek()) })
+	if !current {
+		menu := func() {
+			b := src.Bounds()
+			p.openRowMenu(it.UID, b.X+min(48, b.W/2), b.Y+min(b.H, 40), true)
 		}
+		src.OnShortcut(0, ui.KeyContextMenu, menu)
+		src.OnShortcut(ui.Shift, ui.KeyF10, menu)
 	}
 }
 
 // keyMove moves the user's song one step: station and AutoPlay songs keep
 // their place, and the user's stay before them.
-func (p *player) keyMove(key string, it *services.QueueItem, r *queueRowIn) {
+func (p *player) keyMove(key string, it *services.QueueItem, pl rowPlace) {
 	if it.Auto {
 		return
 	}
-	to, ok := moveForKey(key, r.qi, r.userEnd)
+	to, ok := moveForKey(key, pl.qi, pl.userEnd)
 	if !ok {
 		return
 	}
-	from := r.qi
+	from := pl.qi
 	p.askMove(*it, from, true, func() error { return p.svc.Move(from, to) })
 }
 
 // rowButton is a row's quiet 24 DIP icon button. It is not a tab stop (the
 // list is one stop: Enter, Delete and Shift+F10 on the row do the same);
-// it reports a click and where the button is. A menu button says whether
-// its menu is open (expanded).
-func (p *player) rowButton(c *ui.Context, key, icon, name string, role ui.Role, expanded bool) (clicked bool, at ui.Rect) {
-	btn := ui.Row(c.Key(key)).Size(24, 24).Shrink(0).Center().Radius(theme.Current().Radius["md"]).Role(role).
-		Label(name).Cursor(ui.CursorPointer)
+// click is told where the button is. A menu button says whether its menu is
+// open (expanded).
+func (p *player) rowButton(key, icon, name string, role ui.AccessRole, expanded func() bool, click func(at ui.Rect)) ui.Element {
+	btn := ui.Row().Key(key).Style(style.Width(24), style.Height(24), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(theme.Current().Radius["md"]), style.Cursor(style.CursorPointer), style.TextColor(theme.C("ink-muted")),
+		style.Hover(style.Background(theme.C("hover")), style.TextColor(theme.C("ink")))).Role(role).Label(name)
 	if role == ui.RoleMenuButton {
 		btn.HasPopup(ui.PopupMenu).Expanded(expanded)
 	}
-	fg := theme.C("ink-muted")
-	if btn.Hovered() {
-		fg = theme.C("ink")
-		btn.Background(theme.C("hover"))
-	}
-	btn.TextColor(fg).Children(func() { theme.Glyph(c, icon, 16, theme.GlyphOpts{Color: fg, Inherit: true}) })
-	return btn.Clicked(), btn.Bounds()
+	btn.Children(func() { theme.Glyph(icon, 16, theme.GlyphOpts{Color: theme.C("ink-muted"), Inherit: true}) })
+	btn.OnClick(func() { click(btn.Bounds()) })
+	return btn
 }

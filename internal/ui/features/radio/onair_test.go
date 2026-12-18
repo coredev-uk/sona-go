@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -255,7 +255,7 @@ func near(a, b color.RGBA) bool {
 	return d(a.R, b.R) < 12 && d(a.G, b.G) < 12 && d(a.B, b.B) < 12
 }
 
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+func rgba(c style.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 
 func TestOnAirProgressIsAmberOnlyWhileThisStationPlays(t *testing.T) {
 	if runtime.GOOS != "linux" {

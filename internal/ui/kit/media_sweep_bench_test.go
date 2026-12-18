@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -31,11 +32,12 @@ func benchSweep(b *testing.B, s *SweepText, clock SweepClock) {
 	}
 	theme.SetMode(theme.ModeDark)
 	b.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c.Key("s")).Size(900, 120).Draw(func(p *ui.Painter, r ui.Rect) {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Key("s").Style(style.Width(900), style.Height(120)).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 			if s != nil {
-				s.Paint(p, r.X, r.Y, ui.RGB(235, 232, 240), ui.RGB(240, 180, 60), clock, false)
+				s.Paint(p, r.X, r.Y, style.RGB(235, 232, 240), style.RGB(240, 180, 60), clock, false)
 			}
 		})
 	}, 900, 120)

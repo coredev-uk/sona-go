@@ -245,7 +245,7 @@ func TestPlaylistsGridKeyboardAndSelection(t *testing.T) {
 	sel := &r.l.playlists.cover.st.Sel
 
 	// Ctrl+click selects without opening, and focuses the tile.
-	if err := r.tt.ClickWith(ui.Cmd, "Focus"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Focus"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 1 || r.router.Location() != playlistsPath {
@@ -272,10 +272,10 @@ func TestPlaylistsGridKeyboardAndSelection(t *testing.T) {
 		t.Errorf("Escape left %d selected", sel.Len())
 	}
 	// Shift+click selects the run to the tile.
-	if err := r.tt.ClickWith(ui.Cmd, "Sunday morning"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Sunday morning"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tt.ClickWith(ui.Shift, "Road trip"); err != nil {
+	if err := clickWith(r.tt, ui.Shift, "Road trip"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 3 || r.router.Location() != playlistsPath {

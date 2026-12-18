@@ -50,6 +50,16 @@ func (r *rig) calls(api *fakeAPI, prefix string, n int) {
 	}
 }
 
+// scrollEnd scrolls the page to its end and lets the lists made there ask for
+// more.
+func (r *rig) scrollEnd(pg *pageView) {
+	r.t.Helper()
+	pg.Pos.ScrollTo(0, math.MaxFloat32)
+	for range 3 {
+		r.tt.Drain()
+	}
+}
+
 func newRoom(t *testing.T, path string, room services.RoomPage, more func(offset int) services.ItemPage, opts ...rigOption) (*rig, *fakeAPI) {
 	t.Helper()
 	api := &fakeAPI{room: room, roomItems: more}
@@ -88,8 +98,8 @@ func TestRoomOfTracksRowPlaysFromThatSongWithTheRoomAsSource(t *testing.T) {
 	if !ok {
 		t.Fatal("no row")
 	}
-	r.tt.ClickAt(row.X+100, row.Y+row.H/2)
-	r.tt.ClickAt(row.X+100, row.Y+row.H/2)
+	r.tt.ClickAt(ui.Point{X: row.X + 100, Y: row.Y + row.H/2})
+	r.tt.ClickCount(ui.Point{X: row.X + 100, Y: row.Y + row.H/2}, 2)
 	got := r.waitPlays(1)[0]
 	if got.start != 4 || len(got.refs) != 10 || got.from != (services.PlayFrom{ID: "Room"}) {
 		t.Errorf("played %+v", got)
@@ -120,18 +130,24 @@ func TestRoomLoadsFurtherPagesOfAHundredOnDemandFromTheNextOffset(t *testing.T) 
 	}
 	r, api := newRoom(t, "/room/1", services.RoomPage{Title: "Room", Kind: services.SectionTracks, Items: songItems(0, 100), Next: 100}, more)
 	r.tt.Until("the first page", r.tt.Shows("Song 0"))
-	r.calls(api, "room-items", 1)
-	// Two hundred songs is a list built whole, with a row to come: a long
-	// list asks for its next page as the user scrolls near the end.
-	if got := api.count("room-items"); got != 1 {
-		t.Fatalf("%d further pages asked for before any scrolling, want the one the short list needed", got)
+	// A list asks for its next page as the user scrolls near the end: only
+	// the rows showing (and a few beyond) are made, so nothing is asked for
+	// before any scrolling.
+	r.tt.Drain()
+	if got := api.count("room-items"); got != 0 {
+		t.Fatalf("%d further pages asked for before any scrolling", got)
 	}
-	r.d.room.pg.Pos.Y = math.MaxFloat32
+	r.scrollEnd(&r.d.room.pg)
+	r.calls(api, "room-items", 1)
+	r.scrollEnd(&r.d.room.pg)
 	r.calls(api, "room-items", 2)
 	want := []string{"room/1?", "room-items/1?@100", "room-items/1?@200"}
 	if got := api.asked(); !slices.Equal(got, want) {
 		t.Errorf("asked %v, want %v", got, want)
 	}
+	// The last page's answer comes from a goroutine, and its rows are made when
+	// the main thread has run it: wait for them, not for a number of frames.
+	r.tt.Until("the rows of the last page", func() bool { return len(r.d.room.list.songs) >= 250 })
 	if n := len(r.d.room.list.songs); n != 250 {
 		t.Errorf("%d songs loaded, want 250", n)
 	}
@@ -144,6 +160,7 @@ func TestRoomAsksForOnePageAtATime(t *testing.T) {
 	r, api := newRoom(t, "/room/1", services.RoomPage{Title: "Room", Kind: services.SectionTracks, Items: songItems(0, 100), Next: 100}, more)
 	api.blockItems = make(chan struct{})
 	r.tt.Until("the first page", r.tt.Shows("Song 0"))
+	r.scrollEnd(&r.d.room.pg)
 	r.tt.Until("a page asked for", func() bool { return api.count("room-items") == 1 })
 	for range 20 {
 		r.tt.Drain()
@@ -159,6 +176,7 @@ func TestRoomOfOtherKindsIsAGridLabelledByTheTitle(t *testing.T) {
 	more := func(offset int) services.ItemPage { return services.ItemPage{Items: albumItems(100, 20)} }
 	r, api := newRoom(t, "/room/2", services.RoomPage{Title: "Albums room", Kind: services.SectionShelf, Items: albumItems(0, 100), Next: 100}, more, withSize(1132, 900))
 	r.tt.Until("the grid", r.tt.Shows("Albums room", "Album 0"))
+	r.scrollEnd(&r.d.room.pg)
 	r.calls(api, "room-items", 1)
 	if r.tt.HasText("Play Albums room") {
 		t.Error("a grid room has Play and Shuffle")
@@ -309,9 +327,9 @@ func TestChartsGenreChangeKeepsTheShelvesTheScrollAndThePreviousRowsWhileLoading
 	api := &fakeAPI{charts: chartsFixture(), chartItem: genreSongs}
 	r := newRig(t, "/charts", withAPI(api), withSize(1132, 500))
 	r.tt.Until("the charts", r.tt.Shows("Genre", "Song 0"))
-	r.tt.Scroll(5, 300, 0, 40)
+	r.tt.Scroll(ui.Point{X: 5, Y: 300}, 0, 40)
 	r.tt.Drain()
-	y := r.d.charts.pg.Pos.Y
+	y := r.d.charts.pg.Pos.Y()
 	if y <= 0 {
 		t.Fatalf("the page did not scroll (%v)", y)
 	}
@@ -329,7 +347,7 @@ func TestChartsGenreChangeKeepsTheShelvesTheScrollAndThePreviousRowsWhileLoading
 	}
 	close(api.blockItems)
 	r.tt.Until("the genre's songs", r.tt.Shows("Song 100"))
-	if got := r.d.charts.pg.Pos.Y; got != y {
+	if got := r.d.charts.pg.Pos.Y(); got != y {
 		t.Errorf("the scroll offset went from %v to %v", y, got)
 	}
 	if n := api.count("charts?"); n != 1 {
@@ -471,6 +489,11 @@ func TestChartInFullListsSongsAndLoadsPagesOfFiftyAsItNearsTheEnd(t *testing.T) 
 	}}
 	r := newRig(t, "/charts/songs", withAPI(api))
 	r.tt.Until("the chart", r.tt.Shows("Top Songs", "Song 0", "Play Top Songs", "Genre"))
+	// Only the rows showing (and a few beyond) are made: the pages are asked
+	// for as the user scrolls to the end.
+	r.scrollEnd(&r.d.chart.pg)
+	r.calls(api, "chart-items", 1)
+	r.scrollEnd(&r.d.chart.pg)
 	r.calls(api, "chart-items", 2)
 	want := []string{"charts?", "chart-items/songs/?@50", "chart-items/songs/?@100"}
 	if got := api.asked(); !slices.Equal(got, want) {

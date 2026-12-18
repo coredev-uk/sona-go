@@ -3,6 +3,7 @@ package home
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -81,25 +82,53 @@ func (h *home) profileName() (name string, ready bool) {
 	return res.Data.Name, res.HasData || res.Err != nil
 }
 
-// greeting is the masthead's opening statement at the display size, unless
-// Settings → General turned it off: "Good evening", or "Good evening, Alex"
-// when the person has an Apple Music profile and allows the name (s, the
-// settings, known once read). It is one text, so a screen reader says it
-// whole and before the page's heading, which stays "For You", level 1, and
-// the window title; the name is never read on its own. The view is asked
-// back for the moment the greeting changes, so nothing runs between.
-func (h *home) greeting(c *ui.Context, s config.Home, known bool) {
-	name, ready := "", known
-	if known && s.UseName {
-		name, ready = h.profileName()
+// greeting is the masthead's opening statement at the display size: "Good
+// evening", or "Good evening, Alex" when the person has an Apple Music profile
+// and allows the name (settings gives Settings → General's choices and whether
+// they have been read). It is one text, so a screen reader says it whole and
+// before the page's heading, which stays "For You", level 1, and the window
+// title; the name is never read on its own. Until the settings and the name
+// have been read it holds its line rather than change its words a moment
+// later. The greeting asks the window for the moment it changes (the part of
+// the day's boundary), so nothing runs between.
+func (h *home) greeting(settings func() (config.Home, bool)) {
+	c := ui.Current()
+	clock := ui.NewSignal(h.now())
+	line := ui.NewMemo(func() greetingLine {
+		cfg, known := settings()
+		name, ready := "", known
+		if known && cfg.UseName {
+			name, ready = h.profileName()
+		}
+		text, _ := greetingAt(clock.Get(), name)
+		return greetingLine{text: text, ready: ready}
+	})
+	var cancel func()
+	var arm func()
+	arm = func() {
+		now := h.now()
+		_, until := greetingAt(now, "")
+		cancel = c.After(until.Sub(now)+time.Millisecond, func() {
+			clock.Set(h.now())
+			arm()
+		})
 	}
-	now := h.now()
-	text, until := greetingAt(now, name)
-	c.After(until.Sub(now) + time.Millisecond)
-	if !ready {
-		line := theme.Current().Type["display"].LineHeight
-		ui.Column(c.Key("greeting")).Height(line).Margin(0, 0, 4, 0).Shrink(0)
-		return
-	}
-	theme.Text(c, text, "display").TextColor(theme.C("ink")).MaxLines(2).MinWidth(0).Margin(0, 0, 4, 0)
+	arm()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	ui.Show(func() bool { return line.Get().ready }, func() {
+		theme.Text(func() string { return line.Get().text }, "display").
+			Style(s.TextColor(theme.C("ink")), s.MaxLines(2), s.MinWidth(0), s.Margin(0, 0, 4, 0))
+	}, func() {
+		ui.Column().Key("greeting").Style(s.Height(theme.Current().Type["display"].LineHeight), s.Margin(0, 0, 4, 0), s.NoShrink(true))
+	})
+}
+
+// greetingLine is what the greeting says and whether it may yet.
+type greetingLine struct {
+	text  string
+	ready bool
 }

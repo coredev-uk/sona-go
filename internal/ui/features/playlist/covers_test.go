@@ -342,8 +342,8 @@ func TestCoverActionIsOfferedForLibraryPlaylistsOnly(t *testing.T) {
 		t.Errorf("label = %q", got)
 	}
 	d.Run(f.r.Context([]kit.Item{libPlaylist("p.1", true, "")}, nil, nil))
-	if s := f.p.dialogs.s; !f.p.dialogs.open || s.kind != dialogCover || s.id != "p.1" || s.name != "PL p.1" {
-		t.Errorf("the action opened %+v (open %v)", s, f.p.dialogs.open)
+	if s := f.p.dialogs.s; !f.p.dialogs.isOpen() || s.kind != dialogCover || s.id != "p.1" || s.name != "PL p.1" {
+		t.Errorf("the action opened %+v (open %v)", s, f.p.dialogs.isOpen())
 	}
 }
 
@@ -356,8 +356,8 @@ func TestEditModeHasACoverButton(t *testing.T) {
 	r.click("Edit")
 	r.shows("Done", "Name and description", "Cover")
 	r.click("Cover")
-	if s := r.p.dialogs.s; !r.p.dialogs.open || s.kind != dialogCover || s.id != "p.1" || s.name != "Road Trip" {
-		t.Errorf("the cover button opened %+v (open %v)", s, r.p.dialogs.open)
+	if s := r.p.dialogs.s; !r.p.dialogs.isOpen() || s.kind != dialogCover || s.id != "p.1" || s.name != "Road Trip" {
+		t.Errorf("the cover button opened %+v (open %v)", s, r.p.dialogs.isOpen())
 	}
 	r.shows("Playlist Cover", "Automatic")
 }
@@ -386,7 +386,8 @@ func TestA11yCoverDialog(t *testing.T) {
 	}
 	access.NoNestedControls(t, r.tt.Tester)
 	stops := stopLabels(access.TabWalk(t, r.tt.Tester, 40))
-	for _, want := range append([]string{"Automatic", "None", "Choose an image…", "Done", "Close"}, coverStyles...) {
+	// The covers are one Tab stop (the chosen one, the others by the arrows).
+	for _, want := range []string{"Automatic", "Choose an image…", "Done", "Close"} {
 		if !slices.Contains(stops, want) {
 			t.Errorf("Tab walk %q lacks %q", stops, want)
 		}

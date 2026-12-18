@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -32,50 +33,69 @@ type ActivitySpec struct {
 	OnSecondary func()
 }
 
-// ActivityRow draws s: a --hover block at the md radius, the glyph at the
-// leading edge in a 20px column, the words beside it and the buttons under
-// them. The block is a labelled group, not a status: its count changes as
-// the work moves and is not read out each time (the module announces the
-// changes of phase that matter).
-func ActivityRow(c *ui.Context, key string, s ActivitySpec) {
+// ActivityRow draws the row spec gives: a --hover block at the md radius, the
+// glyph at the leading edge in a 20px column, the words beside it and the
+// buttons under them. The block is a labelled group, not a status: its count
+// changes as the work moves and is not read out each time (the module
+// announces the changes of phase that matter). The row is made once, as the
+// module's Activity.Build runs: spec reads the signals and stores that move
+// (it only reads), and each part follows what it shows.
+func ActivityRow(key string, spec func() ActivitySpec) {
+	sp := ui.NewMemoFunc(spec, nil)
 	tk := theme.Current()
-	icon := theme.C("ink-muted")
-	if s.Alert {
-		icon = theme.C("danger")
-	}
-	ui.Row(c.Key(key)).FillWidth().Padding(10, 12).Gap(10).Radius(tk.Radius["md"]).Background(theme.C("hover")).
-		AlignItems(ui.Start).Role(ui.RoleGroup).Label(s.Title).Children(func() {
-		ui.Box(c.Key("glyph")).Width(20).Height(20).Shrink(0).Center().Children(func() {
-			ui.Icon(c.Key("icon"), theme.Icon(s.Icon)).FontSize(16).TextColor(icon)
-		})
-		ui.Column(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c.Key("head")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				theme.Text(c, s.Title, "body").FontWeight(500).TextColor(theme.C("ink")).Grow(1).Shrink(1).MinWidth(0).MaxLines(2)
-				if s.Count != "" {
-					theme.Figures(c, s.Count, "meta").TextColor(theme.C("ink-muted")).Shrink(0).SingleLine()
+	muted, danger, ink := theme.C("ink-muted"), theme.C("danger"), theme.C("ink")
+	has := func(f func(ActivitySpec) bool) func() bool { return func() bool { return f(sp.Get()) } }
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(10), style.Radius(tk.Radius["md"]), style.Background(theme.C("hover")), style.Align(style.Start)).Role(ui.RoleGroup).Label(func() string { return sp.Get().Title }).Children(func() {
+		ui.Box().Key("glyph").Style(style.Width(20), style.Height(20), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(func() *ui.SVG { return theme.Icon(sp.Get().Icon) }).Key("icon").Style(style.FontSize(16), style.TextColor(func() style.Color {
+				if sp.Get().Alert {
+					return danger
 				}
-			})
-			if s.Detail != "" {
-				theme.Text(c, s.Detail, "sub").TextColor(theme.C("ink-muted")).FillWidth().MaxLines(2)
-			}
-			if s.Progress != nil {
-				ProgressBar(c.Key("progress"), *s.Progress, ProgressOpts{A11yLabel: s.ProgressLabel, ValueText: s.Count, Height: 3}).
-					FillWidth().Margin(6, 0, 2, 0)
-			}
-			if (s.Action != "" && s.OnAction != nil) || (s.Secondary != "" && s.OnSecondary != nil) {
-				ui.Row(c.Key("acts")).Gap(8).Margin(8, 0, 0, 0).Children(func() {
-					if s.Action != "" && s.OnAction != nil {
-						if Button(c.Key("act"), s.Action, ButtonOpts{Size: SizeSM}).Clicked() {
-							s.OnAction()
-						}
-					}
-					if s.Secondary != "" && s.OnSecondary != nil {
-						if Button(c.Key("act2"), s.Secondary, ButtonOpts{Variant: Ghost, Size: SizeSM}).Clicked() {
-							s.OnSecondary()
-						}
-					}
+				return muted
+			}))
+		})
+		ui.Column().Key("words").Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Key("head").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+				theme.Text(func() string { return sp.Get().Title }, "body").Style(style.FontWeight(500), style.TextColor(ink), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.MaxLines(2))
+				ui.Show(has(func(a ActivitySpec) bool { return a.Count != "" }), func() {
+					theme.FiguresOf(func() string { return sp.Get().Count }, "meta").Style(style.TextColor(muted), style.Shrink(0), style.SingleLine(true))
 				})
-			}
+			})
+			ui.Show(has(func(a ActivitySpec) bool { return a.Detail != "" }), func() {
+				theme.Text(func() string { return sp.Get().Detail }, "sub").Style(style.TextColor(muted), style.Width(style.Fill), style.MaxLines(2))
+			})
+			ui.Show(has(func(a ActivitySpec) bool { return a.Progress != nil }), func() {
+				ProgressBar(func() float64 {
+					if p := sp.Get().Progress; p != nil {
+						return *p
+					}
+					return -1
+				}, ProgressOpts{
+					A11yLabel: func() string { return sp.Get().ProgressLabel },
+					ValueText: func() string { return sp.Get().Count },
+					Height:    3,
+				}).Key("progress").Style(style.Width(style.Fill), style.Margin(6, 0, 2, 0))
+			})
+			primary := has(func(a ActivitySpec) bool { return a.Action != "" && a.OnAction != nil })
+			secondary := has(func(a ActivitySpec) bool { return a.Secondary != "" && a.OnSecondary != nil })
+			ui.Show(func() bool { return primary() || secondary() }, func() {
+				ui.Row().Key("acts").Style(style.Gap(8), style.Margin(8, 0, 0, 0)).Children(func() {
+					ui.Show(primary, func() {
+						Button(func() string { return sp.Get().Action }, ButtonOpts{Size: SizeSM}).Key("action").OnClick(func() {
+							if f := sp.Get().OnAction; f != nil {
+								f()
+							}
+						})
+					})
+					ui.Show(secondary, func() {
+						Button(func() string { return sp.Get().Secondary }, ButtonOpts{Variant: Ghost, Size: SizeSM}).Key("secondary").OnClick(func() {
+							if f := sp.Get().OnSecondary; f != nil {
+								f()
+							}
+						})
+					})
+				})
+			})
 		})
 	})
 }

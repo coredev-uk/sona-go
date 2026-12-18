@@ -16,7 +16,7 @@ const notes = "## [0.3.0](https://github.com/coredev-uk/sona-go/compare/v0.2.0..
 const published = 1795694400000
 
 func (r *rig) offer(st services.UpdateStatus) {
-	r.tt.SetSize(900, 700)
+	r.tt.Resize(900, 700)
 	st.Current, st.Checkable, st.Latest, st.Available = "0.2.0", true, "0.3.0", true
 	r.tt.Emit(services.EventUpdateAvailable, st)
 }
@@ -109,11 +109,12 @@ func TestNotesLinksOpenThroughTheAppsOpenURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"the issue", "a file"} {
-		rect, ok := r.tt.Find(text)
+		link, ok := r.tt.AccessByRole(ui.RoleLink, text)
 		if !ok {
 			t.Fatalf("no %q link: %q", text, r.tt.Texts())
 		}
-		r.tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+		rect := link.Bounds
+		r.tt.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	}
 	if got := r.h.Opened(); !slices.Equal(got, []string{"https://github.com/coredev-uk/sona-go/issues/621"}) {
 		t.Fatalf("opened %q", got)

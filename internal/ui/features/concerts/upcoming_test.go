@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -13,7 +14,7 @@ import (
 )
 
 // shelfRig shows draw (another page's shelf) over the fake Apple.
-func shelfRig(t *testing.T, w int, fail bool, draw func(c *ui.Context, r *rig), specs ...spec) *rig {
+func shelfRig(t *testing.T, w int, fail bool, draw func(r *rig), specs ...spec) *rig {
 	t.Helper()
 	amp := &fakeApple{}
 	amp.set(specs...)
@@ -24,12 +25,13 @@ func shelfRig(t *testing.T, w int, fail bool, draw func(c *ui.Context, r *rig), 
 	computerIn(t, "Europe/London")
 	hn.Env.Nav = r.router
 	hn.Env.HasRoute = func(p string) bool { return p == concertsPath }
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).Padding(24).Children(func() { draw(c, r) })
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Padding(24)).Children(func() { draw(r) })
 		})
-		kit.Toaster(c)
+		kit.Toaster()
 	}, w, 900)
 	return r
 }
@@ -51,7 +53,7 @@ var artistShows = func() []spec {
 }()
 
 func TestArtistConcertsShelfShowsThreeThenAll(t *testing.T) {
-	r := shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ArtistConcerts(c, r.h.Env, "900001", true) }, artistShows...)
+	r := shelfRig(t, 1132, false, func(r *rig) { ArtistConcerts(r.h.Env, "900001", true) }, artistShows...)
 	r.shows("Upcoming Concerts", "Show all 4", "Example Hall", "Placeholder Arena", "Faraway Stadium", "More concerts near London")
 	// The venue leads on an artist's own page, with the city under it; the
 	// name is left out, and so is a portrait and a link.
@@ -71,24 +73,24 @@ func TestArtistConcertsShelfShowsThreeThenAll(t *testing.T) {
 func TestArtistConcertsNamesTheLineupOnlyWhenOthersPlay(t *testing.T) {
 	with := artistShows[0]
 	with.lineup = "Example Band with Opener Duo"
-	r := shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ArtistConcerts(c, r.h.Env, "900001", true) }, with, artistShows[1])
+	r := shelfRig(t, 1132, false, func(r *rig) { ArtistConcerts(r.h.Env, "900001", true) }, with, artistShows[1])
 	r.shows("Upcoming Concerts", "Example Hall", "Example Band with Opener Duo")
 	r.tt.Lacks("Show all")
 	r.lacksExactly("Example Band")
 }
 
 func TestArtistConcertsDrawsNothingWithNoShowsOrOnFailure(t *testing.T) {
-	r := shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ArtistConcerts(c, r.h.Env, "900099", true) }, artistShows...)
+	r := shelfRig(t, 1132, false, func(r *rig) { ArtistConcerts(r.h.Env, "900099", true) }, artistShows...)
 	answered(r, func() store.Result[services.ArtistConcerts] { return dataOf(r.h.Env).artist("900099") })
 	r.tt.Lacks("Upcoming Concerts")
 
-	r = shelfRig(t, 1132, true, func(c *ui.Context, r *rig) { ArtistConcerts(c, r.h.Env, "900001", true) }, artistShows...)
+	r = shelfRig(t, 1132, true, func(r *rig) { ArtistConcerts(r.h.Env, "900001", true) }, artistShows...)
 	answered(r, func() store.Result[services.ArtistConcerts] { return dataOf(r.h.Env).artist("900001") })
 	r.tt.Lacks("Upcoming Concerts")
 }
 
 func TestConcertsShelfShowsTheNextSixInTwoColumns(t *testing.T) {
-	r := shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ConcertsShelf(c, r.h.Env, true) }, bulk(8)...)
+	r := shelfRig(t, 1132, false, func(r *rig) { ConcertsShelf(r.h.Env, true) }, bulk(8)...)
 	r.shows("Concerts in London", "See all", "Band 0", "Band 5", "Jan")
 	r.tt.Lacks("Band 6")
 	r.tt.MustClick("See all")
@@ -104,7 +106,7 @@ func TestConcertsShelfShowsTheNextSixInTwoColumns(t *testing.T) {
 }
 
 func TestConcertsShelfIsOneColumnWhenNarrow(t *testing.T) {
-	r := shelfRig(t, 800, false, func(c *ui.Context, r *rig) { ConcertsShelf(c, r.h.Env, true) }, bulk(8)...)
+	r := shelfRig(t, 800, false, func(r *rig) { ConcertsShelf(r.h.Env, true) }, bulk(8)...)
 	r.shows("Concerts in London", "Band 0", "Band 5")
 	a, _ := r.tt.Find("Band 0")
 	b, _ := r.tt.Find("Band 3")
@@ -114,14 +116,14 @@ func TestConcertsShelfIsOneColumnWhenNarrow(t *testing.T) {
 }
 
 func TestConcertsShelfSaysWhenNothingIsListedAndLeavesOutOnFailure(t *testing.T) {
-	r := shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ConcertsShelf(c, r.h.Env, true) })
+	r := shelfRig(t, 1132, false, func(r *rig) { ConcertsShelf(r.h.Env, true) })
 	r.shows("Concerts in London", "No concerts", "No upcoming concerts. Please check back later.", "Set location")
 	r.tt.MustClick("Set location")
 	if got := r.router.Path(); got != "/concerts" {
 		t.Errorf("the action went to %q", got)
 	}
 
-	r = shelfRig(t, 1132, true, func(c *ui.Context, r *rig) { ConcertsShelf(c, r.h.Env, true) }, bulk(2)...)
+	r = shelfRig(t, 1132, true, func(r *rig) { ConcertsShelf(r.h.Env, true) }, bulk(2)...)
 	answered(r, func() store.Result[services.ConcertsPage] {
 		return dataOf(r.h.Env).concerts(requestOf(dayRange{}, false, "", pageSize))
 	})

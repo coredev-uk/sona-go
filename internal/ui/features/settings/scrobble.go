@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,21 +30,37 @@ func providerName(p provider) string {
 	return "Last.fm"
 }
 
-// scrobbleUI is the state of the scrobbling rows that outlives a frame.
+// scrobbleUI is the state of the scrobbling rows that outlives the section.
 type scrobbleUI struct {
-	lastfmBusy bool     // ConnectLastFM is in flight
-	removing   provider // the provider being disconnected
-	lb         bool     // the ListenBrainz form is open
+	lastfmBusy *ui.Signal[bool]     // ConnectLastFM is in flight
+	removing   *ui.Signal[provider] // the provider being disconnected
+	lb         *ui.Signal[bool]     // the ListenBrainz form is open
 	lbForm     tokenForm
-	focusBack  bool // put the focus back on the ListenBrainz row's button
 }
 
 // tokenForm is the ListenBrainz form's state: the text, a check in flight
 // and what the last attempt said.
 type tokenForm struct {
-	token string
-	busy  bool
-	err   string
+	token *ui.Signal[string]
+	busy  *ui.Signal[bool]
+	err   *ui.Signal[string]
+}
+
+// reset empties the form.
+func (f tokenForm) reset() {
+	f.token.Set("")
+	f.busy.Set(false)
+	f.err.Set("")
+}
+
+// scrobbleUIOf is the scrobbling rows' state, its signals made on first use.
+func (s *settings) scrobbleUIOf() *scrobbleUI {
+	st := stateOf[scrobbleUI](s, "scrobbling")
+	if st.lastfmBusy == nil {
+		st.lastfmBusy, st.removing, st.lb = ui.NewSignal(false), ui.NewSignal(provider("")), ui.NewSignal(false)
+		st.lbForm = tokenForm{token: ui.NewSignal(""), busy: ui.NewSignal(false), err: ui.NewSignal("")}
+	}
+	return st
 }
 
 // errorLine is what went wrong connecting a scrobbler, in a sentence (scrobble.ts
@@ -76,16 +93,16 @@ func pendingLine(n int) string {
 // waits for the approval) and stores the status it ends with. A failure other
 // than a cancel is a toast (useConnectLastFM). busy covers the call; Go's
 // connecting the wait.
-func (s *settings) connectLastFM(busy *bool) {
+func (s *settings) connectLastFM(busy *ui.Signal[bool]) {
 	calls := s.scrobbler
-	if *busy {
+	if busy.Peek() {
 		return
 	}
-	*busy = true
+	busy.Set(true)
 	go func() {
 		next, err := calls.ConnectLastFM(context.Background())
 		s.env.Post(func() {
-			*busy = false
+			busy.Set(false)
 			if err != nil {
 				if line := errorLine(services.ScrobblerLastFM, err); line != "" {
 					kit.ToastErrorf(i18n.T("Couldn't connect Last.fm"), line)
@@ -104,19 +121,20 @@ func (s *settings) cancelLastFM() {
 
 // submitListenBrainz checks the token of f with ListenBrainz and stores it:
 // done gets the new status, a failure leaves its sentence in f.err.
-func (s *settings) submitListenBrainz(f *tokenForm, done func(services.ScrobbleStatus)) {
+func (s *settings) submitListenBrainz(f tokenForm, done func(services.ScrobbleStatus)) {
 	calls := s.scrobbler
-	if f.busy {
+	if f.busy.Peek() {
 		return
 	}
-	f.busy, f.err = true, ""
-	token := f.token
+	f.busy.Set(true)
+	f.err.Set("")
+	token := f.token.Peek()
 	go func() {
 		next, err := calls.ConnectListenBrainz(context.Background(), token)
 		s.env.Post(func() {
-			f.busy = false
+			f.busy.Set(false)
 			if err != nil {
-				f.err = errorLine(services.ScrobblerListenBrainz, err)
+				f.err.Set(errorLine(services.ScrobblerListenBrainz, err))
 				return
 			}
 			done(next)
@@ -126,16 +144,16 @@ func (s *settings) submitListenBrainz(f *tokenForm, done func(services.ScrobbleS
 
 // disconnect removes a provider's sign-in and queued songs; busy names the
 // provider while it runs.
-func (s *settings) disconnect(busy *provider, p provider) {
+func (s *settings) disconnect(busy *ui.Signal[provider], p provider) {
 	calls := s.scrobbler
-	if *busy != "" {
+	if busy.Peek() != "" {
 		return
 	}
-	*busy = p
+	busy.Set(p)
 	go func() {
 		next, err := calls.Disconnect(p)
 		s.env.Post(func() {
-			*busy = ""
+			busy.Set("")
 			if err != nil {
 				kit.ToastErrorf(i18n.T("Couldn't disconnect {name}", "name", providerName(p)), i18n.ErrorMessage(err))
 				kit.ConfirmRelease() // a held "Disconnecting…" question asks again
@@ -149,20 +167,14 @@ func (s *settings) disconnect(busy *provider, p provider) {
 
 // lastFMWaiting is the status panel of a Last.fm authorisation under way: a
 // spinner, what to do in the browser and Cancel.
-func (s *settings) lastFMWaiting(c *ui.Context, cancel func()) {
-	c = c.Key("lastfm-waiting")
+func (s *settings) lastFMWaiting(cancel func()) {
 	msg := i18n.T("Allow Sona on the Last.fm page that opened in your browser. Sona continues by itself.")
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(theme.Current().Radius["md"]).
-		Background(theme.C("hover")).Role(ui.RoleStatus).Label(msg)
-	kit.AnnounceMounted(c, row, msg)
-	row.
+	kit.AnnounceMounted(msg)
+	ui.Row().Key("lastfm-waiting").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12), style.Padding(12, 16), style.Radius(theme.Current().Radius["md"]), style.Background(theme.C("hover"))).Role(ui.RoleStatus).Label(msg).
 		Children(func() {
-			kit.SpinIcon(c.Key("spin"), theme.Icon("loader-circle"), 16, theme.C("ink-muted"), true)
-			theme.Text(c, i18n.T("Allow Sona on the Last.fm page that opened in your browser. Sona continues by itself."), "secondary").
-				TextColor(theme.C("ink")).Grow(1).Shrink(1).MinWidth(0)
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
-				cancel()
-			}
+			kit.SpinIcon(theme.Icon("loader-circle"), 16, theme.C("ink-muted"), true)
+			theme.Text(msg, "secondary").Style(style.TextColor(theme.C("ink")), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).OnClick(cancel)
 		})
 }
 
@@ -171,33 +183,30 @@ func (s *settings) lastFMWaiting(c *ui.Context, cancel func()) {
 // checked) and Cancel, Escape cancelling, a hint with a link to the token
 // page and an alert when the token was refused. f is the form's state;
 // connect runs the check (submitListenBrainz); cancel closes the form.
-func (s *settings) listenBrainzForm(c *ui.Context, f *tokenForm, connect func(), cancel func()) {
-	c = c.Key("lb-form")
-	form := ui.Column(c).FillWidth().Gap(8)
-	form.Children(func() {
-		theme.Text(c, i18n.T("User token"), "label").TextColor(theme.C("ink"))
-		ui.Row(c.Key("fields")).FillWidth().Gap(8).Children(func() {
-			in := kit.Input(c.Key("token"), &f.token, kit.InputOpts{A11yLabel: i18n.T("User token"), Password: true, Invalid: f.err != "", Error: f.err})
-			in.Grow(1).Shrink(1).MinWidth(0).Height(32).AutoFocus()
-			ready := !f.busy && strings.TrimSpace(f.token) != ""
-			label := i18n.T("Connect")
-			if f.busy {
-				label = i18n.T("Checking…")
-			}
-			submit := kit.Button(c.Key("connect"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: !ready}).Clicked()
-			if (in.Submitted() || submit) && ready {
-				connect()
-			}
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
-				cancel()
-			}
-		})
-		kit.ListenBrainzTokenHint(c, s.env.OpenURL)
-		if f.err != "" {
-			kit.AlertLine(c.Key("err"), f.err)
+func (s *settings) listenBrainzForm(f tokenForm, connect func(), cancel func()) {
+	ready := func() bool { return !f.busy.Get() && strings.TrimSpace(f.token.Get()) != "" }
+	submit := func() {
+		if ready() {
+			connect()
 		}
-	})
-	if form.Shortcut(0, ui.KeyEscape) {
-		cancel()
 	}
+	ui.Column().Key("lb-form").Style(style.Width(style.Fill), style.Gap(8)).OnShortcut(0, ui.KeyEscape, cancel).Children(func() {
+		theme.Text(i18n.T("User token"), "label").Style(style.TextColor(theme.C("ink")))
+		ui.Row().Key("fields").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			in := kit.Input(f.token, kit.InputOpts{A11yLabel: i18n.T("User token"), Password: true, Invalid: func() bool { return f.err.Get() != "" }, Error: f.err})
+			in.OnSubmit(submit)
+			in.AutoFocus()
+			in.Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Height(32))
+			label := func() string {
+				if f.busy.Get() {
+					return i18n.T("Checking…")
+				}
+				return i18n.T("Connect")
+			}
+			kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: func() bool { return !ready() }}).OnClick(submit)
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).OnClick(cancel)
+		})
+		kit.ListenBrainzTokenHint(s.env.OpenURL)
+		ui.Show(func() bool { return f.err.Get() != "" }, func() { kit.AlertLine(f.err) })
+	})
 }

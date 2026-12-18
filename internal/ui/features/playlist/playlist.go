@@ -14,6 +14,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -70,11 +71,13 @@ type playlists struct {
 	// edits serialises a playlist's track edits (edit.go).
 	edits edits
 
+	// kept is what the pages visited keep for Back.
+	kept kit.PageMemory[*keptPage]
+
 	dialogs dialogs // dialogs.go
 	side    sidebar // sidebar.go
-	page    page    // page.go
 
-	// now is the page's clock where a test sets one; nil reads the frame's
+	// now is the page's clock where a test sets one; nil reads the window's
 	// (c.Now).
 	now func() time.Time
 }
@@ -108,7 +111,7 @@ func New(env *module.Env) module.Module {
 }
 
 func newPlaylists(env *module.Env, api playlistsAPI, pr *prefs) *playlists {
-	return &playlists{env: env, api: api, prefs: pr}
+	return &playlists{env: env, api: api, prefs: pr, dialogs: newDialogs(), side: newSidebar()}
 }
 
 // Query keys: they sit under "library" so a library sync invalidates them
@@ -163,7 +166,9 @@ func (p *playlists) init() {
 	})
 }
 
-// Queries (queries.ts). Every view calls them each frame.
+// Queries (queries.ts). They are followed: read them in a binding, a memo or
+// an effect, which hold the query while they live. A handler peeks
+// (store.Peek).
 
 // detail is a playlist page.
 func (p *playlists) detail(id string) store.Result[services.PlaylistDetail] {

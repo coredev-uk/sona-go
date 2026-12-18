@@ -53,7 +53,7 @@ func TestShellMountsTheToasterAndConfirmHost(t *testing.T) {
 	t.Cleanup(kit.CancelConfirm)
 	kit.Confirm(kit.ConfirmOptions{Title: "Delete it?", Body: "Gone.", ConfirmLabel: "Delete"}, func(bool) {})
 	kit.ShowToast(kit.ToastSpec{ID: "t", Title: "Saved", Kind: kit.ToastSuccess})
-	tt.Frame()
+	tt.Drain() // the toast reaches the main thread through the Poster
 	for _, s := range []string{"Delete it?", "Saved", "Notifications"} {
 		if !tt.HasText(s) {
 			t.Errorf("shell does not show %q", s)

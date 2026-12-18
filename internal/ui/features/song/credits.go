@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -66,47 +67,37 @@ func creditSearchPath(name string) string {
 // page when it is a link at all (creditLinked), else plain text. While a
 // lookup for the name runs past creditBusyAfter the name shows it, a small
 // spinner after it, and says so to assistive technology.
-func (s *song) creditName(c *ui.Context, page services.CatalogSong, p services.Credit) {
-	body := theme.Current().Type["body"]
-	style := func(e ui.Element) ui.Element {
-		return e.FontSize(body.Size).FixedLineHeight(body.LineHeight).TextColor(theme.C("ink")).SingleLine()
-	}
+func (s *song) creditName(page services.CatalogSong, p services.Credit) {
+	body := mygostyle.Of(mygostyle.FontSize(theme.Current().Type["body"].Size), mygostyle.FixedLineHeight(theme.Current().Type["body"].LineHeight),
+		mygostyle.TextColor(theme.C("ink")), mygostyle.SingleLine(true))
 	if !s.creditLinked() {
-		style(ui.Text(c, p.Name))
+		ui.Text(p.Name).Style(body)
 		return
 	}
-	busy := s.creditBusy(c, p.Name)
-	ui.Row(c.Key("name")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+	pg := s.page
+	busy := s.creditBusy(pg, p.Name)
+	ui.Row().Key("name").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(8)).Children(func() {
 		// Outside a page ui.Link would hand its URL to the browser: it has
 		// none, and the click opens the page.
-		l := ui.Link(c.Key("link"), p.Name, "").Cursor(ui.CursorPointer).MinWidth(0).Shrink(1).
-			Label(i18n.T("{name}, artist page", "name", p.Name))
-		style(l)
-		if l.Hovered() {
-			l.Underline()
-		}
-		if kit.ClickOnce(l) {
-			s.openCredit(page, p.Name)
-		}
-		if busy {
-			sp := ui.Spinner(c.Key("busy")).Size(12, 12).Shrink(0).Role(ui.RoleNone)
-			kit.AnnounceMounted(c, sp, i18n.T("Finding {name}…", "name", p.Name))
-		}
+		l := ui.Link(p.Name, "").Key("link").Style(mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.MinWidth(0), mygostyle.Shrink(1), body,
+			mygostyle.Hover(mygostyle.Underline(true))).
+			Label(i18n.T("{name}, artist page", "name", p.Name)).Unselectable()
+		kit.ClickOnce(l, func() { s.openCredit(page, p.Name) })
+		ui.Show(busy, func() {
+			ui.Spinner().Key("busy").Style(mygostyle.Width(12), mygostyle.Height(12), mygostyle.NoShrink(true)).Role(ui.RoleNone)
+			kit.AnnounceMounted(i18n.T("Finding {name}…", "name", p.Name))
+		})
 	})
 }
 
-// creditBusy reports whether name's lookup has run past creditBusyAfter; if
-// it has not, it asks for a frame at that time.
-func (s *song) creditBusy(c *ui.Context, name string) bool {
-	began, ok := s.page.asking[name]
-	if !ok {
-		return false
-	}
-	if left := s.busyAfter - time.Since(began); left > 0 {
-		c.After(left)
-		return false
-	}
-	return true
+// creditBusy reports (followed) whether name's lookup has run past
+// busyAfter; openCredit wakes it when it has.
+func (s *song) creditBusy(pg *pageState, name string) *ui.Memo[bool] {
+	return ui.NewMemo(func() bool {
+		pg.ver.Track()
+		began, ok := pg.asking[name]
+		return ok && time.Since(began) >= s.busyAfter
+	})
 }
 
 // openCredit opens what a click on a credited name opens. An artist of the
@@ -116,7 +107,7 @@ func (s *song) creditBusy(c *ui.Context, name string) bool {
 // else, or when the lookup fails, the search for the name. Only the name
 // clicked last opens, and only if the page is still the one showing.
 func (s *song) openCredit(page services.CatalogSong, name string) {
-	pg := &s.page
+	pg := s.page
 	if a, ok := services.OwnArtist(name, page.Artists); ok {
 		s.env.Nav.Push(creditArtistPath(a.ID))
 		return
@@ -133,6 +124,8 @@ func (s *song) openCredit(page services.CatalogSong, name string) {
 		pg.asking = map[string]time.Time{}
 	}
 	pg.asking[name] = time.Now()
+	pg.win.After(s.busyAfter, pg.ver.Bump)
+	pg.ver.Bump()
 	id, own, here := pg.id, page.Artists, "/song/"+pg.id
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), creditLookupMax)
@@ -143,6 +136,7 @@ func (s *song) openCredit(page services.CatalogSong, name string) {
 				return
 			}
 			delete(pg.asking, name)
+			pg.ver.Bump()
 			path := creditSearchPath(name)
 			if artist != "" {
 				path = creditArtistPath(artist)

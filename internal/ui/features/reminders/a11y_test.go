@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -31,12 +32,12 @@ func TestA11yReminderActionNamesItsStateAndOutcomesAreAnnounced(t *testing.T) {
 		reg := kit.NewActionRegistry(g.def)
 		reg.SetPoster(h.Env.Post)
 		menus := kit.NewActionMenus(reg, nil)
-		tt := h.Tester(t, func(c *ui.Context) {
-			head := ui.Column(c).Fill().Padding(20).AlignItems(ui.Start)
+		tt := h.Tester(t, func() {
+			head := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Align(style.Start))
 			head.Children(func() {
-				menus.Trigger(c, head, kit.ActionTarget{Item: kit.AlbumItem(album), Name: album.Name, Key: "a"}, kit.TriggerOpts{Visible: true})
+				menus.Trigger(head, kit.ActionTarget{Item: kit.AlbumItem(album), Name: album.Name, Key: "a"}, kit.TriggerOpts{Visible: kit.Const(true)})
 			})
-			menus.Popup(c)
+			menus.Popup()
 		}, 400, 400)
 		tt.MustClick("More for Out Soon")
 		tt.Drain()
@@ -57,7 +58,7 @@ func TestA11yReminderActionNamesItsStateAndOutcomesAreAnnounced(t *testing.T) {
 	}
 
 	h := uitest.New(t)
-	tt := h.Tester(t, func(c *ui.Context) { kit.Toaster(c) }, 600, 300)
+	tt := h.Tester(t, func() { kit.Toaster() }, 600, 300)
 	noID := album // Go refuses a reminder for an album with no catalogue ID
 	noID.CatalogID = ""
 	kit.SetReminder(h.Env.Core, noID, true)

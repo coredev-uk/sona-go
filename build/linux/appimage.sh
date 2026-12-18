@@ -3,15 +3,24 @@
 #
 #   build/linux/appimage.sh <binary> <output-dir> <version>
 #
-# MyGo loads GTK3, libepoxy, the tray's appindicator and AT-SPI by soname at
-# run time (purego), so linuxdeploy cannot see them in the binary: this
-# script names each one (--library) and linuxdeploy
-# bundles it with its dependencies. linuxdeploy's GTK plugin adds what GTK3
-# reads from disk (GSettings schemas, pixbuf loaders, input methods). The
-# GStreamer plugins the playback host uses are dlopened too: they are copied
-# in, GStreamer is pointed at the bundled copies only, and their own
-# libraries (libavcodec, libpulse, ...) are deployed. No WebKitGTK, GTK4 or
-# libsoup. EGL/GL stay the host's (libglvnd, the GPU driver).
+# MyGo loads GTK 4 (>= 4.14), Pango, cairo, gdk-pixbuf and libepoxy by soname
+# at run time (purego), so linuxdeploy cannot see them in the binary: this
+# script names each one (--library) and linuxdeploy bundles it with its
+# dependencies. linuxdeploy's GTK plugin (DEPLOY_GTK_VERSION=4) adds what
+# GTK 4 reads from disk (GSettings schemas, pixbuf loaders, GTK's modules).
+# The GStreamer plugins the playback host uses are dlopened too: they are
+# copied in, GStreamer is pointed at the bundled copies only, and their own
+# libraries (libavcodec, libpulse, ...) are deployed. No WebKitGTK and no
+# libsoup (Sona makes no web view), and no tray or AT-SPI library: MyGo's
+# tray and GTK 4's accessibility bridge speak D-Bus themselves.
+#
+# What belongs to the host's graphics stack is never bundled: EGL/GL
+# (libglvnd, the GPU driver; linuxdeploy's own exclude list) and the Vulkan
+# loader. libvulkan.so.1 finds the GPU's ICD through the host's manifests, so
+# a bundled loader could not see a driver newer than itself; it is excluded
+# explicitly (--exclude-library), because libgtk-4 links it. With no Vulkan
+# device on the host, MyGo draws on the CPU. The build fails if one ends up in
+# the AppDir.
 #
 # Audio output inside the AppImage is pulsesink, which talks to PipeWire
 # through pipewire-pulse or to PulseAudio. pipewiresink is not bundled: a
@@ -61,13 +70,15 @@ cp "$root/build/linux/dev.coredev.Sona.desktop" "$appdir/usr/share/applications/
 mkdir -p "$appdir/usr/share/icons"
 cp -r "$root/build/linux/icons/hicolor" "$appdir/usr/share/icons/"
 
-# The sonames MyGo loads (it is the list in mygo's Linux backends: GTK3 and
-# its stack, GL loader, tray, accessibility).
+# The sonames MyGo loads that the AppImage carries (the list in mygo's Linux
+# backends: GTK 4 and its stack, the GL loader). Left to the host: the Vulkan
+# loader and EGL/GL (above), fontconfig, freetype, harfbuzz and X11 (linuxdeploy's
+# exclude list), libgtk4-layer-shell (optional), libsecret and XTest (MyGo's
+# keyring and test hooks; Sona uses neither).
 sonames=(
-  libgtk-3.so.0 libgdk-3.so.0 libepoxy.so.0
-  libayatana-appindicator3.so.1 libdbusmenu-gtk3.so.4
-  libatk-1.0.so.0 libatk-bridge-2.0.so.0
-  libgdk_pixbuf-2.0.so.0 libpangocairo-1.0.so.0 libpangoft2-1.0.so.0
+  libgtk-4.so.1 libepoxy.so.0
+  libcairo.so.2 libgdk_pixbuf-2.0.so.0
+  libpangocairo-1.0.so.0 libpangoft2-1.0.so.0
 )
 libs=()
 for so in "${sonames[@]}"; do
@@ -128,12 +139,13 @@ done
 name="sona-$version-$arch.AppImage"
 (
   cd "$work"
-  NO_STRIP=1 OUTPUT="$name" DEPLOY_GTK_VERSION=3 PATH="$tools:$PATH" \
+  NO_STRIP=1 OUTPUT="$name" DEPLOY_GTK_VERSION=4 PATH="$tools:$PATH" \
     LDAI_UPDATE_INFORMATION="gh-releases-zsync|coredev-uk|sona-go|latest|sona-*-$arch.AppImage.zsync" \
     "$tools/linuxdeploy-$arch.AppImage" --appdir "$appdir" \
     --executable "$appdir/usr/bin/sona" \
     --desktop-file "$appdir/usr/share/applications/dev.coredev.Sona.desktop" \
     --icon-file "$root/build/linux/icons/hicolor/512x512/apps/sona.png" --icon-filename sona \
+    --exclude-library 'libvulkan.so*' \
     "${libs[@]}" "${deps[@]}" --plugin gtk --output appimage
 )
 
@@ -144,10 +156,11 @@ if find "$appdir" -iname '*widevine*' | grep -q .; then
   echo "appimage.sh: a Widevine CDM ended up in the AppDir; refusing to package it" >&2
   exit 1
 fi
-if find "$appdir" \( -iname 'libwebkit*' -o -iname 'libgtk-4*' -o -iname 'libsoup*' \) | grep -q .; then
-  echo "appimage.sh: WebKitGTK, GTK4 or libsoup ended up in the AppDir" >&2
+if find "$appdir" \( -iname 'libwebkit*' -o -iname 'libsoup*' -o -iname 'libvulkan*' -o -iname 'libgtk-3*' \) | grep -q .; then
+  echo "appimage.sh: WebKitGTK, libsoup, GTK 3 or the Vulkan loader ended up in the AppDir" >&2
   exit 1
 fi
+[[ -e $appdir/usr/lib/libgtk-4.so.1 ]] || { echo "appimage.sh: GTK 4 is not in the AppDir" >&2; exit 1; }
 mv "$work/$name" "$out/$name"
 mv "$work/$name.zsync" "$out/$name.zsync"
 echo "appimage.sh: $out/$name"

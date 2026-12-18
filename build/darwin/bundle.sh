@@ -69,7 +69,7 @@ gocmd() { # go ARGS...: with the framework and the deployment target
     go "$@"
   )
 }
-gocmd build -tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false -ldflags "$ldflags" -o "$work/sona" ./cmd/sona
+gocmd build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false -ldflags "$ldflags" -o "$work/sona" ./cmd/sona
 # smoke.sh also runs playspike against the bundle's framework; it is built
 # here (beside the bundle, never in it).
 if [[ -n ${SONA_SMOKE_TOOLS:-} ]]; then

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -238,10 +239,11 @@ func TestPaintingWordByWordLosesNoInk(t *testing.T) {
 			t.Fatal("no boxes")
 		}
 		at := time.Duration(0)
-		tt := ui.NewTester(func(c *ui.Context) {
-			theme.Apply(c)
-			ui.Box(c).Padding(10).Children(func() {
-				ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
+		var sbox ui.Element
+		tt := newShot(&sbox, func() {
+			theme.Apply()
+			ui.Box().Style(style.Padding(10)).Children(func() {
+				ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 					// Nothing sung: no fill, and until the line begins nothing lifts.
 					s.Paint(p, r.X, r.Y, mediaGradBase, mediaGradFill, SweepClock{T: at}, false)
 				})
@@ -318,10 +320,11 @@ func TestLiftedInkStandsHigher(t *testing.T) {
 	s := NewSweepText(words, "", size, 700, 100, 700)
 	at := time.Duration(0)
 	var moving bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 				moving = s.Paint(p, r.X, r.Y, mediaGradBase, mediaGradFill, SweepClock{T: at}, false)
 			})
 		})
@@ -371,10 +374,11 @@ func TestStillTextDoesNotMove(t *testing.T) {
 	}
 	at := time.Duration(-time.Second)
 	var moving bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 				moving = s.Paint(p, r.X, r.Y, mediaGradBase, mediaGradFill, SweepClock{T: at, Still: true}, false)
 			})
 		})
@@ -407,10 +411,11 @@ func TestSweepPaintReportsWhetherItMoves(t *testing.T) {
 	s := NewSweepText(words, "", 40, 600, 48, 500)
 	var clock SweepClock
 	var moving bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 				moving = s.Paint(p, r.X, r.Y, mediaGradBase, mediaGradFill, clock, false)
 			})
 		})
@@ -461,13 +466,14 @@ func TestSwollenLettersStaySharp(t *testing.T) {
 	words := []lyrics.Word{{Begin: 0, End: 4 * time.Second, Text: "Hold"}}
 	s := NewSweepText(words, "", 60, 700, 72, 400)
 	at := time.Duration(-time.Second)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, ui.RGB(0, 0, 0), 0)
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, style.RGB(0, 0, 0), 0)
 				// No fill colour: the letters and their motion alone.
-				s.Paint(p, r.X, r.Y, ui.RGB(255, 255, 255), ui.Color{}, SweepClock{T: at, Sung: 1}, false)
+				s.Paint(p, r.X, r.Y, style.RGB(255, 255, 255), style.Color{}, SweepClock{T: at, Sung: 1}, false)
 			})
 		})
 	}, 420, 100)
@@ -522,10 +528,11 @@ func TestSwellGlowsInTheFillColour(t *testing.T) {
 	s := NewSweepText(words, "", 60, 700, 72, 400)
 	sung := float32(1)
 	at := time.Duration(-time.Second)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		theme.Apply()
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
 				// A glow of blue round red letters on white: blue pixels not
 				// under a letter are the glow.
 				s.Paint(p, r.X, r.Y, mediaGradBase, mediaGradFill, SweepClock{T: at, Sung: sung}, false)

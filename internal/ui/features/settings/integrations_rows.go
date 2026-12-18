@@ -1,8 +1,6 @@
 package settings
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -16,9 +14,8 @@ func needsAppBundle() string {
 
 // playingRows are track notifications and the suspend inhibitor, where the
 // platform has them.
-func (s *settings) playingRows(c *ui.Context, cfg config.Settings, caps services.Capabilities) {
-	status := s.integrationsStatus().Data
-	on := cfg.Integrations
+func (s *settings) playingRows(st func() config.Settings, caps services.Capabilities) {
+	status := func() services.IntegrationsStatus { return s.integrationsStatus().Data }
 
 	title := i18n.T("Track notifications")
 	if !caps.Notifications {
@@ -26,28 +23,32 @@ func (s *settings) playingRows(c *ui.Context, cfg config.Settings, caps services
 		if caps.NeedsAppBundle {
 			reason = needsAppBundle()
 		}
-		s.unavailableRow(c, "track-notifications", title, reason)
+		s.unavailableRow("track-notifications", title, reason)
 	} else {
-		s.switchRow(c, rowOpts{ID: "track-notifications", Title: title, Desc: s.notificationsDesc(caps, on.Notifications, status.Notifications)}, on.Notifications, false, func(v bool) {
-			s.save(func(st *config.Settings) { st.Integrations.Notifications = v })
+		s.switchRow(rowOpts{ID: "track-notifications", Title: title, Desc: func() string {
+			return s.notificationsDesc(caps, st().Integrations.Notifications, status().Notifications)
+		}}, func() bool { return st().Integrations.Notifications }, false, func(v bool) {
+			s.save(func(n *config.Settings) { n.Integrations.Notifications = v })
 		})
 	}
 
 	title = i18n.T("Stay awake while playing")
 	if !caps.SleepInhibit {
-		s.unavailableRow(c, "inhibit-sleep", title, "")
+		s.unavailableRow("inhibit-sleep", title, "")
 		return
 	}
-	desc := i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off.")
-	if on.InhibitSleep && status.Inhibit == "unavailable" {
-		if caps.OS == "linux" {
-			desc = i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off. Neither logind nor the desktop portal answered, so sleep can't be blocked.")
-		} else {
-			desc = i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off. {platform} refused the request, so sleep can't be blocked.", "platform", s.platformName())
+	desc := func() string {
+		d := i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off.")
+		if st().Integrations.InhibitSleep && status().Inhibit == "unavailable" {
+			if caps.OS == "linux" {
+				return i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off. Neither logind nor the desktop portal answered, so sleep can't be blocked.")
+			}
+			return i18n.T("Stops the computer from suspending on its own while music plays. The screen can still lock and turn off. {platform} refused the request, so sleep can't be blocked.", "platform", s.platformName())
 		}
+		return d
 	}
-	s.switchRow(c, rowOpts{ID: "inhibit-sleep", Title: title, Desc: desc}, on.InhibitSleep, false, func(v bool) {
-		s.save(func(st *config.Settings) { st.Integrations.InhibitSleep = v })
+	s.switchRow(rowOpts{ID: "inhibit-sleep", Title: title, Desc: desc}, func() bool { return st().Integrations.InhibitSleep }, false, func(v bool) {
+		s.save(func(n *config.Settings) { n.Integrations.InhibitSleep = v })
 	})
 }
 
