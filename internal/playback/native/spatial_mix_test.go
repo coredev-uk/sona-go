@@ -169,9 +169,12 @@ func TestSpatialAutomaticFollowsTheOutputWhilePlaying(t *testing.T) {
 		loads, _, _ := f.snapshot()
 		return len(loads) == 2 && playlistRequests(h, "S1", "audio-stereo-256-downmix") == 1
 	})
-	if st := h.e.Status(); !st.Spatial || st.State != playback.StatePlaying {
-		t.Fatalf("status %+v", st)
-	}
+	// The reload goes through loading: the song plays again once the host has
+	// the new mix.
+	eventually(t, "the downmix playing", func() bool {
+		st := h.e.Status()
+		return st.Spatial && st.State == playback.StatePlaying
+	})
 
 	out.set(playback.OutputHeadphones)
 	eventually(t, "reloaded as the binaural render again", func() bool {
