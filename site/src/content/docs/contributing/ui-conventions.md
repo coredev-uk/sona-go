@@ -33,6 +33,7 @@ Components are functions that run once and make elements: `kit.Button(label, kit
 | A form field | `Input`, `SearchField`, `TextArea`, `Combobox`, `Select`, `Switch`, `Slider`, `Segmented`, `Tabs` |
 | A tooltip, badge, avatar | `Tooltip`, `Badge`, `Avatar`, `PersonAvatar` |
 | A page that scrolls | `PageFrame` and its `Scroll` |
+| A list that scrolls inside a panel, menu or pane, with rows to its end edge | `BarRoom(base, pos)` on the scroll container (`TrackScroll(pos)`): the rows leave the scroll bar's 12 DIP when the desktop keeps scroll bars shown and the list overflows (`BarRoomWidth` inside a `Dynamic`) |
 | An empty, loading or failed state | `EmptyState`, `Skeleton`, `ErrorBlock`, `QueryError` |
 | A page header | `PageHeader`, `CollectionHeader` |
 | Cover art, with motion | `Artwork`, `FluidArtwork`, `MotionCover`, `TileMotion` |

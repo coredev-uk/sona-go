@@ -365,7 +365,9 @@ func (m *Menu) panel(lv int, panel ui.Element) {
 		label = o.LabelOf()
 	}
 	panel.Role(ui.RoleMenu).Focusable().FocusRing(false).Label(label).Key(o.ID + ":" + strconv.Itoa(lv))
-	panel.Style(s.MinWidth(128), s.Padding(4), s.Overflow(s.Scroll), s.Radius(tk.Radius["lg"]), s.Background(theme.C("popover")),
+	bars := ui.NewScrollState()
+	panel.TrackScroll(bars)
+	panel.Style(s.MinWidth(128), s.Padding(4), BarRoom(4, bars), s.Overflow(s.Scroll), s.Radius(tk.Radius["lg"]), s.Background(theme.C("popover")),
 		s.BorderWidth(1), s.BorderColor(theme.C("border")), s.Shadow(s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
 	if o.Width > 0 {
 		panel.Style(s.Width(o.Width))

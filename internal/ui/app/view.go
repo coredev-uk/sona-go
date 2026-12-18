@@ -358,7 +358,8 @@ func (a *App) sidebarView(st *shellState) {
 				a.navLink(n)
 			}
 		})
-		ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+		bars := ui.NewScrollState()
+		ui.ScrollView().TrackScroll(bars).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), kit.BarRoom(0, bars)).Children(func() {
 			ui.Column().Style(s.Padding(0, 0, 16)).Children(func() {
 				if len(a.nav[module.NavLibrary]) > 0 {
 					theme.Text(i18n.T("Library"), "meta").Style(s.TextColor(theme.C("ink-faint")), s.Padding(24, 10, 6))

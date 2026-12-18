@@ -1057,7 +1057,8 @@ func (s *settings) logLines(l *ui.Signal[addonLog]) {
 		ui.Show(func() bool { return msg() != "" }, func() {
 			theme.Text(msg, "secondary").Style(style.TextColor(theme.C("ink-muted")))
 		}, func() {
-			ui.ScrollView().Key("scroll").Style(style.Width(style.Fill), style.MaxHeight(240)).Children(func() {
+			bars := ui.NewScrollState()
+			ui.ScrollView().Key("scroll").TrackScroll(bars).Style(style.Width(style.Fill), style.MaxHeight(240), kit.BarRoom(0, bars)).Children(func() {
 				ui.Column().Key("text").Style(style.Width(style.Fill)).Selectable().Children(func() {
 					ui.Dynamic(func() {
 						for _, line := range l.Get().lines {

@@ -111,7 +111,8 @@ func (s *settings) page(r *ui.Route) {
 				ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0), style.Padding(kit.PagePadTop, 0, 0, gutter), style.Gap(indexGap)).Children(func() {
 					// The index scrolls on its own: Find's results are longer than
 					// the column at 700-810 DIP of height.
-					ui.ScrollView().Key("index").Style(style.Width(indexWidth), style.NoShrink(true), style.MinHeight(0), style.Height(style.Fill)).Children(func() {
+					bars := ui.NewScrollState()
+					ui.ScrollView().Key("index").TrackScroll(bars).Style(style.Width(indexWidth), style.NoShrink(true), style.MinHeight(0), style.Height(style.Fill), kit.BarRoom(0, bars)).Children(func() {
 						ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, kit.PagePadBottom, 0)).Children(index)
 					})
 					ui.ScrollView().Key("section").TrackScroll(s.pos).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0), style.Height(style.Fill)).Children(func() {

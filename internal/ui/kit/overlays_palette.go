@@ -370,7 +370,8 @@ func (p *Palette) body(src PaletteSource, windowH float32) {
 
 	// The results.
 	maxH := min(windowH*0.56, 440)
-	list := ui.ScrollView().Key("palette:list").Role(ui.RoleListBox).Label(i18n.T("Results")).Style(style.Width(style.Fill), style.MaxHeight(maxH), style.Padding(6))
+	bars := ui.NewScrollState()
+	list := ui.ScrollView().Key("palette:list").TrackScroll(bars).Role(ui.RoleListBox).Label(i18n.T("Results")).Style(style.Width(style.Fill), style.MaxHeight(maxH), style.Padding(6), BarRoom(6, bars))
 	list.Children(func() {
 		ui.Dynamic(func() {
 			rows := map[string]ui.Element{}

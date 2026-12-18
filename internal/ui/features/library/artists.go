@@ -647,13 +647,17 @@ func (v *artistsView) rowsList(railed func() bool) {
 		v.artistRow(row.artist.entry)
 	}).EstimatedRowHeight(artistRowHeight).Overscan(artistsOverscan)
 	v.list = list
+	bars := ui.NewScrollState()
+	list.TrackScroll(bars)
+	room := kit.BarRoomWidth(bars)
 	list.Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.MinWidth(0), s.Radius(tk.Radius["md"]),
 		s.Dynamic(func() s.Attr {
 			right := float32(12)
 			if railed() {
 				right = 0 // the rail takes the list's right edge
 			}
-			return s.Padding(0, right, 24, 12)
+			// A scroll bar shown at rest takes the rows' end too.
+			return s.Padding(0, right+room(), 24, 12)
 		}),
 		s.BorderWidth(2), s.BorderColor(s.Transparent), s.FocusVisible(s.BorderColor(theme.C("ring"))))
 	list.Role(ui.RoleListBox).Label(i18n.T("Artists in your library"))

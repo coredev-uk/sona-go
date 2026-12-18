@@ -251,7 +251,8 @@ func Combobox(selected *ui.Signal[string], options any, o ComboboxOpts) ui.Eleme
 		// The panel is placed under the text field; it reaches the field's box.
 		bb, ib := box.Bounds(), in.Bounds()
 		controlsPopupPanel(panel).Style(s.MinWidth(bb.W), s.X(bb.X-ib.X), s.Y(bb.Y+bb.H-(ib.Y+ib.H)))
-		ui.ScrollView().Style(s.Shrink(1)).Children(func() {
+		bars := ui.NewScrollState()
+		ui.ScrollView().TrackScroll(bars).Style(s.Shrink(1), BarRoom(0, bars)).Children(func() {
 			ui.For(shown, func(opt string) string { return opt }, func(opt string) {
 				item := cb.Item(opt).OnClick(func() { commit(opt) }).FocusRing(false)
 				// While filtering, the first match is the one Enter chooses.

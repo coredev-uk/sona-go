@@ -147,7 +147,8 @@ func (l *locationDialog) list(d *data, in *ui.TextInputElement, items *ui.Memo[[
 		}
 		return i18n.T("Suggestions")
 	}
-	list := ui.ScrollView().Key("cities").Style(s.MaxHeight(288), s.Margin(12, 0, 0, 0)).Role(ui.RoleList).Label(label)
+	bars := ui.NewScrollState()
+	list := ui.ScrollView().Key("cities").TrackScroll(bars).Style(s.MaxHeight(288), s.Margin(12, 0, 0, 0), kit.BarRoom(0, bars)).Role(ui.RoleList).Label(label)
 	list.Children(func() {
 		ui.For(items, func(p services.ConcertPlace) string { return p.ID }, func(p services.ConcertPlace) {
 			l.place(d, p)

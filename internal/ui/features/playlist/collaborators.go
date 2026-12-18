@@ -126,7 +126,8 @@ func (p *playlists) peopleList(pg *page, key, label string, people []services.So
 	tk := theme.Current()
 	win := ui.Current().Size()
 	linked := p.env.Routed("/profile/x")
-	ui.ScrollView().Key(key).Style(s.MaxHeight(func() float32 { return min(win.Get().Height*0.6, 420) }), s.Margin(0, -8)).Children(func() {
+	bars := ui.NewScrollState()
+	ui.ScrollView().Key(key).TrackScroll(bars).Style(s.MaxHeight(func() float32 { return min(win.Get().Height*0.6, 420) }), s.Margin(0, -8), kit.BarRoom(0, bars)).Children(func() {
 		ui.Column().Role(ui.RoleList).Label(label).Children(func() {
 			for _, pr := range people {
 				// A person is a list item; a link to their profile is its

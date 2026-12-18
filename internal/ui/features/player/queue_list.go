@@ -252,7 +252,7 @@ func (p *player) queueEmpty(inView bool, over func() bool) {
 func (p *player) queueBody(st *queueList, inView bool, px float32) {
 	shape := ui.NewMemo(p.queueShapeNow)
 	var scroller ui.Element
-	ui.ScrollView().Ref(&scroller).TrackScroll(st.scroll).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+	ui.ScrollView().Ref(&scroller).TrackScroll(st.scroll).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.MinWidth(0), kit.BarRoom(0, st.scroll)).Children(func() {
 		body := ui.Column().Key("groups").Style(style.Width(style.Fill), style.Padding(0, px, 12))
 		body.FocusGroup(ui.Vertical)
 		body.Children(func() {

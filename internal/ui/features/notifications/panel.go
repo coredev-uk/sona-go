@@ -51,7 +51,8 @@ func (f *feature) panel(acts []module.Activity, statuses *ui.Memo[[]module.Activ
 			})
 		})
 		ui.Show(has, func() {
-			ui.ScrollView().Key("notices:scroll").Style(s.Width(s.Fill), s.MaxHeight(entriesMax)).Children(func() {
+			bars := ui.NewScrollState()
+			ui.ScrollView().Key("notices:scroll").TrackScroll(bars).Style(s.Width(s.Fill), s.MaxHeight(entriesMax), kit.BarRoom(0, bars)).Children(func() {
 				ui.Column().Key("notices:list").Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleList).Label(i18n.T("Notifications")).Children(func() {
 					now := f.now()
 					ui.For(items, func(n services.Notification) int64 { return n.ID }, func(n services.Notification) { f.entry(n, now) })

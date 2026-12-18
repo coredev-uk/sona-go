@@ -175,7 +175,8 @@ func Select(value *ui.Signal[string], items any, o SelectOpts) ui.Element {
 		// shadcn's item-aligned popup: the chosen option sits over the
 		// trigger, so that the list reaches above it and below.
 		seat = newSelectSeat(panel, trigger, shown.Peek().placeholder)
-		ui.ScrollView().Children(func() {
+		bars := ui.NewScrollState()
+		ui.ScrollView().TrackScroll(bars).Style(BarRoom(0, bars)).Children(func() {
 			for i, it := range list() {
 				switch it.kind {
 				case selectLabel:

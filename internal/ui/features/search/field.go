@@ -497,8 +497,9 @@ func (f *field) popup(c *ui.Context, box ui.Element, in *ui.TextInputElement, li
 			style.Shadow(style.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
 		panel.KeepFocus()
 		panel.Children(func() {
-			ui.ScrollView().Key("list").Role(ui.RoleListBox).Label(title).
-				Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return min(c.Size().Get().Height*0.7, 520) - 14 })).
+			bars := ui.NewScrollState()
+			ui.ScrollView().Key("list").TrackScroll(bars).Role(ui.RoleListBox).Label(title).
+				Style(style.Width(style.Fill), style.MaxHeight(func() float32 { return min(c.Size().Get().Height*0.7, 520) - 14 }), kit.BarRoom(0, bars)).
 				Children(func() {
 					ui.For(func() []popRow { return list.Get().rows }, func(r popRow) string {
 						if r.heading {
