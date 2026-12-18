@@ -2,7 +2,6 @@ package app
 
 import (
 	"strings"
-	"time"
 
 	mygoi18n "github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
@@ -204,7 +203,7 @@ func (a *App) mainColumn(st *shellState) {
 			// An open overlay covers the page, which keeps its place (and
 			// its scroll) while it is hidden.
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Background(ground)).Hidden(st.overlayOpen).Children(func() {
-				a.page(st)
+				a.page()
 			})
 			for _, m := range a.mods {
 				if m.Slots.Aside != nil {
@@ -222,8 +221,12 @@ func (a *App) mainColumn(st *shellState) {
 	})
 }
 
-// page builds the route the router shows.
-func (a *App) page(st *shellState) {
+// page builds the route the router shows. The router keeps no page it left
+// (Router.MaxKeepAlive), so a page's queries are not read while it is hidden,
+// never mounted again, refetched in the background or retried forever: Back
+// and Forward make it anew, and the control of it that had the focus last has
+// it again (keepfocus).
+func (a *App) page() {
 	c := ui.Current()
 	a.router.View(func(r *ui.Route) {
 		for _, rt := range a.routes {
@@ -233,7 +236,13 @@ func (a *App) page(st *shellState) {
 			if rt.Title != nil {
 				r.Title(func() string { return rt.Title(r) })
 			}
-			a.whileShown(c, st, r, func() { rt.Build(r) })
+			path := r.Path()
+			if a.returningTo != "" && a.returningTo == path {
+				a.returningTo = ""
+				keepfocus.Restore(path)
+				c.Post(keepfocus.Release)
+			}
+			keepfocus.Scope(path, func() { rt.Build(r) })
 			return
 		}
 		// A path no module registered (a saved or linked page that is not
@@ -246,56 +255,26 @@ func (a *App) page(st *shellState) {
 	})
 }
 
-// graceAfterOverlay is how long a page stays made after an overlay that
-// hid it closes: the frame that shows the page again says so.
-const graceAfterOverlay = 200 * time.Millisecond
-
-// whileShown makes a page's content while the page is the one shown, and
-// not once it is hidden: MyGo's router keeps up to ten pages it left made,
-// and their queries would stay read (never mounted again, refetched in the
-// background, retried forever). The page is made as it first shows; it goes
-// when a frame found its element out of sight, and is made again as the
-// router shows it again (one frame later: whether it shows is what a frame
-// says). An overlay that covers the page column keeps it, as the page keeps
-// its place under it.
-func (a *App) whileShown(c *ui.Context, st *shellState, r *ui.Route, build func()) {
-	built := ui.NewSignal(true)
-	grace := ui.NewSignal(false)
-	seen := false
-	in := r.Page().InView(ui.InViewOptions{})
-	var cancel func()
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
+// beforeNavigate runs before the router goes to another page, however it is
+// asked (Router.BeforeNavigate: a link, the keys, a swipe, the top bar's
+// buttons). Going to the page shown asks nothing.
+//
+//   - A module's overlay (Now Playing) closes: the page that comes is behind
+//     it, where nothing shows it, the same path with another query included.
+//   - Back and Forward note the path they go to, so that its page, made
+//     anew, gives the focus back to its control (page); Push and Replace
+//     show a page afresh.
+func (a *App) beforeNavigate(ev ui.NavigationEvent) bool {
+	for _, m := range a.mods {
+		if o := m.Slots.Overlay; o != nil && o.Open != nil && o.Open() && o.Close != nil {
+			o.Close()
 		}
-	})
-	ui.Watch(st.overlayOpen.Get, func(open, _ bool) {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-		if open {
-			grace.Set(true)
-		} else if grace.Peek() {
-			cancel = c.After(graceAfterOverlay, func() { cancel = nil; grace.Set(false) })
-		}
-	})
-	ui.Watch(func() bool { return in.Get() || grace.Get() }, func(on, _ bool) {
-		switch {
-		case on:
-			if seen && !built.Peek() {
-				// Shown again: the control that had the focus has it again.
-				keepfocus.Restore(r)
-				c.Post(keepfocus.Release)
-			}
-			seen = true
-			built.Set(true)
-		case seen:
-			built.Set(false)
-		}
-	})
-	ui.OnCleanup(func() { keepfocus.Forget(r) })
-	ui.Show(built, func() { keepfocus.Scope(r, build) })
+	}
+	a.returningTo = ""
+	if ev.Kind == ui.NavigateBack || ev.Kind == ui.NavigateForward {
+		a.returningTo, _, _ = strings.Cut(ev.To, "?")
+	}
+	return true
 }
 
 // topBar is the top bar: history, the search a module provides, room

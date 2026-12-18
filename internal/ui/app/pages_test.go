@@ -17,10 +17,10 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
-// A page's content exists only while it is the page shown: MyGo's router
-// keeps the pages it left, but their queries must not stay read. Leaving A for
-// B releases A's query; Back to A, after it stayed unread long enough to count
-// as a mount, fetches the stale data again.
+// A page's content exists only while it is the page shown: the router keeps
+// no page it left (Router.MaxKeepAlive), so their queries do not stay read.
+// Leaving A for B releases A's query; Back to A, after it stayed unread long
+// enough to count as a mount, fetches the stale data again.
 func TestAPageLeftBehindReleasesItsQueriesAndRefetchesOnBack(t *testing.T) {
 	var fetches atomic.Int32
 	f := func(env *module.Env) module.Module {
@@ -107,5 +107,62 @@ func TestChangingTheThemeKeepsTheFocusAndThePageScroll(t *testing.T) {
 	}
 	if got := p.pos.Y(); got != want {
 		t.Errorf("the page scroll was %v, now %v", want, got)
+	}
+}
+
+// twoButtonPages is /a with two marked buttons and /b with one, as pages
+// whose controls keep the focus (keepfocus.Mark).
+func twoButtonPages(*module.Env) module.Module {
+	return module.Module{
+		ID: "pages",
+		Routes: []module.Route{
+			{Pattern: "/a", Build: func(_ *ui.Route) {
+				ui.Column().Children(func() {
+					keepfocus.Mark(kit.Button("First on A", kit.ButtonOpts{}), "test.a.first")
+					keepfocus.Mark(kit.Button("Second on A", kit.ButtonOpts{}), "test.a.second")
+				})
+			}},
+			{Pattern: "/b", Build: func(_ *ui.Route) {
+				keepfocus.Mark(kit.Button("On B", kit.ButtonOpts{}), "test.b")
+			}},
+		},
+		Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "A" }, To: "/a", Order: 1}},
+	}
+}
+
+// The router keeps no page it left, so Back makes the page anew: the control
+// that had the focus there has it again. Forward does the same for the page
+// after it. A page that comes by a link, even one shown before, comes afresh:
+// the focus is where MyGo puts it, not on what had it last time.
+func TestBackAndForwardGiveAPagesFocusBackAndAPushDoesNot(t *testing.T) {
+	a, tt := newShell(t, Options{StartPath: "/a"}, twoButtonPages)
+	tt.Frame()
+	if err := tt.Focus("Second on A"); err != nil {
+		t.Fatal(err)
+	}
+	a.router.Push("/b")
+	tt.Settle()
+	if tt.HasText("Second on A") {
+		t.Fatalf("A is still made after leaving it: %q", tt.Texts())
+	}
+	if err := tt.Focus("On B"); err != nil {
+		t.Fatal(err)
+	}
+
+	a.router.Back()
+	tt.Settle()
+	if !tt.Focused("Second on A") {
+		t.Errorf("Back to A did not give the focus back to the control that had it")
+	}
+	a.router.Forward()
+	tt.Settle()
+	if !tt.Focused("On B") {
+		t.Errorf("Forward to B did not give the focus back to its control")
+	}
+
+	a.router.Push("/a")
+	tt.Settle()
+	if tt.Focused("Second on A") {
+		t.Error("a Push to A gave the focus to what had it on an earlier visit")
 	}
 }

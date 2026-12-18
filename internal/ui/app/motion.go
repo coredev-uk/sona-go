@@ -207,22 +207,6 @@ func (a *App) heardChanged() {
 	}, func(heard, heard) { a.env.Motion.HeardChanged() })
 }
 
-// closeOverlayWithPage closes a module's overlay before the page changes
-// while it is open (Router.BeforeNavigate: back, forward, a swipe, a link,
-// the same path with another query): the page that comes is behind it,
-// where nothing shows it. Going to the page shown changes nothing and asks
-// nothing.
-func (a *App) closeOverlayWithPage() {
-	a.router.BeforeNavigate = func(ui.NavigationEvent) bool {
-		for _, m := range a.mods {
-			if o := m.Slots.Overlay; o != nil && o.Open != nil && o.Open() && o.Close != nil {
-				o.Close()
-			}
-		}
-		return true
-	}
-}
-
 // followVisibility tells the motion policy when the window hides or shows
 // (minimised, hidden to the tray): playing videos pause meanwhile.
 func (a *App) followVisibility(win *mygo.Window) {

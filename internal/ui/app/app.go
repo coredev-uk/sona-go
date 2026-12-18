@@ -133,6 +133,9 @@ type App struct {
 	// swipe turns a touchpad's two-finger swipe into back and forward
 	// (macOS).
 	swipe *kit.Swipe
+	// returningTo is the path Back or Forward is going to, until its page is
+	// made (beforeNavigate, page); "" otherwise. Main thread.
+	returningTo string
 	// swipeSetting reads the system's choice of swipe gesture (nil: the
 	// platform has none, and the swipe stays off).
 	swipeSetting func() bool
@@ -304,7 +307,9 @@ func newApp(opts Options, factories []module.Factory) *App {
 	// the one before (by path), and For you is "/", which every path nests in:
 	// every change from or to For you slid, while most others faded.
 	a.router.Transition = ui.PageFade
-	a.closeOverlayWithPage()
+	// No page it left is kept made (page).
+	a.router.MaxKeepAlive = -1
+	a.router.BeforeNavigate = a.beforeNavigate
 	a.swipe = kit.NewSwipe(a.router.Back, a.router.Forward)
 	a.env.Nav = a.router
 	a.env.Actions.SetNavigator(a.router.Push)
