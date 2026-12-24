@@ -94,7 +94,7 @@ dir=$work/Sona
 mkdir "$dir"
 # mygo_nowebview: every Sona window is native UI, so MyGo's WebView2 code and
 # its loader's names are left out of sona.exe (contributing/platforms).
-gocmd build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false -ldflags "$ldflags" -o "$dir/sona.exe" ./cmd/sona
+gocmd build -tags mygo_noinspector,mygo_nowebview,mygo_updates,sqlite_fts5 -trimpath -buildvcs=false -ldflags "$ldflags" -o "$dir/sona.exe" ./cmd/sona
 if grep -qa WebView2Loader "$dir/sona.exe"; then die "sona.exe links MyGo's WebView2 code: build it with mygo_nowebview"; fi
 # smoke.sh runs playspike against the bundle's GStreamer; it is built here,
 # beside the package, never in it.

@@ -199,6 +199,8 @@ The gzip tar holds `Sona.app/` alone (macOS) or the install folder's files at th
 
 Before swapping, Sona stages a copy of the running version and writes `update-pending` in the state folder.
 
+Release builds that update themselves carry the build tag `mygo_updates` (`build/darwin/bundle.sh`, `build/windows/package.sh`): without it MyGo's updater is off (`Updater.Enabled` is false) and Settings says the install can't be written. The tag also has MyGo judge an update's first start and put its own copy of the replaced version back at the second. Sona's guard decides that, so `leaveRollbackToGuard` confirms the start to MyGo as soon as the app is ready, which drops MyGo's copy; a version that dies before then is put back by MyGo at its second start, with no record in `update-rollback.json`.
+
 | | macOS | Windows |
 | --- | --- | --- |
 | Staged copy | `Sona.app.previous.staging` beside the bundle | `previous.staging\` in the install folder |

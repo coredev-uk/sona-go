@@ -432,6 +432,7 @@ func run(started time.Time) error {
 	// Before Run: GTK names the windows' app id and class, and the
 	// accessibility bus the application, after the program as it starts.
 	setApplicationID(log)
+	leaveRollbackToGuard()
 	var ui *uiapp.App
 	mygo.App.WhenReady(func() {
 		// --hidden (the XDG autostart entry's) or, on macOS and Windows, the
