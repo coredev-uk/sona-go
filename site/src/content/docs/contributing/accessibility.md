@@ -447,7 +447,7 @@ Detail for the rows that need more:
   - on a layout that puts another key there (German: Shift+-) the help answers to that key.
 - **`?` needs the focus**: at the start press Tab first (or use the palette, Ctrl+K), as MyGo shows no key to the window while nothing has the focus.
 - **Reading the tree in tests**:
-  - `uitest/access` reads the tree from `tt.Access()` and `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
+  - `uitest/access` reads the tree through a hook inside MyGo (`treeHook`), as `tt.AccessAll()` gives no parents, IDs or actions, and `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
   - the hidden buttons of a row cannot be pressed by a test the way a screen reader presses them: `access.Node.Can(access.Press)` is what the tests check.
 - **A tab cannot name its panel**: Now Playing's panes are tabs with no panel, and a tab says which panel it owns (`Controls`) only when the panel is built before it in the same pass, which the pane order does not allow.
 - **Confirmation over the setup**: the cause is not found.

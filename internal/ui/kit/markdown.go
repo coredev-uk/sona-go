@@ -32,10 +32,11 @@ type Markdown struct {
 // links inert.
 func NewMarkdown(open func(url string)) *Markdown {
 	m := &Markdown{}
-	m.opts.OnLink = func(url string) {
+	m.opts.OnLink = func(url string) bool {
 		if open != nil && ui.SafeToOpen(url) {
 			open(url)
 		}
+		return true // the view opens nothing itself, nor scrolls to a heading
 	}
 	return m
 }

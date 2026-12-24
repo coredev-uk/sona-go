@@ -10,14 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe" // for go:linkname, and the tree treeHook returns
 
 	"github.com/egoist/mygo/ui"
 )
 
 // What assistive technology sees of a window, read from a ui.Tester: the
-// tree MyGo describes for it (roles, names, states), as Tester.Access gives
-// it, with the nodes' IDs, parents and actions that Tester.AccessAll leaves
-// out.
+// tree MyGo describes for it (roles, names, states), as its backends get it,
+// with the nodes' IDs, parents and actions that Tester.AccessAll leaves out
+// (treeHook).
 //
 // Nested controls (controls inside an element MyGo reads as one piece) are
 // found on the engine's nodes, which it reads by field name through
@@ -130,60 +131,89 @@ func Read(t testing.TB, tt *ui.Tester) Tree {
 	return tree
 }
 
+// treeHook is the hook MyGo's own tests read a Tester's tree through
+// (internal/uihook.Tree, set as a Tester is made): it returns the
+// *platform.AccessTree the backends get. The type cannot be named outside
+// MyGo, so the pointer is untyped here and treeOf reads it by field name.
+//
+//go:linkname treeHook github.com/egoist/mygo/internal/uihook.Tree
+var treeHook func(tester any) unsafe.Pointer
+
+// treeOf is the tree of tt's window, a platform.AccessTree.
+func treeOf(tt *ui.Tester, eng engine) (reflect.Value, error) {
+	// The engine keeps the last tree it told in a field of the type.
+	told := eng.v.FieldByName("accessTold")
+	if !told.IsValid() || told.Kind() != reflect.Pointer {
+		return reflect.Value{}, fmt.Errorf("the engine has no field accessTold any more")
+	}
+	if treeHook == nil {
+		return reflect.Value{}, fmt.Errorf("MyGo's internal/uihook.Tree is not set")
+	}
+	p := treeHook(tt)
+	if p == nil {
+		return reflect.Value{}, fmt.Errorf("no accessibility tree after a frame")
+	}
+	return reflect.NewAt(told.Type().Elem(), p).Elem(), nil
+}
+
+// field is the field of v called name, a T. It panics when MyGo renames or
+// retypes the field, which TestReadSeesTheTree meets first.
+func field[T any](v reflect.Value, name string) T { return v.FieldByName(name).Interface().(T) }
+
 func readTree(tt *ui.Tester) (Tree, error) {
 	tt.Frame()
-	tree := tt.Access()
-	if tree == nil {
-		return Tree{}, fmt.Errorf("no accessibility tree after a frame")
-	}
 	eng, err := engineOf(tt)
 	if err != nil {
 		return Tree{}, err
 	}
+	tree, err := treeOf(tt, eng)
+	if err != nil {
+		return Tree{}, err
+	}
 	var out Tree
-	out.FocusID = tree.Focus
-	for i := range tree.Nodes {
-		v := &tree.Nodes[i]
-		role := v.Role
+	out.FocusID = field[uint64](tree, "Focus")
+	nodes := tree.FieldByName("Nodes")
+	for i := range nodes.Len() {
+		v := nodes.Index(i)
+		id, role := field[uint64](v, "ID"), field[ui.AccessRole](v, "Role")
 		// A list box is a list to the platform and an option a list item;
 		// the element's own role is what the app asked for.
-		if r, ok := eng.role(v.ID); ok && r >= ui.RoleOption {
+		if r, ok := eng.role(id); ok && r >= ui.RoleOption {
 			role = r
 		}
-		n := Node{
+		out.Nodes = append(out.Nodes, Node{
 			Index:       i,
-			Parent:      v.Parent,
-			ID:          v.ID,
+			Parent:      field[int](v, "Parent"),
+			ID:          id,
 			Role:        role,
-			Label:       v.Label,
-			Value:       v.Value,
-			Description: v.Description,
-			States:      State(v.States),
-			Actions:     Action(v.Actions),
-			Level:       v.Level,
-			PosInSet:    v.PosInSet,
-			SetSize:     v.SetSize,
-			RowCount:    v.RowCount,
-			ColCount:    v.ColCount,
-			RowIndex:    v.RowIndex,
-			ColIndex:    v.ColIndex,
-			Min:         v.Min,
-			Max:         v.Max,
-			Now:         v.Now,
-			Current:     v.Current,
-			HasPopup:    v.HasPopup,
-			Controls:    slices.Clone(v.Controls),
-		}
-		out.Nodes = append(out.Nodes, n)
+			Label:       field[string](v, "Label"),
+			Value:       field[string](v, "Value"),
+			Description: field[string](v, "Description"),
+			States:      State(v.FieldByName("States").Uint()),
+			Actions:     Action(v.FieldByName("Actions").Uint()),
+			Level:       field[int](v, "Level"),
+			PosInSet:    field[int](v, "PosInSet"),
+			SetSize:     field[int](v, "SetSize"),
+			RowCount:    field[int](v, "RowCount"),
+			ColCount:    field[int](v, "ColCount"),
+			RowIndex:    field[int](v, "RowIndex"),
+			ColIndex:    field[int](v, "ColIndex"),
+			Min:         field[float64](v, "Min"),
+			Max:         field[float64](v, "Max"),
+			Now:         field[float64](v, "Now"),
+			Current:     field[ui.AccessCurrent](v, "Current"),
+			HasPopup:    field[ui.Popup](v, "HasPopup"),
+			Controls:    field[[]uint64](v, "Controls"),
+		})
 	}
-	if tree.Focus != 0 {
+	if out.FocusID != 0 {
 		for i := range out.Nodes {
-			if out.Nodes[i].ID == tree.Focus {
+			if out.Nodes[i].ID == out.FocusID {
 				out.Focus = &out.Nodes[i]
 			}
 		}
 	}
-	out.Announcements = slices.Clone(tree.Announcements)
+	out.Announcements = field[[]string](tree, "Announcements")
 	return out, nil
 }
 
