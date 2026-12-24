@@ -73,6 +73,7 @@ Inside the tagged packages, what differs is in `_linux`, `_darwin` and `_windows
 | Keep the screen on in Full-Screen Lyrics | `Power.KeepAwake` with the display, through the XDG portal's `Inhibit`, else `org.freedesktop.ScreenSaver`; a desktop with neither holds nothing | `Power.KeepAwake` with the display (`IdleDisplaySleepDisabled`) | `Power.KeepAwake` with the display (`PowerRequestDisplayRequired`) |
 | On battery (motion artwork) | UPower (`internal/power`) | `Power.IsOnBattery`, polled | `Power.IsOnBattery`, polled |
 | File chooser (settings export and import) | xdg-desktop-portal's FileChooser (`app.Portal`) | MyGo: `Dialog`, NSOpenPanel and NSSavePanel | MyGo: `Dialog`, IFileOpenDialog and IFileSaveDialog |
+| Share… in an item's menu | None (`Capabilities.Share` is false and the menu leaves it out) | MyGo: `Share`, NSSharingServicePicker | MyGo: `Share`, the system's share window |
 | Open Apple Music links in Sona | `xdg-mime` default for the desktop entry (`app.XDGLinkHandler`) | NSWorkspace, from Sona.app only (`linkhandler_darwin.go`) | The user's URL classes, unless Windows' settings or a packaged app holds a scheme (`app.WindowsLinkHandler`) |
 | Window material (`internal/ui/app/material_*.go`) | None | Liquid Glass (macOS 26+) or the sidebar material, the app's appearance following Sona's mode, and the mini player's rounded corners | Mica (Windows 11 22H2+, build 22621) behind the sidebar, the appearance following Sona's mode; none before |
 | Audio sink | `pipewiresink` | `osxaudiosink` | `wasapi2sink` |

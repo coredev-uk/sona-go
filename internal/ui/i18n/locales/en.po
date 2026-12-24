@@ -2117,6 +2117,10 @@ msgstr "Couldn't set the reminder"
 msgid "Couldn't set the sleep timer"
 msgstr "Couldn't set the sleep timer"
 
+#: internal/ui/features/library/stateitem.go
+msgid "Couldn't share the link"
+msgstr "Couldn't share the link"
+
 #: internal/ui/account/signedin.go
 msgid "Couldn't sign out"
 msgstr "Couldn't sign out"
@@ -6871,6 +6875,10 @@ msgstr "Setup Is Done"
 #: internal/ui/features/onboarding/progress.go
 msgid "Setup steps"
 msgstr "Setup steps"
+
+#: internal/ui/features/library/actions.go
+msgid "Share…"
+msgstr "Share…"
 
 #: internal/ui/kit/overlays_palette.go
 msgctxt "keyboard key"

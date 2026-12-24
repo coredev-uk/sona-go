@@ -29,6 +29,7 @@ type actLib struct {
 	removed []services.ItemRef
 	added   []actAdd
 	copied  []services.ItemRef
+	shared  []actShare
 
 	// gate, when set, holds Favorite until it is closed.
 	gate chan struct{}
@@ -38,7 +39,13 @@ type actLib struct {
 	failRemove error
 	failAdd    error
 	failCopy   error
+	failShare  error
 	failStates error
+}
+
+type actShare struct {
+	ref   services.ItemRef
+	title string
 }
 
 type actRating struct {
@@ -134,6 +141,19 @@ func (f *actLib) CopyLink(r services.ItemRef) (string, error) {
 	defer f.mu.Unlock()
 	f.copied = append(f.copied, r)
 	return "", f.failCopy
+}
+
+func (f *actLib) ShareLink(r services.ItemRef, title string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shared = append(f.shared, actShare{r, title})
+	return f.failShare
+}
+
+func (f *actLib) shares() []actShare {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.shared)
 }
 
 func (f *actLib) setState(kind string, st services.ItemState) {
@@ -287,22 +307,22 @@ func TestLibraryActionsRegisterEveryIDOnceAndListPerKind(t *testing.T) {
 	// Menu order: group (item, then rating), then order.
 	want := map[kit.ItemKind][]string{
 		kit.KindSong: {
-			"library.add.song", "library.remove.song", "library.copy-link.song",
+			"library.add.song", "library.remove.song", "library.copy-link.song", "library.share.song",
 			"library.favorite.song", "library.suggest-less.song",
 		},
 		kit.KindAlbum: {
-			"library.add.album", "library.remove.album", "library.copy-link.album",
+			"library.add.album", "library.remove.album", "library.copy-link.album", "library.share.album",
 			"library.favorite.album", "library.suggest-less.album",
 		},
 		kit.KindArtist: {
-			"library.remove.artist", "library.copy-link.artist",
+			"library.remove.artist", "library.copy-link.artist", "library.share.artist",
 			"library.favorite.artist", "library.suggest-less.artist",
 		},
 		kit.KindPlaylist: {
-			"library.add.playlist", "library.copy-link.playlist",
+			"library.add.playlist", "library.copy-link.playlist", "library.share.playlist",
 			"library.favorite.playlist", "library.suggest-less.playlist",
 		},
-		kit.KindStation:    {"library.copy-link.station"},
+		kit.KindStation:    {"library.copy-link.station", "library.share.station"},
 		kit.KindMusicVideo: nil,
 	}
 	for kind, ids := range want {
@@ -545,6 +565,37 @@ func TestCopyLinkCopiesAndToastsEitherWay(t *testing.T) {
 	r.tt.Until("the station link", func() bool { return len(f.copies()) == 3 })
 	if c := f.copies()[2]; c.Kind != "stations" || c.ID != "ra.1" || c.Source != services.SourceCatalog {
 		t.Errorf("station link asked as %+v", c)
+	}
+}
+
+// Share is offered only where the system has a share sheet, and only for
+// what Apple Music links to; it hands on the item and its name.
+func TestShareIsOfferedWhereTheSystemHasAShareSheet(t *testing.T) {
+	r, f := newActRig(t)
+	song, station := actDef(t, r, kit.KindSong, "library.share.song"), actDef(t, r, kit.KindStation, "library.share.station")
+	one := func(it kit.Item) *kit.ActionContext { return r.h.Env.Actions.Context([]kit.Item{it}, nil, nil) }
+	catalogue, upload := one(kit.SongItem(actCatalogSong)), one(kit.SongItem(actUploadSong))
+	radio := one(kit.StationItem(services.Station{ID: "ra.1", Name: "Radio"}))
+	if song.Available(catalogue) || station.Available(radio) {
+		t.Error("Share is offered on a system with no share sheet")
+	}
+	r.l.canShare = func() bool { return true }
+	if !song.Available(catalogue) || !station.Available(radio) || song.Available(upload) {
+		t.Errorf("Share: catalogue song %v, station %v, upload %v", song.Available(catalogue), station.Available(radio), song.Available(upload))
+	}
+
+	song.Run(catalogue)
+	r.tt.Until("the song is shared", func() bool { return len(f.shares()) == 1 })
+	if s := f.shares()[0]; s.ref.Kind != "songs" || s.ref.ID != "1001" || s.title != actCatalogSong.Name {
+		t.Errorf("shared %+v", s)
+	}
+	f.mu.Lock()
+	f.failShare = errors.New("no window")
+	f.mu.Unlock()
+	station.Run(radio)
+	r.tt.Until("the failure's toast", r.tt.Shows("Couldn't share the link"))
+	if s := f.shares()[1]; s.ref.Kind != "stations" || s.ref.ID != "ra.1" || s.title != "Radio" {
+		t.Errorf("shared %+v", s)
 	}
 }
 

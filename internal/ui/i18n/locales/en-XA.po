@@ -2117,6 +2117,10 @@ msgstr ""
 msgid "Couldn't set the sleep timer"
 msgstr ""
 
+#: internal/ui/features/library/stateitem.go
+msgid "Couldn't share the link"
+msgstr ""
+
 #: internal/ui/account/signedin.go
 msgid "Couldn't sign out"
 msgstr ""
@@ -6870,6 +6874,10 @@ msgstr ""
 
 #: internal/ui/features/onboarding/progress.go
 msgid "Setup steps"
+msgstr ""
+
+#: internal/ui/features/library/actions.go
+msgid "Share…"
 msgstr ""
 
 #: internal/ui/kit/overlays_palette.go

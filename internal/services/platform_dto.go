@@ -27,6 +27,8 @@ type Capabilities struct {
 	MotionArtwork bool `json:"motionArtwork"`
 	// FileChooser: the native file dialog (settings import and export).
 	FileChooser bool `json:"fileChooser"`
+	// Share: the system's share sheet (LibraryService.ShareLink).
+	Share bool `json:"share"`
 	// LinkHandler: Sona can say whether it is the default app for Apple
 	// Music links and make itself it (DesktopService.LinkHandler). It can
 	// still report unsupported there for a build that isn't installed.

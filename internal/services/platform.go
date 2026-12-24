@@ -47,6 +47,10 @@ type Platform struct {
 	Autostart Autostart
 	// Files is the native file chooser.
 	Files FileChooser
+	// Share shows the system's share sheet for a link, named title, over
+	// the focused window (macOS and Windows; Linux desktops have none). It
+	// returns once the sheet shows; what the user does with it isn't told.
+	Share func(title, url string) error
 	// LinkHandler is the system's choice of the app that opens Apple Music
 	// links (music://, musics://, itms://, itmss://): whether it is Sona
 	// and making it Sona. Nil where Sona can't be chosen.
@@ -210,6 +214,7 @@ func newPlatformService(e *Env) *PlatformService {
 		PowerState:         p.Power != nil,
 		MotionArtwork:      p.MotionArtwork,
 		FileChooser:        p.Files != nil,
+		Share:              p.Share != nil,
 		LinkHandler:        p.LinkHandler != nil,
 		CLI:                p.Commands,
 		NeedsAppBundle:     p.NeedsAppBundle,

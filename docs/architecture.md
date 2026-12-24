@@ -692,6 +692,7 @@ Linux, macOS and Windows all ship releases and play through the CDM host. Every 
 | Screen kept on | n/a | While Full-Screen Lyrics are open and music plays, or the Replay reel runs: `IdleDisplaySleepDisabled` (`Env.Window.KeepScreenOn`) | The same with a `DisplayRequired` request |
 | On battery (motion artwork) | UPower (`internal/power`) | `Power.IsOnBattery`, read on a timer and after wake (`internal/power.Poller`) | `Power.IsOnBattery` (`GetSystemPowerStatus`), read on resume and unlock |
 | Settings file chooser | xdg-desktop-portal | `Dialog` | `Dialog` (IFileOpenDialog and IFileSaveDialog, owned by the main window) |
+| Share a link | None: the menu has Copy link only | `mygo.Share` (NSSharingServicePicker) | `mygo.Share` (the share window of `DataTransferManager`) |
 
 A bare macOS `bin/sona` reports the bundle-only integrations unavailable and says why (`Capabilities.NeedsAppBundle`). The macOS and Windows integrations are in `cmd/sona/integrations_darwin.go` and `integrations_windows.go`; files shared by both carry a `darwin || windows` build tag.
 

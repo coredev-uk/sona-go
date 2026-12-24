@@ -2,7 +2,7 @@
 // added, Artists, Albums, Songs, Music videos, Favourite songs, History,
 // Playlists), the sync mirror and its sidebar indicator, the item-state
 // layer and the item actions every list and header uses (add to and remove
-// from the library, Favourite, Suggest less, Copy link).
+// from the library, Favourite, Suggest less, Copy link, Share).
 package library
 
 import (
@@ -51,6 +51,7 @@ type libraryAPI interface {
 	SuggestLess(ctx context.Context, r services.ItemRef, on bool) (services.ItemState, error)
 	Remove(ctx context.Context, r services.ItemRef) (services.ItemState, error)
 	CopyLink(r services.ItemRef) (string, error)
+	ShareLink(r services.ItemRef, title string) error
 }
 
 // playbackAPI is what the pages ask of PlaybackService.
@@ -75,6 +76,10 @@ type library struct {
 	// without the core.
 	auth connectionChecker
 
+	// canShare reports whether the system has a share sheet; nil (without
+	// the core) is no.
+	canShare func() bool
+
 	sync syncStore
 
 	albums    albumsPage
@@ -93,6 +98,8 @@ func New(env *module.Env) module.Module {
 		services.Service[services.LibraryService](env.Core),
 		services.Service[services.PlaybackService](env.Core))
 	l.auth = services.Service[services.AuthService](env.Core)
+	plat := services.Service[services.PlatformService](env.Core)
+	l.canShare = func() bool { return plat.Capabilities().Share }
 	return l.module()
 }
 

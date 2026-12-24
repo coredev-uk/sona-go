@@ -11,8 +11,9 @@ import (
 // (services.Platform): all of it MyGo's.
 //
 //   - Sleep inhibit (MyGo's Power.KeepAwake), the power source for
-//     "on battery" (Power.IsOnBattery, polled) and the file chooser
-//     (Dialog) work from a bare binary as well as from Sona.app.
+//     "on battery" (Power.IsOnBattery, polled), the file chooser (Dialog)
+//     and the share sheet (NSSharingServicePicker, share_desktop.go) work
+//     from a bare binary as well as from Sona.app.
 //   - Power.KeepRunning keeps the app out of App Nap while music plays or
 //     loads (keeprunning_darwin.go), whatever the sleep setting says.
 //   - Notifications (UNUserNotificationCenter), the login item
@@ -25,6 +26,7 @@ func desktopIntegrations(out *services.Platform, windows *uiapp.Windows) {
 	out.KeepRunning = func(why func() string) services.RunningKeeper { return newMacKeeper(why) }
 	out.Power = openDesktopPower
 	out.Files = newDesktopFiles(windows.Main)
+	out.Share = shareLink
 	if !runsFromAppBundle() {
 		out.NeedsAppBundle = true
 		return
