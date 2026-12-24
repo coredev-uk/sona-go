@@ -44,9 +44,9 @@ func NewMarkdown(open func(url string)) *Markdown {
 // View builds src and returns the element, a column as wide as its parent
 // lets it be; wrap it in a scroll area when src is long. Its text is
 // selectable and copies as text, HTML and Markdown. Links are in --ink, set
-// apart from the text by weight rather than by colour (amber means "playing"
-// and nothing else); a link takes the keyboard focus, shows its address in a
-// tooltip and opens with Enter.
+// apart from the text by an underline and weight rather than by colour (amber
+// means "playing" and nothing else); a link takes the keyboard focus, shows
+// its address in a tooltip and opens with Enter.
 func (m *Markdown) View(src string) ui.Element {
 	// The shell makes its content again when the theme changes, so the look
 	// is made from the tokens as the view is made.
@@ -62,13 +62,14 @@ func (m *Markdown) View(src string) ui.Element {
 // Headings are the type scale's, not a document's: a dialog's text is read
 // at body size, so "heading" (16/600) marks the top two levels and the rest
 // are body size at 600, with room above them that groups what follows and no
-// rule under them. Links are ink at 600.
+// rule under them. Links are ink at 600, always underlined.
 func markdownTheme(tk *theme.Tokens) *markdown.Theme {
 	body, head := tk.Type["body"], tk.Type["heading"]
 	th := &markdown.Theme{
-		LineHeight: body.LineHeight / body.Size,
-		Link:       tk.Color["ink"],
-		LinkWeight: 600,
+		LineHeight:    body.LineHeight / body.Size,
+		Link:          tk.Color["ink"],
+		LinkWeight:    600,
+		LinkUnderline: true,
 	}
 	for i := range th.Headings {
 		size := float32(1)

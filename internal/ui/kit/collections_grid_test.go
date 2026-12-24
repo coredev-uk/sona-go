@@ -254,12 +254,15 @@ func TestDragStartsAfterAFewDIPsAndAPressBelowIsAClick(t *testing.T) {
 	d, tt := newDropApp(t)
 	x, y := collPos(t, tt, "Artist 2")
 	y -= 100
-	// A press that travels 3 DIPs is a click (MyGo drags from 4).
+	// A press that travels 5 DIPs is a click (dragDistance is 6).
 	tt.Press(pt(x, y), 0)
-	tt.MoveTo(pt(x+3, y))
-	tt.Release(pt(x+3, y))
+	tt.MoveTo(pt(x+5, y))
+	if DragActive(nil) {
+		t.Fatal("a drag after 5 DIPs")
+	}
+	tt.Release(pt(x+5, y))
 	if len(d.opened) != 1 {
-		t.Fatalf("a 3 DIP press opened %v, want a click", d.opened)
+		t.Fatalf("a 5 DIP press opened %v, want a click", d.opened)
 	}
 	// 8 DIPs starts a drag, which opens nothing.
 	tt.Press(pt(x, y), 0)

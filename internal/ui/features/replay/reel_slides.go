@@ -44,9 +44,8 @@ const (
 	// as a share of its height: where the loading bars start, and the
 	// background's edges fade (pages centre their block instead).
 	reelLift = 0.08
-	// reelCap is the grotesque's cap height in ems: inline glyphs are
-	// reelGlyph of it, inline pictures reelPicCap of it.
-	reelCap    = 0.72
+	// Inline glyphs are reelGlyph of the type's cap height, inline pictures
+	// reelPicCap of it.
 	reelGlyph  = 1.15
 	reelPicCap = 1.6
 )
@@ -356,16 +355,11 @@ func shapeParagraph(sents []sentence, st paraStyle, width float32, rtl bool) *pa
 	base := mygostyle.Of(mygostyle.Font(theme.FontFamily), mygostyle.FontSize(st.size), mygostyle.FontWeight(500), mygostyle.LineHeight(st.lh), mygostyle.FontFeatures("tnum"))
 	// The font's extent above and below the baseline, which a line of the
 	// paragraph's leading splits the rest of its height around.
-	probe := ui.ShapeText("Hg", mygostyle.Of(mygostyle.Font(theme.FontFamily), mygostyle.FontSize(st.size), mygostyle.FontWeight(500)), 0)
-	var ascent, descent float32
-	if len(probe.Lines) > 0 {
-		ascent, descent = probe.Lines[0].Ascent, probe.Lines[0].Descent
-	}
-	half := (st.size*st.lh - (ascent + descent)) / 2
-	above, below := float32(math.Floor(float64(ascent+half))), float32(math.Floor(float64(descent+half)))
-	cap := reelCap * st.size
-	glyph := round32(reelGlyph * cap)
-	pic := round32(reelPicCap * cap)
+	font := ui.Font{Family: theme.FontFamily, Size: st.size, Weight: 500}.Metrics()
+	half := (st.size*st.lh - (font.Ascent + font.Descent)) / 2
+	above, below := float32(math.Floor(float64(font.Ascent+half))), float32(math.Floor(float64(font.Descent+half)))
+	glyph := round32(reelGlyph * font.CapHeight)
+	pic := round32(reelPicCap * font.CapHeight)
 	picUp := min(pic, above)
 	picDown := min(pic-picUp, max(below, 0))
 	pic = picUp + picDown

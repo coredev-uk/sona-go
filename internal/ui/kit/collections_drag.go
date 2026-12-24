@@ -12,7 +12,7 @@ import (
 // Sona's one drag-and-drop mechanism for lists (v0.2.0's shared/dnd/drag.ts),
 // over MyGo's value drag: a source is an element that Drag()s a payload, a
 // target an element that takes it (OnDrop, OnDragOver, OnDragMove). MyGo does
-// the press tracking (a press that moves a few DIPs is a drag, no click;
+// the press tracking (a press that moves dragDistance is a drag, no click;
 // Escape gives the drag up; the scroll container under the pointer scrolls as
 // it nears its edge; a source scrolled out of view stays made while it
 // drags). The kit adds what Sona's lists need on top:
@@ -27,6 +27,12 @@ import (
 //
 // The engine is per process and main-thread only (one drag at a time), like
 // theme.Current.
+
+// dragDistance is how far the pointer pressing a source moves, in DIPs,
+// before it drags: more than MyGo's 4, as every source is also clicked and a
+// press that slips a little is still a click (docs/design.md, "Frame and
+// sidebar").
+const dragDistance = 6
 
 // DragOrigin says a drag reorders inside one list: the list's id and the
 // dragged row's position.
@@ -343,7 +349,7 @@ func DragItem(o DragOpts, content func(w, s ui.Element)) (w, s ui.Element) {
 }
 
 // DragFrom makes el a drag source of o.Payload (see DragOpts): once the
-// pointer pressing it moves a few DIPs the payload is made and dragged, and
+// pointer pressing it moves dragDistance the payload is made and dragged, and
 // the card shows over a target. A press with Shift or Ctrl held selects, and
 // never drags. Call it as el is made; it makes the card's overlay, which
 // lasts as long as the component does.
@@ -365,7 +371,7 @@ func DragFrom(el ui.Element, o DragOpts) {
 		}
 		started = p
 		return p
-	}).OnDragging(func(on bool) {
+	}).DragStartDistance(dragDistance).OnDragging(func(on bool) {
 		if on && started != nil {
 			d.begin(started, id)
 		} else if !on {
