@@ -487,6 +487,15 @@
 
 * cheaper artwork painting, measured with cmd/uiprobe ([#30](https://github.com/coredev-uk/sona-go/issues/30)) ([1bf2998](https://github.com/coredev-uk/sona-go/commit/1bf2998f3448b659a305062d6ddbea9a1b4091a6))
 * **motion:** measure motion artwork's CPU cost; pause videos under Now Playing ([#38](https://github.com/coredev-uk/sona-go/issues/38)) ([8829bf9](https://github.com/coredev-uk/sona-go/commit/8829bf9e126a49c3447e349059f87941dd5503d0))
+## 0.8.2 (2026-12-21)
+
+### Fixes
+
+- update go modules (#856)
+- update site npm dependencies (#859)
+- put back the go modules update of #856 (#865)
+- re-run a native job GitHub cancelled for want of a runner instead of reporting failure (#866)
+
 ## 0.8.1 (2026-12-11)
 
 ### Features
