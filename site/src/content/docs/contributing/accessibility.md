@@ -395,12 +395,10 @@ The terminal needs Accessibility (Privacy & Security). Endpoint security softwar
 
 The walk of 2026-11-22 (#321) found no SF Symbol name anywhere and no unnamed image or group inside a button: the glyphs stay hidden. It found, and this change fixed:
 
-- **Hints that repeat the name**: Notifications had its tooltip as the hint ("Notifications, button … Notifications"), and icon buttons whose tip is in their name had it too ("Play Abbey Road, button … Play", "Favourite …", "Suggest less …"). `kit.Button` now describes with the tip only when the name doesn't already say it, and the bell uses `kit.TooltipDescribed`.
+- **Hints that repeat the name**: Notifications had its tooltip as the hint ("Notifications, button … Notifications"), and icon buttons whose tip is in their name had it too ("Play Abbey Road, button … Play", "Favourite …", "Suggest less …"). `kit.Button` now describes with the tip only when the name doesn't already say it (a button with a shortcut keeps both), and the bell uses `kit.TooltipDescribed`. MyGo leaves out a tooltip that is the name itself.
 - **Apple's audio labels** ("Lossless") had a hint starting with the label; the tip no longer names it.
 - **Seek** had its time as the hint after a raw number ("Seek, 4.229, slider … 0:04 of 0:30"); the time is now the value's text, in the bar and the mini player.
 - **The dot between the artist and the album** in the player bar was a text stop of its own; it is hidden.
-
-Left in MyGo: its `BackButton` and `ForwardButton` describe themselves by their tooltip, which is their name ("Back, button … Back"), and `Description("")` can't take a description back. It goes with the next MyGo bump or a report upstream.
 
 Left for a person with VoiceOver on:
 
@@ -447,7 +445,7 @@ Detail for the rows that need more:
   - on a layout that puts another key there (German: Shift+-) the help answers to that key.
 - **`?` needs the focus**: at the start press Tab first (or use the palette, Ctrl+K), as MyGo shows no key to the window while nothing has the focus.
 - **Reading the tree in tests**:
-  - `uitest/access` reads the tree through a hook inside MyGo (`treeHook`), as `tt.AccessAll()` gives no parents, IDs or actions, and `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
+  - `uitest/access` reads the tree through a hook inside MyGo (`treeHook`), as `tt.AccessAll()` doesn't give an element's actions, and `TestPinnedMyGo` fails on a bump of MyGo until the helper is re-checked;
   - the hidden buttons of a row cannot be pressed by a test the way a screen reader presses them: `access.Node.Can(access.Press)` is what the tests check.
 - **A tab cannot name its panel**: Now Playing's panes are tabs with no panel, and a tab says which panel it owns (`Controls`) only when the panel is built before it in the same pass, which the pane order does not allow.
 - **Confirmation over the setup**: the cause is not found.

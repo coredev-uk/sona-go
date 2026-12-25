@@ -51,11 +51,11 @@ func TestBarTooltipsShowTheBoundKeys(t *testing.T) {
 	if !r.tt.HasText("Q") {
 		t.Errorf("Queue's tip lacks its key: %q", r.tt.Texts())
 	}
-	// A shortcut the user unbound has no keys to show, and its tip is the name.
+	// A shortcut the user unbound has no keys to show, and its tip is the
+	// name, which is not read twice.
 	r.tt.Hover("Lyrics")
 	tr = access.Read(t, r.tt.Tester)
-	if n := tr.MustFind(t, ui.RoleToggleButton, "Lyrics"); n.Description != "Lyrics" {
-		// MyGo 1.0: the tip is the description; with no keys it is the name alone.
+	if n := tr.MustFind(t, ui.RoleToggleButton, "Lyrics"); n.Description != "" {
 		t.Errorf("an unbound button has the description %q", n.Description)
 	}
 }

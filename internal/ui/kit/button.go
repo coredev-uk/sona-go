@@ -6,6 +6,8 @@
 package kit
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -263,18 +265,22 @@ func Button(label any, o ButtonOpts) ui.Element {
 			return keyless()
 		}
 	}
-	var spoken any
-	if hasReason {
-		spoken = func() string {
-			if r := reasonGet(); r != "" {
-				return r
-			}
-			return ""
+	// What assistive technology reads after the name: the reason, else the
+	// tip ("", which stands for it), but for one the name already says ("Play"
+	// of "Play OK Computer"), which would be heard twice: the name itself,
+	// which MyGo leaves out as a repeat while the tip still shows.
+	said := func() string {
+		if r := reasonGet(); r != "" {
+			return r
 		}
+		if t, n := tip(), name(); t != "" && strings.Contains(n, t) && (keys == nil || len(keys()) == 0) {
+			return n
+		}
+		return ""
 	}
-	var tipArg any = tip
+	var tipArg, spoken any = tip, said
 	if !hasReason && tipFn == nil && a11yFn == nil && labelFn == nil && keys == nil {
-		tipArg = tip() // all constant
+		tipArg, spoken = tip(), said() // all constant
 	}
 	var keysArg any
 	if keys != nil {

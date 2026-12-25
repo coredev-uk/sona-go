@@ -35,8 +35,9 @@ func TestButtonTipShowsItsKeysAsKeycaps(t *testing.T) {
 	if n, ok := tr.Find(ui.RoleButton, "Play"); !ok || n.Description != "Play, Ctrl+Right Arrow" {
 		t.Errorf("description %q (found %v)", n.Description, ok)
 	}
-	if n, ok := tr.Find(ui.RoleButton, "Pause"); !ok || n.Description != "Pause" {
-		t.Errorf("a button with no keys has the description %q, want its tip's text", n.Description)
+	// With no chord to tell, a tip that is the name is not read after it.
+	if n, ok := tr.Find(ui.RoleButton, "Pause"); !ok || n.Description != "" {
+		t.Errorf("a button with no keys has the description %q (found %v), want none", n.Description, ok)
 	}
 }
 
@@ -93,7 +94,6 @@ func TestTooltipShowsAfterTheThemesDelay(t *testing.T) {
 // VoiceOver reads a description after the name, as the hint: a tip the name
 // already says would be heard twice ("Play OK Computer, button … Play").
 func TestATipTheNameAlreadySaysIsNoDescription(t *testing.T) {
-	t.Skip("mygo 1.0: a tip is the element's description (ui.TooltipBase), so a tip that repeats the name is described too; the description cannot be left out while the tip shows")
 	tt := controlsTester(t, 400, 120, func() {
 		Button("", ButtonOpts{Icon: "play", Variant: Ghost, A11yLabel: "Play OK Computer", Tip: "Play"})
 		Button("", ButtonOpts{Icon: "star", Variant: Ghost, A11yLabel: "Undo favourite for OK Computer", Tip: "Undo favourite"})
@@ -107,5 +107,12 @@ func TestATipTheNameAlreadySaysIsNoDescription(t *testing.T) {
 	}
 	if n := tr.MustFind(t, ui.RoleButton, "Add"); n.Description != "Adds it to your library" {
 		t.Errorf("a tip that says more is described %q", n.Description)
+	}
+	// The tip itself still shows.
+	r := controlsFind(t, tt, "Play OK Computer")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.Advance(time.Second)
+	if !tt.HasText("Play") {
+		t.Errorf("no tip under the pointer: %q", tt.Texts())
 	}
 }
