@@ -23,5 +23,4 @@ internal/ui/app TestMarksContactSheet runs without -race only
 internal/playback/native TestSpatialAtmos.* no system renderer for Atmos
 # MyGo 1.0 gaps: behaviour the framework no longer offers, kept as skips
 # until it does.
-internal/ui/kit TestATipTheNameAlreadySaysIsNoDescription a tip is the element's description
 internal/ui/kit TestSweepTextKeepsKoreanWordsWhole takes no Lang
