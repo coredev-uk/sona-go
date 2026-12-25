@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -115,18 +116,22 @@ func newRig(t *testing.T, list ...services.AddonContribution) *rig {
 	r.f = &feature{env: h.Env, api: r.api, now: func() time.Time { return r.now }, busy: map[string]bool{}, lastToast: map[string]time.Time{}}
 	h.Env.AddonCommands = func() []module.Shortcut { return r.f.commands }
 	r.menu = kit.NewActionMenus(h.Env.Actions, nil)
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		kit.Toaster(c)
-		kit.ConfirmHost(c)
-		head := ui.Column(c).Fill().Padding(20).AlignItems(ui.Start)
+	r.tt = h.Tester(t, func() {
+		kit.Toaster()
+		kit.ConfirmHost()
+		head := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Align(style.Start))
 		head.Children(func() {
-			r.menu.Trigger(c, head, kit.ActionTarget{Item: kit.AlbumItem(album()), Name: album().Name, Key: "a"}, kit.TriggerOpts{Visible: true})
+			// A trigger is made for a kind that has actions as the row is made
+			// (kit does not follow the registry), so it is made again when
+			// the add-ons' contributions land.
+			ui.Dynamic(func() {
+				r.f.ver.Track()
+				r.menu.Trigger(head, kit.ActionTarget{Item: kit.AlbumItem(album()), Name: album().Name, Key: "a"}, kit.TriggerOpts{Visible: kit.Const(true)})
+			})
 			// The notification centre's rows, as the panel builds them.
-			if r.f.status(c).Shown {
-				r.f.rows(c)
-			}
+			ui.Show(func() bool { return r.f.status().Shown }, r.f.rows)
 		})
-		r.menu.Popup(c)
+		r.menu.Popup()
 	}, 500, 500)
 	r.f.refresh()
 	r.tt.Until("the contributions", func() bool { return !r.f.loading })
@@ -390,11 +395,12 @@ func TestAddonsThatWaitAreRowsOfTheNotificationCentre(t *testing.T) {
 		{ID: "webhook", Name: "Webhook", State: services.AddonNeedsApproval},
 		{ID: "ok", Name: "Fine", State: services.AddonRunning},
 	}
+	r.f.ver.Bump()
 	r.tt.Until("the approval row", r.tt.Shows("Webhook needs your approval"))
 	if r.tt.HasText("Fine needs your approval") || r.tt.HasText("Fine can't run") {
 		t.Errorf("a running add-on has a row: %q", r.tt.Texts())
 	}
-	if s := r.f.status(nil); !s.News || s.Alert {
+	if s := r.f.status(); !s.News || s.Alert {
 		t.Errorf("status = %+v, want news and no alert", s)
 	}
 	r.tt.MustClick("Review")
@@ -402,8 +408,9 @@ func TestAddonsThatWaitAreRowsOfTheNotificationCentre(t *testing.T) {
 		t.Errorf("Review went to %q", nav.Pushed)
 	}
 	r.f.infos = []services.AddonInfo{{ID: "webhook", Name: "Webhook", State: services.AddonNoSandbox}}
+	r.f.ver.Bump()
 	r.tt.Until("the can't-run row", r.tt.Shows("Webhook can't run"))
-	if s := r.f.status(nil); !s.Alert {
+	if s := r.f.status(); !s.Alert {
 		t.Errorf("status = %+v, want an alert", s)
 	}
 }

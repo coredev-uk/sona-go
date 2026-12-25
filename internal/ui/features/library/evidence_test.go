@@ -29,7 +29,7 @@ func TestLibraryEvidence(t *testing.T) {
 		{"recently-added", func(t *testing.T) (*pageRig, string) {
 			return newPageRig(t, recentPath, 900, 1253, nil), "recently-added"
 		}, []string{"27 albums and playlists"}},
-		{"artists", func(t *testing.T) (*pageRig, string) { return newPageRig(t, artistsPath, 900, 1253, nil), "artists" }, []string{"Filter artists"}},
+		{"artists", func(t *testing.T) (*pageRig, string) { return newPageRig(t, artistsPath, 900, 1253, nil), "artists" }, []string{"Artists in your library"}},
 		{"albums", func(t *testing.T) (*pageRig, string) { return newPageRig(t, albumsPath, 900, 1253, nil), "albums" }, []string{"24 albums"}},
 		{"songs", func(t *testing.T) (*pageRig, string) { return newPageRig(t, songsPath, 900, 1253, nil), "songs" }, []string{"60 songs"}},
 		{"playlists", func(t *testing.T) (*pageRig, string) {
@@ -64,7 +64,7 @@ func TestLibraryEvidence(t *testing.T) {
 						theme.SetMode(theme.ModeDark)
 						r.tt.SetDark(true)
 					}
-					r.tt.SetSize(size[0], size[1])
+					r.tt.Resize(float32(size[0]), float32(size[1]))
 					r.tt.Until("the page", r.tt.Shows(p.ready...))
 					r.tt.Until("the covers", func() bool {
 						return r.h.Covers.Hits() > 0 || p.name == "history" || p.name == "music-videos" || p.name == "artists"

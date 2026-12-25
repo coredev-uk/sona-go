@@ -35,7 +35,7 @@ func tabTo(t *testing.T, tt *uitest.Session, label string, limit int) {
 }
 
 type a11yNode struct {
-	role  ui.Role
+	role  ui.AccessRole
 	label string
 }
 
@@ -162,10 +162,10 @@ func TestA11yShelvesNameTheirLists(t *testing.T) {
 		link  string
 	}{
 		{"home", func(t *testing.T) *rig {
-			return shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ConcertsShelf(c, r.h.Env, true) }, exampleBand, sampleSinger, anotherAct)
+			return shelfRig(t, 1132, false, func(r *rig) { ConcertsShelf(r.h.Env, true) }, exampleBand, sampleSinger, anotherAct)
 		}, []string{"Concerts in London", "Example Hall"}, "Concerts in London", "See all"},
 		{"artist", func(t *testing.T) *rig {
-			return shelfRig(t, 1132, false, func(c *ui.Context, r *rig) { ArtistConcerts(c, r.h.Env, "900001", true) }, artistShows...)
+			return shelfRig(t, 1132, false, func(r *rig) { ArtistConcerts(r.h.Env, "900001", true) }, artistShows...)
 		}, []string{"Upcoming Concerts", "Example Hall"}, "Upcoming Concerts", "More concerts near London"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -272,7 +272,7 @@ func TestA11yLocationDialog(t *testing.T) {
 	r.tt.Settle()
 	tabTo(t, r.tt, "Set location", 5)
 	r.tt.Key(0, ui.KeyEnter)
-	r.shows("Location", "Search cities", "Manchester")
+	r.shows("Location", "Manchester")
 	r.tt.Settle()
 	access.NoNestedControls(t, r.tt.Tester)
 	tr := access.Read(t, r.tt.Tester)
@@ -327,7 +327,7 @@ func TestA11yLocationDialog(t *testing.T) {
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Drain()
 	r.tt.Settle()
-	if r.tt.HasText("Search cities") {
+	if r.tt.HasText("Concerts are listed near the city") {
 		t.Fatal("Escape left the dialog open")
 	}
 	if !r.tt.Focused("Set location") {
@@ -344,7 +344,7 @@ func TestA11yLocationDialogMarksTheChosenCity(t *testing.T) {
 		t.Errorf("Set location opens a dialog and says so: %+v", n)
 	}
 	r.tt.MustClick("Set location")
-	r.shows("Search cities", "Manchester")
+	r.shows("Location", "Manchester")
 	tr := access.Read(t, r.tt.Tester)
 	var current []string
 	for _, n := range tr.Roles(ui.RoleButton) {

@@ -43,22 +43,37 @@ type settings struct {
 	// seen records the rows built, by ID: the test of the find index
 	// checks that each entry has its row.
 	seen map[string]bool
+	// rows are the rows made now, by ID: Find lands on one of them at
+	// once; one not made yet waits in pending.
+	rows map[string]*rowRef
 	// pending is a Find landing waiting for its row, found the row washed
-	// after one.
+	// after one. giveUp cancels the wait.
 	pending *landing
+	giveUp  func()
 	// wide is whether the section's column has room for a left margin
 	// (marginRoom): groups keep their heading in it, otherwise above
-	// their rows.
+	// their rows. Set as the page's layout is made.
 	wide bool
-	// pageW is the page's own width at the last layout, 0 before the
-	// first: the sidebar takes its share of the window, so the window's
-	// width overstates the room the page has.
-	pageW float32
+	// narrow is whether the page wraps its index above the section (below
+	// 960 DIP of the page's own width); set with wide.
+	narrow bool
 	// ruled is set while the section's masthead rule is the last thing
 	// drawn: the next line is that rule's, and is skipped.
 	ruled bool
 	found found
-	find  findState
+	// foundID is found.id as a signal: the row it names shows the wash.
+	foundID *ui.Signal[string]
+	find    findState
+	// cfgM and capsM are the settings and the capabilities, read once by
+	// the page that is showing and followed by everything it makes.
+	cfgM  *ui.Memo[store.Result[config.Settings]]
+	capsM *ui.Memo[store.Result[services.Capabilities]]
+	// navFocus is the section link a click chose, to give it the focus as
+	// it is made again.
+	navFocus string
+	// win is the window the page was made in, for what a handler or a
+	// timer asks of it.
+	win *ui.Context
 	// lyrics is the lyrics settings last seen, to refetch lyrics when they
 	// change; "" until the first load.
 	lyrics string
@@ -68,9 +83,8 @@ type settings struct {
 	state   map[string]any
 	stateMu sync.Mutex // a fetch goroutine reads a seam through stateOf
 
-	// The page's layout of the last frame (window size, the section's
-	// scroll place).
-	pos ui.ScrollState
+	// pos is the section's scroll place.
+	pos *ui.ScrollState
 }
 
 // New is the settings module.
@@ -107,7 +121,8 @@ func newSettings(env *module.Env, sys systemAPI, plat platformAPI, scrobbler scr
 ) *settings {
 	return &settings{
 		env: env, sys: sys, plat: plat, scrobbler: scrobbler, integrations: integrations, cdm: cdm, updates: updates,
-		clock: time.Now, last: sections[0], seen: map[string]bool{}, state: map[string]any{}, find: findState{focus: focusNone},
+		clock: time.Now, last: sections[0], seen: map[string]bool{}, rows: map[string]*rowRef{}, state: map[string]any{},
+		pos: ui.NewScrollState(), foundID: ui.NewSignal(""), find: newFindState(),
 	}
 }
 

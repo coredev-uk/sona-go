@@ -103,7 +103,7 @@ func (p iaPage) clear() {
 
 // top scrolls the page to its top (Tab scrolls to the control it reaches).
 func (p iaPage) top() {
-	p.r.tt.Scroll(600, 400, 0, -10000)
+	p.r.tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -10000)
 	p.r.tt.Settle()
 }
 
@@ -153,19 +153,18 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	g := iaGest{enter: "n/a", shiftEnter: "n/a", space: "n/a"}
 	p.reset()
 	x, y := at()
-	p.r.tt.ClickAt(x, y)
+	p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = p.fx()
 	p.reset()
 	x, y = at()
-	p.r.tt.ClickAt(x, y)
-	p.r.tt.ClickAt(x, y)
+	clickTimes(p.r.tt, ui.Point{X: x, Y: y}, 2)
 	g.dbl = p.fx()
 	if how != iaPointer {
 		// The keys, on one focus: Enter goes last, for it may open a page.
 		p.reset()
 		if how == iaRow {
 			x, y = at()
-			p.r.tt.ClickAt(x, y)
+			p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 			p.r.tt.Frame()
 			p.r.tt.Frame()
 		} else {
@@ -185,7 +184,7 @@ func (p iaPage) gestures(label string, how int) iaGest {
 	}
 	p.reset()
 	x, y = at()
-	p.r.tt.RightClickAt(x, y)
+	p.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = p.fx()
 	p.reset()
 	return g
@@ -257,7 +256,7 @@ func TestInteractionAlbumByline(t *testing.T) {
 	r := newRig(t, "/album/100", 1132, 1000)
 	r.addCatalog(saltFlats())
 	r.shows("Salt Flats", "Mia Vale")
-	if info, ok := r.tt.Access("Mia Vale"); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed("Mia Vale"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("the byline: role %v (found %v), want a link", info.Role, ok)
 	}
 	const to = "nav /artist/a1"
@@ -276,7 +275,7 @@ func TestInteractionAlbumCompilationArtistColumn(t *testing.T) {
 		p.Tracks[0].Artist, p.Tracks[1].Artist, p.Tracks[2].Artist = "Ana", "Bo", "Cy"
 	}))
 	r.shows("Salt Flats", "Ana", "Bo", "Cy")
-	if info, ok := r.tt.Access("Ana"); !ok || info.Role != ui.RoleLink {
+	if info, ok := r.tt.AccessNamed("Ana"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("an artist in the column: role %v (found %v), want a link", info.Role, ok)
 	}
 	const to = "nav /artist/a1"

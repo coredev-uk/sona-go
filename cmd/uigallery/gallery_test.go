@@ -13,12 +13,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
-	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
 // Every section builds, light and dark, without a panic (a repeated key, an
 // unknown token) and shows its title: a kit PR's section is checked by
-// being registered.
+// being registered. The mode is the gallery's own (its view sets it as it is
+// made, inside its window): a Tester is never torn down, so a mode set from
+// the test, outside any window, would wake the views of the sections before.
 func TestSectionsBuild(t *testing.T) {
 	if len(sections) == 0 {
 		t.Fatal("no sections registered")
@@ -30,15 +31,13 @@ func TestSectionsBuild(t *testing.T) {
 				name += " dark"
 			}
 			t.Run(name, func(t *testing.T) {
-				t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-				g := &gallery{dark: dark, selected: s.name, scale: 1, scrolls: map[string]*ui.ScrollState{}}
+				g := newGallery(slog.New(slog.DiscardHandler), s.name, dark)
 				// Covers load on worker goroutines and come back through the
 				// Poster. The window runs what they post on its main thread;
 				// here nothing runs it, so a section is built with its covers
 				// not yet loaded.
 				g.art = kit.NewArtLoaderFrom(coverSource{}, func(func()) {})
 				t.Cleanup(g.art.Close)
-				g.log = slog.New(slog.DiscardHandler)
 				tt := ui.NewTester(g.view, 1100, 800)
 				tt.Frame()
 				if !tt.HasText(s.name) {
@@ -58,7 +57,7 @@ func TestRegisterRejectsDuplicates(t *testing.T) {
 			t.Fatal("a second section of the same name must panic")
 		}
 	}()
-	register(section{name: sections[0].name, build: func(*ui.Context, *gallery) {}})
+	register(section{name: sections[0].name, build: func(*gallery) {}})
 }
 
 func TestCoverSource(t *testing.T) {

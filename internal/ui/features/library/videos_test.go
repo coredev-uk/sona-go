@@ -73,7 +73,7 @@ func newVideosRig(t *testing.T, videos []services.MusicVideo, canPlay bool, opts
 		plays.playbackAPI = l.play
 		l.play = plays
 		if canPlay {
-			l.env.Players.RegisterVideo(func(services.MusicVideo, *ui.Handle) {})
+			l.env.Players.RegisterVideo(func(services.MusicVideo, ui.Element) {})
 			l.env.Players.Capabilities = func() *services.Capabilities {
 				return &services.Capabilities{Playback: services.PlaybackCapabilities{Video: true}}
 			}
@@ -141,7 +141,7 @@ func TestMusicVideosPlayOnlyWhereVideosPlay(t *testing.T) {
 	if _, ok := r.tt.Find("Play Video 0"); ok {
 		t.Error("a tile has a play control where videos do not play")
 	}
-	if err := r.tt.ClickWith(ui.Cmd, "Video 0"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Video 0"); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.l.videos.cover.Sel.Len(); n != 0 {
@@ -168,7 +168,7 @@ func TestMusicVideosPlayOnlyWhereVideosPlay(t *testing.T) {
 		t.Errorf("playing navigated to %q (the video view is the video page's)", got)
 	}
 	// With a target a tile can be selected.
-	if err := p.tt.ClickWith(ui.Cmd, "Video 2"); err != nil {
+	if err := clickWith(p.tt, ui.Cmd, "Video 2"); err != nil {
 		t.Fatal(err)
 	}
 	if n := p.l.videos.cover.Sel.Len(); n != 1 {
@@ -229,7 +229,7 @@ func TestMusicVideosKeyboardAndSelection(t *testing.T) {
 	r, _ := newVideosRig(t, videoFixtures(9), true)
 	r.tt.Until("the videos", r.tt.Shows("Video 0", "Video 8"))
 	sel := &r.l.videos.cover.Sel
-	if err := r.tt.ClickWith(ui.Cmd, "Video 1"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Video 1"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 1 || r.router.Location() != videosPath {
@@ -267,10 +267,10 @@ func TestMusicVideosKeyboardAndSelection(t *testing.T) {
 		t.Errorf("Shift+Right twice selected %d tiles", sel.Len())
 	}
 	r.tt.Key(0, ui.KeyEscape)
-	if err := r.tt.ClickWith(ui.Cmd, "Video 0"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Video 0"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tt.ClickWith(ui.Shift, "Video 2"); err != nil {
+	if err := clickWith(r.tt, ui.Shift, "Video 2"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 3 || r.router.Location() != videosPath {

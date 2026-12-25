@@ -58,7 +58,7 @@ func artistsStubRig(t *testing.T, s *artistsStub, start string, w, h int) *pageR
 // artistsFilter clicks the filter field, so the keys and the text go there.
 func artistsFilter(t *testing.T, r *pageRig) {
 	t.Helper()
-	r.tt.Until("the filter and the list", r.tt.Shows("Filter artists", "Artists in your library"))
+	r.tt.Until("the filter and the list", r.tt.Shows("Artists in your library"))
 	if err := r.tt.Click("Filter artists"); err != nil {
 		t.Fatal(err)
 	}
@@ -415,6 +415,42 @@ func TestArtistsWithSongsOnlyShowTheirSongs(t *testing.T) {
 	}
 }
 
+// A sync that changes what the library holds of the open artist updates the
+// detail's counts, and leaves the focus where it is: the detail is not made
+// again for a count.
+func TestArtistsDetailKeepsItsFocusWhenTheCountsChange(t *testing.T) {
+	s := artistsSolo()
+	r := artistsStubRig(t, s, artistsAt("r.solo"), 1132, 900)
+	r.tt.Until("the songs", r.tt.Shows("Quiet Song", "Louder Song", "Artist · 2 songs"))
+	if err := r.tt.Click("Louder Song"); err != nil {
+		t.Fatal(err)
+	}
+	focused := func() string {
+		for _, a := range r.tt.AccessAll() {
+			if a.Focused {
+				return a.Name
+			}
+		}
+		return ""
+	}
+	if got := focused(); !strings.HasPrefix(got, "Louder Song") {
+		t.Fatalf("a click on a song focuses %q", got)
+	}
+
+	s.index = []services.ArtistEntry{
+		{ID: "r.solo", Name: "Solo Singer", Songs: 3},
+		{ID: "r.ghost", Name: "Ghost"},
+	}
+	r.l.env.Queries.Invalidate(keyArtistIndex)
+	r.tt.Until("the new count", r.tt.Shows("Artist · 3 songs", "3 songs"))
+	if got := focused(); !strings.HasPrefix(got, "Louder Song") {
+		t.Errorf("the focus went to %q when a count changed", got)
+	}
+	if !r.tt.HasText("Quiet Song") {
+		t.Error("the songs went when a count changed")
+	}
+}
+
 func TestArtistsWithNothingInTheLibrarySaySo(t *testing.T) {
 	r := artistsStubRig(t, artistsSolo(), artistsAt("r.ghost"), 1132, 900)
 	r.tt.Until("the line", r.tt.Shows("Add music by Ghost to collect it here.", "Artist"))
@@ -456,7 +492,7 @@ func artistsSignedIn(r *pageRig, cond func() bool) func() bool {
 func TestArtistsGateSignedOut(t *testing.T) {
 	r := newPageRig(t, artistsPath, 1132, 800, nil, uitest.Empty())
 	r.tt.Until("signed out", r.tt.Shows("Artists", "Sign in to see your artists"))
-	if r.tt.HasText("Filter artists") {
+	if _, ok := r.tt.AccessNamed("Filter artists"); ok {
 		t.Error("the filter shows for a library that cannot be read")
 	}
 }
@@ -527,8 +563,23 @@ func TestArtistsLongListIsVirtualised(t *testing.T) {
 	r.tt.Key(0, ui.KeyHome)
 	r.tt.Until("the first artist", r.tt.Shows("Band 000"))
 	// Wheel scrolling builds the rows it reaches.
-	r.tt.Scroll(100, 400, 0, 6000)
-	r.tt.Until("rows far down", func() bool { return !r.tt.HasText("Band 010") && r.tt.HasText("Band 128") })
+	r.tt.Scroll(ui.Point{X: 100, Y: 400}, 0, 6000)
+	r.tt.Until("rows far down", func() bool { return !r.tt.HasText("Band 010") && r.tt.HasText("Band 130") })
+	// What is built is one run of rows around the view: none of it missing, and
+	// a few dozen rows of the 600.
+	first, last, built := -1, -1, 0
+	for i := range 600 {
+		if r.tt.HasText(fmt.Sprintf("Band %03d, 1 album, 2 songs", i)) { // a row of the list, not the detail
+			if first < 0 {
+				first = i
+			}
+			last = i
+			built++
+		}
+	}
+	if built != last-first+1 || built > 60 {
+		t.Errorf("rows %d to %d built, %d of them: want one short run", first, last, built)
+	}
 }
 
 func TestArtistPortraitTakesTheLargeClassOnAWidePage(t *testing.T) {

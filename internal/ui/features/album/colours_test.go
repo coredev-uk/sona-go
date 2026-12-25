@@ -153,6 +153,7 @@ func TestNarrowLayoutPrintsTheHeadOnTheBand(t *testing.T) {
 
 func TestColoursAreBuiltOncePerCoverAndTheme(t *testing.T) {
 	r := newRig(t, "/album/100", 1132, 900)
+	r.follow = true
 	r.addCatalog(saltFlats(coloured("#8acf00", "#050800")))
 	r.shows("Quiet Records")
 	r.tt.Settle()

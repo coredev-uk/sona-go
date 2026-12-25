@@ -37,3 +37,15 @@ func (l *library) copyLink(kind string, it kit.StateItem) {
 		}
 	})
 }
+
+// shareLink shows the system's share sheet for an item's music.apple.com
+// link, named name; kind is a state kind or "stations". The sheet says what
+// comes of it, so only a failure to show it is told.
+func (l *library) shareLink(kind string, it kit.StateItem, name string) {
+	l.run(i18n.T("Couldn't share the link"), func(context.Context) error {
+		return l.lib.ShareLink(kit.ItemRefOf(kind, it), name)
+	}, nil)
+}
+
+// shares reports whether Share is offered (Capabilities.Share).
+func (l *library) shares() bool { return l.canShare != nil && l.canShare() }

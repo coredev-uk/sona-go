@@ -45,8 +45,8 @@ func pageModule(id string, pages ...pageDef) module.Factory {
 			m.Routes = append(m.Routes, module.Route{
 				Pattern: p.path,
 				Title:   func(*ui.Route) string { return p.title },
-				Build: func(c *ui.Context, _ *ui.Route) {
-					ui.Text(c, "page of "+p.title)
+				Build: func(_ *ui.Route) {
+					ui.Text("page of " + p.title)
 				},
 			})
 			m.Nav = append(m.Nav, module.NavItem{
@@ -73,9 +73,12 @@ func newShellPaints(t *testing.T, o Options, paints *int, f ...module.Factory) (
 	t.Helper()
 	h := uitest.New(t, uitest.Bare()) // the light theme, restored afterwards
 	o.Now = h.Clock.Now
+	if o.Poster == nil {
+		o.Poster = h.Main.Post // the answers of goroutines are run by the tester's frames, as the window's thread runs them
+	}
 	a := newApp(o, f)
 	a.firstPaint = func() { *paints++ }
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	return a, h.Tester(t, a.view, 1132, 800)
 }
@@ -94,7 +97,7 @@ func TestShellShowsTheRegisteredNavEntriesAndNothingElse(t *testing.T) {
 		}
 	}
 	// What no module registered is not there: no Home, Search, Playlists…
-	chrome := []string{"Main", "Back", "Forward", "page of Albums"} // the sidebar's name, the history buttons, the page
+	chrome := []string{"Main", "Back", "Forward", "page of Albums", "Notifications"} // the sidebar's name, the history buttons, the page, the toasts' region
 	for _, text := range tt.Texts() {
 		if !slices.Contains(want, text) && !slices.Contains(chrome, text) {
 			t.Errorf("shell shows %q, which no module registered", text)
@@ -239,6 +242,7 @@ func TestRebindingAppliesLiveAndEnvListsEffectiveKeys(t *testing.T) {
 	next := s.Get()
 	next.Shortcuts = config.Shortcuts{"nav.songs": "Ctrl+K", "shell.sidebar": "none"}
 	a.env.Bus.Emit(services.EventSettingsChanged, next)
+	tt.Drain() // the event reaches the main thread through the Poster
 	if k, _ := keysOfID("nav.songs"); !slices.Equal(k, []string{"Ctrl+K"}) {
 		t.Errorf("rebound keys = %v", k)
 	}
@@ -260,6 +264,7 @@ func TestRebindingAppliesLiveAndEnvListsEffectiveKeys(t *testing.T) {
 	// Back to defaults.
 	next.Shortcuts = config.Shortcuts{}
 	a.env.Bus.Emit(services.EventSettingsChanged, next)
+	tt.Drain()
 	tt.Key(ui.Cmd, ui.KeyB)
 	if tt.HasText("Sona") {
 		t.Error("the default Ctrl+B did not come back")
@@ -267,23 +272,23 @@ func TestRebindingAppliesLiveAndEnvListsEffectiveKeys(t *testing.T) {
 }
 
 func TestSlotsBuildWhenModulesHaveThem(t *testing.T) {
-	open := false
+	open := ui.NewSignal(false)
 	f := func(*module.Env) module.Module {
 		return module.Module{
 			ID: "slots",
 			Slots: module.Slots{
-				Bottom: func(c *ui.Context) { ui.Text(c, "bottom bar") },
-				Aside:  func(c *ui.Context) { ui.Text(c, "aside") },
-				TopBarNotices: func(c *ui.Context, acts []module.Activity) {
-					if len(acts) == 1 && acts[0].Status(c).Shown {
-						ui.Text(c, "bell")
+				Bottom: func() { ui.Text("bottom bar") },
+				Aside:  func() { ui.Text("aside") },
+				TopBarNotices: func(acts []module.Activity) {
+					if len(acts) == 1 && acts[0].Status().Shown {
+						ui.Text("bell")
 					}
 				},
-				Activity:     &module.Activity{Status: func(*ui.Context) module.ActivityStatus { return module.ActivityStatus{Shown: true} }},
-				TopBarSearch: func(c *ui.Context) { ui.Text(c, "search field") },
-				Overlay:      &module.Overlay{Open: func() bool { return open }, Build: func(c *ui.Context) { ui.Text(c, "overlay") }},
+				Activity:     &module.Activity{Status: func() module.ActivityStatus { return module.ActivityStatus{Shown: true} }},
+				TopBarSearch: func() { ui.Text("search field") },
+				Overlay:      &module.Overlay{Open: open.Get, Build: func() { ui.Text("overlay") }},
 			},
-			Routes: []module.Route{{Pattern: "/p", Build: func(c *ui.Context, _ *ui.Route) { ui.Text(c, "page") }}},
+			Routes: []module.Route{{Pattern: "/p", Build: func(_ *ui.Route) { ui.Text("page") }}},
 			Nav:    []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "P" }, To: "/p"}},
 		}
 	}
@@ -297,7 +302,7 @@ func TestSlotsBuildWhenModulesHaveThem(t *testing.T) {
 	if tt.HasText("overlay") {
 		t.Error("a closed overlay shows")
 	}
-	open = true
+	open.Set(true)
 	tt.Frame()
 	if !tt.HasText("overlay") {
 		t.Error("an open overlay does not show")
@@ -364,7 +369,7 @@ func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 // shortcut.
 func TestShortcutsLeaveTextFieldsTheirKeys(t *testing.T) {
 	var plain, chorded int
-	text := ""
+	text := ui.NewSignal("")
 	f := func(*module.Env) module.Module {
 		return module.Module{
 			ID: "keys",
@@ -372,9 +377,9 @@ func TestShortcutsLeaveTextFieldsTheirKeys(t *testing.T) {
 				{ID: "keys.plain", Keys: []string{"S"}, Run: func() { plain++ }},
 				{ID: "keys.chord", Keys: []string{"Ctrl+J"}, Scope: "global", Run: func() { chorded++ }},
 			},
-			Routes: []module.Route{{Pattern: "/p", Build: func(c *ui.Context, _ *ui.Route) {
-				ui.TextInput(c.Key("field"), &text).Label("Field")
-				ui.Button(c, "Elsewhere")
+			Routes: []module.Route{{Pattern: "/p", Build: func(_ *ui.Route) {
+				ui.TextInput(text).Key("field").Label("Field")
+				ui.Button("Elsewhere")
 			}}},
 			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "P" }, To: "/p"}},
 		}
@@ -388,9 +393,11 @@ func TestShortcutsLeaveTextFieldsTheirKeys(t *testing.T) {
 	if err := tt.Click("Field"); err != nil {
 		t.Fatal(err)
 	}
-	tt.TypeKey(0, ui.KeyS, "s")
-	if plain != 1 || text != "s" {
-		t.Errorf("typing S in a text field: shortcut ran %d times, text %q", plain, text)
+	tt.KeyPress(0, ui.KeyS)
+	tt.Type("s")
+	tt.KeyRelease(0, ui.KeyS)
+	if plain != 1 || text.Peek() != "s" {
+		t.Errorf("typing S in a text field: shortcut ran %d times, text %q", plain, text.Peek())
 	}
 	tt.Key(ui.Cmd, ui.KeyJ)
 	if chorded != 1 {
@@ -400,7 +407,7 @@ func TestShortcutsLeaveTextFieldsTheirKeys(t *testing.T) {
 
 func TestNewAppRegistersTheInterfaceFont(t *testing.T) {
 	a := newApp(Options{}, nil)
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	for _, f := range ui.FontFamilies() {
 		if f.Name == theme.FontFamily && f.Registered {
 			return
@@ -412,16 +419,16 @@ func TestNewAppRegistersTheInterfaceFont(t *testing.T) {
 // A closed layer takes no pointer press: a click on the page reaches it
 // (an empty full-window wrapper over the page took every one).
 func TestAClosedLayerDoesNotCoverThePage(t *testing.T) {
-	open := false
+	open := ui.NewSignal(false)
 	clicks := 0
 	f := func(*module.Env) module.Module {
 		return module.Module{
 			ID:    "layered",
-			Slots: module.Slots{Layer: func(c *ui.Context) { ui.Text(c, "layer") }, LayerOpen: func() bool { return open }},
-			Routes: []module.Route{{Pattern: "/p", Build: func(c *ui.Context, _ *ui.Route) {
-				if ui.Button(c, "Press me").Clicked() {
+			Slots: module.Slots{Layer: func() { ui.Text("layer") }, LayerOpen: open.Get},
+			Routes: []module.Route{{Pattern: "/p", Build: func(_ *ui.Route) {
+				ui.Button("Press me").OnClick(func() {
 					clicks++
-				}
+				})
 			}}},
 			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "P" }, To: "/p"}},
 		}
@@ -434,7 +441,7 @@ func TestAClosedLayerDoesNotCoverThePage(t *testing.T) {
 	if clicks != 1 {
 		t.Fatalf("clicks = %d with the layer closed, want 1", clicks)
 	}
-	open = true
+	open.Set(true)
 	tt.Frame()
 	if !tt.HasText("layer") {
 		t.Error("the open layer is not built")
@@ -449,8 +456,8 @@ func TestFirstRunOpensTheSetupRoute(t *testing.T) {
 		return module.Module{
 			ID: "setup",
 			Routes: []module.Route{
-				{Pattern: services.OnboardingRoute, Build: func(c *ui.Context, _ *ui.Route) { opened++ }},
-				{Pattern: "/p", Build: func(c *ui.Context, _ *ui.Route) { ui.Text(c, "page") }},
+				{Pattern: services.OnboardingRoute, Build: func(_ *ui.Route) { opened++ }},
+				{Pattern: "/p", Build: func(_ *ui.Route) { ui.Text("page") }},
 			},
 			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "P" }, To: "/p"}},
 		}
@@ -473,9 +480,24 @@ func TestSettingsChangedKeepsTheSharedSettingsCurrent(t *testing.T) {
 	h := uitest.New(t)
 	// The save applies Reduce effects to the process's theme: put it back.
 	t.Cleanup(func() { theme.SetReduceEffects(false) })
-	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now}, nil)
-	t.Cleanup(a.env.Art.Close)
+	// A page with a button that saves a setting: UpdateSettings runs in a
+	// handler of the window, as a feature's does.
+	save := func(env *module.Env) module.Module {
+		return module.Module{
+			ID: "save",
+			Routes: []module.Route{{Pattern: "/", Build: func(_ *ui.Route) {
+				ui.Button("Save Reduce effects").OnClick(func() {
+					kit.UpdateSettings(env.Queries, h.Core, func(s *config.Settings) { s.ReduceEffects = true })
+				})
+			}}},
+			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "Home" }, To: "/"}},
+		}
+	}
+	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now}, []module.Factory{save})
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
+	tt := h.Tester(t, a.view, 1132, 800)
+	tt.Frame()
 	// The fetch Use starts lands first: its post, arriving after the Set below,
 	// would put Go's settings back over the cache.
 	for deadline := time.Now().Add(hangGuard); !store.UseSettings(a.env.Queries, h.Core).HasData; h.Main.Wait(5 * time.Millisecond) {
@@ -497,7 +519,10 @@ func TestSettingsChangedKeepsTheSharedSettingsCurrent(t *testing.T) {
 		t.Fatalf("the cached settings did not follow: %+v", got.Scrobbling)
 	}
 
-	kit.UpdateSettings(a.env.Queries, h.Core, func(s *config.Settings) { s.ReduceEffects = true })
+	tt.Advance(time.Second)
+	if err := tt.Click("Save Reduce effects"); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
 	deadline := time.Now().Add(hangGuard)
 	for !h.Settings.Get().ReduceEffects && time.Now().Before(deadline) {
 		h.Main.Drain()
@@ -519,7 +544,7 @@ func TestSettingsChangedKeepsTheSharedSettingsCurrent(t *testing.T) {
 func TestNewReleasesHasNoSidebarLinkButItsPageStillOpens(t *testing.T) {
 	h := uitest.New(t)
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now}, []module.Factory{newreleases.New})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	if a.env.NewReleasesShelf == nil {
 		t.Error("the module did not hand For You its shelf")
@@ -579,7 +604,7 @@ func TestPostBeforeTheWindowWaitsForItInsteadOfRunningOnTheCaller(t *testing.T) 
 	h := uitest.New(t)
 	// As New makes it, short of opening the window.
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Now: h.Clock.Now, windowed: true}, nil)
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	var ran []int
 	done := make(chan struct{})
 	go func() {

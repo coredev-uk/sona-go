@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,15 +30,15 @@ type artistApp struct {
 	opened  []string
 }
 
-func (a *artistApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
+func (a *artistApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() {
 		o := ArtistLinksOpts{Static: a.static}
 		if !a.noOpen {
 			o.Open = func(id string) { a.opened = append(a.opened, id) }
 		}
-		ArtistLinks(c.Key("credit"), a.artists, a.text, theme.C("ink-muted"), o)
-		ui.Button(c, "Elsewhere")
+		ArtistLinks(a.artists, a.text, theme.C("ink-muted"), o)
+		ui.Button("Elsewhere")
 	})
 }
 
@@ -176,7 +177,7 @@ func TestArtistLinksWithoutArtistsOrPageIsText(t *testing.T) {
 	} {
 		tt := newArtistApp(t, a)
 		tr := access.Read(t, tt)
-		for _, role := range []ui.Role{ui.RoleLink, ui.RoleMenuButton} {
+		for _, role := range []ui.AccessRole{ui.RoleLink, ui.RoleMenuButton} {
 			if n, ok := tr.Find(role, a.text); ok {
 				t.Errorf("%s: %q is a %v", name, a.text, n.Role)
 			}

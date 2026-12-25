@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -69,6 +70,9 @@ type fieldRig struct {
 	asked []string // the terms the suggestions endpoint answered
 	// toResults counts the frames that asked the page to focus its first result.
 	toResults int
+	// keys are the keys search.focus answers to: followed, as the shell's
+	// settings are.
+	keys *ui.Signal[[]string]
 }
 
 func (r *fieldRig) hintTerms() []string {
@@ -114,20 +118,27 @@ func newFieldRig(t *testing.T, start string, opts ...uitest.Option) *fieldRig {
 		return strings.HasPrefix(p, "/album/") || strings.HasPrefix(p, "/artist/") || strings.HasPrefix(p, "/playlist/") || strings.HasPrefix(p, "/song/")
 	}
 	r.api = services.Service[services.SearchService](r.h.Core)
+	r.keys = ui.NewSignalFunc([]string(nil), slices.Equal)
 	r.bindFocus("/", "Ctrl+F")
 	useQueue(r.h.Env, r.play)
 	r.s = newSearch(r.h.Env, r.api)
-	r.tt = r.h.Tester(t, func(c *ui.Context) {
+	r.tt = r.h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Height(48).FillWidth().Padding(0, 16).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).MinWidth(240).Basis(520).Shrink(1).Grow(0).Children(func() { r.s.field.build(c) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Row().Style(style.Height(48), style.Width(style.Fill), style.Padding(0, 16), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.MinWidth(240), style.Basis(520), style.Shrink(1), style.Grow(0)).Children(func() { r.s.field.build() })
 			})
 			// The page below takes the focus request as the real page does.
-			if r.s.field.takeResultsFocus() {
+			first := true
+			ui.Watch(r.s.field.toResults.Get, func(_, _ int) {
+				if first {
+					first = false
+					return
+				}
 				r.toResults++
-			}
-			ui.Box(c).Grow(1)
+			})
+			ui.Box().Style(style.Grow(1))
 		})
 	}, 900, 520)
 	return r
@@ -221,8 +232,9 @@ func TestFieldPlaceholderFollowsTheScope(t *testing.T) {
 
 // bindFocus sets the keys search.focus answers to (Env.Shortcuts' answer).
 func (r *fieldRig) bindFocus(keys ...string) {
+	r.keys.Set(slices.Clone(keys))
 	r.h.Env.Shortcuts = func() []module.BoundShortcut {
-		return []module.BoundShortcut{{Shortcut: module.Shortcut{ID: "search.focus"}, Keys: keys}}
+		return []module.BoundShortcut{{Shortcut: module.Shortcut{ID: "search.focus"}, Keys: r.keys.Get()}}
 	}
 }
 
@@ -266,38 +278,38 @@ func TestFieldClearEmptiesAndKeepsTheFocus(t *testing.T) {
 	if err := r.tt.Click("Clear search"); err != nil {
 		t.Fatal(err)
 	}
-	if r.s.field.text != "" {
-		t.Errorf("the field holds %q after Clear", r.s.field.text)
+	if r.s.field.text.Peek() != "" {
+		t.Errorf("the field holds %q after Clear", r.s.field.text.Peek())
 	}
 	if !r.tt.Focused("Search") {
 		t.Error("Clear moved the focus out of the field")
 	}
-	if r.s.field.active != -1 {
-		t.Errorf("active = %d after Clear", r.s.field.active)
+	if r.s.field.active.Peek() != -1 {
+		t.Errorf("active = %d after Clear", r.s.field.active.Peek())
 	}
 }
 
 func TestFieldFollowsTheRoute(t *testing.T) {
 	r := newFieldRig(t, "/search?q=blue")
 	r.tt.Frame()
-	if got := r.s.field.text; got != "blue" {
+	if got := r.s.field.text.Peek(); got != "blue" {
 		t.Fatalf("the field opens on %q, want the route's q", got)
 	}
 	// A draft belongs to its location: navigating hands the field back to
 	// the route's q.
 	r.focusField()
 	r.tt.Type(" more")
-	if got := r.s.field.text; got == "blue" {
+	if got := r.s.field.text.Peek(); got == "blue" {
 		t.Fatalf("typing changed nothing: %q", got)
 	}
 	r.router.Push("/search?q=red")
 	r.tt.Frame()
-	if got := r.s.field.text; got != "red" {
+	if got := r.s.field.text.Peek(); got != "red" {
 		t.Errorf("after navigating the field holds %q, want red", got)
 	}
 	r.router.Push("/library/albums")
 	r.tt.Frame()
-	if got := r.s.field.text; got != "" {
+	if got := r.s.field.text.Peek(); got != "" {
 		t.Errorf("off /search the field holds %q, want empty", got)
 	}
 }
@@ -439,7 +451,7 @@ func TestFieldEnterSearchesTheTypedText(t *testing.T) {
 	r.untilRecent("term:Blue")
 	// The route's q is the field's text now.
 	r.tt.Frame()
-	if got := r.s.field.text; got != "Blue" {
+	if got := r.s.field.text.Peek(); got != "Blue" {
 		t.Errorf("the field holds %q", got)
 	}
 }
@@ -487,6 +499,7 @@ func TestFieldEnterReplacesHistoryOnAnEmptySearchPage(t *testing.T) {
 	r.router.Push("/search?q=one")
 	r.tt.Frame()
 	r.focusField()
+	r.tt.Key(ui.Cmd, ui.KeyA) // the draft is the route's "one": replace it
 	r.tt.Type("two")
 	r.key(ui.KeyEnter)
 	if got := r.router.Location(); got != "/search?q=two" {
@@ -504,29 +517,29 @@ func TestFieldKeysMoveThroughTheList(t *testing.T) {
 	r.typeAndWait("blu", "Blue Hour")
 	f := r.s.field
 	// Nothing is active until a key moves there.
-	if f.active != -1 {
-		t.Fatalf("active = %d before any key", f.active)
+	if f.active.Peek() != -1 {
+		t.Fatalf("active = %d before any key", f.active.Peek())
 	}
 	r.key(ui.KeyDown)
-	if f.active != 0 {
-		t.Errorf("Down from the field: active = %d, want 0", f.active)
+	if f.active.Peek() != 0 {
+		t.Errorf("Down from the field: active = %d, want 0", f.active.Peek())
 	}
 	r.key(ui.KeyDown)
-	if f.active != 1 {
-		t.Errorf("Down: active = %d, want 1", f.active)
+	if f.active.Peek() != 1 {
+		t.Errorf("Down: active = %d, want 1", f.active.Peek())
 	}
 	r.key(ui.KeyUp)
 	r.key(ui.KeyUp)
-	if f.active != -1 {
-		t.Errorf("Up past the first returns to the field: active = %d", f.active)
+	if f.active.Peek() != -1 {
+		t.Errorf("Up past the first returns to the field: active = %d", f.active.Peek())
 	}
 	r.key(ui.KeyUp)
-	if f.active != 4 {
-		t.Errorf("Up from the field enters at the last: active = %d, want 4", f.active)
+	if f.active.Peek() != 4 {
+		t.Errorf("Up from the field enters at the last: active = %d, want 4", f.active.Peek())
 	}
 	r.key(ui.KeyDown)
-	if f.active != -1 {
-		t.Errorf("Down past the last returns to the field: active = %d", f.active)
+	if f.active.Peek() != -1 {
+		t.Errorf("Down past the last returns to the field: active = %d", f.active.Peek())
 	}
 	if !r.tt.Focused("Search") {
 		t.Error("the focus left the field while moving")
@@ -593,8 +606,8 @@ func TestFieldDownWithTheListClosedOnSearchMovesIntoTheResults(t *testing.T) {
 	if r2.toResults != 0 {
 		t.Error("Down off /search asked for the results' focus")
 	}
-	if r2.s.field.active != 0 {
-		t.Errorf("Down off /search: active = %d, want the first row", r2.s.field.active)
+	if r2.s.field.active.Peek() != 0 {
+		t.Errorf("Down off /search: active = %d, want the first row", r2.s.field.active.Peek())
 	}
 }
 
@@ -608,7 +621,7 @@ func TestFieldHoverMakesARowActiveAndClickPicksIt(t *testing.T) {
 	}
 	r.tt.Move(box.X+box.W/2, box.Y+box.H/2)
 	r.tt.Move(box.X+box.W/2+1, box.Y+box.H/2)
-	if got := r.s.field.active; got != 1 {
+	if got := r.s.field.active.Peek(); got != 1 {
 		t.Errorf("hovering the second row made %d active", got)
 	}
 	if !r.tt.Focused("Search") {
@@ -827,7 +840,7 @@ func TestFieldFocusShortcutFocusesAndSelectsTheText(t *testing.T) {
 	}
 	// The text is selected: typing replaces it.
 	r.tt.Type("red")
-	if got := r.s.field.text; got != "red" {
+	if got := r.s.field.text.Peek(); got != "red" {
 		t.Errorf("typing after the shortcut gave %q, want the selection replaced", got)
 	}
 }

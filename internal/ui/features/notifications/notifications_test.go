@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
 )
@@ -84,7 +86,7 @@ type rig struct {
 	api  *fakeAPI
 	acts []module.Activity
 	// live is what the test Activity reports.
-	live module.ActivityStatus
+	live *ui.Signal[module.ActivityStatus]
 }
 
 var now = time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)
@@ -96,27 +98,34 @@ func entries() services.Notifications {
 	}}
 }
 
-func newRig(t *testing.T, list services.Notifications) *rig {
+// newRig builds the bell in a window; dark sets the dark mode before the view is made (it reads the theme as it is made).
+func newRig(t *testing.T, list services.Notifications, dark ...bool) *rig {
 	t.Helper()
 	h := uitest.New(t)
-	r := &rig{h: h, api: &fakeAPI{list: list}}
+	if len(dark) > 0 && dark[0] {
+		theme.SetMode(theme.ModeDark)
+		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	}
+	r := &rig{h: h, api: &fakeAPI{list: list}, live: ui.NewSignal(module.ActivityStatus{})}
 	r.api.bus = func(l services.Notifications) { h.Bus.Emit(services.EventNotificationsChanged, l) }
 	f := newFeature(h.Env, r.api)
 	f.now = func() time.Time { return now }
 	m := f.module()
 	m.Init()
 	r.acts = []module.Activity{{
-		Status: func(*ui.Context) module.ActivityStatus { return r.live },
-		Build: func(c *ui.Context) {
-			p := r.live.Progress
-			kit.ActivityRow(c, "test:live", kit.ActivitySpec{Icon: "refresh-cw", Title: "Syncing songs", Count: "812 of 2,040", Progress: &p})
+		Status: func() module.ActivityStatus { return r.live.Get() },
+		Build: func() {
+			kit.ActivityRow("test:live", func() kit.ActivitySpec {
+				p := r.live.Get().Progress
+				return kit.ActivitySpec{Icon: "refresh-cw", Title: "Syncing songs", Count: "812 of 2,040", Progress: &p}
+			})
 		},
-		Foot: func(c *ui.Context) { ui.Text(c, "Synced 2 minutes ago") },
+		Foot: func() { ui.Text("Synced 2 minutes ago") },
 	}}
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		kit.Toaster(c)
-		ui.Row(c).FillWidth().Height(48).Justify(ui.End).PaddingEnd(16).AlignItems(ui.Center).Children(func() {
-			m.Slots.TopBarNotices(c, r.acts)
+	r.tt = h.Tester(t, func() {
+		kit.Toaster()
+		ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Justify(s.End), s.PaddingEnd(16), s.Align(s.Center)).Children(func() {
+			m.Slots.TopBarNotices(r.acts)
 		})
 	}, 480, 640)
 	r.tt.Until("the entries", func() bool {
@@ -200,7 +209,7 @@ func TestLiveRowsAndTheBellsMarks(t *testing.T) {
 	if got := r.bellName(t); got != "Notifications" {
 		t.Fatalf("bell = %q", got)
 	}
-	r.live = module.ActivityStatus{Shown: true, Busy: true, Progress: 0.4, Label: "Syncing songs, 812 of 2,040"}
+	r.live.Set(module.ActivityStatus{Shown: true, Busy: true, Progress: 0.4, Label: "Syncing songs, 812 of 2,040"})
 	r.tt.Drain()
 	if got := r.bellName(t); got != "Notifications; Syncing songs, 812 of 2,040" {
 		t.Errorf("bell while syncing = %q", got)

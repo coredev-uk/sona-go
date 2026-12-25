@@ -1,13 +1,16 @@
 # What Sona needs at run time, shared by both Nix packages (package.nix,
 # built from the checkout, and release.nix, the published release): MyGo
-# loads GTK3, Pango, EGL, epoxy and the tray's appindicator by soname, and
-# GStreamer finds its plugins on GST_PLUGIN_SYSTEM_PATH_1_0, so the wrapper
-# sets both (`wrapProgram $out/bin/sona ${wrapperArgs}`). Nix has no
-# recommends: the tray library and the bad plugins stay in the closure, which
-# installs whole.
+# loads GTK 4 (4.14 or later), Pango, the Vulkan loader, EGL and epoxy by
+# soname, and GStreamer finds its plugins on GST_PLUGIN_SYSTEM_PATH_1_0, so
+# the wrapper sets both (`wrapProgram $out/bin/sona ${wrapperArgs}`). The
+# loader finds the GPU's driver in /run/opengl-driver (on NixOS) like EGL
+# does; with no device MyGo draws on the CPU. The tray is MyGo's own
+# StatusNotifierItem over D-Bus and GTK 4's AT-SPI bridge is D-Bus too: no
+# library for either. Nix has no recommends: the bad plugins stay in the
+# closure, which installs whole.
 {
   lib,
-  gtk3,
+  gtk4,
   glib,
   pango,
   cairo,
@@ -15,10 +18,9 @@
   harfbuzz,
   fontconfig,
   freetype,
+  vulkan-loader,
   libepoxy,
-  at-spi2-core,
   libglvnd,
-  libayatana-appindicator,
   libx11,
   gst_all_1,
   pipewire,
@@ -36,7 +38,7 @@ let
     pipewire
   ];
   uiLibs = [
-    gtk3
+    gtk4
     glib
     pango
     cairo
@@ -44,10 +46,9 @@ let
     harfbuzz
     fontconfig.lib
     freetype
+    vulkan-loader
     libepoxy
-    at-spi2-core
     libglvnd
-    libayatana-appindicator
     libx11
   ];
 in

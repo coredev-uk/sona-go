@@ -32,9 +32,9 @@ func isPlaylist(it kit.Item, id string) bool {
 
 // dropOnPlaylist makes e (a playlist's row, `targetID` its id: "playlist:<id>"
 // or "pin:<id>") a target for adding to the library playlist id; it reports
-// whether a drag that would be taken is over it. A playlist the user cannot
+// a reader of whether a drag that would be taken is over it. A playlist the user cannot
 // edit declines everything.
-func (p *playlists) dropOnPlaylist(e ui.Element, targetID, id, name string, canEdit bool) bool {
+func (p *playlists) dropOnPlaylist(e ui.Element, targetID, id, name string, canEdit bool) func() bool {
 	return kit.DropOn(e, targetID, kit.DropTarget{
 		Accepts: func(d *kit.DragPayload) bool {
 			return canEdit && addable(d) && !slices.ContainsFunc(d.Items, func(it kit.Item) bool { return isPlaylist(it, id) })
@@ -77,12 +77,13 @@ func pinnable(d *kit.DragPayload, pins []services.Pin) []pinChoice {
 }
 
 // dropOnPins makes the Pinned section a target: a drop pins the dragged
-// library items, in order. It reports whether a drag it takes is over it.
-func (p *playlists) dropOnPins(e ui.Element, pins []services.Pin) bool {
+// library items, in order. pins are the pins now. It returns a reader of
+// whether a drag it takes is over it.
+func (p *playlists) dropOnPins(e ui.Element, pins func() []services.Pin) func() bool {
 	return kit.DropOn(e, "pins", kit.DropTarget{
-		Accepts:  func(d *kit.DragPayload) bool { return len(pinnable(d, pins)) > 0 },
+		Accepts:  func(d *kit.DragPayload) bool { return len(pinnable(d, pins())) > 0 },
 		Describe: func(*kit.DragPayload) string { return i18n.T("Pin to sidebar") },
-		Drop:     func(d *kit.DragPayload, _ kit.DragPoint) { p.pinInOrder(pinnable(d, pins)) },
+		Drop:     func(d *kit.DragPayload, _ kit.DragPoint) { p.pinInOrder(pinnable(d, pins())) },
 	})
 }
 
@@ -96,9 +97,9 @@ func (p *playlists) pinInOrder(list []pinChoice) {
 }
 
 // dropOnNewPlaylist makes the "New playlist" row a target: a drop opens the
-// new-playlist dialog holding the items. It reports whether a drag it takes
-// is over it.
-func (p *playlists) dropOnNewPlaylist(e ui.Element) bool {
+// new-playlist dialog holding the items. It returns a reader of whether a drag
+// it takes is over it.
+func (p *playlists) dropOnNewPlaylist(e ui.Element) func() bool {
 	return kit.DropOn(e, "playlist:new", kit.DropTarget{
 		Accepts:  addable,
 		Describe: func(*kit.DragPayload) string { return i18n.T("New playlist") },

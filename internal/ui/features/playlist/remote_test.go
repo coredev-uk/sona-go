@@ -57,7 +57,7 @@ func TestNoCheckForCatalogueOrWhileEditing(t *testing.T) {
 
 	release := make(chan struct{})
 	r = newPageRig(t, "p.2", libraryDetail("p.2", "Mine", threeSongs()...))
-	r.p.edits.serial("p.2", func() (services.PlaylistDetail, error) {
+	r.p.edits.serial("p.2", r.p.env.Post, func() (services.PlaylistDetail, error) {
 		<-release
 		return services.PlaylistDetail{}, nil
 	}, func(services.PlaylistDetail, error, bool) {})

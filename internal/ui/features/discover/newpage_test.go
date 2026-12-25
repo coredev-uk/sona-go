@@ -60,7 +60,7 @@ func firstAt(r *rig, texts ...string) []int {
 func TestNewPageShowsTheHeaderTheFrontPageTheContentsAndTheShelvesInBands(t *testing.T) {
 	r := newRig(t, "/new", withApple(&fakeApple{t: t}), wideWindow(), withSize(1132, 1253))
 	r.tt.Until("the page", r.tt.Shows("On this page", "Best New Songs", "New This Week"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.tt.Drain()
 	for _, w := range []string{"Discover", "Updated just now", "Featured", "A-List Pop", "Songs and Albums", "Radio", "Browse", "Listen to Live Radio Now"} {
 		if !r.tt.HasText(w) {
@@ -79,7 +79,7 @@ func TestNewPageContentsListsTheBandsInOrderWithTheirShelves(t *testing.T) {
 	r := newRig(t, "/new", withAPI(api), withSize(1132, 1253))
 	newPageWith(api, r.h.Clock.Now(), issueSections()...)
 	r.tt.Until("the page", r.tt.Shows("On this page"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.tt.Drain()
 	// The contents' buttons, in order: a band, then its shelves.
 	at := firstAt(r, "On this page", "Songs and Albums", "Recent Releases", "Playlists", "Updated Playlists", "Radio", "Live Radio")
@@ -117,15 +117,15 @@ func TestNewPageContentsJumpToAShelfOrABandAndMoveFocusToIt(t *testing.T) {
 	r := newRig(t, "/new", withAPI(api), withSize(1132, 1000))
 	newPageWith(api, r.h.Clock.Now(), issueSections()...)
 	r.tt.Until("the page", r.tt.Shows("On this page"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	for range 5 {
 		r.tt.Drain()
 	}
 	if len(r.d.newPg.anchors) == 0 {
 		t.Fatal("the page has no places to jump to")
 	}
-	if r.d.newPg.pg.Pos.Y != 0 {
-		t.Fatalf("the page starts scrolled to %v", r.d.newPg.pg.Pos.Y)
+	if r.d.newPg.pg.Pos.Y() != 0 {
+		t.Fatalf("the page starts scrolled to %v", r.d.newPg.pg.Pos.Y())
 	}
 	if err := r.tt.Click("Updated Playlists"); err != nil {
 		t.Fatal(err)
@@ -135,25 +135,26 @@ func TestNewPageContentsJumpToAShelfOrABandAndMoveFocusToIt(t *testing.T) {
 	// The shelf is scrolled to the top (its scroll margin of 24 below it), and the
 	// focus is on its section, which is not a stop of Tab.
 	pos := r.d.newPg.pg.Pos
-	want := min(r.d.newPg.anchors["new:playlists-0"]-24, pos.MaxY)
-	if got := pos.Y; got <= 0 || got < want-1 || got > want+1 {
-		t.Errorf("scrolled to %v, want the shelf's place %v (the page's end is %v)", got, want, pos.MaxY)
+	y, _ := r.d.anchorY("new:playlists-0")
+	want := min(y-24, pos.MaxY())
+	if got := pos.Y(); got <= 0 || got < want-1 || got > want+1 {
+		t.Errorf("scrolled to %v, want the shelf's place %v (the page's end is %v)", got, want, pos.MaxY())
 	}
-	if got := r.d.newPg.focus; got != "new:playlists-0" {
+	if got := r.d.newPg.focus.Peek(); got != "new:playlists-0" {
 		t.Errorf("focus anchor %q", got)
 	}
 	if !r.tt.Focused("Updated Playlists") {
 		t.Errorf("the focus is not on the shelf's section")
 	}
 	// A band's own button goes to its band.
-	r.d.newPg.pg.Pos.Y = 0
+	r.d.newPg.pg.Pos.ScrollTo(0, 0)
 	r.tt.Drain()
 	if err := r.tt.Click("Playlists"); err != nil {
 		t.Fatal(err)
 	}
 	r.tt.Drain()
 	r.tt.Drain()
-	if got := r.d.newPg.focus; got != "new:playlists" {
+	if got := r.d.newPg.focus.Peek(); got != "new:playlists" {
 		t.Errorf("focus anchor %q after the band's button", got)
 	}
 }
@@ -170,7 +171,7 @@ func TestNewPageShelvesLeaveOutWhatTheFrontPageShowsUnlessThatWouldEmptyTheShelf
 		shelfOf("New This Week", "New This Week", dup("3", "Shelf three"), albumItem("30", "Shelf thirty")),
 		shelfOf("Spotlight", "Spotlight", dup("4", "Shelf four")))
 	r.tt.Until("the page", r.tt.Shows("New This Week", "Spotlight"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.tt.Drain()
 	if r.tt.HasText("Shelf three") {
 		t.Error("the shelf repeats a card the front page shows")
@@ -270,6 +271,8 @@ func TestNewPageSeeAllOpensTheSectionsRoom(t *testing.T) {
 	s.Room = "6828645964"
 	newPageWith(api, r.h.Clock.Now(), s)
 	r.tt.Until("the page", r.tt.Shows("Recent Releases", "See all"))
+	r.tt.Drain() // the first frame measures; the next lays out
+	r.tt.Drain()
 	if err := r.tt.Click("See all"); err != nil {
 		t.Fatal(err)
 	}
@@ -365,6 +368,8 @@ func TestNewPageTileOfAnUnportedPageLeadsNowhere(t *testing.T) {
 	r := newRig(t, "/new", withAPI(api), withoutRoutes("/album/{id}"))
 	newPageWith(api, r.h.Clock.Now(), shelfOf("Recent Releases", "Recent Releases", albumItem("20", "An Album")))
 	r.tt.Until("the page", r.tt.Shows("An Album"))
+	r.tt.Drain()
+	r.tt.Drain()
 	_ = r.tt.Click("An Album")
 	r.tt.Drain()
 	if got := r.path(); got != "/new" {
@@ -372,6 +377,8 @@ func TestNewPageTileOfAnUnportedPageLeadsNowhere(t *testing.T) {
 	}
 	r2 := newRig(t, "/new", withAPI(&fakeAPI{pages: map[string]services.EditorialPage{"new": editorial("", "New", shelfOf("Recent Releases", "Recent Releases", albumItem("20", "An Album")))}}))
 	r2.tt.Until("the page", r2.tt.Shows("An Album"))
+	r2.tt.Drain()
+	r2.tt.Drain()
 	if err := r2.tt.Click("An Album"); err != nil {
 		t.Fatal(err)
 	}

@@ -95,7 +95,7 @@ func TestA11yHomeHasNoControlInsideAnotherAndEverySectionIsNamed(t *testing.T) {
 		}
 	}
 	// The refresh control is a button and the lead a link, both beside their play buttons.
-	for role, label := range map[ui.Role]string{
+	for role, label := range map[ui.AccessRole]string{
 		ui.RoleButton: "Refresh", ui.RoleLink: "Lead Album", ui.RoleMenuButton: "More for Lead Album",
 	} {
 		if _, ok := tr.Find(role, label); !ok {
@@ -165,11 +165,11 @@ func TestA11yHomeRowsAreAListOfItemsEachWithItsControlsBesideTheOpener(t *testin
 		t.Error("the list does not say how its rows are used")
 	}
 	row := itemOf(t, tr, picks, "Pick 2")
-	roles := map[string]ui.Role{}
+	roles := map[string]ui.AccessRole{}
 	for _, n := range row {
 		roles[n.Label] = n.Role
 	}
-	want := map[string]ui.Role{"Pick 2": ui.RoleLink, "Play Pick 2": ui.RoleButton, "More for Pick 2": ui.RoleMenuButton}
+	want := map[string]ui.AccessRole{"Pick 2": ui.RoleLink, "Play Pick 2": ui.RoleButton, "More for Pick 2": ui.RoleMenuButton}
 	for label, role := range want {
 		if roles[label] != role {
 			t.Errorf("row of Pick 2: %q is %v, want %v; row %v", label, roles[label], role, row)
@@ -344,9 +344,8 @@ func TestA11yShelfPageIsALabelledGridUnderItsHeadingAndLoadsAsAStatus(t *testing
 }
 
 func TestA11yEscapeClosesARowsMenuAndTheFocusReturnsToTheRow(t *testing.T) {
-	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600)
 	var ran []string
-	registerStationActions(r, &ran)
+	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600, func(r *rowsRig) { registerStationActions(r, &ran) })
 	r.tt.Frame()
 	r.key(ui.KeyTab)
 	r.key(ui.KeyDown)

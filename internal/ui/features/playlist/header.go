@@ -2,8 +2,10 @@ package playlist
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -74,121 +76,136 @@ func (p *playlists) ledger(d services.PlaylistDetail, collab *services.PlaylistC
 	return append(cells, stamps...)
 }
 
-// ledgerStrip draws the cells in one row, a hairline between each.
-func ledgerStrip(c *ui.Context, cells []ledgerCell) {
+// ledgerStrip makes the cells in one row, a hairline between each; the cells
+// follow.
+func ledgerStrip(cells func() []ledgerCell) {
 	tk := theme.Current()
 	sub := tk.Type["sub"]
-	ui.Row(c.Key("ledger")).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-		for i, cell := range cells {
-			if i > 0 {
-				ui.Box(c.Key("rule-" + strconv.Itoa(i))).Width(1).Height(14).Shrink(0).Background(theme.C("control-line")).Role(ui.RoleNone)
+	ui.Row().Key("ledger").Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(12)).Children(func() {
+		ui.Dynamic(func() {
+			for i, cell := range cells() {
+				if i > 0 {
+					ui.Box().Key("rule-"+strconv.Itoa(i)).Style(style.Width(1), style.Height(14), style.NoShrink(true), style.Background(theme.C("control-line"))).Role(ui.RoleNone)
+				}
+				col := theme.C("ink-muted")
+				if cell.lead {
+					col = theme.C("ink")
+				}
+				e := theme.Tabular(cell.text, sub.Size).Key("cell-"+strconv.Itoa(i)).Style(style.FontSize(sub.Size), style.FixedLineHeight(sub.LineHeight),
+					style.TextColor(col), style.SingleLine(true), style.Shrink(0))
+				if cell.lead {
+					e.Style(style.FontWeight(600))
+				}
+				if cell.detail != "" {
+					e.Style(style.PaddingX(2), style.Radius(tk.Radius["sm"])).TabStop(true)
+					kit.Tooltip(e, cell.detail)
+				}
 			}
-			col := theme.C("ink-muted")
-			if cell.lead {
-				col = theme.C("ink")
-			}
-			e := theme.Tabular(c.Key("cell-"+strconv.Itoa(i)), cell.text).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-				TextColor(col).SingleLine().Shrink(0)
-			if cell.lead {
-				e.FontWeight(600)
-			}
-			if cell.detail != "" {
-				e.PaddingX(2).Radius(tk.Radius["sm"]).TabStop(true)
-				kit.Tooltip(c, e, cell.detail)
-			}
-		}
+		})
 	})
 }
 
 // header is the page's head: on a wash of the cover's colour, the cover
 // beside the title, byline and description with the actions along the
 // cover's bottom edge, and under both the ledger strip, with the song
-// finder (find, when the page has one) at its right end. It bleeds to the
-// content edges by the page's gutter.
-func (p *playlists) header(c *ui.Context, d services.PlaylistDetail, byline func(), cells []ledgerCell, actions func(head ui.Element), find func()) {
+// finder at its right end while the page has one. It bleeds to the content
+// edges by the page's gutter.
+func (p *playlists) header(pg *page, menus *kit.ActionMenus) {
 	tk := theme.Current()
-	ww, _ := c.Size()
-	gutter, art := tk.Metric["gutter"], headArt(ww)
-	if ww < kit.PageNarrow {
-		gutter = tk.Metric["gutter-narrow"]
+	win := ui.Current().Size()
+	gutter := func() float32 {
+		if win.Get().Width < kit.PageNarrow {
+			return tk.Metric["gutter-narrow"]
+		}
+		return tk.Metric["gutter"]
 	}
-	pl, hd := d.Playlist, d.Header
-	var colour string
-	if len(hd.Colors) > 0 {
-		colour = hd.Colors[0]
+	art := func() float32 { return headArt(win.Get().Width) }
+	d := pg.d
+	colour := func() string {
+		if hd := d.Get().Header; len(hd.Colors) > 0 {
+			return hd.Colors[0]
+		}
+		return ""
 	}
+	hasDescription := ui.NewMemo(func() bool { return d.Get().Playlist.Description != "" })
 	body := func() {
-		head := ui.Row(c.Key("row")).FillWidth().Gap(32).AlignItems(ui.Stretch)
+		head := ui.Row().Key("row").Style(style.Width(style.Fill), style.Gap(32), style.Align(style.Stretch))
 		head.Children(func() {
-			if hd.Motion != "" {
-				kit.MotionCover(c, p.env.Motion, p.env.Art, pl.Art.Large, hd.Motion, art, kit.MotionOpts{VideoSize: headCoverLarge})
-			} else {
-				kit.Artwork(c, p.env.Art, pl.Art.Large, art, kit.ArtOpts{Edge: true})
+			type coverKey struct {
+				art, motion string
+				size        float32
 			}
-			ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Justify(ui.SpaceBetween).Gap(16).Children(func() {
-				ui.Column(c.Key("titles")).MinWidth(0).Children(func() {
-					t := tk.Type["display"]
-					ui.Text(c, pl.Name).FontSize(t.Size).FixedLineHeight(t.LineHeight).FontWeight(int(t.Weight)).LetterSpacing(t.Tracking).
-						TextColor(theme.C("ink")).MaxLines(2).Role(ui.RoleHeading).Level(1)
-					if byline != nil {
-						ui.Row(c.Key("byline")).Margin(6, 0, 0, 0).MinWidth(0).TextColor(theme.C("ink")).FontSize(tk.Type["heading"].Size).
-							FontWeight(500).Children(byline)
-					}
-					if pl.Description != "" {
-						s := tk.Type["secondary"]
-						ui.Text(c, pl.Description).FontSize(s.Size).FixedLineHeight(s.LineHeight).
-							TextColor(theme.C("ink-muted")).MaxLines(2).MaxWidth(560).Margin(10, 0, 0, 0)
-					}
+			ui.DynamicOn(func() coverKey {
+				return coverKey{d.Get().Playlist.Art.Large, d.Get().Header.Motion, art()}
+			}, func(k coverKey) {
+				if k.motion != "" {
+					kit.MotionCover(p.env.Motion, p.env.Art, k.art, k.motion, k.size, kit.MotionOpts{VideoSize: headCoverLarge})
+				} else {
+					kit.Artwork(p.env.Art, k.art, k.size, kit.ArtOpts{Edge: true})
+				}
+			})
+			ui.Column().Key("text").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.SpaceBetween), style.Gap(16)).Children(func() {
+				ui.Column().Key("titles").Style(style.MinWidth(0)).Children(func() {
+					ui.Text(func() string { return d.Get().Playlist.Name }).Style(theme.Type("display"), style.TextColor(theme.C("ink")), style.MaxLines(2)).Role(ui.RoleHeading).Level(1)
+					p.bylineRow(pg)
+					ui.Show(hasDescription, func() {
+						ui.Text(func() string { return d.Get().Playlist.Description }).Style(theme.Type("secondary"), style.TextColor(theme.C("ink-muted")), style.MaxLines(2), style.MaxWidth(560), style.Margin(10, 0, 0, 0))
+					})
 				})
-				ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Children(func() { actions(head) })
+				ui.Row().Key("actions").Style(style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() { p.headerActions(pg, head, menus) })
 			})
 		})
-		ui.Row(c.Key("band")).FillWidth().MinHeight(headBandH).Margin(24, 0, 0, 0).Gap(16).Wrap().AlignItems(ui.Center).Children(func() {
-			ledgerStrip(c, cells)
-			if find != nil {
-				find()
-			}
+		ui.Row().Key("band").Style(style.Width(style.Fill), style.MinHeight(headBandH), style.Margin(24, 0, 0, 0), style.Gap(16), style.Wrap(true), style.Align(style.Center)).Children(func() {
+			ledgerStrip(pg.ledgerCells.Get)
+			ui.Show(pg.finding, func() { p.songFinder(pg) })
 		})
 	}
-	kit.Backdrop(c.Key("wash"), p.env.Art, kit.BackdropOpts{Src: hd.Backdrop, Color: colour, Tone: kit.ToneGround}, func() {
-		ui.Column(c).FillWidth().Padding(32, gutter, 4, gutter).Children(body)
-	}).AlignSelf(ui.Stretch).Shrink(0).Margin(-28, -gutter, 4, -gutter)
+	wash := kit.Backdrop(p.env.Art, kit.BackdropOpts{Src: func() string { return d.Get().Header.Backdrop }, Color: colour, Tone: kit.ToneGround}, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
+			g := gutter()
+			return style.Padding(32, g, 4, g)
+		})).Children(body)
+	})
+	wash.Key("wash").Style(style.AlignSelf(style.Stretch), style.NoShrink(true), style.Dynamic(func() style.Attr {
+		g := gutter()
+		return style.Margin(-28, -g, 4, -g)
+	}))
 }
 
 // pageSkeleton is the loading page at the real layout: the cover, the title,
 // the byline and the actions, the ledger strip, and the rows of the list.
-func (p *playlists) pageSkeleton(c *ui.Context) {
+func (p *playlists) pageSkeleton() {
 	tk := theme.Current()
-	ww, _ := c.Size()
-	art := headArt(ww)
+	win := ui.Current().Size()
+	art := func() float32 { return headArt(win.Get().Width) }
 	hover := theme.C("hover")
 	r := tk.Radius["sm"]
 	bar := func(w, h float32) ui.Element {
-		return ui.Box(c).Width(w).Height(h).Shrink(0).Radius(r).Background(hover)
+		return ui.Box().Style(style.Width(w), style.Height(h), style.NoShrink(true), style.Radius(r), style.Background(hover))
 	}
-	ui.Column(c).FillWidth().Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-		ui.Row(c.Key("row")).FillWidth().Gap(32).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Size(art, art).Shrink(0).Radius(r).Background(hover)
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.SpaceBetween).Children(func() {
-				ui.Column(c).Children(func() {
-					ui.Box(c).Height(32).WidthPercent(40).Radius(r).Background(hover)
-					ui.Box(c).Height(16).WidthPercent(22).Radius(r).Background(hover).Margin(14, 0, 0, 0)
+	ui.Column().Style(style.Width(style.Fill)).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+		ui.Row().Key("row").Style(style.Width(style.Fill), style.Gap(32), style.Align(style.Stretch)).Children(func() {
+			ui.Box().Style(style.Width(art), style.Height(art), style.NoShrink(true), style.Radius(r), style.Background(hover))
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.SpaceBetween)).Children(func() {
+				ui.Column().Children(func() {
+					ui.Box().Style(style.Height(32), style.Width(style.Percent(40)), style.Radius(r), style.Background(hover))
+					ui.Box().Style(style.Height(16), style.Width(style.Percent(22)), style.Radius(r), style.Background(hover), style.Margin(14, 0, 0, 0))
 				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(40, 40).Radius(tk.Radius["full"]).Background(hover)
-					ui.Box(c).Size(96, 32).Radius(tk.Radius["md"]).Background(hover)
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(40), style.Height(40), style.Radius(tk.Radius["full"]), style.Background(hover))
+					ui.Box().Style(style.Width(96), style.Height(32), style.Radius(tk.Radius["md"]), style.Background(hover))
 				})
 			})
 		})
-		ui.Row(c.Key("band")).Height(headBandH).Margin(24, 0, 12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key("band").Style(style.Height(headBandH), style.Margin(24, 0, 12, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 			for _, w := range []float32{72, 56, 56, 112} {
 				bar(w, 14)
 			}
 		})
 		for i := range 8 {
-			ui.Row(c.Key("skel-" + strconv.Itoa(i))).FillWidth().Height(kit.TrackRowHeight).PaddingX(8).Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key("skel-"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Height(kit.TrackRowHeight), style.Padding(0, 8, 0, 8), style.Gap(16), style.Align(style.Center)).Children(func() {
 				bar(20, 12)
-				ui.Box(c).Height(14).WidthPercent(float32(30 + (i*17)%30)).Radius(r).Background(hover)
+				ui.Box().Style(style.Height(14), style.Width(style.Percent(float32(30+(i*17)%30))), style.Radius(r), style.Background(hover))
 			})
 		}
 	})
@@ -196,9 +213,12 @@ func (p *playlists) pageSkeleton(c *ui.Context) {
 
 // emptyBlock is a list with nothing in it: a title and a sentence, flush
 // with the page's left edge.
-func emptyBlock(c *ui.Context, title, text string) {
-	ui.Column(c.Key("empty")).FillWidth().Gap(4).Padding(12, 0, 8, 0).Children(func() {
-		theme.Text(c, title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-		theme.Text(c, text, "body").TextColor(theme.C("ink-muted")).MaxWidth(480)
+func emptyBlock(title, text string) {
+	ui.Column().Key("empty").Style(style.Width(style.Fill), style.Gap(4), style.Padding(12, 0, 8, 0)).Children(func() {
+		theme.Text(title, "heading").Style(style.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(2)
+		theme.Text(text, "body").Style(style.TextColor(theme.C("ink-muted")), style.MaxWidth(480))
 	})
 }
+
+// trimmed reports whether s holds more than blanks.
+func trimmed(s string) bool { return strings.TrimSpace(s) != "" }

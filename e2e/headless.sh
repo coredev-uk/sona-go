@@ -11,8 +11,9 @@
 #     and XDG_RUNTIME_DIR under one temporary directory (removed afterwards;
 #     the Go build and module caches are kept where they were);
 #   - a session bus of its own (dbus-run-session), with the AT-SPI bus on it
-#     (at-spi-bus-launcher), so GTK's accessibility bridge starts and a
-#     client can read the app's accessibility tree;
+#     (at-spi-bus-launcher and at-spi2-registryd), and GTK_A11Y=atspi, so
+#     GTK 4's accessibility bridge registers the app there and a client can
+#     read its accessibility tree;
 #   - the desktop portals stubbed: MyGo asks the Settings portal for the
 #     colour scheme and waits ~12 s for a service that never starts in a bare
 #     session. A stub answers at once;
@@ -142,12 +143,23 @@ export XDG_STATE_HOME=$HEADLESS_ROOT/state
 export XDG_CACHE_HOME=$HEADLESS_ROOT/cache
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
 chmod 700 "$XDG_RUNTIME_DIR"
-# Nothing of the host's desktop may leak in.
-unset DBUS_SESSION_BUS_ADDRESS DISPLAY SWAYSOCK WAYLAND_SOCKET I3SOCK
+# Nothing of the host's desktop may leak in: not its session, nor its GTK
+# settings (a theme, modules).
+unset DBUS_SESSION_BUS_ADDRESS DISPLAY SWAYSOCK WAYLAND_SOCKET I3SOCK GTK_THEME GTK_MODULES
 export XDG_SESSION_TYPE=wayland
-export NO_AT_BRIDGE=0
+# GTK 4 bridges its accessibility tree to AT-SPI itself (no ATK bridge, so no
+# NO_AT_BRIDGE) unless GTK_A11Y says otherwise: some desktops set GTK_A11Y=none
+# in every session, and then not even the application appears on the
+# accessibility bus.
+export GTK_A11Y=atspi
 export GTK_USE_PORTAL=0
 export SONA_PRIVATE=1
+# The session has no GPU: the CI image installs the Vulkan loader but no Vulkan
+# driver (build/ci/Containerfile), and sway's pixman renderer takes no GPU
+# buffers on any host. MyGo draws on GSK's Cairo renderer, as it would find on
+# its own in the image; naming it keeps a machine with a GPU (devenv) from
+# choosing Vulkan. MYGO_GPU=1 in the caller's environment still wins.
+export MYGO_GPU=${MYGO_GPU:-0}
 
 cat >"$HEADLESS_ROOT/sway.conf" <<'EOF'
 default_border none

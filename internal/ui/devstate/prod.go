@@ -26,7 +26,7 @@ func SetLocation(func() string) {}
 
 // Scroll keeps the scroll offset of the page being built across restarts.
 // Call it in the page's view, before the container that tracks s.
-func Scroll(*ui.Context, *ui.ScrollState) {}
+func Scroll(*ui.ScrollState) {}
 
 // Flag keeps *p (an open overlay, an aside) across restarts under name.
 // Call it when the module initialises.

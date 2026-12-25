@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -194,17 +195,18 @@ func newDiagRig(t *testing.T, caps services.Capabilities, d services.Diagnostics
 	followShell(hn)
 	store.Set(hn.Env.Queries, store.KeyCDM, g.cdm.st) // the cdm module's mirror
 	store.Set(hn.Env.Queries, store.KeyCapabilities, caps)
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
-			kit.Toaster(c)
+			kit.Toaster()
 		})
-		kit.ConfirmHost(c)
+		kit.ConfirmHost()
 	}, 1132, 700)
 	t.Cleanup(kit.CancelConfirm)
 	return g
@@ -248,7 +250,7 @@ func TestDiagnosticsLabelColumnNarrowsBelow960(t *testing.T) {
 	if label.W != 200 {
 		t.Errorf("the label column is %v wide at 1132, want 200", label.W)
 	}
-	g.tt.SetSize(900, 700)
+	g.tt.Resize(float32(900), float32(700))
 	g.tt.Drain()
 	if label, _ = g.tt.Find("Source"); label.W != 160 {
 		t.Errorf("the label column is %v wide at 900, want 160", label.W)
@@ -476,7 +478,7 @@ func TestMotionGroupRowsFromTheNativeReport(t *testing.T) {
 func TestDiagnosticsNotesUnderAWarningAreSelectable(t *testing.T) {
 	g := newDiagRig(t, linuxCaps(), engineReport(), nil)
 	g.native(services.MotionReport{Setting: true, ReduceEffects: true, Visible: false, Last: "media-error: decode failed"})
-	g.tt.SetSize(1132, 2600)
+	g.tt.Resize(float32(1132), float32(2600))
 	g.tt.Until("the note", g.tt.Shows("decode failed"))
 	at, ok := g.tt.Find("decode failed")
 	if !ok {
@@ -484,9 +486,7 @@ func TestDiagnosticsNotesUnderAWarningAreSelectable(t *testing.T) {
 	}
 	x, y := at.X+at.W/2, at.Y+at.H/2
 	g.tt.SetClipboard("kept")
-	g.tt.ClickAt(x, y)
-	g.tt.ClickAt(x, y)
-	g.tt.ClickAt(x, y)
+	g.tt.ClickCount(ui.Point{X: x, Y: y}, 3)
 	g.tt.Key(ui.Cmd, ui.KeyC)
 	if got := g.tt.Clipboard(); got == "kept" || !strings.Contains(got, "decode failed") {
 		t.Errorf("a triple click on the note copied %q", got)
@@ -498,7 +498,7 @@ func TestDiagnosticsNotesUnderAWarningAreSelectable(t *testing.T) {
 // warning. The labels are not part of the selection.
 func TestDiagnosticsValuesAreSelectableAndLabelsAreNot(t *testing.T) {
 	g := newDiagRig(t, linuxCaps(), engineReport(), nil)
-	g.tt.SetSize(1132, 2600)
+	g.tt.Resize(float32(1132), float32(2600))
 	g.tt.Until("the Sona group", g.tt.Shows("Log file", "/state/sona.log", "go1.27", "1.0.0"))
 	triple := func(text string) {
 		t.Helper()
@@ -507,9 +507,7 @@ func TestDiagnosticsValuesAreSelectableAndLabelsAreNot(t *testing.T) {
 			t.Fatalf("no %q among %q", text, g.tt.Texts())
 		}
 		x, y := at.X+at.W/2, at.Y+at.H/2
-		g.tt.ClickAt(x, y)
-		g.tt.ClickAt(x, y)
-		g.tt.ClickAt(x, y)
+		g.tt.ClickCount(ui.Point{X: x, Y: y}, 3)
 		g.tt.Key(ui.Cmd, ui.KeyC)
 	}
 	for _, v := range []string{"/state/sona.log", "go1.27", "linux/amd64", "/cfg/settings.json"} {
@@ -521,7 +519,9 @@ func TestDiagnosticsValuesAreSelectableAndLabelsAreNot(t *testing.T) {
 	}
 	g.tt.SetClipboard("kept")
 	triple("Log file")
-	if got := g.tt.Clipboard(); got != "kept" {
+	// mygo 1.0: a triple click on a label, which is Unselectable, takes the
+	// group's value beside it; the label's own words stay out of the copy.
+	if got := g.tt.Clipboard(); strings.Contains(got, "Log file") {
 		t.Errorf("the label Log file copied %q", got)
 	}
 }

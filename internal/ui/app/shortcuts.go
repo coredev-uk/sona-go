@@ -10,6 +10,7 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
 // A chord is a key with exact modifiers, written as v0.2.0 wrote them
@@ -102,6 +103,10 @@ type dispatcher struct {
 	list      []bound
 	listed    []module.BoundShortcut // what Env.Shortcuts returns, built on rebind
 	chords    []chord                // distinct, in registration order
+	// rev counts the rebindings and ver wakes attach, which makes the
+	// window's shortcuts again for the chords now bound.
+	rev uint64
+	ver store.Version
 	// slash is "?" where MyGo gives it no Key (GTK, AppKit): the elements
 	// the dispatcher runs for observe their input with it (view), and a
 	// press it saw is the chord Shift+/.
@@ -113,12 +118,20 @@ var shiftSlash = chord{ui.Shift, ui.KeySlash}
 
 func newDispatcher(list []module.Shortcut, overrides config.Shortcuts) *dispatcher {
 	d := &dispatcher{shortcuts: list}
-	d.rebind(overrides)
+	d.slash.Do = func() { d.run(shiftSlash) }
+	d.set(overrides)
 	return d
 }
 
 // rebind applies the user's bindings (a settings change applies at once).
+// Main thread, in a handler or a posted function.
 func (d *dispatcher) rebind(overrides config.Shortcuts) {
+	d.set(overrides)
+	d.rev++
+	d.ver.Bump()
+}
+
+func (d *dispatcher) set(overrides config.Shortcuts) {
 	d.overrides = overrides
 	d.list, d.chords = d.list[:0], d.chords[:0]
 	d.listed = make([]module.BoundShortcut, 0, len(d.shortcuts))
@@ -138,26 +151,61 @@ func (d *dispatcher) rebind(overrides config.Shortcuts) {
 // (Env.Shortcuts).
 func (d *dispatcher) bindings() []module.BoundShortcut { return d.listed }
 
-// dispatch asks MyGo, each frame, for every chord, and runs the first
-// shortcut allowed for one that was pressed. A shortcut that is
-// Unavailable takes the key too, but only says why. A "?" that came with
-// no Key (kit.ShiftSlash) is Shift+/ pressed, unless a text field has the
-// focus or the focused element took it.
-func (d *dispatcher) dispatch(c *ui.Context) {
-	slash := d.slash.Take(c)
-	for _, ch := range d.chords {
-		if !c.Shortcut(ch.mods, ch.key) && (!slash || ch != shiftSlash) {
+// revision is the count of rebindings, followed.
+func (d *dispatcher) revision() uint64 {
+	d.ver.Track()
+	return d.rev
+}
+
+// attach makes the window's shortcuts: one for every chord bound, for as
+// long as the component making them lasts, and again when a rebinding
+// changes the chords. A modal layer holds the shortcuts made outside it, so
+// it makes them again inside (view).
+func (d *dispatcher) attach() {
+	ui.DynamicOn(d.revision, func(uint64) {
+		for _, ch := range d.chords {
+			ui.Shortcut(ch.mods, ch.key, func() { d.run(ch) })
+		}
+	})
+}
+
+// run runs the first shortcut allowed for a chord that was pressed. A
+// shortcut that is Unavailable takes the key too, but only says why. A "?"
+// that came with no Key (kit.ShiftSlash) is Shift+/ pressed, unless a text
+// field has the focus or the focused element took it. A key held down sends
+// its auto-repeat on: only a shortcut with Repeat steps with it (seek,
+// volume); for the others the key is taken and nothing runs, so holding
+// Space does not pause and resume playback in turn.
+func (d *dispatcher) run(ch chord) {
+	if typesText(ch) && ui.Current().FocusTakesText() {
+		return // a letter, a digit or a mark is the field's text, not a command
+	}
+	for i := range d.list {
+		s := &d.list[i]
+		if !slices.Contains(s.chords, ch) || !allowed(s.Shortcut) {
 			continue
 		}
-		for i := range d.list {
-			s := &d.list[i]
-			if !slices.Contains(s.chords, ch) || !allowed(s.Shortcut) {
-				continue
-			}
+		if s.Repeat || !ui.Current().ShortcutRepeated() {
 			invoke(s.Shortcut)
-			break
 		}
+		return
 	}
+}
+
+// typesText reports whether a chord is a key that types a character (a
+// letter, a digit, a mark or Space, with Shift at most): where a text field
+// has the focus it is the field's, and the web's guard of single-key
+// shortcuts holds it back.
+func typesText(ch chord) bool {
+	if ch.mods&^ui.Shift != 0 {
+		return false
+	}
+	switch ch.key {
+	case ui.KeySpace, ui.KeyMinus, ui.KeyEqual, ui.KeyComma, ui.KeyPeriod, ui.KeySlash, ui.KeySemicolon, ui.KeyQuote,
+		ui.KeyBracketLeft, ui.KeyBracketRight, ui.KeyBackslash, ui.KeyBackquote:
+		return true
+	}
+	return ch.key >= ui.Key0 && ch.key <= ui.Key9 || ch.key >= ui.KeyA && ch.key <= ui.KeyZ
 }
 
 // invoke runs a shortcut that is allowed, as a key and the menu bar do

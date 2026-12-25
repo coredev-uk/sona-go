@@ -13,22 +13,21 @@ import (
 // (Open), the view closes itself (Close), and the shell keeps the window
 // behind it inert while it is open.
 //
-// Main thread only: it is read while a view builds and written by what the
-// user did (a click, a key), never from a goroutine.
+// IsOpen is followed (Version). Main thread only: it is read by bindings
+// and written by what the user did (a click, a key), never from a goroutine.
 type VideoView struct {
 	frames media.FrameSource
 	win    *Window
 	open   bool
+	ver    Version
 
 	// ours: the view put the window in full screen, so closing it leaves
 	// again; a full screen the user entered elsewhere is left alone.
 	ours bool
 
 	// opener is the control that opened the view, which the focus goes back
-	// to when it closes; nil: none known. restoring is the one a return was
-	// asked of and that is not answered yet.
-	opener    *ui.Handle
-	restoring *ui.Handle
+	// to when it closes; the zero Element: none known.
+	opener ui.Element
 }
 
 // NewVideoView is a VideoView, closed, whose pictures come from frames (nil:
@@ -45,42 +44,54 @@ func NewVideoView(frames media.FrameSource, win *Window) *VideoView {
 func (v *VideoView) Frames() media.FrameSource { return v.frames }
 
 // Open shows the video view. Nothing is known of what opened it, so closing
-// it leaves the focus with the page (see ReturnFocus).
-func (v *VideoView) Open() {
-	if !v.open {
-		v.opener = nil
+// it leaves the focus with the page.
+func (v *VideoView) Open() { v.OpenFrom(ui.Element{}) }
+
+// OpenFrom shows the video view, opened by the control opener (kept with
+// Element.Ref): closing the view, however it closes, puts the focus back on
+// that control if it is still there (v0.2.0's useReturnFocus). A view that
+// is already open keeps the opener it has.
+func (v *VideoView) OpenFrom(opener ui.Element) {
+	if v.open {
+		return
 	}
+	v.opener = opener
 	v.open = true
+	v.ver.Bump()
 }
 
-// OpenFrom shows the video view, opened by the control bound to opener
-// (Element.Bind): closing the view, however it closes, puts the focus back on
-// that control (v0.2.0's useReturnFocus). A view that is already open keeps
-// the opener it has.
-func (v *VideoView) OpenFrom(opener *ui.Handle) {
-	if !v.open {
-		v.opener = opener
-	}
-	v.open = true
-}
-
-// Close hides the video view, and leaves full screen if the view entered it.
+// Close hides the video view, leaves full screen if the view entered it, and
+// gives the focus back to the control that opened it. With no opener, or one
+// that is gone, nothing is focused and Tab starts at the page.
 func (v *VideoView) Close() {
 	if !v.open && !v.ours {
 		return
 	}
+	wasOpen := v.open
 	v.open = false
 	if v.ours {
 		v.SetFullscreen(false)
 	}
+	v.ver.Bump()
+	if !wasOpen {
+		return
+	}
+	opener := v.opener
+	v.opener = ui.Element{}
+	if opener.Valid() {
+		// The layer goes, and the window behind it takes input again, as
+		// the write applies: then the control can take the focus.
+		ui.Flush()
+		opener.Focus()
+	}
 }
 
 // Toggle opens the view, or closes it when it is open.
-func (v *VideoView) Toggle() { v.ToggleFrom(nil) }
+func (v *VideoView) Toggle() { v.ToggleFrom(ui.Element{}) }
 
-// ToggleFrom opens the view from the control bound to opener, or closes it
-// when it is open (see OpenFrom).
-func (v *VideoView) ToggleFrom(opener *ui.Handle) {
+// ToggleFrom opens the view from the control opener, or closes it when it is
+// open (see OpenFrom).
+func (v *VideoView) ToggleFrom(opener ui.Element) {
 	if v.open {
 		v.Close()
 		return
@@ -88,32 +99,14 @@ func (v *VideoView) ToggleFrom(opener *ui.Handle) {
 	v.OpenFrom(opener)
 }
 
-// ReturnFocus is the view's layer's to call in every frame it builds while
-// the view is closed. The first call after the view closed asks for the
-// focus on the control that opened it (Handle.Focus: MyGo gives it at the
-// end of that frame, to the control as built in that frame). The next call
-// takes the request back, so a control that was not built then (it is gone)
-// never takes the focus when it comes back much later. With no opener, or
-// none left, nothing is focused and Tab starts at the page. It reports
-// whether it asked for a focus.
-func (v *VideoView) ReturnFocus(c *ui.Context) bool {
-	if v.restoring != nil {
-		v.restoring.CancelFocus(c)
-		v.restoring = nil
-	}
-	if v.open || v.opener == nil {
-		return false
-	}
-	v.restoring, v.opener = v.opener, nil
-	v.restoring.Focus(c)
-	return true
+// IsOpen reports whether the video view is open, followed.
+func (v *VideoView) IsOpen() bool {
+	v.ver.Track()
+	return v.open
 }
 
-// IsOpen reports whether the video view is open.
-func (v *VideoView) IsOpen() bool { return v.open }
-
 // Fullscreen reports whether the window is full screen now, whoever put it
-// there (the window manager's F11, a double click on the title bar).
+// there (the window manager's F11, a double click on the title bar), followed.
 func (v *VideoView) Fullscreen() bool { return v.win.FullScreen() }
 
 // SetFullscreen puts the window in full screen, or takes it out. Entering is

@@ -87,10 +87,13 @@ type iaQueue struct {
 // iaQueueRig seeds five songs, the first playing, with the song at index 2
 // made a row of the given kind: "song", "auto" (AutoPlay's), "video"; "current"
 // is the playing row itself.
+// iaNoRoutes makes the next rig have none of the pages the rows link to.
+var iaNoRoutes bool
+
 func iaQueueRig(t *testing.T, kind string) *iaQueue {
 	t.Helper()
 	r := newQueueRig(t, false)
-	r.h.Env.HasRoute = func(string) bool { return true }
+	r.h.Env.HasRoute = func(string) bool { return !iaNoRoutes }
 	iaMarkActions(r.h.Env) // the Now playing row opens the song's menu, as the bar does
 	r.seed(5, 0, func(s *services.PlaybackState, q *services.QueueState) {
 		switch kind {
@@ -157,16 +160,15 @@ func (q *iaQueue) gesture(g, label string) string {
 	switch g {
 	case "click":
 		q.mark()
-		q.r.tt.ClickAt(x, y)
+		q.r.tt.ClickAt(ui.Point{X: x, Y: y})
 		return q.fx()
 	case "double-click":
 		q.mark()
-		q.r.tt.ClickAt(x, y)
-		q.r.tt.ClickAt(x, y)
+		q.r.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 		return q.fx()
 	case "right-click":
 		q.mark()
-		q.r.tt.RightClickAt(x, y)
+		q.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 		return q.fx()
 	case "Enter":
 		return key(0, ui.KeyEnter)
@@ -246,7 +248,7 @@ func TestInteractionQueueRowTitleAndArtist(t *testing.T) {
 		{"Song 3", "nav /album/al.3?song=i.3"},
 		{"Artist 3", "nav /artist/ar.3"},
 	} {
-		if info, ok := q.r.tt.Access(c.name); !ok || info.Role != ui.RoleLink {
+		if info, ok := q.r.tt.AccessNamed(c.name); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.name, info.Role, ok)
 		}
 		q.mark()
@@ -276,7 +278,7 @@ func TestInteractionQueueRowTitleAndArtist(t *testing.T) {
 	for _, name := range []string{"Song 3", "Artist 3"} {
 		q.mark()
 		x, y := q.r.at(t, name)
-		q.r.tt.RightClickAt(x, y)
+		q.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 		if got := q.fx(); got != "menu" {
 			t.Errorf("right-click on %s of a song row: %s, want the row's menu", name, got)
 		}
@@ -285,7 +287,7 @@ func TestInteractionQueueRowTitleAndArtist(t *testing.T) {
 	}
 
 	v := iaQueueRig(t, "video")
-	if info, ok := v.r.tt.Access("Song 3"); !ok || info.Role != ui.RoleLink {
+	if info, ok := v.r.tt.AccessNamed("Song 3"); !ok || info.Role != ui.RoleLink {
 		t.Errorf("a music video's title: role %v (found %v), want a link", info.Role, ok)
 	}
 	v.mark()
@@ -304,11 +306,11 @@ func TestInteractionQueueRowTitleAndArtist(t *testing.T) {
 	}
 
 	// Without the pages the text is plain.
+	iaNoRoutes = true
 	u := iaQueueRig(t, "song")
-	u.r.h.Env.HasRoute = func(string) bool { return false }
-	u.r.tt.Frame()
+	iaNoRoutes = false
 	for _, name := range []string{"Song 3", "Artist 3"} {
-		if info, ok := u.r.tt.Access(name); ok && info.Role == ui.RoleLink {
+		if info, ok := u.r.tt.AccessNamed(name); ok && info.Role == ui.RoleLink {
 			t.Errorf("%s is a link without its page", name)
 		}
 		u.mark()
@@ -390,8 +392,8 @@ func TestInteractionQueuePlayingFromLink(t *testing.T) {
 	}
 	r.nav.Pushed = nil
 	x, y := r.at(t, "Chill")
-	r.tt.ClickAt(x-60+3, y)
-	r.tt.ClickAt(x-60+3, y)
+	r.tt.ClickAt(ui.Point{X: x - 60 + 3, Y: y})
+	r.tt.ClickAt(ui.Point{X: x - 60 + 3, Y: y})
 	if got := r.nav.Pushed; len(got) != 2 {
 		t.Errorf("a double-click pushed %v, want the page twice (the router keeps one entry)", got)
 	}
@@ -445,7 +447,7 @@ func (b *iaBar) fx() string {
 		out = append(out, "nav "+loc)
 	}
 	out = append(out, b.r.fake.Snapshot()[b.calls:]...)
-	if b.r.p.ui.overlay != overlayNone {
+	if b.r.p.ui.overlay.Peek() != overlayNone {
 		out = append(out, "now playing opens")
 	}
 	if b.r.env.Video.IsOpen() {
@@ -471,11 +473,11 @@ func (b *iaBar) gestures(label string) iaGest {
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	var g iaGest
 	b.reset()
-	b.r.tt.ClickAt(x, y)
+	b.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = b.fx()
 	b.reset()
-	b.r.tt.ClickAt(x, y)
-	b.r.tt.ClickAt(x, y)
+	b.r.tt.ClickAt(ui.Point{X: x, Y: y})
+	b.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.dbl = b.fx()
 	for _, k := range []struct {
 		mods ui.Modifiers
@@ -488,7 +490,7 @@ func (b *iaBar) gestures(label string) iaGest {
 		*k.into = b.fx()
 	}
 	b.reset()
-	b.r.tt.RightClickAt(x, y)
+	b.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = b.fx()
 	b.reset()
 	return g
@@ -553,7 +555,7 @@ func TestInteractionBarTitle(t *testing.T) {
 		{"a music video", func(s *services.PlaybackState) { s.Current.Video, s.Current.CatalogID = true, "mv.5" }, link("/music-video/mv.5")},
 	} {
 		b := iaBarRig(t, true, c.mutate)
-		if info, ok := b.r.tt.Access("Song Title"); !ok || info.Role != ui.RoleLink {
+		if info, ok := b.r.tt.AccessNamed("Song Title"); !ok || info.Role != ui.RoleLink {
 			t.Errorf("the title of %s: role %v (found %v), want a link", c.kind, info.Role, ok)
 		}
 		iaWant(t, "the title of "+c.kind, b.gestures("Song Title"), c.want)
@@ -569,13 +571,13 @@ func TestInteractionBarTitle(t *testing.T) {
 		{"a song with no album page", false, iaSong},
 	} {
 		b := iaBarRig(t, c.routed, c.mutate)
-		if info, ok := b.r.tt.Access("Song Title"); ok && info.Role == ui.RoleLink {
+		if info, ok := b.r.tt.AccessNamed("Song Title"); ok && info.Role == ui.RoleLink {
 			t.Errorf("the title of %s is a link", c.kind)
 		}
 		x, y := func() (float32, float32) { r, _ := b.r.tt.Find("Song Title"); return r.X + r.W/2, r.Y + r.H/2 }()
 		b.reset()
-		b.r.tt.ClickAt(x, y)
-		b.r.tt.ClickAt(x, y)
+		b.r.tt.ClickAt(ui.Point{X: x, Y: y})
+		b.r.tt.ClickAt(ui.Point{X: x, Y: y})
 		if got := b.fx(); got != "nothing" {
 			t.Errorf("the title of %s, double-click: %s, want nothing", c.kind, got)
 		}
@@ -587,7 +589,7 @@ func TestInteractionBarTitle(t *testing.T) {
 func TestInteractionBarArtistAndAlbum(t *testing.T) {
 	b := iaBarRig(t, true, iaSong)
 	for _, c := range []struct{ label, loc string }{{"The Artist", "/artist/ar.7"}, {"The Album", "/album/al.9"}} {
-		if info, ok := b.r.tt.Access(c.label); !ok || info.Role != ui.RoleLink {
+		if info, ok := b.r.tt.AccessNamed(c.label); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.label, info.Role, ok)
 		}
 		link := "nav " + c.loc
@@ -614,7 +616,7 @@ func TestInteractionBarSeveralArtists(t *testing.T) {
 		s.Current.Artist, s.Current.ArtistID, s.Current.Artists = stayCredit, "1435848034", stayArtists
 		s.Current.AlbumID = "al.9"
 	})
-	if info, ok := b.r.tt.Access(stayCredit); !ok || info.Role != ui.RoleMenuButton {
+	if info, ok := b.r.tt.AccessNamed(stayCredit); !ok || info.Role != ui.RoleMenuButton {
 		t.Fatalf("the credit: role %v (found %v), want a menu button", info.Role, ok)
 	}
 	chooser := func() bool {
@@ -628,7 +630,7 @@ func TestInteractionBarSeveralArtists(t *testing.T) {
 		do      func()
 		opens   bool
 	}{
-		{"click", func() { b.r.tt.ClickAt(x, y) }, true},
+		{"click", func() { b.r.tt.ClickAt(ui.Point{X: x, Y: y}) }, true},
 		{"Enter", func() { iaTab(t, b.r.tt.Tester, stayCredit); b.r.tt.Key(0, ui.KeyEnter) }, true},
 		{"Space", func() { iaTab(t, b.r.tt.Tester, stayCredit); b.r.tt.Key(0, ui.KeySpace) }, true},
 		{"Shift+Enter", func() { iaTab(t, b.r.tt.Tester, stayCredit); b.r.tt.Key(ui.Shift, ui.KeyEnter) }, false},
@@ -644,7 +646,7 @@ func TestInteractionBarSeveralArtists(t *testing.T) {
 		}
 	}
 	b.reset()
-	b.r.tt.ClickAt(x, y)
+	b.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	b.r.tt.MustClick("Justin Bieber")
 	b.r.tt.Pump(3, 50*time.Millisecond)
 	if loc := b.router.Location(); loc != "/artist/320569549" {

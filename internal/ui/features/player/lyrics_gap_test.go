@@ -76,6 +76,7 @@ func sameImage(a, b *image.RGBA) bool { return bytes.Equal(a.Pix, b.Pix) }
 // tick moves the song and the tester's clock on by d without asking for a
 // frame, so that only what the view itself asked for (a timer) is drawn.
 func (r *npRig) tick(d time.Duration) {
+	r.kick()
 	r.h.Clock.Advance(d)
 	r.tt.Advance(d)
 }
@@ -147,6 +148,7 @@ func TestTheDotsAreTheSungLineOfFullScreenLyricsWhileAGapRuns(t *testing.T) {
 	// and the line before them has gone up.
 	r.play(17000)
 	r.settle()
+	r.rest() // the lines climb to the dots
 	if st.anchor != 2 || st.active != -1 {
 		t.Fatalf("anchor %d active %d in the gap before line 2", st.anchor, st.active)
 	}
@@ -162,7 +164,13 @@ func TestTheDotsAreTheSungLineOfFullScreenLyricsWhileAGapRuns(t *testing.T) {
 // they run, and the fill steps about twelve times a second.
 func TestTheDotsMoveByPaintingNotByBuildingTheView(t *testing.T) {
 	builds := 0
-	r := stageRig(t, gapLines(), 500, nil, func(r *npRig) { r.inspect = func(*ui.Context) { builds++ } })
+	r := stageRig(t, gapLines(), 500, nil, func(r *npRig) {
+		r.inspect = func() {
+			if r.tt != nil {
+				builds = r.tt.Stats().Made
+			}
+		}
+	})
 	r.settle()
 	st := r.p.np.stage
 	box, _ := r.tt.Find("Instrumental break")
@@ -252,9 +260,9 @@ func TestTheDotsTakeAPlaceInTheColumnWhileTheyAreSungOrComing(t *testing.T) {
 func TestTheSheetSetsTheDotsWhereALineWouldBeAndTurnsToThem(t *testing.T) {
 	var view ui.Rect
 	r := newNPRig(t, func(r *npRig) {
-		r.inspect = func(c *ui.Context) {
+		r.inspect = func() {
 			if sh := r.p.np.sheet; sh != nil {
-				view = sh.box.Bounds(c)
+				view = sh.box.Bounds()
 			}
 		}
 	})
@@ -297,7 +305,7 @@ func TestTheSheetSetsTheDotsWhereALineWouldBeAndTurnsToThem(t *testing.T) {
 		t.Errorf("the dots' middles are lit %v: want the first only", mid)
 	}
 	// Line 9 begins: the dots clear and the sheet does not move.
-	was := sh.scroll.Y
+	was := sh.scroll.Y()
 	r.play(47_000)
 	for range 20 {
 		r.advance(50 * time.Millisecond)
@@ -308,15 +316,21 @@ func TestTheSheetSetsTheDotsWhereALineWouldBeAndTurnsToThem(t *testing.T) {
 	if r.amberIn(box) {
 		t.Error("the dots are lit when the line has begun")
 	}
-	if math.Abs(float64(sh.scroll.Y-was)) > 1 {
-		t.Errorf("the sheet moved from %v to %v when the dots cleared", was, sh.scroll.Y)
+	if math.Abs(float64(sh.scroll.Y()-was)) > 1 {
+		t.Errorf("the sheet moved from %v to %v when the dots cleared", was, sh.scroll.Y())
 	}
 }
 
 // The sheet's dots move by painting, not by building the view.
 func TestTheSheetsDotsMoveByPainting(t *testing.T) {
 	builds := 0
-	r := newNPRig(t, func(r *npRig) { r.inspect = func(*ui.Context) { builds++ } })
+	r := newNPRig(t, func(r *npRig) {
+		r.inspect = func() {
+			if r.tt != nil {
+				builds = r.tt.Stats().Made
+			}
+		}
+	})
 	lines := timedLines(3, false)
 	for i := range lines {
 		lines[i].BeginMs += 9000
@@ -418,7 +432,7 @@ func TestTheDotsSwellThenGatherAndAreGoneAsTheLineBegins(t *testing.T) {
 func TestTheDotsMoveWhilePlayingAndHoldStillPaused(t *testing.T) {
 	r := stageRig(t, gapLines(), 3000, nil)
 	r.tt.Frame()
-	if !r.tt.FramePending() {
+	if !r.frameSoon() {
 		t.Fatal("a gap that is playing asks for no next frame: its dots cannot move")
 	}
 	before := r.tt.Image()
@@ -428,7 +442,8 @@ func TestTheDotsMoveWhilePlayingAndHoldStillPaused(t *testing.T) {
 	}
 	r.play(3500, func(s *services.PlaybackState) { s.State = store.StatePaused })
 	r.settle()
-	if r.tt.FramePending() {
+	r.rest() // the strip comes in while paused
+	if r.frameSoon() {
 		t.Error("paused in a gap, the dots still ask for frames")
 	}
 	before = r.tt.Image()
@@ -528,4 +543,13 @@ func TestTheDotsAreSizedFromTheLinesFontAndUnlitInTheComingInk(t *testing.T) {
 	if c := img.RGBAAt(int(x), int(box.Y+box.H/2)); c.R > 190 || c.G > 190 || c.B > 190 {
 		t.Errorf("an unlit dot is %v: brighter than the coming ink", c)
 	}
+}
+
+// frameSoon says the window asks for a frame (or a repaint timer is due) soon.
+func (r *npRig) frameSoon() bool {
+	if r.tt.FrameRequested() || r.tt.Animating() {
+		return true
+	}
+	d, ok := r.tt.NextTimer()
+	return ok && d <= 50*time.Millisecond
 }

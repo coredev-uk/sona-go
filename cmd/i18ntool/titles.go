@@ -29,14 +29,15 @@ var smallWords = map[string]bool{
 
 // titleSinks are the functions and methods (by name) whose listed
 // arguments are titles: page headers, shelf and section headings, sidebar
-// sections, step and dialog headings.
+// sections, step and dialog headings. Indexes count from the first
+// argument (views take no context).
 var titleSinks = map[string][]int{
-	"PageHeader": {1}, "PageHeaderCounted": {1}, "CoverShelf": {2}, "coverShelf": {2},
-	"ItemShelf": {2}, "itemShelf": {2, 3}, "shelf": {2}, "section": {1, 2}, "band": {2},
-	"bandHeading": {1}, "headingTitle": {1}, "sideHeading": {1}, "readOnlySection": {2},
-	"queueHead": {3}, "ruler": {2}, "stepGroup": {2}, "stepHead": {2}, "groupBlock": {3},
-	"itemBlock": {4}, "group": {2}, "heading": {1}, "picker": {2}, "dialogHeader": {1},
-	"flowTitle": {1}, "masthead": {1},
+	"PageHeader": {0}, "PageHeaderCounted": {0}, "coverShelf": {2},
+	"itemShelf": {1, 2}, "shelf": {1}, "section": {1}, "band": {1},
+	"bandHeading": {0}, "headingTitle": {0}, "sideHeading": {0}, "readOnlySection": {1},
+	"queueHead": {2}, "ruler": {1}, "stepGroup": {1}, "stepHead": {1}, "groupBlock": {2},
+	"itemBlock": {3}, "group": {1}, "dialogHeader": {0},
+	"flowTitle": {0}, "masthead": {0},
 }
 
 // titleFields are the struct fields (by type name) that are titles. A
@@ -168,8 +169,12 @@ func checkTitles(root string) ([]string, error) {
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				for _, i := range titleSinks[calleeName(n.Fun)] {
+					// A closure is a view the call makes (a settings
+					// section's rows), not the title.
 					if i < len(n.Args) {
-						check(n.Args[i])
+						if _, view := n.Args[i].(*ast.FuncLit); !view {
+							check(n.Args[i])
+						}
 					}
 				}
 			case *ast.CompositeLit:

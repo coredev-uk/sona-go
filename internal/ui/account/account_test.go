@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/auth"
@@ -178,6 +179,8 @@ type rigOpts struct {
 	noAPI bool
 	// os is the GOOS the keyring notices are worded for ("" is Linux's).
 	os string
+	// hosted builds the Section with a host that has its own foot.
+	hosted bool
 }
 
 // newRig shows a Section whose status query already holds st.
@@ -194,7 +197,7 @@ func buildRig(t *testing.T, o rigOpts) *rig {
 		fake.status = *o.status
 		store.Set(h.Env.Queries, store.KeyAuth, *o.status)
 	}
-	r := &rig{t: t, h: h, api: fake}
+	r := &rig{t: t, h: h, api: fake, hosted: o.hosted}
 	d := Deps{API: fake, Queries: h.Env.Queries, Post: h.Env.Post, OpenURL: h.Env.OpenURL, Copy: h.Env.Copy, Log: h.Env.Log, OS: o.os}
 	if o.noAPI {
 		d.API = nil
@@ -202,13 +205,13 @@ func buildRig(t *testing.T, o rigOpts) *rig {
 	r.sec = New(d)
 	kit.SetToastPoster(h.Main.Post)
 	t.Cleanup(func() { kit.CancelConfirm(); kit.CloseToast("") })
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c.Key("page")).FillWidth().Padding(24).Children(func() {
-			r.sec.Build(c, r.hosted)
-			r.sec.FootAction(c)
+	r.tt = h.Tester(t, func() {
+		ui.Column().Key("page").Style(style.Width(style.Fill), style.Padding(24)).Children(func() {
+			r.sec.Build(r.hosted)
+			r.sec.FootAction()
 		})
-		kit.ConfirmHost(c)
-		kit.Toaster(c)
+		kit.ConfirmHost()
+		kit.Toaster()
 	}, 720, 1100)
 	return r
 }
@@ -301,8 +304,7 @@ func TestSignedOutShowsTheCredentialsForm(t *testing.T) {
 }
 
 func TestHostedFormLeavesTheTitleAndSubmitToTheHost(t *testing.T) {
-	r := newRig(t, signedOut)
-	r.hosted = true
+	r := buildRig(t, rigOpts{status: &signedOut, hosted: true})
 	r.tt.Frame()
 	r.lacks("Sign in to Apple Music", "Use the Apple Account with your Apple Music subscription.")
 	r.has("Apple Account", "Password", "Sign in", "Sona talks to Apple directly. Your password is used once and never saved.")
@@ -329,7 +331,7 @@ func TestSubmitNeedsBothFieldsAndCallsWithTheTrimmedAccount(t *testing.T) {
 	if got := r.api.last("password"); got != "password a@example.com/secret pw" {
 		t.Errorf("call %q", got)
 	}
-	if r.sec.flow != nil && r.sec.flow.password != "" {
+	if r.sec.flow.password.Peek() != "" {
 		t.Error("the password was kept in the field")
 	}
 	// Signed in without a second factor: the form waits for the status.
@@ -350,8 +352,8 @@ func TestWrongPasswordClearsThePasswordAndKeepsTheAccount(t *testing.T) {
 	r.signIn("a@example.com", "wrong")
 	r.tt.Until("error", r.tt.Shows("That Apple Account or password isn't right"))
 	r.shows("Check the email or phone number and the password, then try again.", "Sign in")
-	if f := r.sec.flow; f == nil || f.password != "" || f.account != "a@example.com" {
-		t.Errorf("fields after the attempt: %+v", f)
+	if f := r.sec.flow; f.password.Peek() != "" || f.account.Peek() != "a@example.com" {
+		t.Errorf("fields after the attempt: account %q, password %q", f.account.Peek(), f.password.Peek())
 	}
 	if _, ok := r.tt.AccessByRole(ui.RoleAlert, "That Apple Account or password isn't right"); !ok {
 		t.Error("the error is not an alert")
@@ -375,8 +377,8 @@ func TestTwoFactorWrongCodeThenRightCode(t *testing.T) {
 
 	// Not the last digit: nothing is submitted; non-digits are dropped.
 	r.typeInto("Code", "12a3-4")
-	if r.sec.flow.code != "1234" || r.api.count("submit") != 0 {
-		t.Fatalf("code %q, %d submits", r.sec.flow.code, r.api.count("submit"))
+	if r.sec.flow.code.Peek() != "1234" || r.api.count("submit") != 0 {
+		t.Fatalf("code %q, %d submits", r.sec.flow.code.Peek(), r.api.count("submit"))
 	}
 	r.tt.Drain()
 	// The last digit submits by itself; a wrong code clears the field, keeps
@@ -388,8 +390,8 @@ func TestTwoFactorWrongCodeThenRightCode(t *testing.T) {
 	}
 	r.tt.Until("wrong code", r.tt.Shows("That code isn't right"))
 	r.shows("Enter the Verification Code", "Enter the latest code you received. Older codes stop working once a new one is sent.")
-	if r.sec.flow.code != "" || r.sec.flow.step.Kind != StepCode || r.sec.flow.step.Busy {
-		t.Errorf("after a wrong code: code %q, step %+v", r.sec.flow.code, r.sec.flow.step)
+	if step := r.sec.flow.step.Peek(); r.sec.flow.code.Peek() != "" || step.Kind != StepCode || step.Busy {
+		t.Errorf("after a wrong code: code %q, step %+v", r.sec.flow.code.Peek(), step)
 	}
 
 	// The right one finishes.
@@ -429,8 +431,8 @@ func TestNoDeviceAccountChoosesAPhoneAndGetsATextedCode(t *testing.T) {
 		"Choose one of the trusted phone numbers on this Apple Account.", testPhones[0].Number, testPhones[1].Number,
 		"Text me", "Cancel", "No Apple device is signed in to this account, so Apple sends codes by text or call.",
 	)
-	if r.sec.flow.phoneID != 1 {
-		t.Errorf("the first number is not preselected: %d", r.sec.flow.phoneID)
+	if r.sec.flow.phoneID.Peek() != 1 {
+		t.Errorf("the first number is not preselected: %d", r.sec.flow.phoneID.Peek())
 	}
 	r.click(testPhones[1].Number)
 	r.click("Text me")
@@ -485,8 +487,8 @@ func TestMethodSwitcherOfADeviceAccount(t *testing.T) {
 	// And back to the code already on the devices.
 	r.click("Apple device")
 	r.shows("Enter the Verification Code")
-	if r.sec.flow.step.Target.PhoneID != 0 {
-		t.Errorf("target %+v", r.sec.flow.step.Target)
+	if target := r.sec.flow.step.Peek().Target; target.PhoneID != 0 {
+		t.Errorf("target %+v", target)
 	}
 }
 
@@ -535,8 +537,8 @@ func TestCancelInTheCodeStepReturnsToAnEmptyForm(t *testing.T) {
 	r.click("Cancel")
 	r.waitCalls("cancel", 1)
 	r.shows("Sign in to Apple Music")
-	if f := r.sec.flow; f.account != "" || f.password != "" {
-		t.Errorf("the form is not empty: %+v", f)
+	if f := r.sec.flow; f.account.Peek() != "" || f.password.Peek() != "" {
+		t.Errorf("the form is not empty: account %q, password %q", f.account.Peek(), f.password.Peek())
 	}
 }
 
@@ -635,7 +637,7 @@ func TestTokenPasteValidAndRejected(t *testing.T) {
 	}
 
 	tok := strings.Repeat("t", 24)
-	r.sec.flow.token = "  " + tok + "  "
+	r.sec.flow.token.Set("  " + tok + "  ")
 	r.tt.Drain()
 	r.api.onToken = func(string) error { return fmt.Errorf("auth: x: %w", auth.ErrMUTRejected) }
 	r.click("Use this token")
@@ -658,7 +660,7 @@ func TestTokenPasteValidAndRejected(t *testing.T) {
 	r.api.onToken = nil
 	r.click("Use this token")
 	r.waitCalls("token", 4)
-	r.tt.Until("cleared", func() bool { return r.sec.flow == nil || r.sec.flow.token == "" })
+	r.tt.Until("cleared", func() bool { return r.sec.flow.token.Peek() == "" })
 
 	r.click("Cancel")
 	r.shows("Paste a Music User Token")
@@ -672,7 +674,7 @@ func TestTokenFormGoesAwayWithTheCredentialsForm(t *testing.T) {
 	r.status(signedOut)
 	r.shows("Paste a Music User Token")
 	r.hides("Use this token")
-	if r.sec.flow.token != "" {
+	if r.sec.flow.token.Peek() != "" {
 		t.Error("the token outlived its form")
 	}
 }
@@ -683,8 +685,8 @@ func TestTokenCancelForgetsTheToken(t *testing.T) {
 	r.typeInto("Music User Token", strings.Repeat("x", 30))
 	r.click("Cancel")
 	r.click("Paste a Music User Token")
-	if r.sec.flow.token != "" || r.sec.flow.tokenError != "" {
-		t.Errorf("Cancel kept the token %q / error %q", r.sec.flow.token, r.sec.flow.tokenError)
+	if r.sec.flow.token.Peek() != "" || r.sec.flow.tokenError.Peek() != "" {
+		t.Errorf("Cancel kept the token %q / error %q", r.sec.flow.token.Peek(), r.sec.flow.tokenError.Peek())
 	}
 }
 
@@ -693,13 +695,13 @@ func TestResetForgetsWhatWasTyped(t *testing.T) {
 	r.typeInto("Password", "hunter2")
 	r.sec.Reset()
 	r.tt.Frame()
-	if r.sec.flow.password != "" || r.sec.flow.account != "" {
+	if r.sec.flow.password.Peek() != "" || r.sec.flow.account.Peek() != "" {
 		t.Error("Reset kept the credentials")
 	}
 }
 
-// Enter in the password field submits; the field is keyed anew, and the
-// focus stays in it so the retyped password does not land elsewhere.
+// Enter in the password field submits; the focus stays in the field so the
+// retyped password does not land elsewhere.
 func TestEnterInPasswordKeepsTheFocusThereAfterAFailedAttempt(t *testing.T) {
 	r := newRig(t, signedOut)
 	r.api.onPassword = func(string, string) (*services.SecondFactor, error) { return nil, appleid.ErrInvalidCredentials }
@@ -717,13 +719,60 @@ func TestEnterInPasswordKeepsTheFocusThereAfterAFailedAttempt(t *testing.T) {
 	}
 }
 
-func TestPasswordFieldIsANewFieldAfterEachAttempt(t *testing.T) {
-	r := newRig(t, signedOut)
-	r.api.onPassword = func(string, string) (*services.SecondFactor, error) { return nil, appleid.ErrInvalidCredentials }
-	r.signIn("a@example.com", "pw")
-	r.tt.Until("the error", r.tt.Shows("That Apple Account or password isn't right"))
-	if r.sec.flow.attempt != 1 || r.sec.flow.password != "" {
-		t.Errorf("attempt %d, password %q", r.sec.flow.attempt, r.sec.flow.password)
+// A submitted password is gone from the field, and its undo history with it:
+// Undo cannot bring it back, however the password was typed (a pause, a
+// Backspace start new undo steps) and however it was submitted. MyGo joins a
+// value the app sets to the last edit, so the field is made anew.
+func TestPasswordFieldKeepsNoUndoHistoryAfterAnAttempt(t *testing.T) {
+	for name, byEnter := range map[string]bool{"button": false, "enter": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, signedOut)
+			r.api.onPassword = func(string, string) (*services.SecondFactor, error) { return nil, appleid.ErrInvalidCredentials }
+			r.typeInto("Apple Account", "a@example.com")
+			r.typeInto("Password", "hunter")
+			r.tt.Advance(1500 * time.Millisecond)
+			r.tt.Type("22")
+			r.tt.Key(0, ui.KeyBackspace)
+			r.tt.Type("3")
+			r.tt.Drain()
+			if byEnter {
+				r.tt.Key(0, ui.KeyEnter)
+			} else {
+				r.click("Sign in")
+			}
+			r.waitCalls("password", 1)
+			r.tt.Until("the error", r.tt.Shows("That Apple Account or password isn't right"))
+			if got := r.sec.flow.password.Peek(); got != "" {
+				t.Fatalf("password %q", got)
+			}
+			r.click("Password")
+			for range 6 {
+				r.tt.Key(ui.Cmd, ui.KeyZ)
+				r.tt.Drain()
+				if got := r.sec.flow.password.Peek(); got != "" {
+					t.Fatalf("Undo brought the password back: %q", got)
+				}
+			}
+		})
+	}
+}
+
+// The same for a wrong code: its field is made anew, so Undo cannot bring it back.
+func TestCodeFieldKeepsNoUndoHistoryAfterAWrongCode(t *testing.T) {
+	r := newRig(t, services.AuthStatus{State: "signing_in", SecondFactor: deviceFactor})
+	r.api.onSubmit = func(string, int, string) error { return appleid.ErrIncorrectCode }
+	r.typeInto("Code", "12")
+	r.tt.Advance(1500 * time.Millisecond)
+	r.tt.Type("3456")
+	r.waitCalls("submit", 1)
+	r.tt.Until("wrong code", r.tt.Shows("That code isn't right"))
+	r.click("Code")
+	for range 6 {
+		r.tt.Key(ui.Cmd, ui.KeyZ)
+		r.tt.Drain()
+		if got := r.sec.flow.code.Peek(); got != "" {
+			t.Fatalf("Undo brought the code back: %q", got)
+		}
 	}
 }
 
@@ -880,13 +929,13 @@ func TestKeyringRetryShowsNothingDuringTheStartupRead(t *testing.T) {
 	h := uitest.New(t, uitest.Bare())
 	api := &fakeAPI{}
 	retry := NewKeyringRetry(Deps{API: api, Queries: h.Env.Queries, Post: h.Env.Post})
-	st := services.AuthStatus{State: "restoring"}
-	tt := h.Tester(t, func(c *ui.Context) { retry.Build(c, st) }, 300, 100)
+	st := ui.NewSignal(services.AuthStatus{State: "restoring"})
+	tt := h.Tester(t, func() { retry.Build(st.Get) }, 300, 100)
 	tt.Frame()
 	if len(tt.Texts()) != 0 {
 		t.Errorf("shown during the start-up read: %q", tt.Texts())
 	}
-	st = services.AuthStatus{State: "signed_out", Keyring: "unavailable"}
+	st.Set(services.AuthStatus{State: "signed_out", Keyring: "unavailable"})
 	tt.Frame()
 	if !tt.HasText("Try again") {
 		t.Fatalf("no button: %q", tt.Texts())
@@ -1042,8 +1091,8 @@ func TestSignedInStatusReplacesTheFormAndSignedOutResetsIt(t *testing.T) {
 	r.hides("Apple Account")
 	r.status(signedOut)
 	r.shows("Apple Account")
-	if r.sec.flow.account != "" {
-		t.Errorf("the old form came back: %+v", r.sec.flow)
+	if r.sec.flow.account.Peek() != "" {
+		t.Errorf("the old form came back: account %q", r.sec.flow.account.Peek())
 	}
 }
 

@@ -398,13 +398,14 @@ type menuBar struct {
 	runs  map[string]func()
 	shown map[string]menuEntry
 	shape []string
-	// sidebar, fullScreen, canBack and canForward are what the labels and
-	// states were built for (the router moves on by itself too: the mouse's
-	// side buttons, a trackpad swipe); dirty asks for a refresh at the next
-	// frame (an item was chosen: a check mark the menu flipped itself is
-	// written back).
-	sidebar, fullScreen, canBack, canForward, dirty bool
+	// built is what the labels and states were built for (the router moves
+	// on by itself too: the mouse's side buttons, a trackpad swipe).
+	built menuKey
 }
+
+// menuKey is what the shell knows that the bar shows and no event of the
+// bar tells: the sidebar (a key toggles it), full screen, and the history.
+type menuKey struct{ sidebar, fullScreen, canBack, canForward bool }
 
 // newMenuBar sets the bar of the app, on macOS; nil elsewhere.
 func (a *App) newMenuBar() *menuBar {
@@ -422,7 +423,7 @@ func (a *App) menuInput() menuInput {
 	a.mu.Unlock()
 	in := menuInput{
 		nav:        a.nav,
-		sidebar:    a.sidebar,
+		sidebar:    a.sidebar.Peek(),
 		miniShown:  mini,
 		fullScreen: a.env.Window.FullScreen(),
 		canBack:    a.router.CanGoBack(),
@@ -467,20 +468,23 @@ func (a *App) refreshMenu() {
 	}
 }
 
-// frame refreshes the bar when something the frame knows changed: the
-// sidebar (a key toggles it), full screen, or an item was chosen.
-func (m *menuBar) frame() {
-	if m.dirty || m.sidebar != m.a.sidebar || m.fullScreen != m.a.env.Window.FullScreen() ||
-		m.canBack != m.a.router.CanGoBack() || m.canForward != m.a.router.CanGoForward() {
-		m.refresh()
-	}
+// follow refreshes the bar when something the shell knows changed: the
+// sidebar, full screen, or the history. It lasts as long as the window.
+func (m *menuBar) follow() {
+	ui.Watch(func() menuKey {
+		return menuKey{m.a.sidebar.Get(), m.a.env.Window.FullScreen(), m.a.router.CanGoBack(), m.a.router.CanGoForward()}
+	}, func(k, _ menuKey) {
+		if k != m.built {
+			m.refresh()
+		}
+	})
 }
 
 // refresh builds the model and writes it: item by item while the structure
 // is the same, else the whole bar.
 func (m *menuBar) refresh() {
 	in := m.a.menuInput()
-	m.dirty, m.sidebar, m.fullScreen, m.canBack, m.canForward = false, in.sidebar, in.fullScreen, in.canBack, in.canForward
+	m.built = menuKey{in.sidebar, in.fullScreen, in.canBack, in.canForward}
 	entries := buildMenuBar(in)
 	shape := shapeOf(entries, nil)
 	if m.menu == nil || !slices.Equal(shape, m.shape) {
@@ -527,8 +531,8 @@ func (m *menuBar) toItems(entries []menuEntry) []*mygo.MenuItem {
 }
 
 // click runs an item chosen in the menu bar as the key would: in the window's
-// update, which redraws it, and then writes the bar again, so that a check
-// mark the menu flipped itself shows what came of the command.
+// update, and then writes the bar again, so that a check mark the menu
+// flipped itself shows what came of the command.
 func (m *menuBar) click(id string) {
 	run := m.runs[id]
 	if run == nil {
@@ -536,7 +540,7 @@ func (m *menuBar) click(id string) {
 	}
 	m.a.post(func() {
 		run()
-		m.dirty = true
+		m.refresh()
 	})
 }
 

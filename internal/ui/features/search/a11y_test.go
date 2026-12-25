@@ -38,7 +38,7 @@ func walkLabels(t *testing.T, tt *uitest.Session, limit int) []string {
 }
 
 type a11yNode struct {
-	role  ui.Role
+	role  ui.AccessRole
 	label string
 }
 
@@ -542,13 +542,13 @@ func TestA11yFieldClearIsATabStopAfterTheField(t *testing.T) {
 	if !r.tt.Focused("Clear search") {
 		t.Fatalf("Tab from the field did not reach Clear search")
 	}
-	if strings.TrimSpace(r.s.field.text) == "" {
+	if strings.TrimSpace(r.s.field.text.Peek()) == "" {
 		t.Fatal("the field is empty before Clear")
 	}
 	r.key(ui.KeyEnter)
 	r.tt.Frame()
-	if r.s.field.text != "" || !r.tt.Focused("Search") {
-		t.Errorf("Clear left %q in the field, focus on Search: %v", r.s.field.text, r.tt.Focused("Search"))
+	if r.s.field.text.Peek() != "" || !r.tt.Focused("Search") {
+		t.Errorf("Clear left %q in the field, focus on Search: %v", r.s.field.text.Peek(), r.tt.Focused("Search"))
 	}
 }
 

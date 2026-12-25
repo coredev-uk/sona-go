@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/video"
@@ -31,11 +32,11 @@ type mediaVideoApp struct {
 	builds int // how many times the view was built
 }
 
-func (a *mediaVideoApp) view(c *ui.Context) {
+func (a *mediaVideoApp) view() {
 	a.builds++
-	theme.Apply(c)
-	ui.Box(c).Size(200, 100).Children(func() {
-		VideoSurface(c.Key("v"), a.v, VideoOpts{A11yLabel: "Music video"})
+	theme.Apply()
+	ui.Box().Style(style.Width(200), style.Height(100)).Children(func() {
+		VideoSurface(a.v, VideoOpts{A11yLabel: "Music video"})
 	})
 }
 
@@ -91,6 +92,25 @@ func TestVideoSurfaceShowsTheLatestPictureLetterboxed(t *testing.T) {
 	mediaUntil(t, tt, mt, "the picture to come down", func() bool {
 		return near(at(tt, 100, 50), color.RGBA{ground.R, ground.G, ground.B, 255})
 	})
+}
+
+// A video starts later than the view was built: its first picture comes more
+// than drawnFor after the box last painted. The feed does not hand it over
+// then, and a retained box paints only when told to, so the feed has it
+// painted: nothing else repaints a view that shows no change.
+func TestVideoSurfaceShowsAPictureThatComesLongAfterTheLastPaint(t *testing.T) {
+	theme.SetMode(theme.ModeLight)
+	defer theme.SetMode(theme.ModeSystem)
+	surface := video.NewSurface()
+	mt := newMainThread()
+	v := NewVideoFeed(surface, mt.post)
+	v.Start()
+	defer v.Stop()
+	tt := ui.NewTester((&mediaVideoApp{v: v}).view, 200, 100)
+	tt.Frame() // the box paints once: no picture yet
+	time.Sleep(drawnFor + 50*time.Millisecond)
+	surface.Show(64, 48, 0, mediaGrey(64, 48, 235))
+	mediaUntil(t, tt, mt, "the picture to show", func() bool { return near(at(tt, 100, 50), color.RGBA{255, 255, 255, 255}) })
 }
 
 // refRGB is a limited-range BT.709 Y′CbCr sample as the React player's shader
@@ -195,7 +215,7 @@ func TestVideoSurfaceShowsPicturesWithoutBuildingTheView(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("picture %d never showed", i)
 			}
-			tt.Advance(16700 * time.Microsecond)
+			frame60(tt)
 			mt.run(t, 0)
 			time.Sleep(time.Millisecond)
 		}

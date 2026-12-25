@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -36,10 +37,10 @@ func (s *settings) storageSvc() storageAPI {
 	return services.Service[services.StorageService](s.env.Core)
 }
 
-// storageState is what outlives a frame: the calls in flight, and whether
-// the follow of settings:changed is set up.
+// storageState is what outlives the section: the calls in flight, and
+// whether the follow of settings:changed is set up.
 type storageState struct {
-	clearing, compacting bool
+	clearing, compacting *ui.Signal[bool]
 	following            bool
 }
 
@@ -53,8 +54,11 @@ func (s *settings) usage() store.Result[services.StorageUsage] {
 // computer first, as figures (the artwork cache against its limit, the
 // catalogue cache, the database), then the limit, clearing, compacting and
 // the settings file.
-func (s *settings) storage(c *ui.Context) {
+func (s *settings) storage() {
 	st := stateOf[storageState](s, "storage")
+	if st.clearing == nil {
+		st.clearing, st.compacting = ui.NewSignal(false), ui.NewSignal(false)
+	}
 	if !st.following {
 		st.following = true
 		// Go evicts down to a lower limit before the save returns, and its
@@ -63,101 +67,113 @@ func (s *settings) storage(c *ui.Context) {
 			s.env.Queries.Invalidate(keyStorageUsage)
 		})
 	}
-	cfg, usage := s.cfg(), s.usage()
-	if err := storageErr(cfg.Err, usage.Err); err != nil {
-		kit.ErrorBlock(c, i18n.T("Couldn't read Sona's storage"), err, kit.ErrorBlockOpts{
+	usage := ui.NewMemoFunc(s.usage, nil)
+	failed := func() error { return storageErr(s.cfg().Err, usage.Get().Err) }
+	loaded := func() bool { return s.cfg().HasData && usage.Get().HasData && s.caps().HasData }
+	ui.Show(func() bool { return failed() != nil }, func() {
+		kit.ErrorBlock(i18n.T("Couldn't read Sona's storage"), failed, kit.ErrorBlockOpts{
 			OnRetry:  func() { s.env.Queries.Invalidate(store.KeySettings, keyStorageUsage) },
-			Retrying: cfg.Fetching || usage.Fetching,
+			Retrying: func() bool { return s.cfg().Fetching || usage.Get().Fetching },
 		})
-		return
-	}
-	if !cfg.HasData || !usage.HasData || !s.caps().HasData {
-		s.loading(c, 4)
-		return
-	}
-	limit, u := cfg.Data.Storage.ArtCacheMiB, usage.Data
-	choices := artChoices
-	if !storageHas(choices, limit) {
-		choices = append(append([]int(nil), artChoices...), limit)
-		storageSort(choices)
-	}
-	items := make([]kit.SelectItem, len(choices))
-	for i, n := range choices {
-		items[i] = kit.SelectOption(strconv.Itoa(n), i18n.T("Up to {size}", "size", mibText(n)))
-	}
-	artUsed, artLimit := i18n.FormatBytes(u.ArtworkBytes), mibText(limit)
-	share := math.Min(1, float64(u.ArtworkBytes)/float64(int64(limit)<<20))
+	})
+	ui.Show(func() bool { return failed() == nil && !loaded() }, func() { s.loading(4) })
+	ui.Show(func() bool { return failed() == nil && loaded() }, func() { s.storageBody(st, usage) })
+}
 
-	s.stack(c, func() {
-		s.group(c, "storage-usage", i18n.T("On This Computer"), "", func() {
-			s.line(c)
-			ui.Row(c.Key("figures")).FillWidth().Gap(24).Padding(rowPadY, 0, rowPadY, 0).AlignItems(ui.Start).Children(func() {
-				s.figure(c, "art", i18n.T("Artwork cache"), artUsed, i18n.T("of {artworkLimit}", "artworkLimit", artLimit), func() {
-					kit.ProgressBar(c, share, kit.ProgressOpts{
+// storageBody is the section once the settings and the usage are there.
+func (s *settings) storageBody(st *storageState, usage *ui.Memo[store.Result[services.StorageUsage]]) {
+	u := func() services.StorageUsage { return usage.Get().Data }
+	limit := func() int { return s.st().Storage.ArtCacheMiB }
+	items := func() []kit.SelectItem {
+		choices := artChoices
+		if !storageHas(choices, limit()) {
+			choices = append(append([]int(nil), artChoices...), limit())
+			storageSort(choices)
+		}
+		items := make([]kit.SelectItem, len(choices))
+		for i, n := range choices {
+			items[i] = kit.SelectOption(strconv.Itoa(n), i18n.T("Up to {size}", "size", mibText(n)))
+		}
+		return items
+	}
+	artUsed := func() string { return i18n.FormatBytes(u().ArtworkBytes) }
+	artLimit := func() string { return mibText(limit()) }
+	share := func() float64 { return math.Min(1, float64(u().ArtworkBytes)/float64(int64(limit())<<20)) }
+
+	s.stack(func() {
+		s.group("storage-usage", i18n.T("On This Computer"), "", func() {
+			s.line()
+			ui.Row().Key("figures").Style(style.Width(style.Fill), style.Gap(24), style.Padding(rowPadY, 0, rowPadY, 0), style.Align(style.Start)).Children(func() {
+				s.figure("art", i18n.T("Artwork cache"), artUsed, func() string { return i18n.T("of {artworkLimit}", "artworkLimit", artLimit()) }, func() {
+					kit.ProgressBar(share, kit.ProgressOpts{
 						A11yLabel: i18n.T("Artwork cache"), Width: 144,
-						ValueText: i18n.T("{artworkUsed} of {artworkLimit}", "artworkUsed", artUsed, "artworkLimit", artLimit),
-					}).Margin(6, 0, 0, 0)
+						ValueText: func() string {
+							return i18n.T("{artworkUsed} of {artworkLimit}", "artworkUsed", artUsed(), "artworkLimit", artLimit())
+						},
+					}).Style(style.Margin(6, 0, 0, 0))
 				})
-				s.figure(c, "catalog", i18n.T("Catalogue cache"), i18n.FormatBytes(u.CatalogBytes), "", func() {
-					theme.Figures(c, i18n.T("{catalogEntries, plural, one {# page} other {# pages}}", "catalogEntries", u.CatalogEntries), "meta").
-						TextColor(theme.C("ink-muted"))
+				s.figure("catalog", i18n.T("Catalogue cache"), func() string { return i18n.FormatBytes(u().CatalogBytes) }, nil, func() {
+					theme.FiguresOf(func() string {
+						return i18n.T("{catalogEntries, plural, one {# page} other {# pages}}", "catalogEntries", u().CatalogEntries)
+					}, "meta").Style(style.TextColor(theme.C("ink-muted")))
 				})
-				s.figure(c, "db", i18n.T("Library database"), i18n.FormatBytes(u.DatabaseBytes), "", func() {
-					if u.DatabaseFreeBytes > 0 {
-						theme.Figures(c, i18n.T("{databaseFree} of it free space", "databaseFree", i18n.FormatBytes(u.DatabaseFreeBytes)), "meta").
-							TextColor(theme.C("ink-muted"))
-					}
+				s.figure("db", i18n.T("Library database"), func() string { return i18n.FormatBytes(u().DatabaseBytes) }, nil, func() {
+					ui.Show(func() bool { return u().DatabaseFreeBytes > 0 }, func() {
+						theme.FiguresOf(func() string {
+							return i18n.T("{databaseFree} of it free space", "databaseFree", i18n.FormatBytes(u().DatabaseFreeBytes))
+						}, "meta").Style(style.TextColor(theme.C("ink-muted")))
+					})
 				})
 			})
 		})
-		s.group(c, "storage-keeping", i18n.T("Limit and Cleanup"), "", func() {
-			s.selectRow(c, rowOpts{
+		s.group("storage-keeping", i18n.T("Limit and Cleanup"), "", func() {
+			s.selectRow(rowOpts{
 				ID: "art-cache", Title: i18n.T("Artwork cache"),
 				Desc: i18n.T("Covers and backdrops kept on this computer so pages open without downloading them again. Above the limit, the artwork shown least recently is removed first."),
-			}, strconv.Itoa(limit), items, false, func(v string) {
+			}, func() string { return strconv.Itoa(limit()) }, items, false, func(v string) {
 				n := atoiOr(v)
 				s.save(func(x *config.Settings) { x.Storage.ArtCacheMiB = n })
 			})
-			s.clearRow(c, st)
-			s.compactRow(c, st, u)
-			s.settingsFile(c)
+			s.clearRow(st)
+			s.compactRow(st, u)
+			s.settingsFile()
 		})
 	})
 }
 
 // figure is one figure of the usage line: what it is, its size (and of
-// what), and a line under it.
-func (s *settings) figure(c *ui.Context, id, label, value, of string, under func()) {
-	k := c.Key("fig:" + id)
-	ui.Column(k).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-		theme.Text(k, label, "meta").TextColor(theme.C("ink-muted"))
-		ui.Row(k.Key("v")).AlignItems(ui.End).Gap(4).Children(func() {
-			theme.Figures(k, value, "title").TextColor(theme.C("ink"))
-			if of != "" {
-				theme.Figures(k, of, "secondary").TextColor(theme.C("ink-muted"))
+// what, nil for nothing), and a line under it.
+func (s *settings) figure(id, label string, value, of func() string, under func()) {
+	ui.Column().Key("fig:"+id).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(4)).Children(func() {
+		theme.Text(label, "meta").Style(style.TextColor(theme.C("ink-muted")))
+		ui.Row().Key("v").Style(style.Align(style.End), style.Gap(4)).Children(func() {
+			theme.FiguresOf(value, "title").Style(style.TextColor(theme.C("ink")))
+			if of != nil {
+				theme.FiguresOf(of, "secondary").Style(style.TextColor(theme.C("ink-muted")))
 			}
 		})
 		under()
 	})
 }
 
-func (s *settings) clearRow(c *ui.Context, st *storageState) {
-	s.row(c, rowOpts{
+func (s *settings) clearRow(st *storageState) {
+	s.row(rowOpts{
 		ID: "clear-cache", Title: i18n.T("Catalogue cache"),
 		Desc: i18n.T("Apple Music pages kept so they open at once and while offline; expired pages are removed every few hours. Clearing it and the artwork cache keeps your library and settings."),
 	}, func() ui.Element {
-		label := i18n.T("Clear caches")
-		if st.clearing {
-			label = i18n.T("Clearing…")
+		label := func() string {
+			if st.clearing.Get() {
+				return i18n.T("Clearing…")
+			}
+			return i18n.T("Clear caches")
 		}
-		b := kit.Button(c.Key("clear"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: st.clearing})
-		if b.Clicked() {
-			st.clearing = true
+		return kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: st.clearing}).OnClick(func() {
+			st.clearing.Set(true)
 			svc := s.storageSvc()
 			go func() {
 				r, err := svc.Clear(context.Background())
 				s.env.Post(func() {
-					st.clearing = false
+					st.clearing.Set(false)
 					s.env.Queries.Invalidate(keyStorageUsage)
 					if err != nil {
 						kit.ToastErrorf(i18n.T("Couldn't clear the cache"), i18n.ErrorMessage(err))
@@ -168,30 +184,32 @@ func (s *settings) clearRow(c *ui.Context, st *storageState) {
 						"artwork", i18n.FormatBytes(r.ArtworkBytes), "pages", r.CatalogEntries)})
 				})
 			}()
-		}
-		return b
+		})
 	})
 }
 
-func (s *settings) compactRow(c *ui.Context, st *storageState, u services.StorageUsage) {
-	desc := i18n.T("Your synced library, history and the catalogue cache. Sona optimises it when it is idle and nothing is playing.")
-	if u.LastMaintenance > 0 {
-		desc = i18n.T("Your synced library, history and the catalogue cache. Sona optimises it when it is idle and nothing is playing (last {lastMaintenance}).",
-			"lastMaintenance", i18n.RelativeTime(stampTime(u.LastMaintenance), s.now()))
-	}
-	s.row(c, rowOpts{ID: "compact", Title: i18n.T("Library database"), Desc: desc}, func() ui.Element {
-		label := i18n.T("Compact now")
-		if st.compacting {
-			label = i18n.T("Compacting…")
+func (s *settings) compactRow(st *storageState, u func() services.StorageUsage) {
+	desc := func() string {
+		if m := u().LastMaintenance; m > 0 {
+			return i18n.T("Your synced library, history and the catalogue cache. Sona optimises it when it is idle and nothing is playing (last {lastMaintenance}).",
+				"lastMaintenance", i18n.RelativeTime(stampTime(m), s.now()))
 		}
-		b := kit.Button(c.Key("compact"), label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: st.compacting})
-		if b.Clicked() {
-			st.compacting = true
+		return i18n.T("Your synced library, history and the catalogue cache. Sona optimises it when it is idle and nothing is playing.")
+	}
+	s.row(rowOpts{ID: "compact", Title: i18n.T("Library database"), Desc: desc}, func() ui.Element {
+		label := func() string {
+			if st.compacting.Get() {
+				return i18n.T("Compacting…")
+			}
+			return i18n.T("Compact now")
+		}
+		return kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSM, Disabled: st.compacting}).OnClick(func() {
+			st.compacting.Set(true)
 			svc := s.storageSvc()
 			go func() {
 				freed, err := svc.Compact(context.Background())
 				s.env.Post(func() {
-					st.compacting = false
+					st.compacting.Set(false)
 					s.env.Queries.Invalidate(keyStorageUsage)
 					switch {
 					case err != nil:
@@ -203,8 +221,7 @@ func (s *settings) compactRow(c *ui.Context, st *storageState, u services.Storag
 					}
 				})
 			}()
-		}
-		return b
+		})
 	})
 }
 

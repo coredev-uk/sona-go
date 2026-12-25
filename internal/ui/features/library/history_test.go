@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -139,8 +141,8 @@ func TestHistoryListsEachDaysSongsAndPlaysFromTheChosenOne(t *testing.T) {
 	}
 	rect, _ := r.tt.Find("Beta")
 	x, y := rect.X+rect.W/2, rect.Y+rect.H/2
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	r.tt.ClickAt(ui.Point{X: x, Y: y})
+	r.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	r.tt.Until("the play", func() bool { return rec.count() > 0 })
 	rec.mu.Lock()
 	defer rec.mu.Unlock()

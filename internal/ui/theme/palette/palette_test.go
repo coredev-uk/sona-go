@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
@@ -290,10 +290,10 @@ func TestAccentOf(t *testing.T) {
 func TestOverridesDeclareTheRolesBuiltOnTheSleeve(t *testing.T) {
 	a, _ := ForAlbum(covers["lime"], nil, Dark, false)
 	m := a.Sleeve.Overrides()
-	if m["input"] != ui.Hex(a.Sleeve.ControlLine) || m["ring"] != ui.Hex(a.Sleeve.Ink) || m["accent"] != ui.Hex(a.Sleeve.Hover) {
+	if m["input"] != style.Hex(a.Sleeve.ControlLine) || m["ring"] != style.Hex(a.Sleeve.Ink) || m["accent"] != style.Hex(a.Sleeve.Hover) {
 		t.Errorf("stock roles do not follow the sleeve: %v", m)
 	}
-	if m["amber-ink"] != ui.Hex(a.Sleeve.AccentInk) || m["play-ink"] != m["amber-ink"] {
+	if m["amber-ink"] != style.Hex(a.Sleeve.AccentInk) || m["play-ink"] != m["amber-ink"] {
 		t.Error("the accent as text on the sleeve is not overridden")
 	}
 	g, _ := ForAlbum(covers["white"], nil, Light, false)
@@ -301,7 +301,7 @@ func TestOverridesDeclareTheRolesBuiltOnTheSleeve(t *testing.T) {
 		t.Error("a greyscale sleeve overrides amber's ink")
 	}
 	acc := a.Accent.Overrides()
-	if acc["amber"] != ui.Hex(a.Accent.Mark) || acc["play"] != ui.Hex(a.Accent.Fill) || acc["on-amber"] != ui.Hex(a.Accent.OnMark) || acc["on-play"] != ui.Hex(a.Accent.OnFill) {
+	if acc["amber"] != style.Hex(a.Accent.Mark) || acc["play"] != style.Hex(a.Accent.Fill) || acc["on-amber"] != style.Hex(a.Accent.OnMark) || acc["on-play"] != style.Hex(a.Accent.OnFill) {
 		t.Errorf("accent overrides: %v", acc)
 	}
 }

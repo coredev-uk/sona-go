@@ -3,26 +3,42 @@ package player
 import (
 	"github.com/egoist/mygo/ui"
 
-	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 )
 
 // playingRow gives el, a surface that shows the playing item (the bar's
 // song, Now Playing's cover and title), the item's action menu, the one a
 // row of the same song opens: right-click, Shift+F10 and the Menu key open
-// it. Draw it with PopupFor, once a frame. Nothing plays, or no action
-// registry: nothing.
-func (p *player) playingRow(el ui.Element, cur *services.QueueItem, slot **kit.ActionMenus) {
+// it. The item is the one playing as the menu opens, so the surface lasts
+// across songs. Make its popup with playingMenu or PopupFor, once. Nothing
+// plays, or no action registry: nothing.
+func (p *player) playingRow(el ui.Element, slot **kit.ActionMenus) {
 	m := p.menusIn(slot)
-	if t, ok := kit.PlayingTarget(cur); ok && m != nil {
-		m.Row(el, t)
+	if m == nil {
+		return
 	}
+	open := func(x, y float32, keyboard bool) {
+		if t, ok := kit.PlayingTarget(p.curM.Peek()); ok {
+			m.OpenAt(t, x, y, keyboard)
+		}
+	}
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 1 {
+			open(ev.Window.X, ev.Window.Y, false)
+		}
+	})
+	below := func() {
+		b := el.Bounds()
+		open(b.X+16, b.Y+b.H, true)
+	}
+	el.OnShortcut(ui.Shift, ui.KeyF10, below)
+	el.OnShortcut(0, ui.KeyContextMenu, below)
 }
 
 // playingMenu is playingRow and its popup for a surface of its own.
-func (p *player) playingMenu(c *ui.Context, el ui.Element, cur *services.QueueItem, slot **kit.ActionMenus) {
-	p.playingRow(el, cur, slot)
-	(*slot).PopupFor(c, cur != nil)
+func (p *player) playingMenu(el ui.Element, slot **kit.ActionMenus) {
+	p.playingRow(el, slot)
+	(*slot).PopupFor(func() bool { return p.cur() != nil })
 }
 
 // menusIn is the menus held in slot, made on first use; nil without a

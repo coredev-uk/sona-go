@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -18,82 +19,97 @@ var (
 
 // buttonKnobs is the Button playground's state.
 var buttonKnobs = struct {
-	label    string
-	variant  int
-	size     int
-	icon     string
-	toggle   bool
-	pressed  bool
-	disabled bool
-	clicks   int
-}{label: "Play", icon: "play"}
+	label                     *ui.Signal[string]
+	variant, size, clicks     *ui.Signal[int]
+	icon                      *ui.Signal[string] // "none" for no icon
+	toggle, pressed, disabled *ui.Signal[bool]
+}{
+	label: ui.NewSignal("Play"), variant: ui.NewSignal(0), size: ui.NewSignal(0), clicks: ui.NewSignal(0),
+	icon: ui.NewSignal("play"), toggle: ui.NewSignal(false), pressed: ui.NewSignal(false), disabled: ui.NewSignal(false),
+}
 
 func init() {
 	register(section{name: "Button", build: buttons})
 }
 
-func buttons(c *ui.Context, _ *gallery) {
+func buttons(_ *gallery) {
 	k := &buttonKnobs
-	note(c, "kit.Button: four variants and the destructive outline, three sizes; with no label it is a square showing its icon.")
+	note("kit.Button: four variants and the destructive outline, three sizes; with no label it is a square showing its icon.")
 
-	heading(c, "Playground")
-	panel(c, func() {
-		knob(c, "Label", func() { ui.TextInput(c, &k.label).Label("Button label").Width(200) })
-		knob(c, "Variant", func() { ui.Segmented(c, &k.variant, variantNames...).Label("Variant") })
-		knob(c, "Size", func() { ui.Segmented(c, &k.size, sizeNames...).Label("Size") })
-		knob(c, "Icon", func() {
-			sel := k.icon
-			if sel == "" {
-				sel = "none"
-			}
+	heading("Playground")
+	panel(func() {
+		knob("Label", func() {
+			ui.TextInput(k.label).Label("Button label").Style(style.Width(200))
+		})
+		knob("Variant", func() {
+			ui.Segmented(k.variant, variantNames...).Label("Variant")
+		})
+		knob("Size", func() {
+			ui.Segmented(k.size, sizeNames...).Label("Size")
+		})
+		knob("Icon", func() {
 			options := slices.Clone(iconNames)
 			options[0] = "none"
-			if ui.Select(c, &sel, options).Label("Icon").Width(160).Changed() {
-				k.icon = sel
-				if sel == "none" {
-					k.icon = ""
-				}
-			}
+			ui.Select(k.icon, options).Label("Icon").Style(style.Width(160))
 		})
-		knob(c, "State", func() {
-			ui.Checkbox(c, &k.toggle, "Toggle")
-			ui.Checkbox(c, &k.pressed, "Pressed").Disabled(!k.toggle)
-			ui.Checkbox(c, &k.disabled, "Disabled")
+		knob("State", func() {
+			ui.Checkbox(k.toggle, "Toggle")
+			ui.Checkbox(k.pressed, "Pressed").Disabled(func() bool { return !k.toggle.Get() })
+			ui.Checkbox(k.disabled, "Disabled")
 		})
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Padding(8, 0, 0).Children(func() {
-			o := kit.ButtonOpts{Variant: kit.ButtonVariant(k.variant), Size: kit.ButtonSize(k.size), Icon: k.icon, Disabled: k.disabled, A11yLabel: "Playground button"}
-			if k.toggle {
-				o.Pressed = &k.pressed
-			}
-			if kit.Button(c.Key("playground"), k.label, o).Clicked() {
-				k.clicks++
-				if k.toggle {
-					k.pressed = !k.pressed
+		ui.Row().Style(style.Gap(16), style.Align(style.Center), style.Padding(8, 0, 0)).Children(func() {
+			// A button is a toggle or it is not for as long as it lives:
+			// the knob makes it anew, the rest it follows.
+			ui.Dynamic(func() {
+				o := kit.ButtonOpts{
+					Variant:   func() kit.ButtonVariant { return kit.ButtonVariant(k.variant.Get()) },
+					Icon:      func() string { return iconOf(k.icon.Get()) },
+					Disabled:  k.disabled,
+					A11yLabel: "Playground button",
 				}
-			}
-			text(c, fmt.Sprintf("%d clicks", k.clicks), "meta").TextColor(theme.C("ink-faint"))
+				toggle := k.toggle.Get()
+				if toggle {
+					o.Pressed = k.pressed
+				}
+				// The size is static: a new size makes the button anew.
+				o.Size = kit.ButtonSize(k.size.Get())
+				kit.Button(k.label, o).Key("playground").OnClick(func() {
+					k.clicks.Update(func(n int) int { return n + 1 })
+					if toggle {
+						k.pressed.Update(func(p bool) bool { return !p })
+					}
+				})
+			})
+			theme.Text(func() string { return fmt.Sprintf("%d clicks", k.clicks.Get()) }, "meta").Style(style.TextColor(theme.C("ink-faint")))
 		})
 	})
 
-	heading(c, "Variants, sizes and states")
-	note(c, "Hover and press a button to see its other faces; Tab to see the focus ring.")
-	on := true
+	heading("Variants, sizes and states")
+	note("Hover and press a button to see its other faces; Tab to see the focus ring.")
+	on := ui.NewSignal(true)
 	for vi, vn := range variantNames {
 		v := kit.ButtonVariant(vi)
-		labelled(c, vn, func() {
+		labelled(vn, func() {
 			for si, sn := range sizeNames {
 				s := kit.ButtonSize(si)
-				key := func(state string) *ui.Context { return c.Key(fmt.Sprintf("%s/%s/%s", vn, sn, state)) }
-				ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-					text(c, sn, "meta").TextColor(theme.C("ink-faint")).Width(24)
-					kit.Button(key("label"), "Label", kit.ButtonOpts{Variant: v, Size: s})
-					kit.Button(key("icon-label"), "Label", kit.ButtonOpts{Variant: v, Size: s, Icon: "plus"})
-					kit.Button(key("icon"), "", kit.ButtonOpts{Variant: v, Size: s, Icon: "play", A11yLabel: "Play"})
-					kit.Button(key("pressed"), "Pressed", kit.ButtonOpts{Variant: v, Size: s, Pressed: &on})
-					kit.Button(key("disabled"), "Disabled", kit.ButtonOpts{Variant: v, Size: s, Disabled: true})
-					kit.Button(key("icon-disabled"), "", kit.ButtonOpts{Variant: v, Size: s, Icon: "play", Disabled: true, A11yLabel: "Play"})
+				ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					text(sn, "meta").Style(style.TextColor(theme.C("ink-faint")), style.Width(24))
+					kit.Button("Label", kit.ButtonOpts{Variant: v, Size: s})
+					kit.Button("Label", kit.ButtonOpts{Variant: v, Size: s, Icon: "plus"})
+					kit.Button("", kit.ButtonOpts{Variant: v, Size: s, Icon: "play", A11yLabel: "Play"})
+					kit.Button("Pressed", kit.ButtonOpts{Variant: v, Size: s, Pressed: on})
+					kit.Button("Disabled", kit.ButtonOpts{Variant: v, Size: s, Disabled: true})
+					kit.Button("", kit.ButtonOpts{Variant: v, Size: s, Icon: "play", Disabled: true, A11yLabel: "Play"})
 				})
 			}
 		})
 	}
+}
+
+// iconOf is the icon a choice of the Icon knob names.
+func iconOf(choice string) string {
+	if choice == "none" {
+		return ""
+	}
+	return choice
 }

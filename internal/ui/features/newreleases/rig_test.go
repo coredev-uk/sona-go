@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -125,21 +126,22 @@ func buildRig(t *testing.T, start string, list services.NewReleases, on bool, w,
 	store.Set(hn.Env.Queries, store.KeyNewReleases, list)
 	r.n.module().Init()
 	hn.Env.Actions.Register(r.n.actions()...)
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(path) {
-					r.n.releasesPage(c, rt)
+					r.n.releasesPage(rt)
 					return
 				}
-				ui.Column(c).Padding(24).Children(func() {
-					r.n.forYouShelf(c, func(title string, more func(), body func()) {
-						kit.Shelf(c, kit.ShelfOpts{Title: title, More: more, First: true}, body)
+				ui.Column().Style(style.Padding(24)).Children(func() {
+					r.n.forYouShelf(func(title string, more func(), body func()) {
+						kit.Shelf(kit.ShelfOpts{Title: title, More: more, First: true}, body)
 					})
 				})
 			})
-			kit.Toaster(c)
+			kit.Toaster()
 		})
 	}, w, h)
 	return r

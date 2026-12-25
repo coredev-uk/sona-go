@@ -32,7 +32,7 @@ func newWhatsNewRig(t *testing.T) (*rig, *seen) {
 	r := newRig(t)
 	s := &seen{}
 	r.u.markSeen = s.mark
-	r.tt.SetSize(900, 700)
+	r.tt.Resize(900, 700)
 	return r, s
 }
 
@@ -105,28 +105,27 @@ func TestWhatsNewWaitsForTheWindowToBeIdle(t *testing.T) {
 	}
 }
 
-// Held back by another dialog, the notes ask again on a timer, not on every
-// frame: the window is not redrawn for as long as that dialog is open.
+// Held back by another dialog, the notes are asked again when that dialog
+// goes (a followed read), not on every frame: the window is not redrawn for
+// as long as it is open.
 func TestWhatsNewBlockedByADialogDoesNotRedrawEveryFrame(t *testing.T) {
 	r, s := newWhatsNewRig(t)
-	var open atomic.Bool
+	open := ui.NewSignal(true)
 	var asks atomic.Int32
-	open.Store(true)
-	r.u.dialogShown = func() bool { asks.Add(1); return open.Load() }
+	r.u.dialogShown = func() bool { asks.Add(1); return open.Get() }
 	r.tt.Emit(services.EventWhatsNew, justInstalled)
 	r.tt.Drain()
 	before := asks.Load()
 	for range 25 { // 400 ms in 16 ms steps: 25 frames if one were drawn per step
 		r.tt.Advance(16e6)
 	}
-	// Each build asks twice (idle and its reason); a recheck is due at 500 ms.
 	if n := asks.Load() - before; n > 4 {
 		t.Errorf("the dialog was asked about %d times in 400 ms: it redraws every frame", n)
 	}
 	if r.tt.HasText("favourite") || len(s.got()) != 0 {
 		t.Fatal("opened over another dialog")
 	}
-	open.Store(false)
+	open.Set(false)
 	r.tt.Advance(600e6)
 	if !r.tt.HasText("favourite") || !slices.Equal(s.got(), []string{"0.3.0"}) {
 		t.Errorf("did not open after the other dialog closed: %q, marked %q", r.tt.Texts(), s.got())

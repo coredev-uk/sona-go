@@ -18,11 +18,14 @@ import (
 )
 
 // note is one notification as MyGo shows it: a title, a text, silence or the
-// system sound, and a click. It has no artwork and no buttons.
+// system sound, a click, and the buttons, which only macOS shows. It has no
+// artwork.
 type note struct {
 	ID, Title, Body string
 	Silent          bool
 	OnClick         func()
+	Buttons         []mygo.NotificationAction
+	OnButton        func(id string)
 }
 
 // notificationCenter is MyGo's notifications (UNUserNotificationCenter on
@@ -41,8 +44,9 @@ type notificationCenter interface {
 type mygoCenter struct{}
 
 func (mygoCenter) Show(ctx context.Context, n note) (func(), error) {
-	m := mygo.NewNotification(mygo.NotificationOptions{ID: n.ID, Title: n.Title, Body: n.Body, Silent: n.Silent})
+	m := mygo.NewNotification(mygo.NotificationOptions{ID: n.ID, Title: n.Title, Body: n.Body, Silent: n.Silent, Actions: n.Buttons})
 	m.OnClick(n.OnClick)
+	m.OnAction(n.OnButton)
 	if err := m.ShowContext(ctx); err != nil {
 		return nil, err
 	}
@@ -56,10 +60,11 @@ func (mygoCenter) OnWillQuit(fn func()) func() {
 // desktopNotifier shows Sona's notifications through MyGo's Notification:
 // on macOS UNUserNotificationCenter, which needs the app bundle (Sona.app);
 // on Windows a notification-area balloon, which Windows 10 and later show as
-// a toast. Of a notify.Notification only the Summary, the Body, the Urgency
-// and the click (reported as notify.DefaultAction) arrive: neither system's
-// notifications as MyGo shows them carry Sona's artwork or a Next button,
-// which Platform.PlainNotifications tells Settings.
+// a toast. Of a notify.Notification the Summary, the Body, the Urgency and
+// the click (reported as notify.DefaultAction) arrive, and on macOS the other
+// Actions, as buttons (Platform.NotificationButtons): Windows' balloons have
+// none. Neither carries Sona's artwork, which Platform.PlainNotifications
+// tells Settings.
 //
 // One Notifier is one notification the system replaces in place: it shows
 // under one identifier, so each Show replaces the one before, and every
@@ -113,10 +118,18 @@ func (n *desktopNotifier) Show(ctx context.Context, msg notify.Notification) err
 	}
 	n.mu.Unlock()
 
+	var buttons []mygo.NotificationAction
+	for _, a := range msg.Actions {
+		if a.Key != notify.DefaultAction { // the click
+			buttons = append(buttons, mygo.NotificationAction{ID: a.Key, Title: a.Label})
+		}
+	}
 	remove, err := n.center.Show(ctx, note{
 		ID: n.id, Title: msg.Summary, Body: msg.Body,
-		Silent:  msg.Urgency == notify.UrgencyLow,
-		OnClick: n.clicked,
+		Silent:   msg.Urgency == notify.UrgencyLow,
+		OnClick:  func() { n.report(notify.DefaultAction) },
+		Buttons:  buttons,
+		OnButton: n.report,
 	})
 	if err != nil {
 		if errors.Is(err, mygo.ErrNotificationsDenied) {
@@ -130,13 +143,14 @@ func (n *desktopNotifier) Show(ctx context.Context, msg notify.Notification) err
 	return nil
 }
 
-// clicked is the click on a notification (on the main thread).
-func (n *desktopNotifier) clicked() {
+// report tells of the click on a notification or of one of its buttons, by
+// its action's key (on the main thread), until Close.
+func (n *desktopNotifier) report(key string) {
 	n.mu.Lock()
 	closed := n.closed
 	n.mu.Unlock()
 	if !closed {
-		n.onAction(notify.DefaultAction)
+		n.onAction(key)
 	}
 }
 
@@ -153,7 +167,7 @@ func (n *desktopNotifier) Dismiss(context.Context) error {
 	return nil
 }
 
-// Close stops reporting clicks.
+// Close stops reporting clicks and buttons.
 func (n *desktopNotifier) Close() {
 	n.mu.Lock()
 	n.closed = true

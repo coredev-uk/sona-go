@@ -89,10 +89,10 @@ func (x *iaCtx) do(g gesture, label string, track bool) string {
 	}
 	switch g {
 	case gClick, gDouble:
-		tt.ClickAt(cx, cy)
+		tt.ClickAt(ui.Point{X: cx, Y: cy})
 		tt.Drain()
 		if g == gDouble {
-			tt.ClickAt(cx, cy)
+			tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
 			tt.Drain()
 		}
 	case gEnter, gShiftEnter, gSpace:
@@ -116,7 +116,7 @@ func (x *iaCtx) do(g gesture, label string, track bool) string {
 		}
 		tt.Drain()
 	case gRight:
-		tt.RightClickAt(cx, cy)
+		tt.RightClickAt(ui.Point{X: cx, Y: cy})
 		tt.Drain()
 		tt.Drain()
 		for _, a := range tt.AccessAll() {
@@ -136,7 +136,7 @@ func (x *iaCtx) cue(label string) string {
 		return name == label || name == label+" Play" || name == label+" Pause" || strings.HasPrefix(name, label+", ")
 	}
 	for _, role := range []struct {
-		r    ui.Role
+		r    ui.AccessRole
 		name string
 	}{{ui.RoleLink, "link"}, {ui.RoleButton, "button"}, {ui.RoleGroup, "group"}, {ui.RoleListItem, "listitem"}, {ui.RoleRow, "row"}} {
 		for _, a := range x.r.tt.AccessAll() {
@@ -158,12 +158,13 @@ func engineIDs(r *pageRig) func() string {
 	}
 }
 
-// itemPlays registers the album and playlist players, as the app does, and
-// says what they played: "album:l.a3".
-func itemPlays(r *pageRig) func() string {
+// itemPlays registers the album and playlist players, as the app does before
+// any window is made (a tile reads what plays as it is made), and says what
+// they played: "album:l.a3".
+func itemPlays(l *library) func() string {
 	var got []string
 	for _, kind := range []string{services.ItemAlbum, services.ItemPlaylist} {
-		r.h.Env.Players.Register(kind, func(it services.Item) { got = append(got, it.Kind+":"+it.ID) })
+		l.env.Players.Register(kind, func(it services.Item) { got = append(got, it.Kind+":"+it.ID) })
 	}
 	return func() string { return strings.Join(got, ",") }
 }
@@ -218,19 +219,22 @@ func surfaces() []surface {
 			}}
 		}},
 		{"albums", false, map[string]string{"album": "Mango Season"}, func(t *testing.T) *iaCtx {
-			r := newGridRig(t, albumsPath, nil, uitest.Albums(sevenAlbums...))
+			var played func() string
+			r := newGridRig(t, albumsPath, func(l *library, _ *gridStub) { played = itemPlays(l) }, uitest.Albums(sevenAlbums...))
 			r.tt.Until("the albums", r.tt.Shows("7 albums", "Mango Season"))
-			return &iaCtx{r: r.pageRig, start: albumsPath, played: itemPlays(r.pageRig)}
+			return &iaCtx{r: r.pageRig, start: albumsPath, played: played}
 		}},
 		{"playlists", false, map[string]string{"playlist": "Focus"}, func(t *testing.T) *iaCtx {
-			r := newGridRig(t, playlistsPath, nil)
+			var played func() string
+			r := newGridRig(t, playlistsPath, func(l *library, _ *gridStub) { played = itemPlays(l) })
 			r.tt.Until("the playlists", r.tt.Shows("3 playlists", "Focus"))
-			return &iaCtx{r: r.pageRig, start: playlistsPath, played: itemPlays(r.pageRig)}
+			return &iaCtx{r: r.pageRig, start: playlistsPath, played: played}
 		}},
 		{"recentlyAdded", false, map[string]string{"album": "Fieldnotes", "playlist": "Focus"}, func(t *testing.T) *iaCtx {
-			r := newGridRigH(t, recentPath, 2400, nil)
+			var played func() string
+			r := newGridRigH(t, recentPath, 2400, func(l *library, _ *gridStub) { played = itemPlays(l) })
 			r.tt.Until("the entries", r.tt.Shows("27 albums and playlists", "Fieldnotes", "Focus"))
-			return &iaCtx{r: r.pageRig, start: recentPath, played: itemPlays(r.pageRig)}
+			return &iaCtx{r: r.pageRig, start: recentPath, played: played}
 		}},
 		{"videos", false, map[string]string{"video": "Video 0"}, func(t *testing.T) *iaCtx {
 			r, plays := newVideosRig(t, videoFixtures(3), true)
@@ -500,7 +504,7 @@ func TestInteractionLibraryArtists(t *testing.T) {
 	}
 	var cue string
 	for _, a := range r.tt.AccessAll() {
-		if strings.HasPrefix(a.Name, row+", ") && a.Role == ui.RoleOption {
+		if strings.HasPrefix(a.Name, row+", ") && a.Role == ui.RoleListItem { // the platforms read an option as a list item
 			cue = fmt.Sprintf("option selected %v focusable %v", a.Selected, a.Focusable)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -40,10 +41,10 @@ type sheetMark struct {
 // shell's own Env builds from the kit's components (the pages that need
 // Apple's data to show them: catalogue tiles).
 type sheetRoute struct {
-	path   string                           // the shell's page; "" for view
-	view   func(a *App) func(c *ui.Context) // a page of its own over the shell's Env
-	ready  string                           // a text that shows when the page has drawn
-	player bool                             // a song is playing
+	path   string              // the shell's page; "" for view
+	view   func(a *App) func() // a page of its own over the shell's Env
+	ready  string              // a text that shows when the page has drawn
+	player bool                // a song is playing
 	marks  []sheetMark
 }
 
@@ -114,10 +115,10 @@ func sheetAlbum(n int, name, artist string) services.Item {
 
 // sheetPage is a page of the shell's own Env: the component in a padded
 // column on the ground, as a feature's page has it.
-func sheetPage(a *App, build func(c *ui.Context, ctx kit.ItemsCtx)) func(c *ui.Context) {
-	return func(c *ui.Context) {
+func sheetPage(a *App, build func(ctx kit.ItemsCtx)) func() {
+	return func() {
 		ctx := a.env.ItemsCtx(nil)
-		ui.Column(c).Fill().Padding(24).Background(theme.C("ground")).Children(func() { build(c, ctx) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24), style.Background(theme.C("ground"))).Children(func() { build(ctx) })
 	}
 }
 
@@ -161,10 +162,10 @@ func sheetRoutes() []sheetRoute {
 	}
 	const none = -1e6
 	return []sheetRoute{
-		{view: func(a *App) func(*ui.Context) {
+		{view: func(a *App) func() {
 			st := &kit.CoverShelfState{}
-			return sheetPage(a, func(c *ui.Context, ctx kit.ItemsCtx) {
-				kit.ItemShelf(c, st, "New Releases", []services.Item{released, upcoming, station}, ctx, kit.ItemShelfOpts{First: true})
+			return sheetPage(a, func(ctx kit.ItemsCtx) {
+				kit.ItemShelf(st, "New Releases", []services.Item{released, upcoming, station}, ctx, kit.ItemShelfOpts{First: true})
 			})
 		}, ready: "New Releases", marks: []sheetMark{
 			{"Tile: the play disc on hover", 56, 56, sheetCrop("Play Glass Harbour", -10, -10, 0, -40)},
@@ -182,11 +183,11 @@ func sheetRoutes() []sheetRoute {
 				return r.X - 10, d.Y - 10
 			}},
 		}},
-		{view: func(a *App) func(*ui.Context) {
+		{view: func(a *App) func() {
 			st := &kit.TrackShelfState{}
-			return sheetPage(a, func(c *ui.Context, ctx kit.ItemsCtx) {
-				ctx.Current, ctx.Playing = &services.QueueItem{ID: "song5"}, true
-				kit.TrackShelf(c, st, songs, ctx, kit.TrackShelfOpts{Title: "Top Songs", First: true})
+			return sheetPage(a, func(ctx kit.ItemsCtx) {
+				ctx.Current, ctx.Playing = func() *services.QueueItem { return &services.QueueItem{ID: "song5"} }, func() bool { return true }
+				kit.TrackShelf(st, songs, ctx, kit.TrackShelfOpts{Title: "Top Songs", First: true})
 			})
 		}, ready: "Top Songs", marks: []sheetMark{
 			{"Track row: the cover's play wash on hover", 64, 64, sheetCrop("Play Low Tide Radio", -12, -12, 100, 0)},
@@ -217,9 +218,9 @@ func sheetRoutes() []sheetRoute {
 			{"Player bar: the play and pause disc", 64, 64, sheetCrop("Pause", -8, -8, none, 0)},
 			{"Tooltip: over the player bar's disc", 120, 96, func(t *testing.T, tt *uitest.Session) (float32, float32) {
 				restPointer(tt)
+				r := sheetFind(t, tt, "Pause") // before the hover: the tooltip is named Pause too
 				tt.Hover("Pause")
 				tt.Settle()
-				r := sheetFind(t, tt, "Pause")
 				return r.X + r.W/2 - 60, r.Y - 64
 			}},
 			{"Sidebar: the shuffle button on a playlist's cover", 56, 56, func(t *testing.T, tt *uitest.Session) (float32, float32) {
@@ -310,9 +311,9 @@ func cropMagnified(im *image.RGBA, scale, x, y, w, h float32) *image.RGBA {
 // textImage is s set in the interface font at 2x, for a label of the sheet.
 func textImage(t *testing.T, h *uitest.Harness, s string, w int) *image.RGBA {
 	t.Helper()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(0, 4).AlignItems(ui.Center).Background(theme.C("ground")).Children(func() {
-			ui.Text(c, s).FontSize(13).TextColor(theme.C("ink"))
+	tt := h.Tester(t, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 4), style.Align(style.Center), style.Background(theme.C("ground"))).Children(func() {
+			ui.Text(s).Style(style.FontSize(13), style.TextColor(theme.C("ink")))
 		})
 	}, w, 24)
 	tt.SetScale(2)

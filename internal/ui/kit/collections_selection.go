@@ -223,7 +223,12 @@ func (s SelectionState) RunAt(prev, key, next string) Run {
 	if !s.Has(key) {
 		return RunNone
 	}
-	before, after := s.Has(prev), s.Has(next)
+	return runOf(s.Has(prev), s.Has(next))
+}
+
+// runOf is the Run of a selected row whose neighbours before and after are
+// selected or not.
+func runOf(before, after bool) Run {
 	switch {
 	case before && after:
 		return RunMiddle
@@ -235,17 +240,18 @@ func (s SelectionState) RunAt(prev, key, next string) Run {
 	return RunSingle
 }
 
-// Selection is one list's selection: the state and the rows it is over as
-// the list last built them (v0.2.0's SelectionScope). A list builds one
-// as a field of its state, calls Rows every frame with its rows, and its
-// rows ask it (Selected, Run); menus and drags ask GroupWith. Main thread
-// only.
+// Selection is one list's selection: the keys selected, in a ui.Set the
+// list's rows follow key by key (a click wakes the rows whose look changes,
+// not the list), the anchor that Shift ranges start from, and the rows they
+// are over as the list last made them (v0.2.0's SelectionScope). A list keeps
+// one as a field of its state and points it at its rows (Rows) as they
+// change; its rows ask it (Selected, Run); menus and drags ask GroupWith. The
+// zero value is ready. Main thread only.
 type Selection struct {
-	state SelectionState
-	keys  Rows
-	item  func(i int) (Item, bool)
-	// version counts changes, for the owner to know a frame is due.
-	version uint64
+	set    *ui.Set[string]
+	anchor int // SelectionState's anchor: the position + 1, 0 for none
+	keys   Rows
+	item   func(i int) (Item, bool)
 
 	// Hold, when set and true, keeps a press outside the list from
 	// clearing the selection: a menu or dialog is open (the press belongs
@@ -253,25 +259,39 @@ type Selection struct {
 	Hold func() bool
 }
 
-// Rows points the selection at the list's rows as it builds them now: keys
-// in display order ("" for a row that cannot be selected) and itemAt, which
-// returns a row's item (false for none).
+// Set is the selected keys, as a ui.Set a list can be given (SelectMany):
+// Has(key) follows one key, Len() and Keys() the whole selection.
+func (s *Selection) Set() *ui.Set[string] {
+	if s.set == nil {
+		s.set = ui.NewSet[string]()
+	}
+	return s.set
+}
+
+// Rows points the selection at the list's rows as they are now: keys in
+// display order ("" for a row that cannot be selected) and itemAt, which
+// returns a row's item (false for none). A list calls it whenever its rows
+// change; it is not followed.
 func (s *Selection) Rows(keys Rows, itemAt func(i int) (Item, bool)) {
 	s.keys, s.item = keys, itemAt
 }
 
 // State is the selection as a value.
-func (s *Selection) State() SelectionState { return s.state }
+func (s *Selection) State() SelectionState {
+	return SelectionState{keys: keySet(s.Set().PeekKeys()), anchor: s.anchor}
+}
 
-// Version changes whenever the selection does.
-func (s *Selection) Version() uint64 { return s.version }
-
-func (s *Selection) set(next SelectionState) {
-	if sameSelection(s.state, next) {
-		return
+func keySet(keys []string) map[string]struct{} {
+	m := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		m[k] = struct{}{}
 	}
-	s.state = next
-	s.version++
+	return m
+}
+
+func (s *Selection) apply(next SelectionState) {
+	s.anchor = next.anchor
+	s.Set().Replace(next.Keys()...)
 }
 
 func sameSelection(a, b SelectionState) bool {
@@ -286,31 +306,38 @@ func sameSelection(a, b SelectionState) bool {
 	return true
 }
 
-// Len is how many rows are selected.
-func (s *Selection) Len() int { return s.state.Len() }
+// Len is how many rows are selected; read in a binding it follows the whole
+// selection.
+func (s *Selection) Len() int { return s.Set().Len() }
 
-// Selected reports whether the row with key is selected.
-func (s *Selection) Selected(key string) bool { return s.state.Has(key) }
+// Selected reports whether the row with key is selected; read in a binding
+// it follows that key alone.
+func (s *Selection) Selected(key string) bool { return key != "" && s.Set().Has(key) }
 
-// Run is where row index sits in its run of selected rows.
+// Run is where row index sits in its run of selected rows; read in a binding
+// it follows the row and its two neighbours.
 func (s *Selection) Run(index int) Run {
 	if s.keys == nil || index < 0 || index >= s.keys.Len() {
 		return RunNone
 	}
-	var prev, next string
+	key := s.keys.Key(index)
+	if !s.Selected(key) {
+		return RunNone
+	}
+	var before, after bool
 	if index > 0 {
-		prev = s.keys.Key(index - 1)
+		before = s.Selected(s.keys.Key(index - 1))
 	}
 	if index+1 < s.keys.Len() {
-		next = s.keys.Key(index + 1)
+		after = s.Selected(s.keys.Key(index + 1))
 	}
-	return s.state.RunAt(prev, s.keys.Key(index), next)
+	return runOf(before, after)
 }
 
 // Click applies a click on row index.
 func (s *Selection) Click(index int, mods ClickMods) {
 	if s.keys != nil {
-		s.set(s.state.Click(s.keys, index, mods))
+		s.apply(s.State().Click(s.keys, index, mods))
 	}
 }
 
@@ -318,15 +345,15 @@ func (s *Selection) Click(index int, mods ClickMods) {
 // selection: an item outside a list).
 func (s *Selection) MenuOn(index int) {
 	if s != nil && s.keys != nil {
-		s.set(s.state.MenuOn(s.keys, index))
+		s.apply(s.State().MenuOn(s.keys, index))
 	}
 }
 
 // Clear is Escape.
-func (s *Selection) Clear() { s.set(s.state.Cleared()) }
+func (s *Selection) Clear() { s.apply(s.State().Cleared()) }
 
 // Reset forgets the selection and the anchor (the list changed).
-func (s *Selection) Reset() { s.set(SelectionState{}) }
+func (s *Selection) Reset() { s.apply(SelectionState{}) }
 
 // ArrowTo is what an arrow key that moved the focus to row index does to the
 // selection: Shift extends it to index, a plain arrow moves the anchor.
@@ -335,10 +362,10 @@ func (s *Selection) ArrowTo(index int, shift bool) {
 		return
 	}
 	if shift {
-		s.set(s.state.ExtendTo(s.keys, index))
+		s.apply(s.State().ExtendTo(s.keys, index))
 		return
 	}
-	s.set(s.state.MoveAnchor(index))
+	s.apply(s.State().MoveAnchor(index))
 }
 
 // Indices are the selected rows' positions in list order.
@@ -346,7 +373,7 @@ func (s *Selection) Indices() []int {
 	if s.keys == nil {
 		return nil
 	}
-	return s.state.SelectedIndices(s.keys)
+	return s.State().SelectedIndices(s.keys)
 }
 
 // Items are the selected rows' items in list order with their positions
@@ -368,44 +395,50 @@ func (s *Selection) Items() (items []Item, indices []int) {
 // when two or more rows are selected including key, else ok is false (the
 // row acts alone). It makes Selection a SelectionScope.
 func (s *Selection) GroupWith(key string) (items []Item, indices []int, ok bool) {
-	if s.state.Len() < 2 || !s.state.Has(key) {
+	set := s.Set()
+	if set.PeekLen() < 2 || !set.PeekHas(key) {
 		return nil, nil, false
 	}
 	items, indices = s.Items()
 	return items, indices, true
 }
 
-// Keys handles the selection's keys on the item s, which is row focus and has
-// the focus: Escape (with a selection), Ctrl+A and Ctrl+Space. Shift+F10 and
-// the menu key belong to the menus (ActionMenus.Row). It reports whether it
-// took a key.
-func (s *Selection) Keys(el ui.Element, focus int) bool {
-	if !el.Focused() {
-		return false
-	}
-	switch {
-	case s.state.Len() > 0 && el.Shortcut(0, ui.KeyEscape):
-		s.Clear()
-	case s.keys != nil && el.Shortcut(ui.Cmd, ui.KeyA):
-		s.set(s.state.SelectAll(s.keys))
-	case el.Shortcut(ui.Cmd, ui.KeySpace):
-		s.Click(focus, ClickMods{Toggle: true})
-	default:
-		return false
-	}
-	return true
+// Keys handles the selection's keys on el, a row (or a list) that holds the
+// focus: Escape (with a selection), Ctrl+A and Ctrl+Space, which toggles the
+// row focus returns. Shift+F10 and the menu key belong to the menus
+// (ActionMenus.Row). Keys that reach el from a control inside it, as a
+// button in a row, are not its: el must have the focus itself.
+func (s *Selection) Keys(el ui.Element, focus func() int) ui.Element {
+	return el.OnKey(func(ev ui.KeyEvent) bool {
+		if !el.Focused() {
+			return false
+		}
+		switch {
+		case ev.Mods == 0 && ev.Key == ui.KeyEscape && s.Set().PeekLen() > 0:
+			s.Clear()
+		case ev.Mods == ui.Cmd && ev.Key == ui.KeyA && s.keys != nil:
+			s.apply(s.State().SelectAll(s.keys))
+		case ev.Mods == ui.Cmd && ev.Key == ui.KeySpace:
+			s.Click(focus(), ClickMods{Toggle: true})
+		default:
+			return false
+		}
+		return true
+	})
 }
 
-// OutsidePress clears the selection when a press landed outside the list
-// (root.PressedOutside), unless Hold says a menu or dialog is open.
-func (s *Selection) OutsidePress(root ui.Element) {
-	if s.state.Len() == 0 || !root.PressedOutside() {
-		return
-	}
-	if s.Hold != nil && s.Hold() {
-		return
-	}
-	s.set(SelectionState{})
+// OutsidePress clears the selection when a press lands outside root, the
+// list's box, unless Hold says a menu or dialog is open.
+func (s *Selection) OutsidePress(root ui.Element) ui.Element {
+	return root.OnPressOutside(func() {
+		if s.Set().PeekLen() == 0 {
+			return
+		}
+		if s.Hold != nil && s.Hold() {
+			return
+		}
+		s.apply(SelectionState{})
+	})
 }
 
 // KeysOf builds row keys from per-row keys where a repeated key gets "#n"

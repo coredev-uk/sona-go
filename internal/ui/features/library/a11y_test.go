@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -65,7 +66,7 @@ func tabTo(t *testing.T, tt *uitest.Session, label string, limit int) {
 }
 
 type a11yNode struct {
-	role  ui.Role
+	role  ui.AccessRole
 	label string
 }
 
@@ -214,7 +215,7 @@ func TestA11yPages(t *testing.T) {
 		{
 			name: "artists", build: func(t *testing.T) *uitest.Session {
 				r := newPageRig(t, artistsPath, 1132, 900, a11yRoutes)
-				r.tt.Until("the list and the detail", r.tt.Shows("Filter artists", "Albums by Dara Finch in your library"))
+				r.tt.Until("the list and the detail", r.tt.Shows("Artists in your library", "Albums by Dara Finch in your library"))
 				return r.tt
 			},
 			ready:    []string{"12 artists"},
@@ -609,7 +610,7 @@ func TestA11ySyncPhasesAreAnnounced(t *testing.T) {
 		t.Errorf("a failed sync announced %q", got)
 	}
 	r.h.Env.Bus.Emit(services.EventSyncProgress, services.SyncProgress{Domain: "songs", Done: 1, Total: 10})
-	r.h.Env.Bus.Emit(services.EventSyncDone, services.SyncDone{OK: true, FinishedAt: r.tt.Now().UnixMilli()})
+	r.h.Env.Bus.Emit(services.EventSyncDone, services.SyncDone{OK: true, FinishedAt: time.Now().UnixMilli()})
 	got := heard()
 	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "Synced ") {
 		t.Errorf("a finished sync announced %q", got)

@@ -10,7 +10,7 @@ Sona is a desktop Apple Music client written in Go, with its interface drawn nat
 
 - **Fast**: a cold start renders cached library data before any network call; no UI jank on large libraries.
 - **Functional**: reliable sign-in, catalogue and library browsing, full-track playback, media keys and desktop integration.
-- **Native on each desktop**: on Linux, MyGo on GTK3, Wayland-native, PipeWire audio, D-Bus MPRIS, XDG paths and Secret Service credentials. macOS and Windows use the same code behind platform seams ("Platforms").
+- **Native on each desktop**: on Linux, MyGo on GTK 4, Wayland-native, PipeWire audio, D-Bus MPRIS, XDG paths and Secret Service credentials. macOS and Windows use the same code behind platform seams ("Platforms").
 - **Go owns the account**: Go does all Apple Music networking, credentials, sync, caching and platform integration. The UI renders state; it never holds tokens or talks to Apple directly.
 
 The Apple Music web app is a reference for functionality only (`docs/apple-music-reference.md`). Sona matches Apple in capability, and every page is designed fresh under `docs/design.md`.
@@ -29,14 +29,14 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 | Part | Choice |
 | --- | --- |
-| Language and UI | Go 1.27.5 and MyGo v0.9.0 (`github.com/egoist/mygo/ui`) |
+| Language and UI | Go 1.27.5 and MyGo v1.0.0-beta.16 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
 | Database | SQLite through `github.com/mattn/go-sqlite3` (FTS5 via the `sqlite_fts5` build tag), a libSQL-compatible schema, goose migrations and sqlc queries |
 | Platform libraries | `github.com/zalando/go-keyring` (Secret Service, Credential Manager; the macOS Keychain is Security.framework through purego, `internal/auth/store`), `github.com/godbus/dbus/v5`, `golang.org/x/sync` |
 | Artwork decoding | The standard library's `image/jpeg` and `image/png` only, with resizing in `internal/artwork`, so no TIFF, BMP or WebP decoder is linked |
 | cgo | GStreamer 1.x (`gstreamer-1.0`, `gstreamer-app-1.0`; on Linux also `gstreamer-video`, for the motion artwork decoder) and `dlopen` for the CDM through a C++ shim |
 | Development environment | devenv (Nix), `site/src/content/docs/contributing/setup.md` |
 
-One Go process draws the whole interface on the GPU, over GTK3 on Linux, AppKit on macOS and Win32 on Windows. MyGo loads GTK3, Pango and the GL libraries by soname (purego) and needs no cgo.
+One Go process draws the whole interface on the GPU, over GTK 4 on Linux, AppKit on macOS and Win32 on Windows. MyGo loads GTK 4 (4.14 or later), Pango, the Vulkan loader and the GL libraries by soname (purego) and needs no cgo.
 
 The UI (`internal/ui`) is a component kit themed with the `docs/design.md` tokens, a query store that fetches on goroutines and publishes with `Window.Update`, and the services' events on one bus (layout: `docs/ui-architecture.md`).
 
@@ -109,7 +109,7 @@ Sona runs as three parts:
 `internal/ui/app` and `services/desktop.go`.
 
 - **Main window**: opens at its remembered size and state, on the start page or the last page (Settings → General → Open on; the route is read from settings). Closing it keeps Sona playing with its tray icon; without a tray it quits.
-- **Tray**: libayatana-appindicator3 on Linux, a menu bar item on macOS: current song, transport, private listening, Show Sona, mini player, Quit. The **mini player** is a second fixed-size, always-on-top window shown in the main window's place.
+- **Tray**: a StatusNotifierItem that MyGo serves over D-Bus on Linux, a menu bar item on macOS: current song, transport, private listening, Show Sona, mini player, Quit. The **mini player** is a second fixed-size, always-on-top window shown in the main window's place.
 - **Start hidden**: `--hidden` starts with no window when there is a tray. Autostart is opt-in: an XDG entry on Linux, MyGo's login item on macOS and Windows (`cmd/sona/login_desktop.go`, "Platforms").
 - **Bringing the window forward**: MPRIS `Raise`, the tray and a second launch; Apple Music links (`music://`, `itms://`, music.apple.com) open their page.
 - **Title bar**: inset system buttons on macOS; on stacking Linux desktops and Windows a hidden title bar with MyGo's buttons in the desktop's layout (`internal/windowchrome`; `site/src/content/docs/contributing/platforms.md`, "Title bar and window controls").
@@ -198,6 +198,8 @@ The gzip tar holds `Sona.app/` alone (macOS) or the install folder's files at th
 #### Rollback guard
 
 Before swapping, Sona stages a copy of the running version and writes `update-pending` in the state folder.
+
+Release builds that update themselves carry the build tag `mygo_updates` (`build/darwin/bundle.sh`, `build/windows/package.sh`): without it MyGo's updater is off (`Updater.Enabled` is false) and Settings says the install can't be written. The tag also has MyGo judge an update's first start and put its own copy of the replaced version back at the second. Sona's guard decides that, so `leaveRollbackToGuard` confirms the start to MyGo as soon as the app is ready, which drops MyGo's copy; a version that dies before then is put back by MyGo at its second start, with no record in `update-rollback.json`.
 
 | | macOS | Windows |
 | --- | --- | --- |
@@ -618,7 +620,7 @@ So Recently added, Albums, Songs and Artists are as old as the last sync: at mos
 
 - **Cold start**: the window shows the shell immediately and the first queries hit SQLite only. The network and the CDM host start after first paint. The stored token is read from the keyring in the background (`auth.Manager.Start`, `docs/auth.md`, "Lifecycle and state machine"), so a slow keyring holds sign-in, never the window.
 - **Target**: an interactive shell in under 500 ms on a warm cache; the `startup: first paint` log line is the measure (`site/src/content/docs/contributing/performance.md`, "Measure UI performance").
-- **Drawing**: MyGo paints on the GPU. No layout, text shaping or image work per frame: build values once, invalidate narrowly, keep long lists in virtualised `Scroll`s. `MYGO_FRAME_STATS` and the inspector show where a slow frame went.
+- **Drawing**: MyGo paints on the GPU and is retained: a component runs once and signals update only what changed. No layout, text shaping or image work per frame: bind what changes to signals, keep `ui.Dynamic` small, keep long lists in virtualised `ui.List`s and `Scroll`s. `MYGO_FRAME_STATS` and the inspector show where a slow frame went.
 - **Effects**: backdrops are pre-blurred in Go (tiny blurred JPEGs plus a scrim), never blurred live behind scrolling content; "Reduce effects" gives solid surfaces.
 - **Network**: one shared `http.Client` (HTTP/2 keep-alive), `singleflight`, bounded parallel paging.
 - **Music videos and bars**: the child decodes and paces videos; the UI draws the latest picture (I420 to RGBA in Go) only while the view is open and the window drawn. The now-playing bars are measured in the child (three bytes per 20 ms) and read lock-free inside their own paint, with no event, store update or rebuild per frame.
@@ -655,8 +657,8 @@ On macOS and Windows the player is muted and looping, with no cgo and no GStream
 
 #### System players
 
-- **Opening**: a system player opens at once and loads in the background; the slot isn't ready, and the video doesn't fade in, until the player is `Ready` (it gets its first picture only while a `ui.Video` builds it, so the cover builds it transparent meanwhile). The still stays if `Err` says it failed (Diagnostics' "Last video" row).
-- **Frames**: MyGo's engine players hand pictures to the build of a `ui.Video` only, so on macOS and Windows a motion cover costs a build and a layout per video frame (about 30 a second), breaking the no-build-per-frame rule until MyGo can paint system pictures without one. Linux decodes in Sona's own `media.Clip`, whose frames only paint. A motion slot is closed only by the unmount of its element (a `ui.Local` that is an `io.Closer`), never for want of a build or paint: a playing clip isn't built and a paused or covered one isn't painted, so neither can vouch for itself.
+- **Opening**: a system player opens at once and loads in the background; the slot isn't ready, and the video doesn't fade in, until the player is `Ready` (it gets its first picture only while a `ui.Video` shows it, so the cover makes it transparent meanwhile). The still stays if `Err` says it failed (Diagnostics' "Last video" row).
+- **Frames**: MyGo's engine players repaint only the elements showing a `ui.Video` as each picture comes due, so a motion cover costs a paint per video frame, never a build. Linux decodes in Sona's own `media.Clip`, whose frames only paint. A motion slot is closed by the cleanup of its element (`ui.OnCleanup`), never for want of a build or paint: a playing clip isn't built and a paused or covered one isn't painted, so neither can vouch for itself.
 - **Codec**: `ui/video` can't be asked what the system decodes, so macOS and Windows ask the motion cache for H.264 (`media.Codec` is "avc"; HEVC is never requested there). A system with no video framework (a Windows N edition without the Media Feature Pack) fails at open with `media.ErrNoDecoder`, which ends motion for the session and says so in Diagnostics. The packages hold no video plugin: the Windows zip omits `d3d11`, `videoparsersbad`, `videoconvertscale` and the DLLs only they import; the macOS bundle omits `videoconvertscale`, `videoparsersbad` and `applemedia`.
 - **Pauses** when covered, when the window is hidden, and under reduce-effects, reduced motion or battery power (unless `config.MotionArtwork.KeepOnBattery`, which makes `MotionPolicy` count the computer as on mains for motion artwork and ambient motion alike; Go pauses nothing, it only reports the source, read from UPower's devices on Linux: an online AC adapter means mains, peripherals' batteries never count). The still stays, as Apple's guidelines warn about flashing.
 - **Flavour and rendition**: Apple's Album Motion Guidelines (help.apple.com/itc/albummotionguide) define a 3:4 flavour (2048×2732, with a safe area under a phone's text) and a 1:1 one (3840×3840, all art). Sona plays only the square flavours (`applemusic.EditorialVideo.Square`: `motionDetailSquare`, `motionSquareVideo1x1`, an artist's `motionArtistSquare1x1`), the smallest rung of Apple's H.264 ladder (360, 486, 768, 960, 1080 px wide) at least as wide as the picture is drawn, under a 4 Mbit/s cap. Cache buckets: 360 (tiles up to 180 DIPs at 2x), 480 (headers), 720 (album covers), 960 (the now-playing cover).
@@ -684,12 +686,13 @@ Linux, macOS and Windows all ship releases and play through the CDM host. Every 
 | Updates | Package manager or AppImageUpdate | In place ("Updates") | In place ("Updates") |
 | CDM host sandbox | Namespaces, Landlock, seccomp | `sandbox-exec` | AppContainer ("Sandbox") |
 | Media keys, Now Playing | MPRIS | `internal/nowplaying` over MyGo's `NowPlaying` (MPNowPlayingInfoCenter) | The same, over SystemMediaTransportControls |
-| Notifications | `org.freedesktop.Notifications` | UNUserNotificationCenter (needs the app bundle): title, text and a click, no artwork or Next button | Notification-area balloons shown as toasts (`notify_desktop.go`), same limits |
+| Notifications | `org.freedesktop.Notifications` | UNUserNotificationCenter (needs the app bundle): title, text, a click and a Next button, no artwork | Notification-area balloons shown as toasts (`notify_desktop.go`): title, text and a click, no artwork or Next button |
 | Start at login | XDG autostart entry | SMAppService (needs the bundle) | A `Sona` value in the user's `Run` key (`login_desktop.go`); Task Manager's `StartupApproved` can turn it off; a moved portable copy reads as off |
 | Stay awake while playing | logind `sleep` lock (portal fallback) | `Power.KeepAwake` (IOPMAssertion); `Power.KeepRunning` ends App Nap while music plays or loads | `Power.KeepAwake` (`SystemRequired` request); `Power.KeepRunning` does nothing (`Platform.KeepRunning` is nil) |
 | Screen kept on | n/a | While Full-Screen Lyrics are open and music plays, or the Replay reel runs: `IdleDisplaySleepDisabled` (`Env.Window.KeepScreenOn`) | The same with a `DisplayRequired` request |
 | On battery (motion artwork) | UPower (`internal/power`) | `Power.IsOnBattery`, read on a timer and after wake (`internal/power.Poller`) | `Power.IsOnBattery` (`GetSystemPowerStatus`), read on resume and unlock |
 | Settings file chooser | xdg-desktop-portal | `Dialog` | `Dialog` (IFileOpenDialog and IFileSaveDialog, owned by the main window) |
+| Share a link | None: the menu has Copy link only | `mygo.Share` (NSSharingServicePicker) | `mygo.Share` (the share window of `DataTransferManager`) |
 
 A bare macOS `bin/sona` reports the bundle-only integrations unavailable and says why (`Capabilities.NeedsAppBundle`). The macOS and Windows integrations are in `cmd/sona/integrations_darwin.go` and `integrations_windows.go`; files shared by both carry a `darwin || windows` build tag.
 
@@ -734,7 +737,7 @@ CI runners are shared and run everything under `-race`, and so does a workstatio
 
 ### Packaging
 
-- `task package` builds the `.deb`, `.rpm`, Arch package (nfpm; GTK3, the tray's `libayatana-appindicator3` and GStreamer as dependencies) and the AppImage of the local build. `build/linux/release/release.sh` builds them on Ubuntu 24.04 and smoke-tests them (`.deb` on Ubuntu, `.rpm` and the AppImage on Fedora, the Arch package on Arch with `namcap`): `sona --version`, first paint under Xvfb, the GStreamer plugins, no WebKitGTK or GTK4 linked.
+- `task package` builds the `.deb`, `.rpm`, Arch package (nfpm; GTK 4.14 or later, the Vulkan loader and GStreamer as dependencies) and the AppImage of the local build. `build/linux/release/release.sh` builds them on Ubuntu 24.04 and smoke-tests them (`.deb` on Ubuntu, `.rpm` and the AppImage on Fedora, the Arch package on Arch with `namcap`): `sona --version`, first paint under Xvfb, the GStreamer plugins, no GTK, WebKitGTK or Vulkan loader linked.
 - `build/darwin/smoke.sh` and `build/windows/smoke.sh` do the same for the macOS app and the Windows zip and installer, which also checks that a silent setup refuses to run while the zip's Sona runs (exit code 2), that an install over `previous\` drops it, `update-previous` and `update-pending`, and that uninstalling removes the sandbox's AppContainer profile.
 
 ### CI

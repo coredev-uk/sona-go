@@ -3,8 +3,10 @@ package newreleases
 import (
 	"context"
 	"net/url"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -39,55 +41,93 @@ type releaseList struct {
 
 func albumPath(id string) string { return "/album/" + url.PathEscape(id) }
 
-// releases builds the groups in the rows st holds: on the page each a heading
-// (with its count) over a table of rows, on the shelf (headed false) the
-// tables alone, under the shelf's own heading. Rows select, open their menu on
-// right-click or Shift+F10 and drag like cover tiles; Up and Down move between
-// them; opening one marks it read.
-func (n *newReleases) releases(c *ui.Context, st *releaseList, groups []group, now time.Time, headed bool) {
+// releases builds the groups: on the page each a heading (with its count)
+// over a table of rows, on the shelf (headed false) the tables alone, under
+// the shelf's own heading. Rows select, open their menu on right-click or
+// Shift+F10 and drag like cover tiles; Up and Down move between them; opening
+// one marks it read. groups is followed: a group stays while its id does, a
+// row while its release is unchanged.
+func (n *newReleases) releases(st *releaseList, groups *ui.Memo[[]group], headed bool) {
 	kit.MenusIn(&st.menus, n.env.Actions, &st.sel)
-	var flat []services.NewRelease
-	for _, g := range groups {
-		flat = append(flat, g.items...)
-	}
-	keys := kit.KeysOf(len(flat), func(i int) string { return flat[i].Album.CatalogID })
+	flat := ui.NewMemoFunc(func() []services.NewRelease {
+		var out []services.NewRelease
+		for _, g := range groups.Get() {
+			out = append(out, g.items...)
+		}
+		return out
+	}, nil)
+	pos := ui.NewMemoFunc(func() map[string]int {
+		at := map[string]int{}
+		for i, r := range flat.Get() {
+			at[r.Album.CatalogID] = i
+		}
+		return at
+	}, nil)
+	ids := ui.NewMemoFunc(func() []string {
+		var out []string
+		for _, g := range groups.Get() {
+			out = append(out, g.id)
+		}
+		return out
+	}, slices.Equal)
 	st.sel.Hold = func() bool { return st.menus.IsOpen() || kit.ConfirmPending() }
-	st.sel.Rows(keys, func(i int) (kit.Item, bool) { return kit.AlbumItem(flat[i].Album), true })
-	st.nav.Count, st.nav.Columns = len(flat), 1
-	restricted := n.restricted()
+	st.nav.Columns = 1
+	ui.WatchFunc(flat.Get, func(list, _ []services.NewRelease) {
+		keys := kit.KeysOf(len(list), func(i int) string { return list[i].Album.CatalogID })
+		st.sel.Rows(keys, func(i int) (kit.Item, bool) { return kit.AlbumItem(list[i].Album), true })
+		st.nav.Count = len(list)
+	}, nil)
+	restricted := n.restrictedReader()
+	groupOf := func(id string) group {
+		for _, g := range groups.Peek() {
+			if g.id == id {
+				return g
+			}
+		}
+		return group{}
+	}
 
-	root := ui.Column(c.Key("releases")).AlignSelf(ui.Stretch).Margin(0, -rowPadX, 0, -rowPadX).Gap(32)
+	root := ui.Column().Key("releases").Style(s.AlignSelf(s.Stretch), s.Margin(0, -rowPadX, 0, -rowPadX), s.Gap(32))
 	if headed {
 		root.Role(ui.RoleGroup).Label(shelfTitle())
 	}
 	root.Children(func() {
-		i := 0
-		for _, g := range groups {
-			ui.Column(c.Key("group:" + g.id)).Children(func() {
+		ui.For(ids, func(id string) string { return id }, func(id string) {
+			g := groupOf(id)
+			items := func() []services.NewRelease {
+				for _, g := range groups.Get() {
+					if g.id == id {
+						return g.items
+					}
+				}
+				return nil
+			}
+			ui.Column().Key("group:" + id).Children(func() {
 				if headed {
-					ui.Row(c.Key("heading")).Gap(8).AlignItems(ui.Baseline).Padding(0, rowPadX, 8).Children(func() {
-						theme.Text(c, g.title, "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-						theme.Figures(c, i18n.FormatNumber(float64(len(g.items))), "secondary").TextColor(theme.C("ink-faint"))
+					ui.Row().Key("heading").Style(s.Gap(8), s.Align(s.Baseline), s.Padding(0, rowPadX, 8)).Children(func() {
+						theme.Text(g.title, "heading").Style(s.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(2)
+						theme.FiguresOf(func() string { return i18n.FormatNumber(float64(len(items()))) }, "secondary").Style(s.TextColor(theme.C("ink-faint")))
 					})
 				}
-				ui.Column(c.Key("rows")).Role(ui.RoleTable).Label(g.title).Children(func() {
-					for _, r := range g.items {
-						n.row(c, st, i, r, restricted, now)
-						i++
-					}
+				ui.Column().Key("rows").Role(ui.RoleTable).Label(g.title).Children(func() {
+					ui.For(items, func(r services.NewRelease) string { return r.Album.CatalogID }, func(r services.NewRelease) {
+						n.row(st, pos, r, restricted)
+					})
 				})
 			})
-		}
-		st.nav.Tick(c)
+		})
 		st.sel.OutsidePress(root)
-		st.menus.Popup(c)
+		st.menus.Popup()
 	})
 }
 
-// restricted is whether the account may not play explicit releases.
-func (n *newReleases) restricted() bool {
-	r := store.UseAuth(n.env.Queries, n.env.Core)
-	return r.HasData && r.Data.Restricted
+// restrictedReader is whether the account may not play explicit releases: a
+// followed reader (Peek in handlers).
+func (n *newReleases) restrictedReader() *ui.Memo[bool] {
+	return ui.NewMemo(func() bool {
+		r := store.UseAuth(n.env.Queries, n.env.Core)
+		return r.HasData && r.Data.Restricted
+	})
 }
 
 // kindLabel is what a release is, in words.
@@ -113,12 +153,15 @@ func dateLabel(al services.Album, now time.Time) string {
 	return i18n.ShortReleaseDate(time.UnixMilli(al.ReleaseAt), now)
 }
 
-// row builds the release at index i of the list: the opener (cover, title,
-// the artist and kind under it, the date) with the two buttons beside it.
-func (n *newReleases) row(c *ui.Context, st *releaseList, i int, r services.NewRelease, restricted bool, now time.Time) {
+// row builds one release: the opener (cover, title, the artist and kind
+// under it, the date) with the two buttons beside it. pos gives its place in
+// the list as the list changes.
+func (n *newReleases) row(st *releaseList, pos *ui.Memo[map[string]int], r services.NewRelease, restricted *ui.Memo[bool]) {
+	c := ui.Current()
 	tk := theme.Current()
 	hover := theme.C("hover")
 	al := r.Album
+	now := n.now()
 	title, _ := kit.ReleaseTitle(al.Name)
 	line := i18n.Meta(al.Artist, kindLabel(r.Kind))
 	when := dateLabel(al, now)
@@ -126,29 +169,31 @@ func (n *newReleases) row(c *ui.Context, st *releaseList, i int, r services.NewR
 	if !r.Read {
 		spoken = i18n.Meta(i18n.T("Unread"), spoken)
 	}
-	withheld := restricted && al.Explicit
-	selected := st.sel.Selected(al.CatalogID)
-	path := albumPath(al.CatalogID)
+	id := al.CatalogID
+	at := func() int { return pos.Get()[id] }
+	selected := func() bool { return st.sel.Selected(id) }
+	path := albumPath(id)
 	opens := n.env.Routed(path)
 	target := kit.ActionTarget{
-		Item: kit.AlbumItem(al), Name: al.Name, Key: al.CatalogID,
-		Container: &kit.ActionContainer{Kind: containerKind, ID: containerKind, Index: i},
+		Item: kit.AlbumItem(al), Name: al.Name, Key: id,
+		Container: &kit.ActionContainer{Kind: containerKind, ID: containerKind, Index: pos.Peek()[id]},
 	}
+	dismiss := func() { n.do(func(a api) error { return a.Dismiss(context.Background(), id) }) }
 
+	var hovered func() bool
 	var src ui.Element
-	ui.Column(c.Key("row:" + al.CatalogID)).Shrink(0).Role(ui.RoleRow).Children(func() {
-		_, src = kit.DragItem(c, kit.DragOpts{
-			Key:    al.CatalogID,
+	ui.Column().Key("row:" + id).Style(s.NoShrink(true)).Role(ui.RoleRow).Children(func() {
+		_, src = kit.DragItem(kit.DragOpts{
+			Key:    id,
 			Scope:  st,
-			Index:  i,
 			Art:    n.env.Art,
 			Row:    true,
 			Button: true,
 			Payload: func() *kit.DragPayload {
-				if withheld {
+				if restricted.Peek() && al.Explicit {
 					return nil
 				}
-				items, _, group := st.sel.GroupWith(al.CatalogID)
+				items, _, group := st.sel.GroupWith(id)
 				label := title
 				if group {
 					label = kit.DescribeItems(items)
@@ -158,102 +203,97 @@ func (n *newReleases) row(c *ui.Context, st *releaseList, i int, r services.NewR
 				return &kit.DragPayload{Items: items, Label: label, Art: al.Art.Medium}
 			},
 			Outer: func(w ui.Element) {
-				w.Height(rowH).Shrink(0).Role(ui.RoleCell).Checked(selected)
-				if withheld {
-					w.Opacity(0.5).Tooltip(i18n.T("Explicit content is restricted on this account"))
+				w.Style(s.Height(rowH), s.NoShrink(true), s.Radius(tk.Radius["md"]), theme.FadeStyle("feedback"),
+					s.Dynamic(func() s.Attr {
+						if selected() {
+							return s.Of(s.Background(theme.C("ink").Alpha(0.12)))
+						}
+						return s.Of(s.Hover(s.Background(hover)))
+					})).Role(ui.RoleCell).Checked(selected)
+				hovered = kit.RowHover(w)
+				if al.Explicit {
+					w.Style(s.Opacity(func() float32 {
+						if restricted.Get() {
+							return 0.5
+						}
+						return 1
+					})).Tooltip(func() string {
+						if restricted.Get() {
+							return i18n.T("Explicit content is restricted on this account")
+						}
+						return ""
+					})
 				}
-				bg := hover.Alpha(0)
-				switch {
-				case selected:
-					bg = theme.C("ink").Alpha(0.12)
-				case w.Hovered():
-					bg = hover
-				}
-				radius := tk.Radius["md"]
-				w.Draw(func(p *ui.Painter, rc ui.Rect) {
-					if bg.A > 0 {
-						p.Fill(rc, bg, radius)
-					}
-				})
 			},
-			Source: func(s ui.Element) {
+			Source: func(el ui.Element) {
 				// The buttons are beside the source (After), not in it: their
 				// room is the padding at the end.
-				s.Padding(0, rowPadX+2*btn+4+rowGap, 0, rowPadX).Gap(rowGap).Radius(tk.Radius["md"]).Label(title)
-				s.Description(spoken)
+				el.Style(s.Padding(0, rowPadX+2*btn+4+rowGap, 0, rowPadX), s.Gap(rowGap), s.Radius(tk.Radius["md"])).Label(title).Description(spoken)
 				if opens {
-					s.Role(ui.RoleLink)
+					el.Role(ui.RoleLink)
 				} else {
-					s.Role(ui.RoleButton)
+					el.Role(ui.RoleButton)
 				}
 			},
-			After: func(w, s ui.Element) {
-				hot := w.Hovered() || w.FocusWithin()
-				st.menus.Trigger(c.Key("more"), s, target, kit.TriggerOpts{Visible: hot, Select: &st.sel, Index: i}).
-					Absolute().Right(rowPadX).Top((rowH - btn) / 2)
+			After: func(w, el ui.Element) {
+				st.menus.Trigger(w, target, kit.TriggerOpts{Visible: hovered, Select: &st.sel, Index: at}, el).
+					Style(s.Position(s.Absolute), s.Right(rowPadX), s.Top((rowH-btn)/2))
 				// The remove button shows under the pointer only: for the
 				// keyboard it is the menu's entry and the Delete key, so that a
 				// row is one Tab stop and not two.
-				if w.Hovered() {
-					if kit.IconButton(c.Key("remove"), "x", i18n.T("Remove {name}", "name", title),
+				ui.Show(hovered, func() {
+					kit.IconButton("x", i18n.T("Remove {name}", "name", title),
 						kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXS, Muted: true}).
-						Absolute().Right(rowPadX + btn + 4).Top((rowH - btn) / 2).Clicked() {
-						id := al.CatalogID
-						n.do(func(a api) error { return a.Dismiss(context.Background(), id) })
-					}
-				}
+						Style(s.Position(s.Absolute), s.Right(rowPadX+btn+4), s.Top((rowH-btn)/2)).OnClick(dismiss)
+				})
 			},
-		}, func(w, s ui.Element) {
+		}, func(w, el ui.Element) {
 			// The unread dot has a slot on every row, so the covers line up.
-			ui.Row(c.Key("dot")).Size(dotSlot, dotSlot).Shrink(0).Center().Role(ui.RoleNone).Children(func() {
+			ui.Row().Key("dot").Style(s.Width(dotSlot), s.Height(dotSlot), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Role(ui.RoleNone).Children(func() {
 				if !r.Read {
-					ui.Box(c.Key("unread")).Size(dotSize, dotSize).Radius(dotSize / 2).Background(theme.C("ink")).Role(ui.RoleNone)
+					ui.Box().Key("unread").Style(s.Width(dotSize), s.Height(dotSize), s.Radius(dotSize/2), s.Background(theme.C("ink"))).Role(ui.RoleNone)
 				}
 			})
-			kit.Artwork(c, n.env.Art, al.Art.Medium, cover, kit.ArtOpts{Edge: true})
-			ui.Column(c.Key("text")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-				ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			kit.Artwork(n.env.Art, al.Art.Medium, cover, kit.ArtOpts{Edge: true})
+			ui.Column().Key("text").Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
+				ui.Row().Style(s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
 					// Unread is told by weight as well as by the dot.
 					weight := 400
 					if !r.Read {
 						weight = 600
 					}
-					t := ui.Text(c, title).FontSize(tk.Type["label"].Size).FixedLineHeight(tk.Type["label"].LineHeight).FontWeight(weight).
-						TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
-					if w.Hovered() {
-						t.Underline()
-					}
+					theme.Text(title, "label").Style(s.FontWeight(weight), s.TextColor(theme.C("ink")), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.Underline(hovered))
 					if al.Explicit {
-						kit.ExplicitMark(c.Key("explicit"))
+						kit.ExplicitMark().Key("explicit")
 					}
 				})
-				ui.Text(c, line).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-					TextColor(theme.C("ink-muted")).SingleLine()
+				theme.Text(line, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true))
 			})
 			if when != "" {
-				theme.Tabular(c, when).FontSize(tk.Type["sub"].Size).FixedLineHeight(tk.Type["sub"].LineHeight).
-					TextColor(theme.C("ink-muted")).SingleLine().Width(dateW).TextAlign(ui.End).Shrink(0)
+				theme.Tabular(when, tk.Type["sub"].Size).Style(theme.Type("sub"), s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Width(dateW), s.TextAlign(s.End), s.NoShrink(true))
 			}
 		})
 	})
 
-	st.nav.Claim(src, i)
-	if src.Clicked() {
-		if mods := kit.ModsOf(src.ClickModifiers()); mods.Range || mods.Toggle {
-			st.sel.Click(i, mods)
+	st.nav.Claim(src, at)
+	src.OnClick(func() {
+		if mods := kit.ModsOf(c.Modifiers()); mods.Range || mods.Toggle {
+			st.sel.Click(at(), mods)
 		} else if opens {
 			if !r.Read {
-				id := al.CatalogID
 				n.do(func(a api) error { return a.MarkRead(context.Background(), id) })
 			}
 			n.env.Nav.Push(path)
 		}
-	}
-	if src.Focused() && (src.Shortcut(0, ui.KeyDelete) || src.Shortcut(0, ui.KeyBackspace)) {
-		id := al.CatalogID
-		n.do(func(a api) error { return a.Dismiss(context.Background(), id) })
-	}
-	if !st.nav.Keys(src, i, &st.sel) {
-		st.sel.Keys(src, i)
-	}
+	})
+	src.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace) && src.Focused() {
+			dismiss()
+			return true
+		}
+		return false
+	})
+	st.nav.Keys(src, at, &st.sel)
+	st.sel.Keys(src, at)
 }

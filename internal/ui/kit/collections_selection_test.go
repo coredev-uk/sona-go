@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -187,14 +188,14 @@ type collOutsideApp struct {
 	other int
 }
 
-func (a *collOutsideApp) view(c *ui.Context) {
-	ui.Row(c).Gap(40).Padding(20).Children(func() {
-		root := ui.Box(c.Key("root")).Size(100, 100)
+func (a *collOutsideApp) view() {
+	ui.Row().Style(style.Gap(40), style.Padding(20)).Children(func() {
+		root := ui.Box().Style(style.Width(100), style.Height(100))
 		a.sel.OutsidePress(root)
-		root.Children(func() { ui.Text(c, "inside") })
-		if ui.Button(c.Key("out"), "outside").Clicked() {
+		root.Children(func() { ui.Text("inside") })
+		ui.Button("outside").OnClick(func() {
 			a.other++
-		}
+		})
 	})
 }
 

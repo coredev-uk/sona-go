@@ -62,27 +62,29 @@ var retryAfter = []time.Duration{5 * time.Second, 30 * time.Second}
 // artwork cache (no HTTP of its own: the DTO's "/art/<key>/…" path names a
 // key, and the cache downloads and sizes it) and decode it with
 // ui.DecodeBitmap; the result reaches the main thread through the Poster,
-// which redraws. Artwork asks for covers while it builds.
+// which wakes what shows them (a cover's Version, followed by Artwork's
+// bindings). Artwork asks for covers as it is made and holds them while it
+// lives.
 //
 // Many covers are in flight at once: fetchWorkers fetches (a download is
 // waiting, not working, and HTTP/2 carries them side by side) but at most one
 // decode per CPU. The workers take the cover most wanted first (rank): the
 // ones on screen, then the rest of the page, then what was only prefetched,
 // each in the order the view asked; and a cover that the view stopped asking
-// for, because it scrolled away or the page was left, is called off (see
-// artloader_queue.go).
+// for, because it scrolled away or the page was left (its last holder was
+// cleaned up), is called off (see artloader_queue.go).
 type ArtLoader struct {
 	src  artSource
 	post store.Poster
 	now  func() time.Time
 
 	// The main thread only.
-	maxBytes int64      // maxArtBytes; tests set a smaller one
-	bytes    int64      // what the ready covers weigh (cover.cost)
-	scale    pixelScale // the scale a window is asked at until it paints: the last painted
+	maxBytes int64 // maxArtBytes; tests set a smaller one
+	bytes    int64 // what the ready covers weigh (cover.cost)
 	covers   map[artKey]*cover
 	clock    uint64              // advances with every ask, for dropping the oldest
 	live     map[*cover]struct{} // covers queued or in flight
+	sweeping bool                // a sweep of covers without holders is scheduled
 
 	jobs struct {
 		sync.Mutex
@@ -134,7 +136,15 @@ type cover struct {
 	retryAt time.Time
 	shown   int // frames drawn, for ReleasePixels
 	used    uint64
-	view    *artWindow // the window whose build asked last
+	// holders count the elements that show or wait for the cover
+	// (ArtLoader.hold); orphan marks one that lost its last and is called off
+	// by the next sweep unless held again.
+	holders int
+	orphan  bool
+	win     *ui.Context // the window of the last holder: its clock times the retries
+	// ver changes when the cover becomes ready or fails: what shows it
+	// follows it.
+	ver store.Version
 
 	// Under the loader's jobs lock: what the workers read while it is
 	// queued.
@@ -162,7 +172,7 @@ func newArtLoader(src artSource, post store.Poster, workers int) *ArtLoader {
 		post = func(fn func()) { fn() }
 	}
 	l := &ArtLoader{
-		src: src, post: post, now: time.Now, scale: pixelScale{px: 1}, covers: map[artKey]*cover{}, workers: workers, maxBytes: maxArtBytes,
+		src: src, post: post, now: time.Now, covers: map[artKey]*cover{}, workers: workers, maxBytes: maxArtBytes,
 		live:   map[*cover]struct{}{},
 		decode: make(chan struct{}, runtime.GOMAXPROCS(0)),
 	}
@@ -171,61 +181,15 @@ func newArtLoader(src artSource, post store.Poster, workers int) *ArtLoader {
 	return l
 }
 
-// pixelScale is a window's device pixels per DIP, as far as the loader has
-// learned it.
-type pixelScale struct {
-	px    float32
-	known bool // a paint of the window told it
-	await bool // something is waiting for known (a frame is due once it is)
-}
-
-// windowScale is the scale kept for window v (the loader's own for nil).
-func (l *ArtLoader) windowScale(v *artWindow) *pixelScale {
-	if v == nil {
-		return &l.scale
-	}
-	return &v.scale
-}
-
-// scaleOf is the device pixels per DIP window v draws at: its own once a
-// paint of it has told it (Artwork learns it from painting: a first frame on
-// a scaled screen asks for covers at scale 1, then again at the right size),
-// and until then the scale painted last, the best guess for a window not seen
-// yet. Windows keep a scale of their own because the mini player may sit on a
-// screen of another density than the main window: with one scale for both,
-// every frame of one would ask for covers at the other's size and draw them at
-// its own. v is nil for no window.
-func (l *ArtLoader) scaleOf(v *artWindow) float32 {
-	if own := l.windowScale(v); own.known {
-		return own.px
-	}
-	return l.scale.px
-}
-
-// noteScale is Artwork's paint callback: the window's scale is only known
-// to a painter.
-func (l *ArtLoader) noteScale(v *artWindow, s float32) {
-	if s <= 0 {
-		return
-	}
-	own := l.windowScale(v)
-	changed := s != l.scaleOf(v) || (!own.known && own.await)
-	own.px, own.known, own.await = s, true, false
-	l.scale.px, l.scale.known = s, true // the guess for a window not seen yet
-	if changed {
-		l.post(func() {}) // a frame, which asks for the covers at the new size
-	}
-}
-
-// scaleKnown reports whether the scale of window v is known, and if not has
-// the next paint that learns it ask for a frame: motion waits for it, as a
-// request at the wrong size would be dropped and the video opened again.
-func (l *ArtLoader) scaleKnown(v *artWindow) bool {
-	own := l.windowScale(v)
-	if !own.known {
-		own.await = true
-	}
-	return own.known
+// contentScale is the device pixels per DIP the content of window c draws
+// at: its screen's scale times its zoom. Read in a binding or a Watch it is
+// followed, so what asks for a cover at it asks again when the window moves
+// to a screen of another density. Each window has its own: the mini player
+// may sit on a screen of another density than the main window, and with one
+// scale for both every frame of one would ask for covers at the other's size
+// and draw them at its own.
+func contentScale(c *ui.Context) float32 {
+	return c.Scale().Get() * c.Zoom()
 }
 
 // Close stops the workers; covers still queued are dropped.
@@ -243,46 +207,48 @@ func (l *ArtLoader) Close() {
 // does not). The app does not need it: its process ends.
 func (l *ArtLoader) Wait() { l.running.Wait() }
 
-// cover is the cover of src at a box of w×h DIPs, asking for it the first
-// time as view's build and as wanted as r says. nil when src names nothing.
-func (l *ArtLoader) cover(v *artWindow, r artRank, src string, w, h float32) *cover {
-	l.begin(v) // even for no cover: a pass of the view began
+// cover is the cover of src at a box of w×h DIPs drawn at scale device
+// pixels per DIP (contentScale), asking for it the first time as wanted as r
+// says. nil when src names nothing. Whatever shows it holds it (hold) for as
+// long as it does.
+func (l *ArtLoader) cover(scale float32, r artRank, src string, w, h float32) *cover {
 	if src == "" {
 		return nil
 	}
-	s := l.scaleOf(v)
-	return l.ask(v, artKey{src, devicePx(w, s), devicePx(h, s)}, r)
+	return l.ask(artKey{src, devicePx(w, scale), devicePx(h, scale)}, r)
 }
 
-// Failed reports whether the cover of src at a box of w×h DIPs, in the window
-// c builds, will never come: it could not be loaded after every retry, or src is
+// Failed reports whether the cover of src at a box of w×h DIPs, in the current
+// window, will never come: it could not be loaded after every retry, or src is
 // not one of Sona's art URLs. It asks for the cover like Artwork does, so a
-// picture that is still on its way is not failed. Main thread only.
-func (l *ArtLoader) Failed(c *ui.Context, src string, w, h float32) bool {
-	cv := l.cover(l.view(c), rankBuilt, src, w, h)
-	return cv != nil && cv.state == coverFailed
+// picture that is still on its way is not failed. Read in a binding it is
+// followed: it runs again when the cover is ready or fails. Main thread only.
+func (l *ArtLoader) Failed(src string, w, h float32) bool {
+	cv := l.cover(contentScale(ui.Current()), rankBuilt, src, w, h)
+	if cv == nil {
+		return false
+	}
+	cv.ver.Track()
+	return cv.state == coverFailed
 }
 
 // backdrop is the pre-blurred backdrop of src (a DTO's
 // "/art/<key>/backdrop.jpg" or a template: a few kilobytes of JPEG, decoded
 // at its own size), asking for it the first time. nil when src names nothing.
-func (l *ArtLoader) backdrop(c *ui.Context, src string) *cover {
-	v := l.view(c)
-	l.begin(v)
+func (l *ArtLoader) backdrop(src string) *cover {
 	if src == "" {
 		return nil
 	}
-	return l.ask(v, artKey{src: src}, rankView) // no pixel size: a backdrop's own
+	return l.ask(artKey{src: src}, rankView) // no pixel size: a backdrop's own
 }
 
 // isBackdrop reports whether the key names a backdrop.
 func (k artKey) isBackdrop() bool { return k.pw == 0 }
 
 // ask is the cover of key, started when it is new (or waiting to be asked
-// again). v is the window asking, nil for a caller outside a build, and r how
-// much it is wanted; a cover already asked for this pass keeps the better of
-// its rank and r.
-func (l *ArtLoader) ask(v *artWindow, key artKey, r artRank) *cover {
+// again), and r how much it is wanted; a cover already queued keeps the better
+// of its rank and r.
+func (l *ArtLoader) ask(key artKey, r artRank) *cover {
 	cv := l.covers[key]
 	if cv == nil {
 		if len(l.covers) >= maxArt {
@@ -293,9 +259,6 @@ func (l *ArtLoader) ask(v *artWindow, key artKey, r artRank) *cover {
 	}
 	l.clock++
 	cv.used = l.clock
-	if v != nil {
-		cv.view = v
-	}
 	switch cv.state {
 	case coverIdle:
 		cv.template = l.templateOf(key.src)
@@ -412,6 +375,7 @@ func (l *ArtLoader) finish(cv *cover, gen uint64, d *decoded, err error) {
 		cv.cost = d.cost()
 		l.bytes += cv.cost
 		l.trim(cv)
+		cv.ver.Bump()
 		return
 	}
 	if l.ctx.Err() != nil {
@@ -421,17 +385,32 @@ func (l *ArtLoader) finish(cv *cover, gen uint64, d *decoded, err error) {
 	cv.fails++
 	if cv.fails > len(retryAfter) {
 		cv.state = coverFailed
+		cv.ver.Bump()
 		return
 	}
-	cv.state, cv.retryAt = coverWaiting, l.now().Add(retryAfter[cv.fails-1])
+	wait := retryAfter[cv.fails-1]
+	cv.state, cv.retryAt = coverWaiting, l.now().Add(wait)
+	if cv.holders > 0 && cv.win != nil {
+		// Nothing builds the page again to ask: the window's clock does.
+		cv.win.After(wait, func() { l.retry(cv) })
+	}
+}
+
+// retry asks for a cover whose wait is over, if something still holds it.
+func (l *ArtLoader) retry(cv *cover) {
+	if cv.state != coverWaiting || cv.holders == 0 || l.covers[cv.key] != cv {
+		return
+	}
+	cv.retryAt = time.Time{}
+	l.ask(cv.key, rankBuilt)
 }
 
 // evict drops the least recently asked-for quarter of the covers that are
-// not in flight.
+// not in flight and not held.
 func (l *ArtLoader) evict() {
 	idle := make([]*cover, 0, len(l.covers))
 	for _, cv := range l.covers {
-		if cv.state != coverQueued {
+		if cv.state != coverQueued && cv.holders == 0 {
 			idle = append(idle, cv)
 		}
 	}
@@ -454,10 +433,9 @@ func (l *ArtLoader) trim(keep *cover) {
 	}
 	ready := make([]*cover, 0, len(l.covers))
 	for _, cv := range l.covers {
-		// A cover the window's current pass asked for is on screen or about
-		// to be: dropping it would show its placeholder and decode it again.
-		wanted := cv.view != nil && cv.used > cv.view.since
-		if cv.state == coverReady && cv != keep && !wanted {
+		// A cover something holds is on screen or about to be: dropping it
+		// would show its placeholder and decode it again.
+		if cv.state == coverReady && cv != keep && cv.holders == 0 {
 			ready = append(ready, cv)
 		}
 	}

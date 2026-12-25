@@ -65,12 +65,12 @@ func TestFadedControlsStayOnTheTreeAndFocusBringsThemBack(t *testing.T) {
 	r.open()
 	r.tt.Move(200, 200)
 	r.pictures(500 * time.Millisecond) // the first picture: no loading status
-	if r.v.view.alpha != 1 {
-		t.Fatalf("controls not shown at first: %v", r.v.view.alpha)
+	if r.v.view.alpha() != 1 {
+		t.Fatalf("controls not shown at first: %v", r.v.view.alpha())
 	}
 	r.pictures(4 * time.Second)
-	if r.v.view.alpha != 0 {
-		t.Fatalf("the controls did not fade after 4 s of nothing: %v", r.v.view.alpha)
+	if r.v.view.alpha() != 0 {
+		t.Fatalf("the controls did not fade after 4 s of nothing: %v", r.v.view.alpha())
 	}
 	// Unseen, they are still on the tree and can be pressed from there.
 	tr := access.Read(t, r.tt.Tester)
@@ -84,8 +84,8 @@ func TestFadedControlsStayOnTheTreeAndFocusBringsThemBack(t *testing.T) {
 	r.tt.SetFocused(true)
 	r.tt.Key(0, ui.KeyTab)
 	r.tt.Advance(2 * fadeFor)
-	if r.v.view.alpha != 1 {
-		t.Errorf("a control took the focus and the controls stayed faded: %v", r.v.view.alpha)
+	if r.v.view.alpha() != 1 {
+		t.Errorf("a control took the focus and the controls stayed faded: %v", r.v.view.alpha())
 	}
 	if f := access.Read(t, r.tt.Tester).Focus; f == nil {
 		t.Error("the focused control is not on the tree")

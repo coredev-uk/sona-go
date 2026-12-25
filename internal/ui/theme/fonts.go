@@ -25,6 +25,9 @@ var fontsOnce struct {
 // call's result.
 func RegisterFonts() error {
 	fontsOnce.Do(func() {
+		separatorGaps.Lock()
+		separatorGaps.em = nil
+		separatorGaps.Unlock()
 		for _, name := range []string{"SchibstedGrotesk-Variable.ttf", "SchibstedGrotesk-Italic-Variable.ttf"} {
 			data, err := fontFiles.ReadFile("fonts/" + name)
 			if err != nil {

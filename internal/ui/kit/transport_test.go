@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ type recordingSvc struct {
 	err  error
 }
 
-func newRecordingSvc() *recordingSvc { return &recordingSvc{done: make(chan struct{}, 16)} }
+func newRecordingSvc() *recordingSvc { return &recordingSvc{done: make(chan struct{}, 4096)} }
 
 func (r *recordingSvc) record(s string) error {
 	r.mu.Lock()
@@ -55,6 +56,36 @@ func (r *recordingSvc) wait(t *testing.T, n int) []string {
 	got := slices.Clone(r.got)
 	slices.Sort(got) // the commands run on goroutines: no order
 	return got
+}
+
+// volumeCommand is what the service records for SetVolume(v).
+func volumeCommand(v float64) string {
+	return "volume " + time.Duration(v*float64(time.Second)).String()
+}
+
+func (r *recordingSvc) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.got)
+}
+
+// waitLast waits until the service has recorded want as its latest command.
+func (r *recordingSvc) waitLast(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		last := ""
+		if n := len(r.got); n > 0 {
+			last = r.got[n-1]
+		}
+		r.mu.Unlock()
+		if last == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the service's last command is not %q: %v", want, r.got)
 }
 
 func transportOver(svc PlaybackService, fail func(string, error)) (Transport, *store.Playback) {
@@ -120,7 +151,30 @@ func TestTransportMuteRemembersTheVolumeBefore(t *testing.T) {
 	if v := play.State().Volume; v != 0.6 {
 		t.Errorf("unmuted volume %v, want the 0.6 before the mute", v)
 	}
-	svc.wait(t, 2)
+	// Volume changes that queue up collapse into the newest, which goes out last.
+	svc.waitLast(t, "volume 600ms")
+}
+
+func TestTransportVolumeReachesTheServiceInOrderNewestLast(t *testing.T) {
+	svc := newRecordingSvc()
+	tr, play := transportOver(svc, nil)
+	for i := 1; i <= 200; i++ {
+		tr.SetVolume(float64(i) / 200)
+	}
+	if v := play.State().Volume; v != 1 {
+		t.Fatalf("mirror volume %v, want 1", v)
+	}
+	svc.waitLast(t, "volume 1s")
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	prev := time.Duration(-1)
+	for _, g := range svc.got {
+		d, err := time.ParseDuration(strings.TrimPrefix(g, "volume "))
+		if err != nil || d <= prev {
+			t.Fatalf("volumes reached the service out of order: %v", svc.got)
+		}
+		prev = d
+	}
 }
 
 func TestTransportFailureGoesToFailWithTheCommandsTitle(t *testing.T) {

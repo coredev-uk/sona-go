@@ -2,7 +2,7 @@ version: '3'
 
 tasks:
   build:
-    summary: Builds the application for Linux (MyGo on GTK3)
+    summary: Builds the application for Linux (MyGo on GTK 4, loaded at run time)
     cmds:
       # Silent: the flags carry the Last.fm API secret. build/ldflags.sh reads
       # it (and the key and the Discord application ID) from SONA_LASTFM_KEY /
@@ -19,7 +19,7 @@ tasks:
       # Position-independent executable with full RELRO (distro packaging
       # standards, namcap): -buildmode=pie, and the linker told to bind
       # every symbol at load time (-z now) on top of the RELRO it sets.
-      BUILD_FLAGS: '-tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false -buildmode=pie'
+      BUILD_FLAGS: '-tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false -buildmode=pie'
       HARDEN_LDFLAGS: "-extldflags '-Wl,-z,relro,-z,now'"
       DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
       OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'

@@ -2,7 +2,7 @@
 // added, Artists, Albums, Songs, Music videos, Favourite songs, History,
 // Playlists), the sync mirror and its sidebar indicator, the item-state
 // layer and the item actions every list and header uses (add to and remove
-// from the library, Favourite, Suggest less, Copy link).
+// from the library, Favourite, Suggest less, Copy link, Share).
 package library
 
 import (
@@ -51,6 +51,7 @@ type libraryAPI interface {
 	SuggestLess(ctx context.Context, r services.ItemRef, on bool) (services.ItemState, error)
 	Remove(ctx context.Context, r services.ItemRef) (services.ItemState, error)
 	CopyLink(r services.ItemRef) (string, error)
+	ShareLink(r services.ItemRef, title string) error
 }
 
 // playbackAPI is what the pages ask of PlaybackService.
@@ -75,6 +76,10 @@ type library struct {
 	// without the core.
 	auth connectionChecker
 
+	// canShare reports whether the system has a share sheet; nil (without
+	// the core) is no.
+	canShare func() bool
+
 	sync syncStore
 
 	albums    albumsPage
@@ -93,11 +98,20 @@ func New(env *module.Env) module.Module {
 		services.Service[services.LibraryService](env.Core),
 		services.Service[services.PlaybackService](env.Core))
 	l.auth = services.Service[services.AuthService](env.Core)
+	plat := services.Service[services.PlatformService](env.Core)
+	l.canShare = func() bool { return plat.Capabilities().Share }
 	return l.module()
 }
 
 func newLibrary(env *module.Env, lib libraryAPI, play playbackAPI) *library {
 	l := &library{env: env, lib: lib, play: play}
+	l.albums.cover.pager = newPager()
+	l.songs.list.pager = newPager()
+	l.playlists.cover.pager = newPager()
+	l.recent.cover.pager = newPager()
+	l.favourite.list.pager = newPager()
+	l.history.days = ui.NewSignal(historyPageDays)
+	l.artists.query, l.artists.cursor = ui.NewSignal(""), ui.NewSignal("")
 	if env.Surfaces != nil {
 		l.openAccount = env.Surfaces.OpenAccount
 	}
@@ -109,7 +123,7 @@ func (l *library) module() module.Module {
 	title := func(msg func() string) func(*ui.Route) string {
 		return func(*ui.Route) string { return msg() }
 	}
-	route := func(pattern string, msg func() string, build func(*ui.Context, *ui.Route)) module.Route {
+	route := func(pattern string, msg func() string, build func(*ui.Route)) module.Route {
 		return module.Route{Pattern: pattern, Title: title(msg), Build: build}
 	}
 	nav := func(msg func() string, icon, to string, order int) module.NavItem {
@@ -133,7 +147,7 @@ func (l *library) module() module.Module {
 			route(videosPath, videos, l.videosPage),
 			// Made for You is a sidebar section now; an old link (or a saved
 			// last page) opens Home.
-			{Pattern: madeForYou, Title: title(func() string { return "" }), Build: func(*ui.Context, *ui.Route) {
+			{Pattern: madeForYou, Title: title(func() string { return "" }), Build: func(*ui.Route) {
 				l.env.Nav.Replace("/")
 			}},
 			route(favouritePath, favourite, l.favouritePage),
@@ -151,7 +165,7 @@ func (l *library) module() module.Module {
 			nav(playlists, "list-music", playlistsPath, 70),
 		},
 		Actions: l.actions(),
-		Slots:   module.Slots{Activity: l.syncActivity()},
+		Slots:   module.Slots{Activity: l.syncActivity(), SidebarSection: l.announceSync},
 		Init:    l.init,
 	}
 }

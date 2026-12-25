@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/fixture"
@@ -28,11 +30,22 @@ type rig struct {
 	routes []string
 	ran    []string
 	extra  []module.BoundShortcut
+	// ver is what the rig's routes and shortcuts change under: what reads
+	// them follows it.
+	ver store.Version
 	// songPage is where the song entry of the interaction fixtures opens.
 	songPage string
 }
 
+// setRoutes replaces the routed pages; a change of the shortcuts' keys bumps
+// r.ver the same way.
+func (r *rig) setRoutes(routes []string) {
+	r.routes = routes
+	r.ver.Bump()
+}
+
 func (r *rig) hasRoute(path string) bool {
+	r.ver.Track()
 	return slices.ContainsFunc(r.routes, func(p string) bool { return strings.HasPrefix(path, p) })
 }
 
@@ -77,6 +90,7 @@ func newRig(t *testing.T, opts ...uitest.Option) *rig {
 		{Shortcut: module.Shortcut{ID: "shell.sidebar", Label: func() string { return "Show or hide the sidebar" }, Group: "view", Run: run("sidebar")}},
 	}
 	env.Shortcuts = func() []module.BoundShortcut {
+		r.ver.Track()
 		out := slices.Clone(r.extra)
 		keys := [][]string{{"Ctrl+K"}, {"?"}}
 		for i, s := range r.mod.Shortcuts {
@@ -84,18 +98,18 @@ func newRig(t *testing.T, opts ...uitest.Option) *rig {
 		}
 		return out
 	}
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		theme.Apply(c)
-		if c.Shortcut(ui.Ctrl, ui.KeyK) {
+	r.tt = h.Tester(t, func() {
+		theme.Apply()
+		ui.Shortcut(ui.Ctrl, ui.KeyK, func() {
 			r.mod.Shortcuts[0].Run()
-		}
-		if c.Shortcut(ui.Shift, ui.KeySlash) {
-			r.mod.Shortcuts[1].Run()
-		}
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			kit.Button(c.Key("opener"), "Opener", kit.ButtonOpts{})
 		})
-		r.m.layer(c)
+		ui.Shortcut(ui.Shift, ui.KeySlash, func() {
+			r.mod.Shortcuts[1].Run()
+		})
+		ui.Column().Style(style.Padding(20), style.Align(style.Start)).Children(func() {
+			kit.Button("Opener", kit.ButtonOpts{}).Key("opener")
+		})
+		r.m.layer()
 	}, 1132, 800)
 	r.tt.Frame()
 	return r
@@ -215,7 +229,7 @@ func TestPaletteArrowsMoveAndWrap(t *testing.T) {
 	r.tt.Key(0, ui.KeyEnter)
 	r.settle()
 	// The last command of the last group (General): Keyboard shortcuts.
-	if !r.m.help.open {
+	if !r.m.help.open.Get() {
 		t.Errorf("Up from the first did not wrap to the last command; ran %v", r.ran)
 	}
 }
@@ -257,7 +271,7 @@ func TestPaletteOpensASongPickedFromTheLibraryAndShiftEnterPlaysIt(t *testing.T)
 
 func TestPaletteLeavesOutWhatNoPageCanShow(t *testing.T) {
 	r := newRig(t)
-	r.routes = []string{"/library/albums"} // no album page, no search
+	r.setRoutes([]string{"/library/albums"}) // no album page, no search
 	r.tt.Key(ui.Ctrl, ui.KeyK)
 	r.tt.Type("zebra")
 	r.tt.Advance(kit.TypingRest + 10*time.Millisecond)
@@ -295,7 +309,7 @@ func TestQuestionMarkOpensTheHelpListingGroups(t *testing.T) {
 	r := newRig(t)
 	r.focusOpener()
 	r.tt.Key(ui.Shift, ui.KeySlash)
-	if !r.m.help.open {
+	if !r.m.help.open.Get() {
 		t.Fatal("? did not open the shortcut help")
 	}
 	for _, s := range []string{
@@ -330,8 +344,8 @@ func TestQuestionMarkOpensTheHelpListingGroups(t *testing.T) {
 	}
 	r.tt.Key(0, ui.KeyEscape)
 	r.settle()
-	if r.m.help.open || !r.tt.Focused("Opener") {
-		t.Errorf("Escape: open %v, focus back %v", r.m.help.open, r.tt.Focused("Opener"))
+	if r.m.help.open.Get() || !r.tt.Focused("Opener") {
+		t.Errorf("Escape: open %v, focus back %v", r.m.help.open.Get(), r.tt.Focused("Opener"))
 	}
 }
 
@@ -366,12 +380,12 @@ func TestHelpFilterNarrowsShortcutsAsYouType(t *testing.T) {
 	}
 	// Escape clears the filter first and leaves the sheet open; the next closes it.
 	r.tt.Key(0, ui.KeyEscape)
-	if !r.m.help.open || !r.tt.HasText("Next track") || !r.tt.HasText("Play or pause") {
-		t.Errorf("Escape in a filled filter: open %v, texts %q", r.m.help.open, r.tt.Texts())
+	if !r.m.help.open.Get() || !r.tt.HasText("Next track") || !r.tt.HasText("Play or pause") {
+		t.Errorf("Escape in a filled filter: open %v, texts %q", r.m.help.open.Get(), r.tt.Texts())
 	}
 	r.tt.Key(0, ui.KeyEscape)
 	r.settle()
-	if r.m.help.open {
+	if r.m.help.open.Get() {
 		t.Error("Escape in an empty filter left the sheet open")
 	}
 }
@@ -406,7 +420,7 @@ func TestHelpQuestionMarkAfterTextIsText(t *testing.T) {
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	r.tt.Type("n")
 	r.tt.Key(ui.Shift, ui.KeySlash) // a "?" after text is text
-	if !r.m.help.open {
+	if !r.m.help.open.Get() {
 		t.Error("a ? typed after other text closed the sheet")
 	}
 }
@@ -425,6 +439,7 @@ func TestHelpReflectsRebindingAtOnce(t *testing.T) {
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	before := notSet(r) // the sidebar's shortcut has no keys
 	r.extra[1].Keys = nil
+	r.ver.Bump()
 	r.tt.Frame()
 	if after := notSet(r); after != before+1 {
 		t.Errorf("Not set shown %d times, then %d after unbinding Next track", before, after)
@@ -436,20 +451,20 @@ func TestHelpsOwnChordClosesItAndSettingsLinkOpensSettings(t *testing.T) {
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	r.tt.Type("?") // the filter has the focus, where "?" is text: alone in it, it is the chord
 	r.settle()
-	if r.m.help.open {
+	if r.m.help.open.Get() {
 		t.Fatal("? typed into the empty filter did not close the open help")
 	}
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	r.tt.Key(0, ui.KeyDown) // the focus is in the list: the chord itself
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	r.settle()
-	if r.m.help.open {
+	if r.m.help.open.Get() {
 		t.Fatal("? did not close the open help from its list")
 	}
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	r.tt.MustClick("Settings")
 	r.settle()
-	if r.m.help.open {
+	if r.m.help.open.Get() {
 		t.Error("the Settings link left the help open")
 	}
 	if got := r.router.Location(); got != "/settings?section=shortcuts" {
@@ -459,7 +474,7 @@ func TestHelpsOwnChordClosesItAndSettingsLinkOpensSettings(t *testing.T) {
 
 func TestHelpShowsSettingsAsPlainTextWithoutThatPage(t *testing.T) {
 	r := newRig(t)
-	r.routes = []string{"/library/albums"}
+	r.setRoutes([]string{"/library/albums"})
 	r.tt.Key(ui.Shift, ui.KeySlash)
 	if !r.tt.HasText("Settings") {
 		t.Fatal("the line about Settings is gone")
@@ -475,13 +490,13 @@ func TestOnlyOneSurfaceIsOpenAtATime(t *testing.T) {
 	r.tt.Key(ui.Ctrl, ui.KeyK)
 	r.m.toggleHelp()
 	r.tt.Frame()
-	if r.m.pal.IsOpen() || !r.m.help.open {
-		t.Errorf("palette %v, help %v after opening the help over the palette", r.m.pal.IsOpen(), r.m.help.open)
+	if r.m.pal.IsOpen() || !r.m.help.open.Get() {
+		t.Errorf("palette %v, help %v after opening the help over the palette", r.m.pal.IsOpen(), r.m.help.open.Get())
 	}
 	r.m.togglePalette()
 	r.tt.Frame()
-	if !r.m.pal.IsOpen() || r.m.help.open {
-		t.Errorf("palette %v, help %v after opening the palette over the help", r.m.pal.IsOpen(), r.m.help.open)
+	if !r.m.pal.IsOpen() || r.m.help.open.Get() {
+		t.Errorf("palette %v, help %v after opening the palette over the help", r.m.pal.IsOpen(), r.m.help.open.Get())
 	}
 }
 

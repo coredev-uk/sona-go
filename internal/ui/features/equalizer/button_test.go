@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -24,8 +25,8 @@ func barRig(t *testing.T, supported bool, setup func(*fake)) (*uitest.Session, *
 	e := newEqualizer(h.Env, f, func() bool { return supported })
 	h.Env.PlayerControls = module.Point{}
 	h.Env.PlayerControls.Add(controlOrder, e.button)
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() { h.Env.PlayerControls.Build(c) })
+	tt := h.Tester(t, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { h.Env.PlayerControls.Build() })
 	}, 300, 80)
 	return tt, router, h
 }

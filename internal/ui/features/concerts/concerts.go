@@ -14,9 +14,17 @@ import (
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/account"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/module"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
+
+// moreState is how many concerts the listing asks for, for the filters it
+// was raised under.
+type moreState struct {
+	key   string
+	limit int
+}
 
 // concerts is the feature's state.
 type concerts struct {
@@ -26,26 +34,22 @@ type concerts struct {
 	today func() time.Time
 
 	page struct {
-		pos ui.ScrollState
-		// width is the scroll container's width in the last frame: the
-		// gutters narrow with it, as every page's do.
-		width float32
-		// more is how many concerts the listing asks for, for the filters it
-		// was raised under.
-		more struct {
-			key   string
-			limit int
-		}
+		// frame is the page's scroll container: the gutters narrow with its
+		// width, as every page's do.
+		frame kit.PageFrame
+		// more is how many concerts the listing asks for ("Show more
+		// concerts"), for the filters it was raised under.
+		more *ui.Signal[moreState]
 		// prev is the last listing shown, kept on screen while a changed
 		// filter loads.
-		prev     *services.ConcertsPage
-		from, to dateField
-		rov      roving
+		prev *services.ConcertsPage
+		rov  roving
+		// days are the agenda's day blocks, which a day of the strip scrolls
+		// to.
+		days map[string]ui.Element
 		// view is the listing grouped for drawing, kept while it is still
-		// the listing; jump is the day of the strip chosen, for the frame
-		// that scrolls the agenda to it.
+		// the listing.
 		view agendaView
-		jump string
 		// heard is the listing last read out (filters and whether it was
 		// the first): the first listing is the page opening, which
 		// announces itself, so it is only noted.
@@ -62,14 +66,17 @@ type concerts struct {
 
 // New is the Concerts module.
 func New(env *module.Env) module.Module {
-	env.ConcertsShelf = func(c *ui.Context, first bool) { ConcertsShelf(c, env, first) }
-	env.ArtistConcerts = func(c *ui.Context, artistID string, first bool) { ArtistConcerts(c, env, artistID, first) }
+	env.ConcertsShelf = func(first bool) { ConcertsShelf(env, first) }
+	env.ArtistConcerts = func(artistID string, first bool) { ArtistConcerts(env, artistID, first) }
 	return newConcerts(env,
 		services.Service[services.ConcertsService](env.Core)).module()
 }
 
 func newConcerts(env *module.Env, api concertsAPI) *concerts {
-	return &concerts{data: &data{env: env, api: api}, today: time.Now}
+	s := &concerts{data: &data{env: env, api: api}, today: time.Now}
+	s.page.more = ui.NewSignal(moreState{})
+	s.where = newLocationDialog()
+	return s
 }
 
 func (s *concerts) module() module.Module {

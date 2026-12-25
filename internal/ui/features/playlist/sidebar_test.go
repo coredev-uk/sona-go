@@ -161,12 +161,12 @@ func TestSidebarNewPlaylistOrFolderIsOnTheOwnSectionOnly(t *testing.T) {
 	}
 
 	e.choosePlus("New playlist")
-	if !e.p.dialogs.open || e.p.dialogs.s.kind != dialogCreate || e.p.dialogs.s.folderID != "" || len(e.p.dialogs.s.items) != 0 {
+	if !e.p.dialogs.isOpen() || e.p.dialogs.s.kind != dialogCreate || e.p.dialogs.s.folderID != "" || len(e.p.dialogs.s.items) != 0 {
 		t.Errorf("New playlist opened %+v", e.p.dialogs)
 	}
 	e.closeDialog()
 	e.choosePlus("New folder…")
-	if !e.p.dialogs.open || e.p.dialogs.s.kind != dialogFolder || e.p.dialogs.s.folder != nil {
+	if !e.p.dialogs.isOpen() || e.p.dialogs.s.kind != dialogFolder || e.p.dialogs.s.folder != nil {
 		t.Errorf("New folder… opened %+v", e.p.dialogs)
 	}
 }
@@ -280,7 +280,7 @@ func TestSidebarFolderMenuAndItsDisabledDelete(t *testing.T) {
 	// New playlist here creates in the folder.
 	e.more("Running", "More for the folder Running")
 	e.choose("New playlist here")
-	if s := e.p.dialogs.s; !e.p.dialogs.open || s.kind != dialogCreate || s.folderID != "f.run" {
+	if s := e.p.dialogs.s; !e.p.dialogs.isOpen() || s.kind != dialogCreate || s.folderID != "f.run" {
 		t.Errorf("New playlist here opened %+v", e.p.dialogs)
 	}
 	e.closeDialog()
@@ -288,7 +288,7 @@ func TestSidebarFolderMenuAndItsDisabledDelete(t *testing.T) {
 	// Rename… opens the folder dialog on the folder.
 	e.more("Running", "More for the folder Running")
 	e.choose("Rename…")
-	if s := e.p.dialogs.s; !e.p.dialogs.open || s.kind != dialogFolder || s.folder == nil || s.folder.ID != "f.run" {
+	if s := e.p.dialogs.s; !e.p.dialogs.isOpen() || s.kind != dialogFolder || s.folder == nil || s.folder.ID != "f.run" {
 		t.Errorf("Rename… opened %+v", e.p.dialogs)
 	}
 	e.closeDialog()
@@ -667,7 +667,7 @@ func TestTheNewPlaylistRowShowsWhileAddableItemsAreDragged(t *testing.T) {
 	e.over("New playlist")
 	e.drop()
 	s := e.p.dialogs.s
-	if !e.p.dialogs.open || s.kind != dialogCreate || s.folderID != "" || len(s.items) != 1 || s.items[0].ID != "s1" || s.label != "“Airbag”" {
+	if !e.p.dialogs.isOpen() || s.kind != dialogCreate || s.folderID != "" || len(s.items) != 1 || s.items[0].ID != "s1" || s.label != "“Airbag”" {
 		t.Errorf("the drop opened %+v", e.p.dialogs)
 	}
 	e.tt.Frame()

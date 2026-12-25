@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -40,54 +41,50 @@ type listState struct {
 	width kit.WidthTracker
 }
 
-// begin starts a frame of the list over count links.
+// begin sets up the list over count links, as it is made.
 func (l *listState) begin(count int) {
 	l.nav.Count, l.nav.Columns, l.nav.Page, l.nav.Ends, l.nav.ScrollTo = count, 1, 0, true, nil
-	if f := l.nav.Focus(); f >= count {
+	if f := ui.Untrack(l.nav.Focus); f >= count {
 		l.nav.SetFocus(max(0, count-1))
 	}
 }
 
 // link is a link i of the list: a quiet button that opens it, named by name
-// and described by line. build draws what is in it.
-func (r *replay) link(c *ui.Context, l *listState, i int, it services.Item, desc string, ctx kit.ItemsCtx, build func(hot bool)) {
+// and described by line. build draws what is in it; it is given whether the
+// link is hot (the pointer is on a link that opens).
+func (r *replay) link(l *listState, i int, it services.Item, desc string, ctx kit.ItemsCtx, build func(hot func() bool)) {
 	tk := theme.Current()
 	link := kit.ItemLink(it)
 	canOpen := r.opens(link) && (link != "" || it.URL != "" || kit.PlaysWhenOpened(it, ctx.Players))
-	src := ui.ButtonBase(c.Key("link." + strconv.Itoa(i))).Grow(1).Basis(0).MinWidth(0).Justify(ui.Start).Gap(10).PaddingX(rowPadX).Radius(tk.Radius["md"]).
-		TabStop(i == l.nav.Focus()).Label(it.Name).Description(desc)
+	hover := theme.C("hover")
+	hovered := ui.NewSignal(false)
+	src := ui.ButtonBase().Key("link."+strconv.Itoa(i)).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Justify(s.Start), s.Gap(10),
+		s.Padding(0, rowPadX, 0, rowPadX), s.Radius(tk.Radius["md"]), s.Background(hover.Alpha(0)), s.Hover(s.Background(hover))).
+		Label(it.Name).Description(desc).OnHover(hovered.Set)
 	if link != "" && canOpen {
 		src.Role(ui.RoleLink)
 	}
-	bg := theme.C("hover").Alpha(0)
-	if src.Hovered() {
-		bg = theme.C("hover")
-	}
-	src.Background(bg)
-	src.Children(func() { build(src.Hovered() && canOpen) })
-	l.nav.Claim(src, i)
-	if kit.ClickOnce(src) {
+	src.Children(func() {
+		build(func() bool { return hovered.Get() && canOpen })
+	})
+	at := func() int { return i }
+	l.nav.Claim(src, at)
+	kit.ClickOnce(src, func() {
 		l.nav.SetFocus(i)
 		r.openItem(it, ctx)
-	}
-	if src.Focused() {
-		switch {
-		case l.nav.Keys(src, i, nil):
-		case l.sideways(src, i):
-		case src.Shortcut(0, ui.KeyEnter):
-			r.openItem(it, ctx)
-		}
-	}
+	})
+	l.nav.Keys(src, at, nil)
+	src.OnKey(func(ev ui.KeyEvent) bool { return src.Focused() && ev.Mods == 0 && l.sideways(i, ev.Key) })
 }
 
 // sideways moves the focus with Left and Right as Up and Down do: the links of
 // a ledger are one list in reading order.
-func (l *listState) sideways(src ui.Element, i int) bool {
+func (l *listState) sideways(i int, key ui.Key) bool {
 	d := 0
-	switch {
-	case src.Shortcut(0, ui.KeyLeft):
+	switch key {
+	case ui.KeyLeft:
 		d = -1
-	case src.Shortcut(0, ui.KeyRight):
+	case ui.KeyRight:
 		d = 1
 	default:
 		return false
@@ -121,18 +118,16 @@ func pairTitle(kind string) string {
 }
 
 // itemName is a link's text: the name at 14/500, clipped, with its tooltip.
-func itemName(c *ui.Context, name string, underline bool) {
+// It is underlined while underline says so.
+func itemName(name string, underline func() bool) {
 	tk := theme.Current()
-	t := ui.Text(c, name).FontSize(tk.Type["ui"].Size).FixedLineHeight(tk.Type["ui"].LineHeight).FontWeight(int(tk.Type["label"].Weight)).
-		TextColor(theme.C("ink")).SingleLine().MinWidth(0).TextAlign(ui.Start).Tooltip(name)
-	if underline {
-		t.Underline()
-	}
+	ui.Text(name).Style(s.FontSize(tk.Type["ui"].Size), s.FixedLineHeight(tk.Type["ui"].LineHeight), s.FontWeight(int(tk.Type["label"].Weight)),
+		s.TextColor(theme.C("ink")), s.SingleLine(true), s.MinWidth(0), s.TextAlign(s.Start), s.Underline(underline)).Tooltip(name)
 }
 
 // ledgerCell is one link of a ledger: small art, the name and, for a song or
 // an album, its artist under it.
-func (r *replay) ledgerCell(c *ui.Context, l *listState, i int, kind string, it services.Item, size float32, ctx kit.ItemsCtx) {
+func (r *replay) ledgerCell(l *listState, i int, kind string, it services.Item, size float32, ctx kit.ItemsCtx) {
 	subtitle := ""
 	if withLine(kind) {
 		subtitle = kit.ItemSubtitle(it)
@@ -141,14 +136,22 @@ func (r *replay) ledgerCell(c *ui.Context, l *listState, i int, kind string, it 
 	if art == "" {
 		art = it.Art.Medium
 	}
-	r.link(c, l, i, it, i18n.Meta(kindLine(kind), subtitle), ctx, func(hot bool) {
-		kit.Artwork(c, r.env.Art, art, size, kit.ArtOpts{Round: kit.ItemRound(it)})
-		ui.Column(c.Key("words")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-			itemName(c, it.Name, hot)
+	r.link(l, i, it, i18n.Meta(kindLine(kind), subtitle), ctx, func(hot func() bool) {
+		kit.Artwork(r.env.Art, art, size, kit.ArtOpts{Round: kit.ItemRound(it)})
+		ui.Column().Key("words").Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
+			itemName(it.Name, hot)
 			if subtitle != "" {
-				theme.Text(c, subtitle, "sub").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start).Tooltip(subtitle)
+				theme.Text(subtitle, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start)).Tooltip(subtitle)
 			}
 		})
+	})
+}
+
+// ruled draws the hairline under a ledger row, inset by the row's padding.
+func ruled(row ui.Element) {
+	line := kit.Hairline()
+	row.Draw(func(p *ui.Painter, rc ui.Rect) {
+		p.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, line, 0)
 	})
 }
 
@@ -157,7 +160,7 @@ func (r *replay) ledgerCell(c *ui.Context, l *listState, i int, kind string, it 
 // links with small art, under a head that names the three columns (under 640
 // DIPs the three stack, with no head). A month Apple has no pick for in a kind
 // leaves that place empty; a month with none is absent.
-func (r *replay) byMonth(c *ui.Context, year int, months []services.ReplayMonthTop, ctx kit.ItemsCtx) {
+func (r *replay) byMonth(year int, months []services.ReplayMonthTop, ctx kit.ItemsCtx) {
 	l := &r.month
 	count := 0
 	for _, m := range months {
@@ -167,16 +170,17 @@ func (r *replay) byMonth(c *ui.Context, year int, months []services.ReplayMonthT
 			}
 		}
 	}
-	kit.RuledShelf(c, kit.RuledOpts{Title: i18n.T("By Month")}, func() {
-		box := ui.Column(c.Key("by-month-box"))
-		width := l.width.Track(c, box)
-		stack := width > 0 && width < stackBelow
+	kit.RuledShelf(kit.RuledOpts{Title: i18n.T("By Month")}, func() {
+		box := ui.Column().Key("by-month-box")
+		width := l.width.Track(box)
 		l.begin(count)
 		box.Children(func() {
-			if !stack {
-				monthHeads(c)
-			}
-			r.monthLines(c, l, year, months, stack, ctx)
+			ui.DynamicOn(func() bool { w := width(); return w > 0 && w < stackBelow }, func(stack bool) {
+				if !stack {
+					monthHeads()
+				}
+				r.monthLines(l, year, months, stack, ctx)
+			})
 		})
 	})
 }
@@ -184,19 +188,16 @@ func (r *replay) byMonth(c *ui.Context, year int, months []services.ReplayMonthT
 // monthHeads names By Month's columns, as a track list's header row does: the
 // song and the album look alike, both a square cover over an artist. Each
 // link says its kind to assistive technology, so the head is not read.
-func monthHeads(c *ui.Context) {
+func monthHeads() {
 	meta := theme.Current().Type["meta"]
-	row := ui.Row(c.Key("heads")).Height(monthHeadH).AlignItems(ui.Center).Gap(rowGap).Role(ui.RoleNone)
-	row.Margin(0, -rowPadX, 0, -rowPadX).Draw(func(p *ui.Painter, rc ui.Rect) {
-		p.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, kit.Hairline(), 0)
-	})
+	row := ui.Row().Key("heads").Style(s.Height(monthHeadH), s.Align(s.Center), s.Gap(rowGap), s.Margin(0, -rowPadX, 0, -rowPadX)).Role(ui.RoleNone)
+	ruled(row)
 	row.Children(func() {
-		ui.Box(c.Key("name")).Width(monthW + rowPadX).Shrink(0)
-		ui.Row(c.Key("cells")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Box().Key("name").Style(s.Width(monthW+rowPadX), s.NoShrink(true))
+		ui.Row().Key("cells").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 			for _, kind := range [...]string{i18n.T("Artist"), i18n.T("Song"), i18n.T("Album")} {
-				ui.Box(c.Key("head." + kind)).Grow(1).Basis(0).MinWidth(0).PaddingX(rowPadX).Children(func() {
-					ui.Text(c, kind).FontSize(meta.Size).FixedLineHeight(meta.LineHeight).TextColor(theme.C("ink-faint")).
-						SingleLine().Role(ui.RoleNone)
+				ui.Box().Key("head."+kind).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, rowPadX, 0, rowPadX)).Children(func() {
+					ui.Text(kind).Style(s.FontSize(meta.Size), s.FixedLineHeight(meta.LineHeight), s.TextColor(theme.C("ink-faint")), s.SingleLine(true)).Role(ui.RoleNone)
 				})
 			}
 		})
@@ -204,8 +205,8 @@ func monthHeads(c *ui.Context) {
 }
 
 // monthLines are By Month's lines, one list of links in reading order.
-func (r *replay) monthLines(c *ui.Context, l *listState, year int, months []services.ReplayMonthTop, stack bool, ctx kit.ItemsCtx) {
-	root := ui.Column(c.Key("by-month")).Role(ui.RoleList).Label(i18n.T("By Month"))
+func (r *replay) monthLines(l *listState, year int, months []services.ReplayMonthTop, stack bool, ctx kit.ItemsCtx) {
+	root := ui.Column().Key("by-month").Role(ui.RoleList).Label(i18n.T("By Month"))
 	root.Children(func() {
 		at := 0
 		for _, m := range months {
@@ -215,44 +216,40 @@ func (r *replay) monthLines(c *ui.Context, l *listState, year int, months []serv
 			}{{services.ReplayArtists, m.Artist}, {services.ReplaySongs, m.Song}, {services.ReplayAlbums, m.Album}}
 			name := i18n.ShortMonth(time.Month(m.Month))
 			full := i18n.MonthName(time.Month(m.Month))
-			row := ui.Row(c.Key("month."+strconv.Itoa(m.Month))).Role(ui.RoleListItem).Label(name).
-				Description(full+" "+strconv.Itoa(year)).Padding(4, 0).AlignItems(ui.Center).Gap(rowGap)
-			row.Margin(0, -rowPadX, 0, -rowPadX).Draw(func(p *ui.Painter, rc ui.Rect) {
-				p.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, kit.Hairline(), 0)
-			})
+			row := ui.Row().Key("month."+strconv.Itoa(m.Month)).Role(ui.RoleListItem).Label(name).
+				Description(full+" "+strconv.Itoa(year)).Style(s.Padding(4, 0), s.Align(s.Center), s.Gap(rowGap), s.Margin(0, -rowPadX, 0, -rowPadX))
+			ruled(row)
 			row.Children(func() {
-				ui.Box(c.Key("name")).Width(monthW + rowPadX).Shrink(0).PaddingX(rowPadX).Children(func() {
-					theme.Text(c, name, "ui").FontWeight(int(theme.Current().Type["label"].Weight)).TextColor(theme.C("ink")).
-						SingleLine().Role(ui.RoleNone)
+				ui.Box().Key("name").Style(s.Width(monthW+rowPadX), s.NoShrink(true), s.Padding(0, rowPadX, 0, rowPadX)).Children(func() {
+					theme.Text(name, "ui").Style(s.FontWeight(int(theme.Current().Type["label"].Weight)), s.TextColor(theme.C("ink")), s.SingleLine(true)).Role(ui.RoleNone)
 				})
-				holder := ui.Row(c.Key("cells")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center)
+				holder := ui.Row().Key("cells").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center))
 				if stack {
-					holder.Column().AlignItems(ui.Stretch)
+					holder.Style(s.Direction(s.Vertical), s.Align(s.Stretch))
 				}
 				holder.Children(func() {
 					for _, cell := range cells {
 						if cell.it == nil {
 							if !stack {
-								ui.Box(c.Key("none." + cell.kind)).Grow(1).Basis(0)
+								ui.Box().Key("none."+cell.kind).Style(s.Grow(1), s.Basis(0))
 							}
 							continue
 						}
-						ui.Row(c.Key("cell." + cell.kind)).Grow(1).Basis(0).MinWidth(0).Height(ledgerRowH - 8).Children(func() {
-							r.ledgerCell(c, l, at, cell.kind, *cell.it, ledgerArt, ctx)
+						ui.Row().Key("cell."+cell.kind).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(ledgerRowH-8)).Children(func() {
+							r.ledgerCell(l, at, cell.kind, *cell.it, ledgerArt, ctx)
 						})
 						at++
 					}
 				})
 			})
 		}
-		l.nav.Tick(c)
 	})
 }
 
 // comparison is "Remember Last Year?": for each of the top artist, song and
 // album, this year's beside the year before's, each with its year. Under 640
 // DIPs the kind heads its pair instead of standing beside it.
-func (r *replay) comparison(c *ui.Context, cmp services.ReplayComparison, ctx kit.ItemsCtx) {
+func (r *replay) comparison(cmp services.ReplayComparison, ctx kit.ItemsCtx) {
 	l := &r.pairs
 	count := 0
 	for _, p := range cmp.Pairs {
@@ -264,54 +261,51 @@ func (r *replay) comparison(c *ui.Context, cmp services.ReplayComparison, ctx ki
 		}
 	}
 	title := i18n.T("Remember Last Year?")
-	kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() {
-		root := ui.Column(c.Key("pairs")).Role(ui.RoleList).Label(title)
-		width := l.width.Track(c, root)
-		wide := width <= 0 || width >= stackBelow
+	kit.RuledShelf(kit.RuledOpts{Title: title}, func() {
+		root := ui.Column().Key("pairs").Role(ui.RoleList).Label(title)
+		width := l.width.Track(root)
 		l.begin(count)
 		root.Children(func() {
-			at := 0
-			for _, p := range cmp.Pairs {
-				heading := pairTitle(p.Kind)
-				row := ui.Row(c.Key("pair."+p.Kind)).Role(ui.RoleListItem).Label(heading).Padding(8, 0).Gap(rowGap).AlignItems(ui.Start)
-				row.Margin(0, -rowPadX, 0, -rowPadX).Draw(func(pt *ui.Painter, rc ui.Rect) {
-					pt.Fill(ui.Rect{X: rc.X + rowPadX, Y: rc.Y + rc.H - 1, W: rc.W - 2*rowPadX, H: 1}, kit.Hairline(), 0)
-				})
-				if !wide {
-					row.Column().AlignItems(ui.Stretch).Gap(4)
-				}
-				row.Children(func() {
-					label := theme.Text(c, heading, "ui").FontWeight(int(theme.Current().Type["label"].Weight)).TextColor(theme.C("ink")).
-						SingleLine().Role(ui.RoleNone)
-					if wide {
-						// Centred on the pair, as By Month's month is on its line.
-						label.Width(pairLabelW).Shrink(0).AlignSelf(ui.Center).Margin(0, 0, 0, rowPadX)
-					} else {
-						label.Margin(0, 0, 0, rowPadX)
+			ui.DynamicOn(func() bool { w := width(); return w <= 0 || w >= stackBelow }, func(wide bool) {
+				at := 0
+				for _, p := range cmp.Pairs {
+					heading := pairTitle(p.Kind)
+					row := ui.Row().Key("pair."+p.Kind).Role(ui.RoleListItem).Label(heading).Style(s.Padding(8, 0), s.Gap(rowGap), s.Align(s.Start), s.Margin(0, -rowPadX, 0, -rowPadX))
+					ruled(row)
+					if !wide {
+						row.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(4))
 					}
-					ui.Row(c.Key("entries")).Grow(1).Basis(0).MinWidth(0).Gap(rowGap).Children(func() {
-						for _, side := range [...]struct {
-							year  int
-							entry services.ReplayEntry
-						}{{cmp.Year, p.This}, {cmp.PriorYear, p.Prior}} {
-							if side.entry.Item.Name == "" {
-								ui.Box(c.Key("empty." + strconv.Itoa(side.year))).Grow(1).Basis(0)
-								continue
-							}
-							r.pairCell(c, l, at, p.Kind, side.year, side.entry.Item, ctx)
-							at++
+					row.Children(func() {
+						label := theme.Text(heading, "ui").Style(s.FontWeight(int(theme.Current().Type["label"].Weight)), s.TextColor(theme.C("ink")), s.SingleLine(true)).Role(ui.RoleNone)
+						if wide {
+							// Centred on the pair, as By Month's month is on its line.
+							label.Style(s.Width(pairLabelW), s.NoShrink(true), s.AlignSelf(s.Center), s.Margin(0, 0, 0, rowPadX))
+						} else {
+							label.Style(s.Margin(0, 0, 0, rowPadX))
 						}
+						ui.Row().Key("entries").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(rowGap)).Children(func() {
+							for _, side := range [...]struct {
+								year  int
+								entry services.ReplayEntry
+							}{{cmp.Year, p.This}, {cmp.PriorYear, p.Prior}} {
+								if side.entry.Item.Name == "" {
+									ui.Box().Key("empty."+strconv.Itoa(side.year)).Style(s.Grow(1), s.Basis(0))
+									continue
+								}
+								r.pairCell(l, at, p.Kind, side.year, side.entry.Item, ctx)
+								at++
+							}
+						})
 					})
-				})
-			}
-			l.nav.Tick(c)
+				}
+			})
 		})
 	})
 }
 
 // pairCell is one side of a comparison: the year it is for, then the art, the
 // name and its artist.
-func (r *replay) pairCell(c *ui.Context, l *listState, i int, kind string, year int, it services.Item, ctx kit.ItemsCtx) {
+func (r *replay) pairCell(l *listState, i int, kind string, year int, it services.Item, ctx kit.ItemsCtx) {
 	subtitle := ""
 	if withLine(kind) {
 		subtitle = kit.ItemSubtitle(it)
@@ -321,13 +315,13 @@ func (r *replay) pairCell(c *ui.Context, l *listState, i int, kind string, year 
 		art = it.Art.Medium
 	}
 	y := strconv.Itoa(year)
-	r.link(c, l, i, it, i18n.Meta(y, subtitle), ctx, func(hot bool) {
-		kit.Artwork(c, r.env.Art, art, pairArt, kit.ArtOpts{Round: kit.ItemRound(it)})
-		ui.Column(c.Key("words")).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-			theme.Figures(c, y, "meta").TextColor(theme.C("ink-muted")).SingleLine()
-			itemName(c, it.Name, hot)
+	r.link(l, i, it, i18n.Meta(y, subtitle), ctx, func(hot func() bool) {
+		kit.Artwork(r.env.Art, art, pairArt, kit.ArtOpts{Round: kit.ItemRound(it)})
+		ui.Column().Key("words").Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
+			theme.Figures(y, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true))
+			itemName(it.Name, hot)
 			if subtitle != "" {
-				theme.Text(c, subtitle, "sub").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start).Tooltip(subtitle)
+				theme.Text(subtitle, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start)).Tooltip(subtitle)
 			}
 		})
 	})
@@ -340,23 +334,26 @@ func (r *replay) pairCell(c *ui.Context, l *listState, i int, kind string, year 
 // ("7,660 to go"). They are text, not links: Apple's milestone page is not
 // part of Sona. Where the last row would hold one cell alone, a row holds one
 // fewer (four are two by two, not three and one).
-func (r *replay) milestones(c *ui.Context, s services.ReplaySummary) {
+func (r *replay) milestones(sum services.ReplaySummary) {
 	title := i18n.T("Milestones")
-	list := shownMilestones(s.Milestones)
-	kit.RuledShelf(c, kit.RuledOpts{Title: title}, func() {
-		root := ui.Grid(c.Key("milestones")).Role(ui.RoleList).Label(title).GapX(milestoneGap)
-		width := r.milestoneWidth.Track(c, root)
-		cols := 1
-		if width > 0 {
-			cols = max(1, int((width+milestoneGap)/(milestoneMin+milestoneGap)))
-		}
-		if n := len(list); cols > 2 && n > cols && n%cols == 1 {
-			cols--
-		}
-		root.Columns(cols)
+	list := shownMilestones(sum.Milestones)
+	kit.RuledShelf(kit.RuledOpts{Title: title}, func() {
+		root := ui.Box().Key("milestones").Role(ui.RoleList).Label(title).Style(s.GapX(milestoneGap))
+		width := r.milestoneWidth.Track(root)
+		cols := ui.NewMemo(func() int {
+			cols := 1
+			if w := width(); w > 0 {
+				cols = max(1, int((w+milestoneGap)/(milestoneMin+milestoneGap)))
+			}
+			if n := len(list); cols > 2 && n > cols && n%cols == 1 {
+				cols--
+			}
+			return cols
+		})
+		root.Style(s.Dynamic(func() s.Attr { return s.Columns(s.Repeat(cols.Get(), s.Fr(1))) }))
 		root.Children(func() {
 			for i, m := range list {
-				r.milestone(c, i, m, s.Period, milestoneHave(m, s))
+				r.milestone(i, m, sum.Period, milestoneHave(m, sum))
 			}
 		})
 	})
@@ -451,19 +448,20 @@ func reachedText(m services.ReplayMilestone, p services.ReplayPeriod, have int) 
 // milestone is one cell: the value at 24/650 over what it counts, then when
 // it was reached, or what is left of it. Assistive technology reads the value
 // with its kind ("10,000 minutes") and that line as its description.
-func (r *replay) milestone(c *ui.Context, i int, m services.ReplayMilestone, p services.ReplayPeriod, have int) {
+func (r *replay) milestone(i int, m services.ReplayMilestone, p services.ReplayPeriod, have int) {
 	value := milestoneText(m)
 	when, exact := reachedText(m, p, have)
-	cell := ui.Column(c.Key("m."+strconv.Itoa(i))).Role(ui.RoleListItem).Label(value).Description(when).Padding(12, 0, 16, 0).MinWidth(0)
+	cell := ui.Column().Key("m."+strconv.Itoa(i)).Role(ui.RoleListItem).Label(value).Description(when).Style(s.Padding(12, 0, 16, 0), s.MinWidth(0))
+	line := kit.Hairline()
 	cell.Draw(func(pt *ui.Painter, rc ui.Rect) {
-		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W, H: 1}, kit.Hairline(), 0)
+		pt.Fill(ui.Rect{X: rc.X, Y: rc.Y, W: rc.W, H: 1}, line, 0)
 	})
 	cell.Children(func() {
-		theme.Figures(c, i18n.FormatNumber(float64(m.Value)), "title").TextColor(theme.C("ink")).SingleLine().Role(ui.RoleNone)
+		theme.Figures(i18n.FormatNumber(float64(m.Value)), "title").Style(s.TextColor(theme.C("ink")), s.SingleLine(true)).Role(ui.RoleNone)
 		if kind := milestoneKind(m); kind != "" {
-			theme.Text(c, kind, "sub").TextColor(theme.C("ink-muted")).SingleLine().Role(ui.RoleNone)
+			theme.Text(kind, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true)).Role(ui.RoleNone)
 		}
-		t := theme.Text(c, when, "meta").TextColor(theme.C("ink-muted")).SingleLine().Margin(8, 0, 0, 0).Role(ui.RoleNone)
+		t := theme.Text(when, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Margin(8, 0, 0, 0)).Role(ui.RoleNone)
 		if exact != "" {
 			t.Tooltip(exact)
 		}

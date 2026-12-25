@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -23,10 +24,10 @@ import (
 // (docs/design.md, "Highlight Reel"). Whole images only translate and fade
 // (a cover clips its corners, so nothing that holds one scales). The
 // covers are kit.Artwork elements, decoded once at their shown size off the
-// main thread by the art loader (layerPrefetch asks ahead), posed with
-// AnimatePose: a pose moves in frames that only paint, so the transition
-// builds a handful of times (its first build, then once per phase,
-// requested with Context.After) and never lays out or shapes per frame.
+// main thread by the art loader (layerPrefetch asks ahead), posed by
+// keyframes of their pose (LivePose, LiveOpacity): a pose moves in frames
+// that only paint, so the transition is made once, and never lays out or
+// shapes per frame.
 // The transition counts toward the page's time; the page's words enter
 // after it (shiftFor). With reduced motion or Reduce effects there is
 // none: the deck does not call layers, and pages cut.
@@ -69,11 +70,9 @@ type layerSpec struct {
 }
 
 // layerClock is the transition's time from the deck's clock: Since the
-// page arrived, and First on the page's first build (where every piece
-// stands where it comes from, before the next build sets it moving).
+// page arrived.
 type layerClock struct {
 	Since time.Duration
-	First bool
 }
 
 // layersOf is the transition into page p: its material from the reel and
@@ -373,6 +372,10 @@ var layerDepths = [3]layerDepth{
 // figureLH is a figure's line height, in ems (the stage's).
 const figureLH = 1.05
 
+// layerPose is where a piece stands: its offset from its box (X toward the
+// end edge) and how far it is faded (0 whole, 1 gone).
+type layerPose struct{ X, Y, Fade float32 }
+
 // layerPiece is one piece of a transition as planned: spec.Items[item],
 // in its depth layer (0 far, 2 near), its picture's side or its figure's
 // size, its box in the stage as read from the start edge (x from the start
@@ -385,7 +388,7 @@ type layerPiece struct {
 	depth       int
 	size        float32
 	x, y, w, h  float32
-	from, out   ui.Pose
+	from, out   layerPose
 	fade        float32
 	deal, clear time.Duration
 }
@@ -453,8 +456,8 @@ func settlePlan(st layerStage, items []layerItem) []layerPiece {
 		p := &ps[i]
 		p.x, p.y = x, round32((st.H-p.h)/2)
 		x += p.w + gap
-		p.from = ui.Pose{Y: rise, Fade: 1}
-		p.out = ui.Pose{Y: -rise / 2, Fade: 1}
+		p.from = layerPose{Y: rise, Fade: 1}
+		p.out = layerPose{Y: -rise / 2, Fade: 1}
 		p.deal, p.clear = time.Duration(i)*layerMonthStep, time.Duration(i)*layerClearStep
 	}
 	return ps
@@ -487,8 +490,8 @@ func sweepPlan(st layerStage, items []layerItem, seed uint64) []layerPiece {
 		p.x = round32(cx - p.w/2)
 		p.y = round32(min(max(cy-p.h/2, 0), max(st.H-p.h, 0)))
 		dp := layerDepths[d]
-		p.from = ui.Pose{X: -round32(dp.in * st.S), Fade: 1}
-		p.out = ui.Pose{X: round32(dp.out * st.S), Fade: 1}
+		p.from = layerPose{X: -round32(dp.in * st.S), Fade: 1}
+		p.out = layerPose{X: round32(dp.out * st.S), Fade: 1}
 		p.fade = dp.fade
 		p.deal, p.clear = time.Duration(i)*layerMonthStep, time.Duration(i)*clear
 		ps[i] = p
@@ -560,8 +563,8 @@ func scatterPlan(st layerStage, items []layerItem, end *layerEnd, seed uint64) [
 		dx, dy = dx/l, dy/l
 		dp := layerDepths[d]
 		in, out := dp.in*st.S, dp.out*st.S
-		p.from = ui.Pose{X: round32(-dx * in), Y: round32(-dy * in), Fade: 1}
-		p.out = ui.Pose{X: round32(dx * out), Y: round32(dy * out), Fade: 1}
+		p.from = layerPose{X: round32(-dx * in), Y: round32(-dy * in), Fade: 1}
+		p.out = layerPose{X: round32(dx * out), Y: round32(dy * out), Fade: 1}
 		p.fade = dp.fade
 		ps[i] = p
 	}
@@ -611,26 +614,96 @@ func (r *layerRand) next() float32 {
 	return float32(z>>40) / (1 << 24)
 }
 
-// pose is where piece p stands at clk, and how it gets there: where it is
-// dealt from on the first build, at rest (dealt) until layerClearAt, then
-// gone on its way, each with the delay that staggers it, counted from the
-// page's arrival.
-func (p layerPiece) pose(st layerStage, clk layerClock, ease ui.Easing) (ui.Pose, ui.Animation) {
-	mirror := func(q ui.Pose) ui.Pose {
-		if st.RTL {
-			q.X = -q.X
+// mirror is q seen in the stage's reading direction.
+func (st layerStage) mirror(q layerPose) layerPose {
+	if st.RTL {
+		q.X = -q.X
+	}
+	return q
+}
+
+// keyframes are piece p's motion in the stage, a value each of its X, Y and
+// fade, over the time since the page arrived: dealt from where it comes
+// from at its place in the order (held there until then), to rest (faded as
+// its depth fades it) over layerDealFor along the ease, there until the
+// clearing, then gone on its way, each with the delay that staggers it, and
+// done by shiftFor.
+func (p layerPiece) keyframes(st layerStage, ease ui.Easing) (x, y, fade []ui.Keyframe) {
+	from, out := st.mirror(p.from), st.mirror(p.out)
+	rest := layerPose{Fade: p.fade}
+	clearAt := layerClearAt + p.clear
+	d := max(time.Millisecond, min(layerClearFor, shiftFor-clearAt))
+	at := func(v func(layerPose) float32) []ui.Keyframe {
+		frames := []ui.Keyframe{{At: 0, Value: v(from)}}
+		if p.deal > 0 {
+			frames = append(frames, ui.Keyframe{At: p.deal, Value: v(from)})
 		}
-		return q
+		if end := p.deal + layerDealFor; end <= clearAt {
+			frames = append(frames, ui.Keyframe{At: end, Value: v(rest), Ease: ease})
+			if end < clearAt {
+				frames = append(frames, ui.Keyframe{At: clearAt, Value: v(rest)})
+			}
+		} else {
+			// The clearing takes the piece on while it is still drifting in:
+			// the deal stops where it is, along the same curve.
+			k := float32(clearAt-p.deal) / float32(layerDealFor)
+			e := ease
+			if e == nil {
+				e = ui.EaseOut
+			}
+			frames = append(frames, ui.Keyframe{At: clearAt, Value: v(from) + (v(rest)-v(from))*e(k), Ease: func(u float32) float32 { return e(u*k) / e(k) }})
+		}
+		return append(frames, ui.Keyframe{At: clearAt + d, Value: v(out), Ease: ease})
 	}
-	switch {
-	case clk.First:
-		return mirror(p.from), ui.Animation{Duration: time.Millisecond}
-	case clk.Since < layerClearAt:
-		return ui.Pose{Fade: p.fade}, ui.Animation{Duration: layerDealFor, Ease: ease, Delay: max(0, p.deal-clk.Since)}
+	return at(func(q layerPose) float32 { return q.X }), at(func(q layerPose) float32 { return q.Y }), at(func(q layerPose) float32 { return q.Fade })
+}
+
+// valueAt is where frames stand at since: the value of the segment it is in,
+// along the ease that arrives at the segment's end.
+func valueAt(frames []ui.Keyframe, since time.Duration) float32 {
+	if since <= frames[0].At {
+		return frames[0].Value
 	}
-	delay := max(0, layerClearAt+p.clear-clk.Since)
-	d := max(time.Millisecond, min(layerClearFor, shiftFor-clk.Since-delay))
-	return mirror(p.out), ui.Animation{Duration: d, Ease: ease, Delay: delay}
+	for i := 1; i < len(frames); i++ {
+		a, b := frames[i-1], frames[i]
+		if since > b.At {
+			continue
+		}
+		if b.At == a.At {
+			return b.Value
+		}
+		k := float32(since-a.At) / float32(b.At-a.At)
+		if b.Ease != nil {
+			k = b.Ease(k)
+		}
+		return a.Value + (b.Value-a.Value)*k
+	}
+	return frames[len(frames)-1].Value
+}
+
+// from is frames played from since: what stands at since first, then the
+// frames after it, shifted to start now.
+func playFrom(frames []ui.Keyframe, since time.Duration) []ui.Keyframe {
+	if since <= 0 {
+		return frames
+	}
+	out := []ui.Keyframe{{At: 0, Value: valueAt(frames, since)}}
+	for _, f := range frames {
+		if f.At > since {
+			f.At -= since
+			out = append(out, f)
+		}
+	}
+	if len(out) == 1 {
+		out = append(out, ui.Keyframe{At: time.Millisecond, Value: out[0].Value})
+	}
+	return out
+}
+
+// poseAt is where the piece stands at since the page arrived.
+func (p layerPiece) poseAt(st layerStage, since time.Duration, ease ui.Easing) layerPose {
+	x, y, f := p.keyframes(st, ease)
+	return layerPose{X: valueAt(x, since), Y: valueAt(y, since), Fade: valueAt(f, since)}
 }
 
 // layerArtOpts is how a piece's picture is drawn, as the page's: a circle
@@ -639,79 +712,86 @@ func layerArtOpts(pic reelPic) kit.ArtOpts {
 	return kit.ArtOpts{Round: pic.Round, Edge: !pic.Round}
 }
 
-// layers builds the transition's material over the stage box (absolute
-// children of the box the deck builds it in, taking no input), posed from
-// clk, and asks for the builds its phases need. It builds nothing once
-// clk.Since reaches shiftFor.
-//
-// It builds three times a transition at most: the first build, where every
-// piece stands where it is dealt from; the next (asked for at once), which
-// sets them moving to rest; and one at layerClearAt, which sends them on
-// their way. One more, at shiftFor, takes them away. Between those the
-// poses move in frames that only paint.
-func (r *replay) layers(c *ui.Context, st layerStage, spec layerSpec, clk layerClock) {
+// playKeys plays frames (the time since the page arrived, from since) as an
+// animated value.
+func playKeys(frames []ui.Keyframe, since time.Duration) *ui.Animated {
+	return ui.Keyframes(playFrom(frames, since), ui.KeyframeOptions{NonMotion: true})
+}
+
+// layers makes the transition's material over the stage box (absolute
+// children of the box the deck makes it in, taking no input), moving from
+// the time since the page arrived (clk.Since), and takes it away at shiftFor.
+// Each piece plays keyframes of its pose: they move in frames that only
+// paint, so nothing is built, laid out or shaped while they move.
+func (r *replay) layers(st layerStage, spec layerSpec, clk layerClock) {
+	c := ui.Current()
 	if clk.Since >= shiftFor {
 		return
 	}
 	plan := layerPlan(st, spec)
-	switch {
-	case clk.First:
-		if len(plan) > 0 || spec.End != nil {
-			c.Invalidate()
-		}
-	case len(plan) == 0:
-	case clk.Since < layerClearAt:
-		c.After(layerClearAt - clk.Since)
-	default:
-		c.After(shiftFor - clk.Since)
-	}
 	if len(plan) == 0 {
 		return
 	}
 	ease := theme.Current().Motion["climb"].Ease
-	box := ui.Box(c.Key("layers:" + strconv.FormatUint(layerSeed(spec), 36))).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		IgnoreInput(true).AccessHidden(true)
-	box.Children(func() {
-		for _, p := range plan {
-			pose, anim := p.pose(st, clk, ease)
-			r.layerPiece(c, st, p).AnimatePose(pose, anim)
-		}
+	active := ui.NewSignal(true)
+	stop := c.After(shiftFor-clk.Since, func() { active.Set(false) })
+	ui.OnCleanup(stop)
+	ui.Show(active, func() {
+		box := ui.Box().Key("layers:"+strconv.FormatUint(layerSeed(spec), 36)).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).
+			IgnoreInput(true).AccessHidden(true)
+		box.Children(func() {
+			for _, p := range plan {
+				x, y, f := p.keyframes(st, ease)
+				ax, ay, af := playKeys(x, clk.Since), playKeys(y, clk.Since), playKeys(f, clk.Since)
+				el := r.layerPiece(st, p)
+				el.Style(ui.LivePose(ui.AnimatedPose{X: ax, Y: ay}), ui.LiveOpacity(func() float32 { return 1 - af.Get() }))
+			}
+		})
 	})
 }
 
-// layerPiece builds piece p at its box: its picture at its fixed size, or
+// layerPiece makes piece p at its box: its picture at its fixed size, or
 // its figure as type at the stage's weight in ink.
-func (r *replay) layerPiece(c *ui.Context, st layerStage, p layerPiece) ui.Element {
-	key := c.Key("piece:" + strconv.Itoa(p.item))
+func (r *replay) layerPiece(st layerStage, p layerPiece) ui.Element {
 	var el ui.Element
 	if p.it.Pic != nil {
-		el = kit.Artwork(key, r.env.Art, p.it.Pic.Src, p.size, layerArtOpts(*p.it.Pic))
+		el = kit.Artwork(r.env.Art, p.it.Pic.Src, p.size, layerArtOpts(*p.it.Pic))
 	} else {
-		el = theme.Tabular(key, p.it.Figure).FontSize(p.size).FixedLineHeight(p.h).FontWeight(700).
-			TextColor(theme.C("ink")).MaxLines(1)
+		el = theme.Tabular(p.it.Figure, p.size).Style(style.FontSize(p.size), style.FixedLineHeight(p.h), style.FontWeight(700),
+			style.TextColor(theme.C("ink")), style.MaxLines(1))
 	}
-	el = el.Absolute().Top(p.y).IgnoreInput(true)
+	el.Key("piece:" + strconv.Itoa(p.item))
+	el.Style(style.Position(style.Absolute), style.Top(p.y))
 	if st.RTL {
-		return el.Right(p.x)
+		el.Style(style.Right(p.x))
+	} else {
+		el.Style(style.Left(p.x))
 	}
-	return el.Left(p.x)
+	return el.IgnoreInput(true)
 }
 
-// heroPose poses the page's own picture, the one spec.End names, so that it
-// settles in place as the transition ends; it returns el.
-//
-// On the first build it stands a little below and toward the end edge,
-// faded out; from the next it settles to its place, from heroAt as the
-// material clears, done at shiftFor. It only moves and fades.
-func heroPose(el ui.Element, st layerStage, clk layerClock) ui.Element {
-	if clk.First {
-		x := round32(32 * st.S)
-		if st.RTL {
-			x = -x
-		}
-		return el.AnimatePose(ui.Pose{X: x, Y: round32(20 * st.S), Fade: 1}, ui.Animation{Duration: time.Millisecond})
+// heroFrames are the page's own picture's motion, the one spec.End names, so
+// that it settles in place as the transition ends: it stands a little below
+// and toward the end edge, faded out, from heroAt it settles to its place,
+// done at shiftFor. It only moves and fades.
+func heroFrames(st layerStage) (x, y, fade []ui.Keyframe) {
+	dx := round32(32 * st.S)
+	if st.RTL {
+		dx = -dx
 	}
-	return el.AnimatePose(ui.Pose{}, ui.Animation{Duration: heroFor, Ease: theme.Current().Motion["climb"].Ease, Delay: max(0, heroAt-clk.Since)})
+	ease := theme.Current().Motion["climb"].Ease
+	at := func(from float32) []ui.Keyframe {
+		return []ui.Keyframe{{At: 0, Value: from}, {At: heroAt, Value: from}, {At: heroAt + heroFor, Value: 0, Ease: ease}}
+	}
+	return at(dx), at(round32(20 * st.S)), at(1)
+}
+
+// heroPose poses the page's own picture so that it settles in place as the
+// transition ends; it returns el.
+func heroPose(el ui.Element, st layerStage, clk layerClock) ui.Element {
+	x, y, f := heroFrames(st)
+	ax, ay, af := playKeys(x, clk.Since), playKeys(y, clk.Since), playKeys(f, clk.Since)
+	return el.Style(ui.LivePose(ui.AnimatedPose{X: ax, Y: ay}), ui.LiveOpacity(func() float32 { return 1 - af.Get() }))
 }
 
 // layerPrefetch asks the art loader for spec's covers at the sizes layers
@@ -720,13 +800,13 @@ func heroPose(el ui.Element, st layerStage, clk layerClock) ui.Element {
 // It asks for the end picture too, at its Rect's width, when the deck has
 // set it. Call it in every build while the next page is worth having: the
 // loader keeps a cover asked for and asks Go for it once.
-func (r *replay) layerPrefetch(c *ui.Context, st layerStage, spec layerSpec) {
+func (r *replay) layerPrefetch(st layerStage, spec layerSpec) {
 	for _, p := range layerPlan(st, spec) {
 		if pic := p.it.Pic; pic != nil && pic.Src != "" {
-			kit.PrefetchArtwork(c, r.env.Art, pic.Src, p.size, layerArtOpts(*pic))
+			kit.PrefetchArtwork(r.env.Art, pic.Src, p.size, layerArtOpts(*pic))
 		}
 	}
 	if e := spec.End; e != nil && e.Pic.Src != "" && e.Rect.W > 0 {
-		kit.PrefetchArtwork(c, r.env.Art, e.Pic.Src, e.Rect.W, layerArtOpts(e.Pic))
+		kit.PrefetchArtwork(r.env.Art, e.Pic.Src, e.Rect.W, layerArtOpts(e.Pic))
 	}
 }

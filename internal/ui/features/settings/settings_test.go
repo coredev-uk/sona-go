@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -57,25 +58,26 @@ func newRigBeside(t *testing.T, w, h int, sidebar float32, shortcuts []module.Bo
 		services.Service[services.CDMService](hn.Core), services.Service[services.UpdatesService](hn.Core))
 	r.s.init()
 	followShell(hn)
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
+		r.s.clock = c.Now     // the wash and the wait for a row run on the tester's clock
 		view := func() {
-			r.router.View(c, func(rt *ui.Route) {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
 		}
 		if sidebar == 0 {
-			ui.Column(c).Fill().Children(view)
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(view)
 			return
 		}
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c.Key("sidebar")).Width(sidebar).Shrink(0)
-			ui.Column(c.Key("page")).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(view)
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Key("sidebar").Style(style.Width(sidebar), style.NoShrink(true))
+			ui.Column().Key("page").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill)).Children(view)
 		})
 	}, w, h)
-	r.s.clock = r.tt.Now // the wash and the wait for a row run on the tester's clock
 	return r
 }
 
@@ -116,7 +118,7 @@ func (r *rig) reveal(id string) {
 // toEnd scrolls the section to its end.
 func (r *rig) toEnd() {
 	r.t.Helper()
-	r.s.pos.Y = math.MaxFloat32
+	r.s.pos.ScrollTo(0, math.MaxFloat32)
 	r.tt.Drain()
 	r.tt.Drain()
 }
@@ -129,4 +131,15 @@ func followShell(h *uitest.Harness) {
 		store.Set(h.Env.Queries, store.KeySettings, s)
 		theme.SetTheme(s.ThemeID) // the shell applies the chosen theme
 	})
+}
+
+// remake makes the page again, by way of another location: a seam installed
+// after the first frame is read as the rows are made (they are made once).
+func (r *rig) remake() {
+	r.t.Helper()
+	section := r.s.last
+	r.router.Push("/elsewhere")
+	r.tt.Drain()
+	r.router.Push(settingsPath + "?section=" + section)
+	r.tt.Drain()
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/applemusic"
@@ -205,7 +206,9 @@ type rig struct {
 	auth   fakeAuth
 	// dropped is what was dropped on the corner target.
 	dropped []*kit.DragPayload
-	corner  bool // build the corner target
+	corner  *ui.Signal[bool] // shows the corner target
+	// routes says which pages exist, as the page is made (the route table).
+	routes func(path string) bool
 }
 
 func hasPage(path string) bool {
@@ -222,7 +225,7 @@ func hasPage(path string) bool {
 // are fakes and the Env has none.
 func newRig(t *testing.T, path string, w, h int, setup func(*rig)) *rig {
 	t.Helper()
-	r := &rig{t: t, cat: &fakeCatalog{views: map[string]func(int) services.ArtistViewPage{}}, play: &fakePlayback{}, states: &fakeStates{}}
+	r := &rig{t: t, corner: ui.NewSignal(false), routes: hasPage, cat: &fakeCatalog{views: map[string]func(int) services.ArtistViewPage{}}, play: &fakePlayback{}, states: &fakeStates{}}
 	t.Cleanup(func() { kit.CloseToast("") })
 	r.h = uitest.New(t)
 	// Covers come through the harness's artwork cache, from its fake CDN.
@@ -237,7 +240,7 @@ func newRig(t *testing.T, path string, w, h int, setup func(*rig)) *rig {
 	env := r.h.Env
 	r.router = ui.NewRouter(path)
 	env.Nav = r.router
-	env.HasRoute = hasPage
+	env.HasRoute = func(p string) bool { return r.routes(p) }
 	env.Actions = kit.NewActionRegistry(goToArtist(env), kit.ActionDef{
 		ID: "test.album", Target: kit.KindAlbum, Group: kit.GroupItem, Order: 1,
 		Label: func(*kit.ActionContext) string { return "Test album action" },
@@ -253,23 +256,24 @@ func newRig(t *testing.T, path string, w, h int, setup func(*rig)) *rig {
 	env.Queue = kit.NewQueueCommands(kit.QueueDeps{Svc: r.play, Play: env.Play, Post: env.Post})
 	store.Set(env.Queries, store.KeyAuth, services.AuthStatus{Restricted: r.auth.restricted})
 	r.a = newArtist(env, r.lib, r.cat)
-	r.tt = r.h.Tester(t, func(c *ui.Context) {
+	r.tt = r.h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
 		// A drop target in the corner, for what the page's rows drag.
-		if r.corner {
-			corner := ui.Box(c.Key("drop")).Absolute().Right(0).Bottom(0).Size(120, 60)
-			kit.DropOn(corner, "test", kit.DropTarget{Drop: func(p *kit.DragPayload, _ kit.DragPoint) { r.dropped = append(r.dropped, p) }})
-			corner.Children(func() { ui.Text(c, "Drop here") })
-		}
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				switch {
 				case rt.Match(viewPattern):
-					r.a.viewPage(c, rt)
+					r.a.viewPage(rt)
 				case rt.Match(artistPattern):
-					r.a.artistPage(c, rt)
+					r.a.artistPage(rt)
 				}
 			})
+		})
+		ui.Show(r.corner, func() {
+			corner := ui.Box().Key("drop").Style(style.Position(style.Absolute), style.Right(0), style.Bottom(0), style.Width(120), style.Height(60))
+			kit.DropOn(corner, "test", kit.DropTarget{Drop: func(p *kit.DragPayload, _ kit.DragPoint) { r.dropped = append(r.dropped, p) }})
+			corner.Children(func() { ui.Text("Drop here") })
 		})
 	}, w, h)
 	return r
@@ -356,7 +360,23 @@ func (r *rig) clickWith(mods ui.Modifiers, text string) {
 	if !ok {
 		r.t.Fatalf("no %q on screen", text)
 	}
-	r.tt.ClickAtWith(mods, b.X+b.W/2, b.Y+b.H/2)
+	p := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	r.tt.Press(p, mods)
+	r.tt.Release(p)
+}
+
+// doubleClickRow double-clicks the row whose title is text, at its start (the
+// row's own area, clear of the links in its columns): the box a row's label
+// names is found before its title, so the middle of what Find gives is not a
+// place a double-click plays from.
+func (r *rig) doubleClickRow(text string) {
+	r.t.Helper()
+	b, ok := r.tt.Find(text)
+	if !ok {
+		r.t.Fatalf("no %q on screen", text)
+	}
+	p := ui.Point{X: b.X + 16, Y: b.Y + b.H/2}
+	r.tt.ClickCount(p, 2)
 }
 
 func (r *rig) shows(texts ...string) {
@@ -479,13 +499,13 @@ func TestReadMoveScrollsToAboutAndFocusesIt(t *testing.T) {
 	r := newRig(t, "/artist/657515", 1132, 600, func(r *rig) { r.cat.page = radiohead() })
 	r.shows("Read more")
 	r.tt.Drain()
-	if r.a.page.pos.Y != 0 {
-		t.Fatalf("scrolled to %v before the click", r.a.page.pos.Y)
+	if r.a.page.pos.Y() != 0 {
+		t.Fatalf("scrolled to %v before the click", r.a.page.pos.Y())
 	}
 	if err := r.tt.Click("Read more"); err != nil {
 		t.Fatal(err)
 	}
-	r.tt.Until("the About band at the top", func() bool { return r.a.page.pos.Y > 100 && r.tt.Focused("About Radiohead") })
+	r.tt.Until("the About band at the top", func() bool { return r.a.page.pos.Y() > 100 && r.tt.Focused("About Radiohead") })
 	if !r.tt.HasText("Formed in 1985.") {
 		t.Errorf("the biography is not in the About band; texts %q", r.tt.Texts())
 	}
@@ -589,10 +609,7 @@ func TestTopSongDoubleClickPlaysFromThatRow(t *testing.T) {
 	r := catalogRig(t, nil)
 	r.shows("Song 3")
 	r.tt.Drain()
-	b, _ := r.tt.Find("Song 3")
-	x, y := b.X+b.W/2, b.Y+b.H/2
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	r.doubleClickRow("Song 3")
 	r.tt.Until("the queue to start", func() bool { return len(r.play.played()) == 1 })
 	got := r.play.played()[0]
 	if got.start != 2 || len(got.refs) != 8 || got.from.ID != "657515" {
@@ -636,7 +653,7 @@ func TestTopSongRowMenuHasGoToArtist(t *testing.T) {
 	r.shows("Song 2")
 	r.tt.Drain()
 	b, _ := r.tt.Find("Song 2")
-	r.tt.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
+	r.tt.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	r.tt.Drain()
 	if !r.tt.HasText("Go to artist") {
 		t.Fatalf("the song's menu has no Go to artist; texts %q", r.tt.Texts())
@@ -682,7 +699,9 @@ func TestReleaseRowArrowsMoveBetweenRows(t *testing.T) {
 	r.shows("OK Computer", "Kid A")
 	r.tt.Drain()
 	b, _ := r.tt.Find("OK Computer")
-	r.tt.ClickAtWith(ui.Cmd, b.X+b.W/2, b.Y+b.H/2) // focuses (and selects) the first row
+	p := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	r.tt.Press(p, ui.Cmd)
+	r.tt.Release(p) // focuses (and selects) the first row
 	r.tt.Key(0, ui.KeyDown)
 	r.tt.Drain()
 	if !r.tt.Focused("Kid A") {
@@ -695,17 +714,12 @@ func TestReleaseRowArrowsMoveBetweenRows(t *testing.T) {
 
 func TestReleaseRowDragsTheAlbumOntoATarget(t *testing.T) {
 	r := catalogRig(t, nil)
-	r.corner = true
+	r.corner.Set(true)
 	r.shows("Kid A", "Drop here")
 	r.tt.Drain()
 	k, _ := r.tt.Find("Kid A")
 	d, _ := r.tt.Find("Drop here")
-	x, y := k.X+k.W/2, k.Y+k.H/2
-	r.tt.Press(x, y)
-	r.tt.Move(x+10, y)
-	r.tt.Move(d.X+d.W/2, d.Y+d.H/2)
-	r.tt.Move(d.X+d.W/2+1, d.Y+d.H/2+1)
-	r.tt.Release(d.X+d.W/2+1, d.Y+d.H/2+1)
+	r.tt.Drag(ui.Point{X: k.X + k.W/2, Y: k.Y + k.H/2}, ui.Point{X: d.X + d.W/2, Y: d.Y + d.H/2})
 	if len(r.dropped) != 1 {
 		t.Fatalf("dropped %d times", len(r.dropped))
 	}
@@ -828,9 +842,11 @@ func TestLoadFailureOffersRetry(t *testing.T) {
 }
 
 func TestNoWayBackWhenTheArtistsPageDoesNotExist(t *testing.T) {
-	r := newRig(t, "/artist/1", 1132, 900, func(r *rig) { r.cat.fail(applemusic.ErrNotFound) })
+	r := newRig(t, "/artist/1", 1132, 900, func(r *rig) {
+		r.cat.fail(applemusic.ErrNotFound)
+		r.routes = func(p string) bool { return p != "/library/artists" && hasPage(p) }
+	})
 	r.shows("This artist isn't available")
-	r.a.env.HasRoute = func(p string) bool { return p != "/library/artists" && hasPage(p) }
 	r.tt.Drain()
 	if r.tt.HasText("Go to Artists") {
 		t.Error("a link to a page the app lacks")
@@ -895,20 +911,19 @@ func TestLibraryArtistShowsWhatIsInTheLibraryFirst(t *testing.T) {
 func TestLibraryArtistPlaysItsSongsAndSkipsUnplayableOnes(t *testing.T) {
 	r := libraryRig(t, false)
 	r.shows("Play Mia")
+	// A double-click on the row of Mine 3 plays from it (its place among the
+	// playable ones).
+	r.doubleClickRow("Mine 3")
+	r.tt.Until("the queue to start", func() bool { return len(r.play.played()) == 1 })
+	if got := r.play.played()[0]; got.start != 1 || len(got.refs) != 2 {
+		t.Errorf("played %+v", got)
+	}
 	if err := r.tt.Click("Play Mia"); err != nil {
 		t.Fatal(err)
 	}
-	r.tt.Until("the queue to start", func() bool { return len(r.play.played()) == 1 })
-	got := r.play.played()[0]
-	if len(got.refs) != 2 || got.start != 0 || got.from != (services.PlayFrom{Kind: "artist", ID: "r.1"}) {
-		t.Errorf("played %+v", got)
-	}
-	// Enter on the row of Mine 3 plays from it (its place among the playable ones).
-	b, _ := r.tt.Find("Mine 3")
-	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
-	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	r.tt.Until("the second queue", func() bool { return len(r.play.played()) == 2 })
-	if got := r.play.played()[1]; got.start != 1 || len(got.refs) != 2 {
+	got := r.play.played()[1]
+	if len(got.refs) != 2 || got.start != 0 || got.from != (services.PlayFrom{Kind: "artist", ID: "r.1"}) {
 		t.Errorf("played %+v", got)
 	}
 }
@@ -990,9 +1005,7 @@ func TestViewPageTopSongsAreATrackListThatPlays(t *testing.T) {
 		t.Errorf("asked %q", got)
 	}
 	r.tt.Drain()
-	b, _ := r.tt.Find("Song 5")
-	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
-	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	r.doubleClickRow("Song 5")
 	r.tt.Until("the queue", func() bool { return len(r.play.played()) == 1 })
 	if got := r.play.played()[0]; got.start != 4 || len(got.refs) != 30 || got.from.Kind != "artist" {
 		t.Errorf("played %+v", got)
@@ -1040,7 +1053,7 @@ func TestViewPageFetchesFiftyAtATimeAsItScrolls(t *testing.T) {
 	}
 	// The end of the list comes into view: the rest follows.
 	r.tt.Until("the last page", func() bool {
-		r.a.view.pos.Y = 1e9 // the user keeps scrolling down
+		r.a.view.pos.ScrollTo(0, 1e9) // the user keeps scrolling down
 		return slices.Contains(r.cat.asked(), "view 657515 top-songs 400/50")
 	})
 	// One page at a time, in order, none asked for while another is fetched.
@@ -1079,7 +1092,10 @@ func TestViewPageShowsSixPlaceholdersWhileAFurtherPageLoads(t *testing.T) {
 		}
 		return n
 	}
-	r.tt.Until("the further page to be asked", func() bool { return len(r.cat.asked()) >= 3 })
+	r.tt.Until("the further page to be asked", func() bool {
+		r.a.view.pos.ScrollTo(0, 1e9) // the rows made are those that show
+		return len(r.cat.asked()) >= 3
+	})
 	r.tt.Until("six placeholders", func() bool { return loading() == loadingNext })
 	close(r.cat.nextGate)
 	r.tt.Until("the page to land", func() bool { return loading() == 0 && r.tt.HasText("Song 51") })
@@ -1108,7 +1124,10 @@ func TestViewPageAsksForNoPageWhileOneIsBeingFetched(t *testing.T) {
 func TestViewPageFollowsARefetchThatChangesThePageSizes(t *testing.T) {
 	r := viewRig(t, "top-songs", func(r *rig) { r.cat.views["top-songs"] = songPages(60) })
 	r.shows("Song 1")
-	r.tt.Until("both pages", func() bool { return len(r.cat.asked()) >= 3 })
+	r.tt.Until("both pages", func() bool {
+		r.a.view.pos.ScrollTo(0, 1e9) // the rows made are those that show
+		return len(r.cat.asked()) >= 3
+	})
 	r.tt.Drain()
 	// Fewer songs on the second page, and the first page's last changed.
 	r.cat.setView("top-songs", func(offset int) services.ArtistViewPage {
@@ -1121,7 +1140,7 @@ func TestViewPageFollowsARefetchThatChangesThePageSizes(t *testing.T) {
 	r.a.env.Queries.Invalidate(keyArtistView("657515", "top-songs"))
 	r.tt.Until("the refetched rows", func() bool { return r.tt.HasText("Changed last") })
 	r.tt.Until("the list to shrink", func() bool {
-		r.a.view.pos.Y = 1e9
+		r.a.view.pos.ScrollTo(0, 1e9)
 		return r.tt.HasText("Song 55") && !r.tt.HasText("Song 56")
 	})
 }
@@ -1440,10 +1459,10 @@ func TestArtistConcertsHookBuildsAfterTheLead(t *testing.T) {
 	var gotID string
 	var firsts []bool
 	hook := func(r *rig) {
-		r.h.Env.ArtistConcerts = func(c *ui.Context, id string, first bool) {
+		r.h.Env.ArtistConcerts = func(id string, first bool) {
 			gotID = id
 			firsts = append(firsts, first)
-			ui.Text(c, "Upcoming concerts test")
+			ui.Text("Upcoming concerts test")
 		}
 	}
 	r := newRig(t, "/artist/657515", 1132, 1253, func(r *rig) {
@@ -1511,16 +1530,14 @@ func TestAboutKeepsTheBiographyCellWhenThereIsNoBiography(t *testing.T) {
 // v0.2.0's videoTile played: where music videos play, a video tile has a play
 // control that plays it through the shared item players.
 func TestVideoTilesPlayThroughTheItemPlayers(t *testing.T) {
-	r := viewRig(t, "music-videos", func(r *rig) { r.cat.views["music-videos"] = videoPages(3) })
-	r.shows("Clip 0")
-	if r.tt.HasText("Play Clip 0") {
-		t.Error("a play control where videos do not play")
-	}
 	var played []string
-	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { played = append(played, v.ID) })
-	r.h.Env.Players.Capabilities = func() *services.Capabilities {
-		return &services.Capabilities{Playback: services.PlaybackCapabilities{Available: true, Video: true}}
-	}
+	r := viewRig(t, "music-videos", func(r *rig) {
+		r.cat.views["music-videos"] = videoPages(3)
+		r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { played = append(played, v.ID) })
+		r.h.Env.Players.Capabilities = func() *services.Capabilities {
+			return &services.Capabilities{Playback: services.PlaybackCapabilities{Available: true, Video: true}}
+		}
+	})
 	r.tt.Until("the play control", r.tt.Shows("Play Clip 0"))
 	if err := r.tt.Click("Play Clip 0"); err != nil {
 		t.Fatal(err)

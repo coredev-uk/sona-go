@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
+	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/fixture"
 )
 
@@ -211,5 +214,29 @@ func TestEnvCoreAnswersTheSyncStatus(t *testing.T) {
 				t.Errorf("status running=%v lastSuccess=%d, want idle and synced=%v", st.Running, st.LastSuccess, c.synced)
 			}
 		})
+	}
+}
+
+// A ui.Tester cannot be closed: the view of a finished test must not go on
+// running its effects when a later test changes what every test shares.
+func TestADisposedTestersViewIgnoresLaterThemeChanges(t *testing.T) {
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	theme.SetMode(theme.ModeLight)
+	var dead, live int
+	t.Run("finished", func(t *testing.T) {
+		tt := NewTester(t, func() { ui.Effect(func() { theme.CurrentLook(); dead++ }) }, 100, 100)
+		tt.Frame()
+		if dead != 1 {
+			t.Fatalf("the view ran its effect %d times", dead)
+		}
+	})
+	tt := NewTester(t, func() { ui.Effect(func() { theme.CurrentLook(); live++ }) }, 100, 100)
+	theme.SetMode(theme.ModeDark)
+	tt.Frame()
+	if live != 2 {
+		t.Fatalf("a live view's effect ran %d times after the theme changed, want 2", live)
+	}
+	if dead != 1 {
+		t.Errorf("the finished test's view ran its effect again (%d runs) after the theme changed", dead)
 	}
 }

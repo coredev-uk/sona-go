@@ -21,6 +21,11 @@ import (
 // github.com/egoist/mygo.packageUpdateFeed and .packageUpdateKey, the key
 // from internal/update/update.pub); without them Enabled is false and Sona
 // reports updates as off.
+//
+// They are also built with the tag mygo_updates (build/darwin/bundle.sh,
+// build/windows/package.sh), which MyGo's updater is off without. The tag
+// brings MyGo's own judge of an update's first start too: see
+// leaveRollbackToGuard.
 type mygoUpdater struct{}
 
 func (mygoUpdater) Enabled() bool { return update.PublicKey() != "" && mygo.Updater.Enabled() }
@@ -105,6 +110,16 @@ func rollBackFailedUpdate(paths config.Paths, current string, log *slog.Logger) 
 	}
 	return true, false
 }
+
+// leaveRollbackToGuard tells MyGo, once the app is ready, that an update's
+// first start went well. In builds with the tag mygo_updates MyGo keeps a
+// copy of its own of the version an update replaced, and puts it back at
+// the second start when the first ended before showing a window. That is
+// Sona's to decide (rollBackFailedUpdate: MaxStarts starts to reach the
+// first paint, and the restore on record for Diagnostics), and MyGo would
+// also refuse to install that version again. Confirming drops MyGo's copy;
+// Sona's stays (update.Guard).
+func leaveRollbackToGuard() { mygo.App.WhenReady(mygo.Updater.ConfirmStart) }
 
 // replacedQuitWait is how long the first starts of an update wait for the
 // version it replaced to let go of the single instance, and replacedQuitPoll

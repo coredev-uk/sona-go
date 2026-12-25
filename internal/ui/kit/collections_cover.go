@@ -2,11 +2,12 @@ package kit
 
 import (
 	"math"
-	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -20,10 +21,6 @@ const (
 	// tileText is the cover-to-title gap plus the 14/20 title and 13/18
 	// subtitle lines.
 	tileText = 8 + 20 + 18
-	// VirtualFrom: grids longer than this are built by row, as they show.
-	VirtualFrom = 200
-	// coverOverscan is how many rows beyond the ones showing are built.
-	coverOverscan = 3
 	// coverAhead is how many rows beyond those built a long grid has the
 	// loader fetch the covers of (PrefetchArtwork), so a scroll finds them
 	// decoded.
@@ -68,11 +65,11 @@ func CoverRowHeight(tile float32, video bool) float32 {
 type CoverPlay struct {
 	Label string
 	Run   func()
-	// RunFrom, when set, runs instead of Run with the handle of the play
-	// button (bound by the tile): what opens a view over the page passes it
-	// on (store.VideoView.OpenFrom), so closing the view puts the focus back
+	// RunFrom, when set, runs instead of Run with the play button (made by
+	// the tile): what opens a view over the page passes it on
+	// (store.VideoView.OpenFrom), so closing the view puts the focus back
 	// on this button.
-	RunFrom func(opener *ui.Handle)
+	RunFrom func(opener ui.Element)
 }
 
 // CoverItem is one cover tile (v0.2.0's CoverItem).
@@ -157,27 +154,21 @@ func collectionsHold(menus *ActionMenus, extra func() bool) func() bool {
 }
 
 // CoverState is the state of one cover collection: its selection, its
-// keyboard navigation and the geometry of its last frame. A feature keeps one
+// keyboard navigation and the columns of its last layout. A feature keeps one
 // per grid or row, as a field of its own state.
 type CoverState struct {
 	// Sel is the selection of the tiles (Ctrl+click, Shift+click, Shift+arrows, Ctrl+A).
 	Sel Selection
 	nav GridNav
 
-	rows coverRows
+	rows  coverRows
+	width WidthTracker
 
-	// Geometry of the last frame.
-	width       float32
-	cols        int
-	rowH        float32
-	virtualRows // the grid's offset in its pane's content
+	ver  store.Version
+	cols int
 	// menus is the item menu over this list's own selection, made by
 	// menusOver for lists that share one page's ActionMenus.
 	menus *ActionMenus
-	// reported is the tile range OnRange was last told.
-	reported [2]int
-	// openers are the play buttons' handles, by tile key.
-	openers Openers
 }
 
 // menusOver is the item menu of a list that shares a page's ActionMenus with
@@ -197,8 +188,20 @@ func (st *CoverState) menusOver(base *ActionMenus) *ActionMenus {
 // (Want) or know it (Focus).
 func (st *CoverState) Nav() *GridNav { return &st.nav }
 
-// Columns is the tile columns of the last frame.
-func (st *CoverState) Columns() int { return st.cols }
+// Columns is the tile columns of the last layout. It is followed.
+func (st *CoverState) Columns() int {
+	st.ver.Track()
+	return st.cols
+}
+
+// setColumns records the columns the collection laid out in.
+func (st *CoverState) setColumns(cols int) {
+	if st.cols != cols {
+		st.cols = cols
+		st.nav.Columns = cols
+		st.ver.Bump()
+	}
+}
 
 // coverRows is Rows over a grid's items, without building a key slice.
 type coverRows struct {
@@ -209,7 +212,7 @@ type coverRows struct {
 func (r *coverRows) Len() int { return r.n }
 
 func (r *coverRows) Key(i int) string {
-	if i < 0 || i >= r.n {
+	if i < 0 || i >= r.n || r.at == nil {
 		return ""
 	}
 	if it := r.at(i); it != nil && it.Item != nil {
@@ -219,35 +222,62 @@ func (r *coverRows) Key(i int) string {
 }
 
 func (r *coverRows) item(i int) (Item, bool) {
+	if i < 0 || i >= r.n || r.at == nil {
+		return Item{}, false
+	}
 	if it := r.at(i); it != nil && it.Item != nil {
 		return *it.Item, true
 	}
 	return Item{}, false
 }
 
-// setRows points the selection and the navigation at this frame's items.
-func (st *CoverState) setRows(count int, at func(i int) *CoverItem, cols int, menus *ActionMenus, hold func() bool) {
+// setRows points the selection and the navigation at the current items.
+func (st *CoverState) setRows(count int, at func(i int) *CoverItem, menus *ActionMenus, hold func() bool) {
 	st.rows = coverRows{n: count, at: at}
 	st.Sel.Hold = collectionsHold(menus, hold)
 	st.Sel.Rows(&st.rows, st.rows.item)
-	st.nav.Count, st.nav.Columns = count, cols
+	st.nav.Count = count
 }
 
-// tile builds one cover tile at index i of count. The tile is a cell of a row
-// of the grid, a row that is only the line the tiles wrap on, and a virtual
-// grid builds only the rows in view: PositionInSet gives its place among all
-// count tiles, which neither its row nor the built tiles say.
-func (st *CoverState) tile(c *ui.Context, o *CoverOpts, it *CoverItem, i, count int, size float32) {
+// asBool reads a BoolValue (a bool, or a function, signal or memo of one) as
+// a function.
+func asBool(v any) func() bool {
+	switch x := v.(type) {
+	case bool:
+		return func() bool { return x }
+	case func() bool:
+		return x
+	case *ui.Signal[bool]:
+		return x.Get
+	case *ui.Memo[bool]:
+		return x.Get
+	}
+	return func() bool { return false }
+}
+
+// hoverOf follows whether the pointer is over el, as a reader. It takes el's
+// OnHover.
+func hoverOf(el ui.Element) func() bool {
+	in := ui.NewSignal(false)
+	el.OnHover(in.Set)
+	return in.Get
+}
+
+// tile makes one cover tile at index i of count, in the row of the grid that
+// holds it: a row is only the line the tiles wrap on, and a long grid makes
+// only the rows in view, so PositionInSet gives the tile's place among all
+// count tiles.
+func (st *CoverState) tile(o *CoverOpts, it *CoverItem, i, count int, size float32) {
 	tk := theme.Current()
 	if it == nil {
-		st.loadingTile(c, i, size, o.Video)
+		st.loadingTile(i, size, o.Video)
 		return
 	}
+	c := ui.Current()
 	video := it.Video || o.Video
 	artH := coverArtHeight(size, video)
 	withheld := o.Restricted && it.Explicit
 	selectable := it.Item != nil
-	selected := selectable && st.Sel.Selected(it.Key)
 
 	opener := it.Title
 	if it.Badge != "" {
@@ -260,10 +290,10 @@ func (st *CoverState) tile(c *ui.Context, o *CoverOpts, it *CoverItem, i, count 
 		opener = WebCueLabel(opener)
 	}
 
-	_, s := DragItem(c, DragOpts{
+	var hovered func() bool
+	_, src := DragItem(DragOpts{
 		Key:    it.Key,
 		Scope:  st,
-		Index:  i,
 		Art:    o.Art,
 		Button: true,
 		Payload: func() *DragPayload {
@@ -280,67 +310,73 @@ func (st *CoverState) tile(c *ui.Context, o *CoverOpts, it *CoverItem, i, count 
 			return &DragPayload{Items: items, Label: label, Art: it.Art}
 		},
 		Outer: func(w ui.Element) {
-			w.Width(size).Height(artH+tileText).Shrink(0).Role(ui.RoleCell).PositionInSet(i+1, count)
+			w.Style(style.Width(size), style.Height(artH+tileText), style.NoShrink(true)).Role(ui.RoleCell).PositionInSet(i+1, count)
+			hovered = hoverOf(w)
 			if selectable {
-				w.Checked(selected)
-			}
-			if selected {
+				w.Checked(func() bool { return st.Sel.Selected(it.Key) })
 				plate := theme.C("ink").Alpha(0.12)
 				w.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X - 8, Y: r.Y - 8, W: r.W + 16, H: r.H + 16}, plate, tk.Radius["lg"])
+					if st.Sel.Set().PeekHas(it.Key) {
+						p.Fill(ui.Rect{X: r.X - 8, Y: r.Y - 8, W: r.W + 16, H: r.H + 16}, plate, tk.Radius["lg"])
+					}
+				})
+				ui.Effect(func() {
+					st.Sel.Selected(it.Key)
+					w.Repaint()
 				})
 			}
 			if withheld {
-				w.Opacity(0.5).Tooltip(i18n.T("Explicit content is restricted on this account"))
+				w.Style(style.Opacity(0.5)).Tooltip(i18n.T("Explicit content is restricted on this account"))
 			}
 		},
-		After: func(w, s ui.Element) {
+		After: func(w, src ui.Element) {
 			// The play control and the more button are elements of their own,
 			// beside the opener: a button or a link is a leaf for assistive
 			// technology, so inside it they would not be on its tree.
-			hot := w.Hovered() || w.FocusWithin()
-			st.playControl(c, it, artH, hot, withheld)
+			hot := func() bool { return hovered() || w.FocusWithin() }
+			st.playControl(it, artH, hot, withheld)
 			if it.Item != nil && o.Menus != nil {
-				o.Menus.Trigger(c.Key("more"), s, ActionTarget{Item: *it.Item, Name: it.Title, Container: o.Container, Key: it.Key},
-					TriggerOpts{Visible: hot, Select: &st.Sel, Index: i}).Absolute().Right(0).Top(artH + 6)
+				o.Menus.Trigger(src, ActionTarget{Item: *it.Item, Name: it.Title, Container: o.Container, Key: it.Key},
+					TriggerOpts{Visible: hot, Select: &st.Sel, Index: func() int { return i }}).
+					Style(style.Position(style.Absolute), style.Right(0), style.Top(artH+6))
 			}
 		},
-		Source: func(s ui.Element) {
+		Source: func(src ui.Element) {
 			// The keyboard ring goes round the title, as v0.2.0's link had it,
 			// not round the whole tile (titleRow draws it).
-			s.Column().Label(opener).Radius(tk.Radius["sm"]).FocusRing(false)
+			src.Style(style.Direction(style.Vertical), style.Radius(tk.Radius["sm"])).Label(opener).FocusRing(false)
 			if it.Subtitle != "" {
 				// A button or link is a leaf on the accessibility tree, so the
 				// subtitle drawn inside it is read as its description.
-				s.Description(it.Subtitle)
+				src.Description(it.Subtitle)
 			}
 			switch {
 			case it.PlaysOnOpen:
-				s.Role(ui.RoleButton)
+				src.Role(ui.RoleButton)
 			case it.Open == nil:
-				s.Role(ui.RoleGroup) // nothing to open: not a control that does nothing
+				src.Role(ui.RoleGroup) // nothing to open: not a control that does nothing
 			default:
-				s.Role(ui.RoleLink)
+				src.Role(ui.RoleLink)
 			}
 		},
-	}, func(w, s ui.Element) {
-		hot := w.Hovered() || s.FocusWithin()
-		st.cover(c, o, it, size, artH, hot, !w.Hovered() && s.FocusWithin(), withheld)
-		st.titleRow(c, o, it, w.Hovered() && it.Open != nil, hot, withheld, s.FocusVisible())
+	}, func(w, src ui.Element) {
+		hot := func() bool { return hovered() || w.FocusWithin() }
+		st.cover(o, it, size, artH, hot, func() bool { return !hovered() && w.FocusWithin() }, withheld)
+		st.titleRow(o, it, src, hovered, hot)
 		if it.Subtitle == "" {
-			ui.Box(c).Height(18)
+			ui.Box().Style(style.Height(18))
 			return
 		}
-		sub := ui.Text(c, it.Subtitle).FontSize(tk.Type["secondary"].Size).FixedLineHeight(tk.Type["secondary"].LineHeight).
-			TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start)
+		sub := theme.Text(it.Subtitle, "secondary").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.TextAlign(style.Start))
 		if it.Round {
-			sub.TextAlign(ui.Center)
+			sub.Style(style.TextAlign(style.Center))
 		}
 	})
 
-	st.nav.Claim(s, i)
-	if clicked, again := ClickRun(s); clicked {
-		mods := ModsOf(s.ClickModifiers())
+	at := func() int { return i }
+	st.nav.ClaimFocus(src, at)
+	ClickRun(src, func(again bool) {
+		mods := ModsOf(c.Modifiers())
 		switch {
 		case (mods.Range || mods.Toggle) && selectable:
 			st.Sel.Click(i, mods)
@@ -349,15 +385,14 @@ func (st *CoverState) tile(c *ui.Context, o *CoverOpts, it *CoverItem, i, count 
 			// as on a plain one: the modifier is never swallowed.
 			it.Open()
 		}
-	}
-	if !st.nav.Keys(s, i, &st.Sel) {
-		st.Sel.Keys(s, i)
-	}
+	})
+	st.nav.Keys(src, at, &st.Sel)
+	st.Sel.Keys(src, at)
 }
 
-// prefetch has the loader decode tile it's cover, which no row builds yet, at
+// prefetch has the loader decode tile it's cover, which no row makes yet, at
 // the size cover will ask for.
-func (st *CoverState) prefetch(c *ui.Context, o *CoverOpts, it *CoverItem, size float32) {
+func (st *CoverState) prefetch(o *CoverOpts, it *CoverItem, size float32) {
 	if it == nil || o.Art == nil {
 		return
 	}
@@ -366,77 +401,85 @@ func (st *CoverState) prefetch(c *ui.Context, o *CoverOpts, it *CoverItem, size 
 	if artH != size {
 		aspect = size / artH
 	}
-	PrefetchArtwork(c, o.Art, it.Art, size, ArtOpts{Edge: true, Round: it.Round, Aspect: aspect})
+	PrefetchArtwork(o.Art, it.Art, size, ArtOpts{Edge: true, Round: it.Round, Aspect: aspect})
 }
 
-// cover builds the art box: the cover, the motion over it, and its corner
+// cover makes the art box: the cover, the motion over it, and its corner
 // control (play, play mark or release badge).
-func (st *CoverState) cover(c *ui.Context, o *CoverOpts, it *CoverItem, size, artH float32, hot, focus, withheld bool) {
+func (st *CoverState) cover(o *CoverOpts, it *CoverItem, size, artH float32, hot, focus func() bool, withheld bool) {
 	tk := theme.Current()
-	ui.Box(c.Key("cover")).Size(size, artH).Children(func() {
+	ui.Box().Style(style.Width(size), style.Height(artH)).Children(func() {
 		aspect := float32(0)
 		if artH != size {
 			aspect = size / artH
 		}
-		Artwork(c, o.Art, it.Art, size, ArtOpts{Edge: true, Round: it.Round, Aspect: aspect})
+		Artwork(o.Art, it.Art, size, ArtOpts{Edge: true, Round: it.Round, Aspect: aspect})
 		if it.Motion != "" && !withheld {
-			TileMotion(c, o.Motion, it.Motion, size, TileMotionOpts{Round: it.Round, Hot: hot, Focus: focus}).Absolute().Left(0).Top(0)
+			TileMotion(o.Motion, it.Motion, size, TileMotionOpts{Round: it.Round, Hot: hot, Focus: focus}).Style(style.Position(style.Absolute), style.Left(0), style.Top(0))
 		}
 		switch {
 		case it.Play != nil && !withheld:
-			// The play control is built beside the tile (playControl).
+			// The play control is made beside the tile (playControl).
 		case it.PlaysOnOpen && !withheld:
-			mark := ui.Row(c.Key("mark")).Absolute().Left(8).Bottom(8).Size(36, 36).Center().
-				Radius(tk.Radius["full"]).Background(theme.C("play")).IgnoreInput(true)
+			mark := ui.Row().Style(style.Position(style.Absolute), style.Left(8), style.Bottom(8), style.Width(36), style.Height(36),
+				style.Align(style.Center), style.Justify(style.Center), style.Radius(tk.Radius["full"]), style.Background(theme.C("play"))).
+				IgnoreInput(true)
 			Fade(mark, hot)
 			mark.Children(func() {
-				icon := "play"
-				if it.Playing {
-					icon = "pause"
-				}
-				theme.Glyph(c, icon, 16, theme.GlyphOpts{Color: theme.C("on-play"), Filled: true})
+				theme.Glyph(StationMarkIcon(it.Playing), 16, theme.GlyphOpts{Color: theme.C("on-play"), Filled: true})
 			})
 		case it.Badge != "":
-			ui.Row(c.Key("badge")).Absolute().Left(8).Bottom(8).PaddingX(6).PaddingY(2).Radius(tk.Radius["md"]).
-				Background(theme.C("raised")).Border(1, theme.C("ink").Alpha(0.1)).IgnoreInput(true).Children(func() {
-				theme.Tabular(c, it.Badge).FontSize(tk.Type["meta"].Size).FixedLineHeight(tk.Type["meta"].LineHeight).
-					FontWeight(500).TextColor(theme.C("ink")).SingleLine()
+			ui.Row().Style(style.Position(style.Absolute), style.Left(8), style.Bottom(8), style.Padding(2, 6, 2, 6), style.Radius(tk.Radius["md"]), style.Background(theme.C("raised")), style.BorderWidth(1), style.BorderColor(theme.C("ink").Alpha(0.1))).IgnoreInput(true).Children(func() {
+				theme.Tabular(it.Badge, tk.Type["meta"].Size).Style(theme.Type("meta"), style.FontWeight(500), style.TextColor(theme.C("ink")), style.SingleLine(true))
 			})
 		}
 	})
 }
 
-// titleRow builds the title (underlined while the tile is hovered), the
-// explicit mark and the item's more button.
-func (st *CoverState) titleRow(c *ui.Context, o *CoverOpts, it *CoverItem, hovered, hot, withheld, ring bool) {
+// StationMarkIcon is the icon of the play mark over a station's cover: the
+// pause bars while it plays.
+func StationMarkIcon(playing bool) string {
+	if playing {
+		return "pause"
+	}
+	return "play"
+}
+
+// titleRow makes the title (underlined while the tile is hovered), the
+// explicit mark and room for the item's more button.
+func (st *CoverState) titleRow(o *CoverOpts, it *CoverItem, src ui.Element, hovered, hot func() bool) {
 	tk := theme.Current()
-	ui.Row(c.Key("title")).Height(20).Margin(8, 0, 0, 0).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		t := theme.StyleText(ui.Text(c, it.Title), "label").
-			TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0)
+	ui.Row().Style(style.Height(20), style.Margin(8, 0, 0, 0), style.Gap(4), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+		t := theme.Text(it.Title, "label").Style(style.TextColor(theme.C("ink")), style.SingleLine(true), style.Shrink(1), style.MinWidth(0),
+			style.Underline(func() bool { return hovered() && it.Open != nil }))
 		if !it.Explicit {
-			t.Grow(1)
+			t.Style(style.Grow(1))
 		}
 		if it.Round {
-			t.TextAlign(ui.Center)
+			t.Style(style.TextAlign(style.Center))
 		} else {
-			t.TextAlign(ui.Start)
+			t.Style(style.TextAlign(style.Start))
 		}
-		if hovered {
-			t.Underline()
-		}
-		if ring {
-			radius := tk.Radius["sm"]
-			t.DrawOver(func(p *ui.Painter, r ui.Rect) { p.FocusRing(r, [4]float32{radius, radius, radius, radius}) })
-		}
+		radius := tk.Radius["sm"]
+		t.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !hovered() && src.FocusVisible() {
+				p.FocusRing(r, radius)
+			}
+		})
+		ui.Effect(func() {
+			hovered()
+			src.FocusVisible()
+			t.Repaint()
+		})
 		if it.Explicit {
-			ExplicitMark(c.Key("explicit"))
-			ui.Box(c).Grow(1)
+			ExplicitMark()
+			ui.Box().Style(style.Grow(1))
 		}
 		if it.Web {
-			WebCue(c)
+			WebCue()
 		}
 		if it.Item != nil && o.Menus != nil {
-			ui.Box(c.Key("more-room")).Size(24, 24).Shrink(0).IgnoreInput(true) // where the more button sits (tile)
+			ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true)).IgnoreInput(true) // where the more button sits (tile)
 		}
 	})
 }
@@ -445,34 +488,33 @@ func (st *CoverState) titleRow(c *ui.Context, o *CoverOpts, it *CoverItem, hover
 // while the tile is hovered or has the focus within, and always on the
 // accessibility tree and a stop of Tab. It sits beside the opener, not inside
 // it.
-func (st *CoverState) playControl(c *ui.Context, it *CoverItem, artH float32, hot, withheld bool) {
+func (st *CoverState) playControl(it *CoverItem, artH float32, hot func() bool, withheld bool) {
 	if it.Play == nil || withheld {
 		return
 	}
 	const size = 36
-	play := PlayButton(c.Key("play"), i18n.T("Play {playLabel}", "playLabel", it.Play.Label), size).Absolute().Left(8).Top(artH - 8 - size)
-	Fade(play, hot || play.Focused())
-	opener := st.openers.For(it.Key)
-	play.Bind(opener)
-	if play.Clicked() {
+	play := PlayButton(i18n.T("Play {playLabel}", "playLabel", it.Play.Label), size).Style(style.Position(style.Absolute), style.Left(8), style.Top(artH-8-size))
+	Fade(play, func() bool { return hot() || play.Focused() })
+	play.OnClick(func() {
 		if it.Play.RunFrom != nil {
-			it.Play.RunFrom(opener)
+			it.Play.RunFrom(play)
 		} else {
 			it.Play.Run()
 		}
-	}
+	})
 }
 
 // loadingTile is a tile whose page is still loading: flat bars at the real
 // sizes, for assistive technology nothing.
-func (st *CoverState) loadingTile(c *ui.Context, i int, size float32, video bool) {
+func (st *CoverState) loadingTile(i int, size float32, video bool) {
 	tk := theme.Current()
 	hover := theme.C("hover")
-	ui.Column(c.Key("loading-" + strconv.Itoa(i))).Width(size).Height(coverArtHeight(size, video) + tileText).Shrink(0).
+	artH := coverArtHeight(size, video)
+	ui.Column().Style(style.Width(size), style.Height(artH+tileText), style.NoShrink(true)).
 		Role(ui.RoleNone).Children(func() {
-		ui.Box(c).Size(size, coverArtHeight(size, video)).Radius(tk.Radius["sm"]).Background(hover)
-		ui.Box(c).Width(size*3/4).Height(14).Margin(8+3, 0, 0, 0).Radius(tk.Radius["sm"]).Background(hover)
-		ui.Box(c).Width(size/2).Height(12).Margin(6+3, 0, 0, 0).Radius(tk.Radius["sm"]).Background(hover)
+		ui.Box().Style(style.Width(size), style.Height(artH), style.Radius(tk.Radius["sm"]), style.Background(hover))
+		ui.Box().Style(style.Width(size*3/4), style.Height(14), style.Margin(8+3, 0, 0, 0), style.Radius(tk.Radius["sm"]), style.Background(hover))
+		ui.Box().Style(style.Width(size/2), style.Height(12), style.Margin(6+3, 0, 0, 0), style.Radius(tk.Radius["sm"]), style.Background(hover))
 	})
 }
 
@@ -481,7 +523,7 @@ func (st *CoverState) loadingTile(c *ui.Context, i int, size float32, video bool
 // 40 DIP cover takes 70%: the cover still shows through. A small cover (the
 // sidebar's 20 DIP shuffle button) takes 85%, because a glyph of 12 DIPs
 // covers most of it and a weaker wash lets the picture fight the strokes.
-func ArtworkWash(small bool) ui.Color {
+func ArtworkWash(small bool) style.Color {
 	if small {
 		return theme.C("ground").Alpha(0.85)
 	}
@@ -489,15 +531,19 @@ func ArtworkWash(small bool) ui.Color {
 }
 
 // Fade shows or hides e over the theme's press duration, at once while motion
-// is reduced: the play button and the playing mark over a cover.
-func Fade(e ui.Element, show bool) {
-	to := float32(0)
-	if show {
-		to = 1
+// is reduced: the play button and the playing mark over a cover. show is a
+// bool or a function, signal or memo of one.
+func Fade(e ui.Element, show any) {
+	f := asBool(show)
+	attrs := []style.Attr{style.Opacity(func() float32 {
+		if f() {
+			return 1
+		}
+		return 0
+	})}
+	if !theme.ReducedMotion() {
+		m := theme.Current().Motion["press"]
+		attrs = append(attrs, ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}}))
 	}
-	if theme.ReducedMotion() {
-		e.Opacity(to)
-		return
-	}
-	e.Opacity(e.Animate("fade", to, theme.Current().Motion["press"].Duration))
+	e.Style(attrs...)
 }

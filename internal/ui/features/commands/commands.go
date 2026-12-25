@@ -9,6 +9,7 @@ package commands
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -33,9 +34,8 @@ type commands struct {
 	help helpSheet
 
 	// The library lookup follows the typing after a pause: rest follows the
-	// trimmed query, term is the one it settled on and searched.
-	rest kit.Debounce
-	term string
+	// trimmed query and its Text is the one it settled on and searched.
+	rest *kit.Debounce
 	// shown keeps the last answer while the next one loads.
 	shown []kit.PaletteEntry
 }
@@ -71,7 +71,9 @@ func New(env *module.Env) module.Module {
 	}
 }
 
-func newCommands(env *module.Env) *commands { return &commands{env: env} }
+func newCommands(env *module.Env) *commands {
+	return &commands{env: env, help: newHelpSheet()}
+}
 
 // helpLabel is the help's command: where "?" comes by its position
 // (kit.SlashByPosition) and the help answers to it, the label says which key
@@ -91,27 +93,34 @@ func (m *commands) togglePalette() {
 		m.pal.Close()
 		return
 	}
-	m.help.open = false
-	m.rest, m.term, m.shown = kit.Debounce{}, "", nil // nothing of the last search carries over
+	m.help.close()
+	m.shown = nil // nothing of the last search carries over
 	m.pal.Open()
 }
 
 // toggleHelp is the help's own chord.
 func (m *commands) toggleHelp() {
-	if m.help.open {
-		m.help.open = false
+	if m.help.open.Get() {
+		m.help.close()
 		return
 	}
 	m.pal.Close()
-	m.help.open = true
+	m.help.open.Set(true)
 }
 
-// layer is the Layer slot: both surfaces, built every frame.
-func (m *commands) layer(c *ui.Context) {
-	if m.pal.IsOpen() {
-		m.follow(c)
-	}
-	m.pal.Chords = m.env.KeysOf("commands.palette") // its own chord closes it again
-	m.pal.Show(c, m.sections(c))
-	m.help.show(c, m.env)
+// layer is the Layer slot: both surfaces, made once.
+func (m *commands) layer() {
+	m.pal.Show(m.sections())
+	// The palette is made now, so its query and open state can be followed.
+	m.rest = kit.NewDebounce(func() string {
+		if !m.pal.IsOpen() {
+			return ""
+		}
+		return strings.TrimSpace(m.pal.Query())
+	}, nil)
+	// Its own chord closes it again.
+	ui.Watch(func() string { return strings.Join(m.env.KeysOf("commands.palette"), " ") }, func(string, string) {
+		m.pal.Chords = m.env.KeysOf("commands.palette")
+	})
+	m.help.show(m.env)
 }

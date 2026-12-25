@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
@@ -40,8 +38,8 @@ func TestBricksGolden(t *testing.T) {
 		}
 		t.Run(mode, func(t *testing.T) {
 			st := &WideRowState{}
-			a, tt := newItemsApp(t, 4*240+3*24+48, 250, paletteArt{}, func(c *ui.Context, ctx ItemsCtx) {
-				WideRow(c, st, items, ctx, WideRowOpts{Title: "New for November", Min: 240, Ratio: brickRatio, First: true})
+			a, tt := newItemsApp(t, 4*240+3*24+48, 250, paletteArt{}, func(ctx ItemsCtx) {
+				WideRow(st, items, ctx, WideRowOpts{Title: "New for November", Min: 240, Ratio: brickRatio, First: true})
 			})
 			if dark {
 				theme.SetMode(theme.ModeDark)

@@ -113,7 +113,7 @@ func TestSharedMirrorsAreEmptyWithoutServices(t *testing.T) {
 }
 
 func TestSetSupersedesAFetchInFlight(t *testing.T) {
-	cl, clk := newTestClient()
+	h := newHarness(t)
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
 	fetch := func(ctx context.Context) (int, error) {
@@ -121,12 +121,15 @@ func TestSetSupersedesAFetchInFlight(t *testing.T) {
 		<-release
 		return 1, nil // what was true before the write
 	}
-	Use(cl, Key{"n"}, fetch)
+	var r Result[int]
+	h.mount(func() { r = Use(h.cl, Key{"n"}, fetch) })
 	<-started
-	Set(cl, Key{"n"}, 2)
+	Set(h.cl, Key{"n"}, 2)
+	posts := h.clk.postCount()
 	close(release)
-	clk.awaitPosts(t, 1) // the fetch's late answer has been published and dropped
-	r := Use(cl, Key{"n"}, fetch)
+	// The fetch's late answer is published and dropped.
+	eventually(t, "the late answer", func() bool { return h.clk.postCount() > posts })
+	h.settle()
 	if !r.HasData || r.Data != 2 || r.Fetching {
 		t.Errorf("after the write and the late answer: %+v, want 2 and no fetch", r)
 	}

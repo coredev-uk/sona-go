@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,9 +55,11 @@ func (d closing) Close() error {
 // clipView is a Tester showing k, 16×16, and how many times it built the view.
 func clipView(k *Clip) (*ui.Tester, *int) {
 	builds := new(int)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		*builds++
-		ui.Box(c).Size(16, 16).Draw(func(pt *ui.Painter, r ui.Rect) { k.Paint(pt, r) })
+		el := ui.Box().Style(s.Width(16), s.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) { k.Paint(pt, r) })
+		// A paused clip asks for no repaint: playing again wakes it.
+		ui.Effect(func() { k.Changed(); el.Repaint() })
 	}, 16, 16)
 	return tt, builds
 }

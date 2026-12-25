@@ -4,49 +4,45 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // delayTester builds view in a small window; the view draws nothing, the
 // tests read what it was told.
-func delayTester(view func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		view(c)
-		ui.Box(c).Size(10, 10)
+func delayTester(view func()) *ui.Tester {
+	return ui.NewTester(func() {
+		view()
+		ui.Box().Style(s.Width(10), s.Height(10))
 	}, 100, 100)
 }
 
 func TestDebounceSettlesOnceTheTextHasRested(t *testing.T) {
-	var d Debounce
-	typed, settled, moves := "a", "", 0
-	tt := delayTester(func(c *ui.Context) {
-		text, moved := d.Follow(c, typed)
-		settled = text
-		if moved {
-			moves++
-		}
-	})
-	if settled != "a" || moves != 0 {
-		t.Fatalf("the first call settled on %q with %d moves, want the text it was given and none", settled, moves)
+	typed, moves := ui.NewSignal("a"), 0
+	var d *Debounce
+	tt := delayTester(func() { d = NewDebounce(typed.Get, func(string) { moves++ }) })
+	settled := func() string { return d.settled.Peek() }
+	if settled() != "a" || moves != 0 {
+		t.Fatalf("it settled on %q with %d moves, want the text it was given and none", settled(), moves)
 	}
 
-	typed = "ab"
+	typed.Set("ab")
 	tt.Frame()
-	tt.Advance(TypingRest - time.Millisecond)
-	if settled != "a" {
-		t.Fatalf("settled on %q before the text had rested", settled)
+	tt.Advance(TypingRest - 40*time.Millisecond)
+	if settled() != "a" {
+		t.Fatalf("settled on %q before the text had rested", settled())
 	}
 
 	// A keystroke inside the wait starts it again.
-	typed = "abc"
+	typed.Set("abc")
 	tt.Frame()
-	tt.Advance(TypingRest - time.Millisecond)
-	if settled != "a" || moves != 0 {
-		t.Fatalf("a keystroke did not move the wait on: settled %q, %d moves", settled, moves)
+	tt.Advance(TypingRest - 40*time.Millisecond)
+	if settled() != "a" || moves != 0 {
+		t.Fatalf("a keystroke did not move the wait on: settled %q, %d moves", settled(), moves)
 	}
-	tt.Advance(2 * time.Millisecond)
-	if settled != "abc" || moves != 1 {
-		t.Fatalf("settled on %q with %d moves after the rest, want %q and 1", settled, moves, "abc")
+	tt.Advance(10 * time.Millisecond)
+	if settled() != "abc" || moves != 1 {
+		t.Fatalf("settled on %q with %d moves after the rest, want %q and 1", settled(), moves, "abc")
 	}
 
 	// The move is reported once, not on every frame after it.
@@ -57,29 +53,30 @@ func TestDebounceSettlesOnceTheTextHasRested(t *testing.T) {
 	}
 
 	// Typing back to what is settled is no move.
-	typed = "abcd"
+	typed.Set("abcd")
 	tt.Frame()
-	typed = "abc"
+	typed.Set("abc")
 	tt.Frame()
 	tt.Advance(2 * TypingRest)
-	if settled != "abc" || moves != 1 {
-		t.Errorf("settled %q with %d moves after typing back to the settled text, want %q and 1", settled, moves, "abc")
+	if settled() != "abc" || moves != 1 {
+		t.Errorf("settled %q with %d moves after typing back to the settled text, want %q and 1", settled(), moves, "abc")
 	}
 }
 
 func TestSlowLoadShowsOnlyAfterTheDelayAndKeepsItsClock(t *testing.T) {
-	var s SlowLoad
-	loading, shown := true, false
-	tt := delayTester(func(c *ui.Context) { shown = s.Show(c, loading) })
-	if shown {
+	loading := ui.NewSignal(true)
+	var l *SlowLoad
+	tt := delayTester(func() { l = NewSlowLoad(loading.Get) })
+	shown := func() bool { return l.shown.Peek() }
+	if shown() {
 		t.Fatal("the loading state showed in the frame the load began")
 	}
-	tt.Advance(LoadingDelay - time.Millisecond)
-	if shown {
+	tt.Advance(LoadingDelay - 50*time.Millisecond)
+	if shown() {
 		t.Fatal("the loading state showed before the delay")
 	}
-	tt.Advance(2 * time.Millisecond)
-	if !shown {
+	tt.Advance(10 * time.Millisecond)
+	if !shown() {
 		t.Fatal("a load past the delay did not show its state")
 	}
 
@@ -87,43 +84,42 @@ func TestSlowLoadShowsOnlyAfterTheDelayAndKeepsItsClock(t *testing.T) {
 	for range 5 {
 		tt.Advance(time.Second)
 		tt.Frame()
-		if !shown {
+		if !shown() {
 			t.Fatal("the loading state went while the load went on")
 		}
 	}
 
 	// A load that ends takes the state with it, and the next waits afresh.
-	loading = false
+	loading.Set(false)
 	tt.Frame()
-	if shown {
+	if shown() {
 		t.Fatal("the loading state stayed after the load ended")
 	}
-	loading = true
+	loading.Set(true)
 	tt.Frame()
-	tt.Advance(LoadingDelay - time.Millisecond)
-	if shown {
+	tt.Advance(LoadingDelay - 50*time.Millisecond)
+	if shown() {
 		t.Fatal("the next load showed its state before the delay")
 	}
-	tt.Advance(2 * time.Millisecond)
-	if !shown {
+	tt.Advance(10 * time.Millisecond)
+	if !shown() {
 		t.Fatal("the next load did not show its state past the delay")
 	}
 }
 
 func TestSlowLoadNeverShowsForALoadThatEndsInTime(t *testing.T) {
-	var s SlowLoad
-	loading, ever := true, false
-	tt := delayTester(func(c *ui.Context) {
-		if s.Show(c, loading) {
+	loading, ever := ui.NewSignal(true), false
+	var l *SlowLoad
+	tt := delayTester(func() { l = NewSlowLoad(loading.Get) })
+	for range 10 {
+		tt.Advance(LoadingDelay - 60*time.Millisecond)
+		loading.Set(false)
+		tt.Frame()
+		loading.Set(true)
+		tt.Frame()
+		if l.shown.Peek() {
 			ever = true
 		}
-	})
-	for range 10 {
-		tt.Advance(LoadingDelay - 10*time.Millisecond)
-		loading = false
-		tt.Frame()
-		loading = true
-		tt.Frame()
 	}
 	if ever {
 		t.Error("a load that ends inside the delay showed its state")

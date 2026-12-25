@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -20,6 +21,12 @@ import (
 // Enter); a modifier never does something a visible cue does not hint at.
 // Where today's behaviour departs from it, the assertion carries a
 // "DEPARTS:" comment, to be found (and flipped) when the behaviour is fixed.
+
+// clickAtWith presses and releases the primary button at p with mods held.
+func clickAtWith(tt *ui.Tester, mods ui.Modifiers, p ui.Point) {
+	tt.Press(p, mods)
+	tt.Release(p)
+}
 
 // iaRec is the recorder of the real app's players: what discover registers
 // (songs, albums, playlists, music videos, a song list) and radio (stations).
@@ -43,7 +50,7 @@ func iaRec() *itemsRec {
 		}
 		r.songs = append(r.songs, label+"@"+songs[start].Name+"/"+names[0]+".."+names[len(names)-1])
 	})
-	p.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { r.videos = append(r.videos, v.ID) })
+	p.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { r.videos = append(r.videos, v.ID) })
 	r.players = p
 	return r
 }
@@ -107,7 +114,7 @@ func iaTab(tt *ui.Tester, label string) bool {
 // the name.
 func iaRole(tt *ui.Tester, label string) string {
 	for _, r := range []struct {
-		role ui.Role
+		role ui.AccessRole
 		name string
 	}{{ui.RoleLink, "link"}, {ui.RoleButton, "button"}, {ui.RoleGroup, "group"}, {ui.RoleListItem, "list item"}, {ui.RoleRow, "row"}} {
 		if _, ok := tt.AccessByRole(r.role, label); ok {
@@ -149,7 +156,7 @@ type iaSurface struct {
 	w, h int
 	// mk builds a fresh page: what it builds in the context, and how many
 	// items are selected (nil: the surface does not select).
-	mk func() (build func(c *ui.Context, ctx ItemsCtx), selected func() int)
+	mk func() (build func(ctx ItemsCtx), selected func() int)
 	// name is what the item is called; opener the name of its opener, a stop
 	// of Tab; play the name of its Play control ("" for none to look for).
 	name, opener, play string
@@ -166,8 +173,7 @@ func iaDrive(t *testing.T, s iaSurface) iaRow {
 	t.Helper()
 	fresh := func() (*itemsApp, *ui.Tester, func() int) {
 		build, selected := s.mk()
-		a, tt := newItemsApp(t, s.w, s.h, nil, build)
-		a.rec, a.tweak, a.menus = iaRec(), s.tweak, iaMenus()
+		a, tt := newItemsAppWith(t, s.w, s.h, nil, build, func(a *itemsApp) { a.rec, a.tweak, a.menus = iaRec(), s.tweak, iaMenus() })
 		a.load(t, tt, 0)
 		if selected == nil {
 			selected = func() int { return 0 }
@@ -190,8 +196,12 @@ func iaDrive(t *testing.T, s iaSurface) iaRow {
 	click := func(mods ui.Modifiers, times int) string {
 		return gesture(func(tt *ui.Tester) {
 			x, y := s.at(tt)
-			for range times {
-				tt.ClickAtWith(mods, x, y)
+			for i := range times {
+				if i == 0 {
+					clickAtWith(tt, mods, ui.Point{X: x, Y: y})
+				} else {
+					tt.ClickCount(ui.Point{X: x, Y: y}, i+1)
+				}
 			}
 		})
 	}
@@ -210,7 +220,7 @@ func iaDrive(t *testing.T, s iaSurface) iaRow {
 	{
 		_, tt, _ := fresh()
 		x, y := s.at(tt)
-		tt.RightClickAt(x, y)
+		tt.RightClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if tt.HasText("Do something") {
 			got.menu = "opens"
@@ -294,10 +304,10 @@ func iaUnderTitle(tt *ui.Tester) (float32, float32) {
 func iaCoverShelf(it services.Item, opener, play string, tweak func(*ItemsCtx)) iaSurface {
 	return iaSurface{
 		w: 400, h: 400, name: it.Name, opener: opener, play: play, at: iaUnderTitle, tweak: tweak,
-		mk: func() (func(c *ui.Context, ctx ItemsCtx), func() int) {
+		mk: func() (func(ctx ItemsCtx), func() int) {
 			st := &CoverShelfState{}
-			return func(c *ui.Context, ctx ItemsCtx) {
-				ItemShelf(c, st, "Shelf", []services.Item{it}, ctx, ItemShelfOpts{First: true})
+			return func(ctx ItemsCtx) {
+				ItemShelf(st, "Shelf", []services.Item{it}, ctx, ItemShelfOpts{First: true})
 			}, func() int { return st.Row.Sel.Len() }
 		},
 	}
@@ -307,10 +317,10 @@ func iaCoverShelf(it services.Item, opener, play string, tweak func(*ItemsCtx)) 
 func iaWideRow(it services.Item, opener, play string, tweak func(*ItemsCtx)) iaSurface {
 	return iaSurface{
 		w: 600, h: 400, name: it.Name, opener: opener, play: play, at: iaUnderTitle, tweak: tweak,
-		mk: func() (func(c *ui.Context, ctx ItemsCtx), func() int) {
+		mk: func() (func(ctx ItemsCtx), func() int) {
 			st := &WideRowState{}
-			return func(c *ui.Context, ctx ItemsCtx) {
-				WideRow(c, st, []services.Item{it}, ctx, WideRowOpts{Title: "Hero", First: true, Min: 240, Ratio: 2})
+			return func(ctx ItemsCtx) {
+				WideRow(st, []services.Item{it}, ctx, WideRowOpts{Title: "Hero", First: true, Min: 240, Ratio: 2})
 			}, nil
 		},
 	}
@@ -331,10 +341,10 @@ func iaCenter(label string) func(tt *ui.Tester) (float32, float32) {
 func iaLinkList(it services.Item, opener string, tweak func(*ItemsCtx)) iaSurface {
 	return iaSurface{
 		w: 600, h: 300, name: it.Name, opener: opener, at: iaCenter(it.Name), tweak: tweak,
-		mk: func() (func(c *ui.Context, ctx ItemsCtx), func() int) {
+		mk: func() (func(ctx ItemsCtx), func() int) {
 			st := &LinkListState{}
-			return func(c *ui.Context, ctx ItemsCtx) {
-				LinkList(c, st, []services.Item{it}, ctx, LinkListOpts{Title: "Explore", First: true})
+			return func(ctx ItemsCtx) {
+				LinkList(st, []services.Item{it}, ctx, LinkListOpts{Title: "Explore", First: true})
 			}, nil
 		},
 	}
@@ -344,10 +354,10 @@ func iaLinkList(it services.Item, opener string, tweak func(*ItemsCtx)) iaSurfac
 func iaStationList(s services.Station, opener, play string, tweak func(*ItemsCtx)) iaSurface {
 	return iaSurface{
 		w: 600, h: 300, name: s.Name, opener: opener, play: play, at: iaCenter(opener), tweak: tweak,
-		mk: func() (func(c *ui.Context, ctx ItemsCtx), func() int) {
+		mk: func() (func(ctx ItemsCtx), func() int) {
 			st := &StationListState{}
-			return func(c *ui.Context, ctx ItemsCtx) {
-				StationList(c, st, []services.Station{s}, ctx, StationListOpts{
+			return func(ctx ItemsCtx) {
+				StationList(st, []services.Station{s}, ctx, StationListOpts{
 					Label: "Stations",
 					OnPlay: func(s services.Station) {
 						ctx.Players.PlayItem(services.Item{Kind: services.ItemStation, ID: s.ID, Station: &s})
@@ -366,10 +376,10 @@ func iaTrackShelf(tweak func(*ItemsCtx)) iaSurface {
 			r, _ := tt.Find("Song 1")
 			return r.X + 60, r.Y + 6
 		},
-		mk: func() (func(c *ui.Context, ctx ItemsCtx), func() int) {
+		mk: func() (func(ctx ItemsCtx), func() int) {
 			st := &TrackShelfState{}
-			return func(c *ui.Context, ctx ItemsCtx) {
-				TrackShelf(c, st, trackItems(3), ctx, TrackShelfOpts{Title: "Top Songs", First: true})
+			return func(ctx ItemsCtx) {
+				TrackShelf(st, trackItems(3), ctx, TrackShelfOpts{Title: "Top Songs", First: true})
 			}, func() int { return st.Sel.State().Len() }
 		},
 	}
@@ -425,16 +435,24 @@ func iaTrackList(t *testing.T) iaTrackRow {
 	row := func(times int, mods ui.Modifiers, label string) string {
 		return gesture(func(_ *collTrackApp, tt *ui.Tester) {
 			x, y := collRowPos(t, tt, label)
-			for range times {
-				tt.ClickAtWith(mods, x, y)
+			for i := range times {
+				if i == 0 {
+					clickAtWith(tt, mods, ui.Point{X: x, Y: y})
+				} else {
+					tt.ClickCount(ui.Point{X: x, Y: y}, i+1)
+				}
 			}
 		})
 	}
 	cell := func(times int, mods ui.Modifiers, label string) string {
 		return gesture(func(_ *collTrackApp, tt *ui.Tester) {
 			x, y := collPos(t, tt, label)
-			for range times {
-				tt.ClickAtWith(mods, x, y)
+			for i := range times {
+				if i == 0 {
+					clickAtWith(tt, mods, ui.Point{X: x, Y: y})
+				} else {
+					tt.ClickCount(ui.Point{X: x, Y: y}, i+1)
+				}
 			}
 		})
 	}
@@ -457,7 +475,7 @@ func iaTrackList(t *testing.T) iaTrackRow {
 	got.ctrlClick = row(1, ui.Cmd, "Song 2")
 	got.playButton = gesture(func(_ *collTrackApp, tt *ui.Tester) {
 		x, y := collRowPos(t, tt, "Song 2")
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if err := tt.Click("Play Song 2"); err != nil {
 			t.Fatal(err)
@@ -468,7 +486,7 @@ func iaTrackList(t *testing.T) iaTrackRow {
 		_, tt := fresh()
 		tt.Frame()
 		x, y := collRowPos(t, tt, "Song 2")
-		tt.RightClickAt(x, y)
+		tt.RightClickAt(ui.Point{X: x, Y: y})
 		tt.Frame()
 		if tt.HasText("Do something") {
 			got.menu = "opens"
@@ -488,14 +506,13 @@ func iaTrackList(t *testing.T) iaTrackRow {
 func iaUnderlined(t *testing.T, s iaSurface) bool {
 	t.Helper()
 	build, _ := s.mk()
-	a, tt := newItemsApp(t, s.w, s.h, nil, build)
-	a.rec, a.tweak, a.menus = iaRec(), s.tweak, iaMenus()
+	a, tt := newItemsAppWith(t, s.w, s.h, nil, build, func(a *itemsApp) { a.rec, a.tweak, a.menus = iaRec(), s.tweak, iaMenus() })
 	a.load(t, tt, 0)
 	sub, ok := tt.Find("sub")
 	if !ok {
 		t.Fatalf("no subtitle: %q", tt.Texts())
 	}
-	tt.Move(1, 1)
+	tt.MoveTo(ui.Point{X: 1, Y: 1})
 	tt.Frame()
 	title := func() []color.RGBA {
 		var px []color.RGBA
@@ -509,7 +526,7 @@ func iaUnderlined(t *testing.T, s iaSurface) bool {
 	}
 	rest := title()
 	x, y := s.at(tt)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	return !slices.Equal(rest, title())
 }
@@ -572,10 +589,9 @@ func iaRun(t *testing.T, r func() *itemsRec, sel func() SelectionState, steps []
 
 func TestInteractionCoverTilesSelectOnlyWithModifiersAndKeys(t *testing.T) {
 	st := &CoverShelfState{}
-	a, tt := newItemsApp(t, 3*160+2*24+48, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		ItemShelf(c, st, "Albums", albumItems(3), ctx, ItemShelfOpts{First: true})
-	})
-	a.rec, a.menus = iaRec(), iaMenus()
+	a, tt := newItemsAppWith(t, 3*160+2*24+48, 500, nil, func(ctx ItemsCtx) {
+		ItemShelf(st, "Albums", albumItems(3), ctx, ItemShelfOpts{First: true})
+	}, func(a *itemsApp) { a.rec, a.menus = iaRec(), iaMenus() })
 	a.load(t, tt, 0)
 	at := func(sub string) (float32, float32) {
 		r, _ := tt.Find(sub)
@@ -586,21 +602,21 @@ func TestInteractionCoverTilesSelectOnlyWithModifiersAndKeys(t *testing.T) {
 	x3, y3 := at("Artist 3")
 	iaRun(t, func() *itemsRec { return a.rec }, st.Row.Sel.State, []iaStep{
 		// DEPARTS: nothing shows before a modifier-click that a tile can be selected (no checkbox, no hint); a plain click opens it.
-		{"Ctrl+click tile 2", func() { tt.ClickAtWith(ui.Cmd, x2, y2) }, "nothing keys=1:album:2"},
-		{"Shift+click tile 3 (the range from the anchor)", func() { tt.ClickAtWith(ui.Shift, x3, y3) }, "nothing keys=1:album:2,2:album:3"},
-		{"click tile 1 (opens it, the selection stays)", func() { tt.ClickAt(x1, y1) }, "nav=/album/1 opened=album:1 keys=1:album:2,2:album:3"},
+		{"Ctrl+click tile 2", func() { clickAtWith(tt, ui.Cmd, ui.Point{X: x2, Y: y2}) }, "nothing keys=1:album:2"},
+		{"Shift+click tile 3 (the range from the anchor)", func() { clickAtWith(tt, ui.Shift, ui.Point{X: x3, Y: y3}) }, "nothing keys=1:album:2,2:album:3"},
+		{"click tile 1 (opens it, the selection stays)", func() { tt.ClickAt(ui.Point{X: x1, Y: y1}) }, "nav=/album/1 opened=album:1 keys=1:album:2,2:album:3"},
 		{"Tab to tile 1", func() { iaTab(tt, "Album 1") }, "nothing keys=1:album:2,2:album:3"},
 		{"Enter opens the focused tile, not the selection", func() { tt.Key(0, ui.KeyEnter) }, "nav=/album/1 opened=album:1 keys=1:album:2,2:album:3"},
 		{"Ctrl+A", func() { tt.Key(ui.Cmd, ui.KeyA) }, "nothing keys=0:album:1,1:album:2,2:album:3"},
 		{"Play disc of tile 2 plays that tile alone", func() { _ = tt.Click("Play Album 2") }, "opened=album:2 played=album:2 keys=0:album:1,1:album:2,2:album:3"},
-		{"click tile 1 with all three selected", func() { tt.ClickAt(x1, y1) }, "nav=/album/1 opened=album:1 keys=0:album:1,1:album:2,2:album:3"},
+		{"click tile 1 with all three selected", func() { tt.ClickAt(ui.Point{X: x1, Y: y1}) }, "nav=/album/1 opened=album:1 keys=0:album:1,1:album:2,2:album:3"},
 		{"Escape", func() { tt.Key(0, ui.KeyEscape) }, "nothing"},
 		{"Tab to tile 2", func() { iaTab(tt, "Album 2") }, "nothing"},
 		{"Ctrl+Space toggles the focused tile", func() { tt.Key(ui.Cmd, ui.KeySpace) }, "nothing keys=1:album:2"},
 		{"Space does nothing on a link tile", func() { tt.Key(0, ui.KeySpace) }, "nothing keys=1:album:2"},
 		{"Shift+Right extends the selection", func() { tt.Key(ui.Shift, ui.KeyRight) }, "nothing keys=1:album:2,2:album:3"},
 		{"Shift+Enter does nothing", func() { tt.Key(ui.Shift, ui.KeyEnter) }, "nothing keys=1:album:2,2:album:3"},
-		{"a press outside the list clears it", func() { tt.ClickAt(5, 450) }, "nothing"},
+		{"a press outside the list clears it", func() { tt.ClickAt(ui.Point{X: 5, Y: 450}) }, "nothing"},
 	})
 }
 
@@ -626,18 +642,17 @@ func TestInteractionItemGridTilesDoWhatShelfTilesDo(t *testing.T) {
 	items := []services.Item{albumItem(1), iaKinds()[5].item}
 	items[1].Subtitle = "sub2"
 	var st ItemGridState
-	a, tt := newItemsApp(t, 500, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		ItemGrid(c, &st, len(items), func(i int) *services.Item { return &items[i] }, ctx, ItemGridOpts{Label: "Grid"})
-	})
-	a.rec, a.menus = iaRec(), iaMenus()
+	a, tt := newItemsAppWith(t, 500, 500, nil, func(ctx ItemsCtx) {
+		ItemGrid(&st, func() int { return len(items) }, func(i int) *services.Item { return &items[i] }, ctx, ItemGridOpts{Label: "Grid"})
+	}, func(a *itemsApp) { a.rec, a.menus = iaRec(), iaMenus() })
 	a.load(t, tt, 0)
 	r1, _ := tt.Find("Artist 1")
 	r2, _ := tt.Find("sub2")
 	iaRun(t, func() *itemsRec { return a.rec }, st.Sel.State, []iaStep{
-		{"click an album", func() { tt.ClickAt(r1.X+20, r1.Y-10) }, "nav=/album/1 opened=album:1"},
-		{"Ctrl+click an album", func() { tt.ClickAtWith(ui.Cmd, r1.X+20, r1.Y-10) }, "nothing keys=0:album:1"},
+		{"click an album", func() { tt.ClickAt(ui.Point{X: r1.X + 20, Y: r1.Y - 10}) }, "nav=/album/1 opened=album:1"},
+		{"Ctrl+click an album", func() { clickAtWith(tt, ui.Cmd, ui.Point{X: r1.X + 20, Y: r1.Y - 10}) }, "nothing keys=0:album:1"},
 		{"its Play disc", func() { _ = tt.Click("Play Album 1") }, "opened=album:1 played=album:1 keys=0:album:1"},
-		{"click a station without a page", func() { tt.ClickAt(r2.X+20, r2.Y-10) }, "opened=station:ra.1 played=station:ra.1 keys=0:album:1"},
+		{"click a station without a page", func() { tt.ClickAt(ui.Point{X: r2.X + 20, Y: r2.Y - 10}) }, "opened=station:ra.1 played=station:ra.1 keys=0:album:1"},
 		{"Enter on it", func() { iaTab(tt, "Local FM Play"); tt.Key(0, ui.KeyEnter) }, "opened=station:ra.1 played=station:ra.1 keys=0:album:1"},
 	})
 }
@@ -661,10 +676,10 @@ func TestInteractionCoverShelfTilesFollowTheirOpenPlayAndPlaysOnOpen(t *testing.
 	mt := newMainThread()
 	art := newArtLoader(&fakeArt{}, mt.post, 2)
 	t.Cleanup(art.Close)
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Fill().Padding(24).Children(func() {
-			CoverShelf(c, st, "Shelf", tiles, CoverShelfOpts{CoverOpts: CoverOpts{Label: "Shelf", Art: art, Menus: iaMenus()}, First: true})
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(24)).Children(func() {
+			CoverShelf(st, "Shelf", tiles, CoverShelfOpts{CoverOpts: CoverOpts{Label: "Shelf", Art: art, Menus: iaMenus()}, First: true})
 		})
 	}, 900, 400)
 	tt.Frame()
@@ -682,7 +697,7 @@ func TestInteractionCoverShelfTilesFollowTheirOpenPlayAndPlaysOnOpen(t *testing.
 	}
 	click := func(sub string, mods ui.Modifiers) string {
 		r, _ := tt.Find(sub)
-		tt.ClickAtWith(mods, r.X+20, r.Y-10)
+		clickAtWith(tt, mods, ui.Point{X: r.X + 20, Y: r.Y - 10})
 		return got()
 	}
 	key := func(opener string, k ui.Key) string {
@@ -714,10 +729,9 @@ func TestInteractionCoverShelfTilesFollowTheirOpenPlayAndPlaysOnOpen(t *testing.
 // A song in a TrackShelf: its artist is a link, that opens the artist and
 // does not play the song.
 func TestInteractionTrackShelfArtistLinkOpensTheArtistAndTheRowStaysQuiet(t *testing.T) {
-	a, tt := newItemsApp(t, 640, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		TrackShelf(c, &TrackShelfState{}, trackItems(3), ctx, TrackShelfOpts{Title: "Top Songs", First: true})
-	})
-	a.rec, a.menus = iaRec(), iaMenus()
+	a, tt := newItemsAppWith(t, 640, 500, nil, func(ctx ItemsCtx) {
+		TrackShelf(&TrackShelfState{}, trackItems(3), ctx, TrackShelfOpts{Title: "Top Songs", First: true})
+	}, func(a *itemsApp) { a.rec, a.menus = iaRec(), iaMenus() })
 	a.load(t, tt, 0)
 	r, _ := tt.Find("Artist 1")
 	x, y := r.X+r.W/2, r.Y+r.H/2
@@ -726,10 +740,10 @@ func TestInteractionTrackShelfArtistLinkOpensTheArtistAndTheRowStaysQuiet(t *tes
 		do   func()
 		want string
 	}{
-		{"click the artist", func() { tt.ClickAt(x, y) }, "nav=/artist/ar1 opened=artist:ar1"},
-		{"double-click the artist", func() { tt.ClickAt(x, y); tt.ClickAt(x, y) }, "nav=/artist/ar1 opened=artist:ar1"},
+		{"click the artist", func() { tt.ClickAt(ui.Point{X: x, Y: y}) }, "nav=/artist/ar1 opened=artist:ar1"},
+		{"double-click the artist", func() { tt.ClickAt(ui.Point{X: x, Y: y}); tt.ClickCount(ui.Point{X: x, Y: y}, 2) }, "nav=/artist/ar1 opened=artist:ar1"},
 		// The shelf selects its rows, so a modified click on the artist selects the row and opens nothing.
-		{"Shift+click the artist", func() { tt.ClickAtWith(ui.Shift, x, y) }, "nothing"},
+		{"Shift+click the artist", func() { clickAtWith(tt, ui.Shift, ui.Point{X: x, Y: y}) }, "nothing"},
 	} {
 		iaReset(a.rec)
 		c.do()
@@ -740,7 +754,7 @@ func TestInteractionTrackShelfArtistLinkOpensTheArtistAndTheRowStaysQuiet(t *tes
 	// A right-click on the link is the row's: it opens the row's menu, and
 	// goes nowhere.
 	iaReset(a.rec)
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if !tt.HasText("Do something") {
 		t.Errorf("a right-click on the artist link opened no menu; texts %q", tt.Texts())
@@ -1505,7 +1519,9 @@ func TestInteractionCoverTiles(t *testing.T) {
 
 func TestInteractionCoverTileOfThePlayingStation(t *testing.T) {
 	k := iaKinds()[5]
-	playing := func(ctx *ItemsCtx) { ctx.Current, ctx.Playing = &services.QueueItem{ID: "ra.1"}, true }
+	playing := func(ctx *ItemsCtx) {
+		ctx.Current, ctx.Playing = func() *services.QueueItem { return &services.QueueItem{ID: "ra.1"} }, func() bool { return true }
+	}
 	iaDiff(t, "playing", iaDrive(t, iaCoverShelf(k.item, k.item.Name+" Pause", "Play "+k.item.Name, playing)), iaCoverPlayingWant["station without a page, playing"])
 }
 
@@ -1544,7 +1560,9 @@ var iaLinkPlayingWant = iaRow{
 
 func TestInteractionWideRowAndLinkTileOfThePlayingStation(t *testing.T) {
 	k := iaKinds()[5]
-	playing := func(ctx *ItemsCtx) { ctx.Current, ctx.Playing = &services.QueueItem{ID: "ra.1"}, true }
+	playing := func(ctx *ItemsCtx) {
+		ctx.Current, ctx.Playing = func() *services.QueueItem { return &services.QueueItem{ID: "ra.1"} }, func() bool { return true }
+	}
 	iaDiff(t, "wide card", iaDrive(t, iaWideRow(k.item, k.item.Name+" Pause", "Play "+k.item.Name, playing)), iaWidePlayingWant)
 	iaDiff(t, "link tile", iaDrive(t, iaLinkList(k.item, k.item.Name+" Pause", playing)), iaLinkPlayingWant)
 }
@@ -1552,7 +1570,9 @@ func TestInteractionWideRowAndLinkTileOfThePlayingStation(t *testing.T) {
 // A station that is on but paused offers Play again, and pressing it resumes.
 func TestStationControlReadsPlayWhilePaused(t *testing.T) {
 	k := iaKinds()[5]
-	paused := func(ctx *ItemsCtx) { ctx.Current, ctx.Playing = &services.QueueItem{ID: "ra.1"}, false }
+	paused := func(ctx *ItemsCtx) {
+		ctx.Current, ctx.Playing = func() *services.QueueItem { return &services.QueueItem{ID: "ra.1"} }, func() bool { return false }
+	}
 	iaDiff(t, "paused link tile", iaDrive(t, iaLinkList(k.item, k.item.Name+" Play", paused)), iaLinkPlayingWant)
 }
 
@@ -1592,7 +1612,9 @@ func TestInteractionStationListRows(t *testing.T) {
 		}
 	}
 	current := func(playing bool) func(*ItemsCtx) {
-		return func(ctx *ItemsCtx) { ctx.Current, ctx.Playing = &services.QueueItem{ID: "ra.1"}, playing }
+		return func(ctx *ItemsCtx) {
+			ctx.Current, ctx.Playing = func() *services.QueueItem { return &services.QueueItem{ID: "ra.1"} }, func() bool { return playing }
+		}
 	}
 	for _, c := range []struct {
 		name         string

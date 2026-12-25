@@ -22,18 +22,35 @@ func (l *library) itemMenus(m **kit.ActionMenus, sel kit.SelectionScope) *kit.Ac
 	return kit.MenusIn(m, l.env.Actions, sel)
 }
 
-// restricted: the account may not play explicit items.
+// restricted: the account may not play explicit items. Followed: a list
+// takes it as a plain value, so it is made again when it changes
+// (restrictedList).
 func (l *library) restricted() bool {
 	auth := l.authStatus()
 	return auth.HasData && auth.Data.Restricted
 }
 
+// restrictedList makes a list with whether the account may not play explicit
+// items, and makes it again when that changes.
+func (l *library) restrictedList(build func(restricted bool)) {
+	restricted := ui.NewMemo(l.restricted)
+	ui.DynamicOn(restricted.Get, build)
+}
+
 // coverGrid builds a paged list as a kit.CoverGrid in pane: tile makes the
 // tile of a loaded row, and a list still reading its first page shows
 // loading tiles at their real sizes. The rows built decide the pages fetched.
-func coverGrid[T any](l *library, c *ui.Context, g *coverList, pane *kit.Pane, list *listView[T], label string, tile func(*T) kit.CoverItem) {
-	count := list.Total
+func coverGrid[T any](l *library, g *coverList, pane *kit.Pane, list *listView[T], label string, tile func(*T) kit.CoverItem) {
+	count := func() int {
+		if list.Pending() {
+			return skeletonTiles
+		}
+		return list.Total()
+	}
 	at := func(i int) *kit.CoverItem {
+		if list.Pending() {
+			return nil
+		}
 		row := list.At(i)
 		if row == nil {
 			return nil
@@ -41,15 +58,14 @@ func coverGrid[T any](l *library, c *ui.Context, g *coverList, pane *kit.Pane, l
 		t := tile(row)
 		return &t
 	}
-	if list.Pending() {
-		count, at = skeletonTiles, func(int) *kit.CoverItem { return nil }
-	}
-	kit.CoverGrid(c, &g.st, count, at, kit.CoverGridOpts{
-		CoverOpts: kit.CoverOpts{
-			Label: label, Art: l.env.Art, Motion: l.env.Motion, Restricted: l.restricted(),
-			Menus: l.itemMenus(&g.menus, &g.st.Sel),
-		},
-		Pane:    pane,
-		OnRange: g.onRange(c),
+	l.restrictedList(func(restricted bool) {
+		kit.CoverGrid(&g.st, count, at, kit.CoverGridOpts{
+			CoverOpts: kit.CoverOpts{
+				Label: label, Art: l.env.Art, Motion: l.env.Motion, Restricted: restricted,
+				Menus: l.itemMenus(&g.menus, &g.st.Sel),
+			},
+			Pane:    pane,
+			OnRange: g.onRange(),
+		})
 	})
 }

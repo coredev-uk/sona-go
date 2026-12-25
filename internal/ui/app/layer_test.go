@@ -12,21 +12,19 @@ import (
 
 // layerWithDialog is a page with a button and a layer, open while *open,
 // that shows a dialog-like button of its own.
-func layerWithDialog(open *bool) module.Factory {
+func layerWithDialog(open *ui.Signal[bool]) module.Factory {
 	return func(*module.Env) module.Module {
 		return module.Module{
 			ID: "layer",
-			Routes: []module.Route{{Pattern: "/", Build: func(c *ui.Context, _ *ui.Route) {
-				kit.Button(c.Key("go"), "Page button", kit.ButtonOpts{})
+			Routes: []module.Route{{Pattern: "/", Build: func(_ *ui.Route) {
+				kit.Button("Page button", kit.ButtonOpts{})
 			}}},
 			Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "Home" }, Icon: "music", To: "/", Order: 1}},
 			Slots: module.Slots{
-				Layer: func(c *ui.Context) {
-					if *open {
-						kit.Button(c.Key("close"), "Layer button", kit.ButtonOpts{})
-					}
+				Layer: func() {
+					kit.Button("Layer button", kit.ButtonOpts{})
 				},
-				LayerOpen: func() bool { return *open },
+				LayerOpen: open.Get,
 			},
 		}
 	}
@@ -35,13 +33,13 @@ func layerWithDialog(open *bool) module.Factory {
 // While a layer is open assistive technology sees it alone: the page behind
 // is inert, and reads again once the layer closes.
 func TestAnOpenLayerLeavesThePageOffTheAccessibilityTree(t *testing.T) {
-	open := false
-	_, tt := newShell(t, Options{}, layerWithDialog(&open))
+	open := ui.NewSignal(false)
+	_, tt := newShell(t, Options{}, layerWithDialog(open))
 	tt.Frame()
 	if _, ok := access.Read(t, tt.Tester).Find(ui.RoleButton, "Page button"); !ok {
 		t.Fatal("the page is not on the tree with the layer closed")
 	}
-	open = true
+	open.Set(true)
 	tt.Frame()
 	tree := access.Read(t, tt.Tester)
 	if n, ok := tree.Find(ui.RoleButton, "Page button"); ok {
@@ -50,7 +48,7 @@ func TestAnOpenLayerLeavesThePageOffTheAccessibilityTree(t *testing.T) {
 	if _, ok := tree.Find(ui.RoleButton, "Layer button"); !ok {
 		t.Errorf("the layer is not on the tree:\n%s", tree.Dump())
 	}
-	open = false
+	open.Set(false)
 	tt.Frame()
 	if _, ok := access.Read(t, tt.Tester).Find(ui.RoleButton, "Page button"); !ok {
 		t.Error("the page did not come back once the layer closed")
@@ -60,8 +58,8 @@ func TestAnOpenLayerLeavesThePageOffTheAccessibilityTree(t *testing.T) {
 // A first run opens the setup layer at once: the first paint, which starts the
 // network, is still reported, once.
 func TestFirstPaintRunsOnceWithALayerOpenFromTheStart(t *testing.T) {
-	open, n := true, 0
-	_, tt := newShellPaints(t, Options{}, &n, layerWithDialog(&open))
+	open, n := ui.NewSignal(true), 0
+	_, tt := newShellPaints(t, Options{}, &n, layerWithDialog(open))
 	if n != 1 {
 		t.Fatalf("first paint reported %d times with a layer open from the start, want once", n)
 	}

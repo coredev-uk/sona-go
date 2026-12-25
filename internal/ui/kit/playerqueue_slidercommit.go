@@ -2,26 +2,33 @@ package kit
 
 import "github.com/egoist/mygo/ui"
 
-// sliderPending holds the sliders whose value changed and whose pointer is
-// still held: by element ID, main thread only.
-var sliderPending = map[uint64]bool{}
-
-// SliderCommitted reports, once, that the user finished changing the slider
-// sl: the frame after the pointer let go of it, wherever the pointer is (a
-// drag that drifts off the thin slider is still held: MyGo's Pressed says
-// otherwise, Dragged's held flag does not), or the frame of a key's change
-// (no pointer holds it then). A seek bar commits with it, so a drag seeks
-// once instead of on every frame the pointer is outside. Call it every frame
-// for the slider, after its constructor.
-func SliderCommitted(sl ui.Element) bool {
-	id := sl.ID()
-	_, _, held := sl.Dragged()
-	if sl.Changed() {
-		sliderPending[id] = true
-	}
-	if sliderPending[id] && !held {
-		delete(sliderPending, id)
-		return true
-	}
-	return false
+// SliderCommitted calls commit, once, when the user finished changing the
+// slider sl: when the pointer let go of it, wherever the pointer is (a drag
+// that drifts off the thin slider is still held, and the slider keeps the
+// pointer until its release), or at once for a key's change (no pointer holds
+// it then). A seek bar commits with it, so a drag seeks once instead of on
+// every move. Call it where the slider is made; it returns sl.
+func SliderCommitted(sl ui.Element, commit func()) ui.Element {
+	var held, pending bool
+	return sl.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			held = true
+		case ui.PointerRelease, ui.PointerCancel:
+			held = false
+			if pending {
+				pending = false
+				commit()
+			}
+		}
+	}).OnChange(func() {
+		if held {
+			pending = true
+			return
+		}
+		commit()
+	})
 }

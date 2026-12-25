@@ -35,7 +35,7 @@ func reorderTree() services.PlaylistTree {
 func (e *sbEnv) pickUp(name string) {
 	e.t.Helper()
 	e.t.Cleanup(func() {
-		e.tt.Release(e.atX, e.atY)
+		e.tt.Release(ui.Point{X: e.atX, Y: e.atY})
 		e.tt.Frame()
 		e.tt.Frame()
 		if kit.DragActive(nil) {
@@ -43,7 +43,7 @@ func (e *sbEnv) pickUp(name string) {
 		}
 	})
 	x, y := e.center(name)
-	e.tt.Press(x, y)
+	e.tt.Press(ui.Point{X: x, Y: y}, 0)
 	e.tt.Move(x+4, y)
 	e.tt.Move(x+10, y)
 	e.tt.Move(x+14, y)

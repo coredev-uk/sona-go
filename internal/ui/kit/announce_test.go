@@ -11,19 +11,18 @@ import (
 // read, and leaves what changes it after that to MyGo: with a screen reader
 // on, each text is read once.
 func TestAnnounceMountedSaysTheFirstTextAndTheStatusSaysTheRest(t *testing.T) {
-	msg, shown := "No match", false
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		ui.Text(c.Key("before"), "Before")
-		if !shown {
-			return
-		}
-		note := ui.Text(c.Key("note"), msg).Role(ui.RoleStatus)
-		AnnounceMounted(c, note, msg)
+	msg, shown := ui.NewSignal("No match"), ui.NewSignal(false)
+	tt := controlsTester(t, 300, 100, func() {
+		ui.Text("Before").Key("before")
+		ui.Show(shown, func() {
+			ui.Text(msg).Key("note").Role(ui.RoleStatus)
+			AnnounceMounted(msg.Peek())
+		})
 	})
 	tt.UseScreenReader()
 	tt.Announcements()
 
-	shown = true
+	shown.Set(true)
 	tt.Frame()
 	if got := tt.Announcements(); !slices.Equal(got, []string{"No match"}) {
 		t.Errorf("a status appearing read %q, want it once", got)
@@ -33,17 +32,18 @@ func TestAnnounceMountedSaysTheFirstTextAndTheStatusSaysTheRest(t *testing.T) {
 		t.Errorf("read again: %q", got)
 	}
 
-	msg = "No match for “z”"
+	msg.Set("No match for “z”")
 	tt.Frame()
 	if got := tt.Announcements(); !slices.Equal(got, []string{"No match for “z”"}) {
 		t.Errorf("a status changing read %q, want it once", got)
 	}
 
 	// Gone and back, it is news again; an empty text says nothing.
-	shown = false
+	shown.Set(false)
 	tt.Frame()
 	tt.Announcements()
-	msg, shown = "", true
+	msg.Set("")
+	shown.Set(true)
 	tt.Frame()
 	if got := tt.Announcements(); len(got) != 0 {
 		t.Errorf("an empty status read %q", got)

@@ -134,9 +134,9 @@ func TestLyricsFadesMeetTheWash(t *testing.T) {
 			t.Cleanup(loader.Close)
 			r.h.Env.Art = loader
 			var sheet ui.Rect
-			r.inspect = func(c *ui.Context) {
+			r.inspect = func() {
 				if sh := r.p.np.sheet; sh != nil {
-					sheet = sh.box.Bounds(c)
+					sheet = sh.box.Bounds()
 				}
 			}
 			r.lyr.set(services.Lyrics{Timing: "Line", Lines: timedLines(30, false)}, nil)

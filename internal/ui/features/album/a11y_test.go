@@ -90,7 +90,7 @@ func TestA11yCatalogueAlbum(t *testing.T) {
 	if _, ok := tr.Find(ui.RoleLink, "Mia Vale"); !ok {
 		t.Error("the artist is not a link")
 	}
-	table, ok := tr.Find(ui.RoleTable, "Songs on Salt Flats")
+	_, ok := tr.Find(ui.RoleTable, "Songs on Salt Flats")
 	if !ok {
 		t.Fatalf("no named song table:\n%s", tr.Dump())
 	}
@@ -112,8 +112,15 @@ func TestA11yCatalogueAlbum(t *testing.T) {
 	if _, ok := tr.Find(ui.RoleButton, "Play Low Tide"); !ok {
 		t.Error("no Play button on the song's row at rest")
 	}
-	if len(tr.Children(table)) < 6 {
-		t.Errorf("the table holds %d children, want its header and five songs", len(tr.Children(table)))
+	// The rows are in the table's list: its header and five songs.
+	rows := 0
+	for _, n := range tr.Nodes {
+		if n.Role == ui.RoleRow && tr.Within(n, ui.RoleTable) {
+			rows++
+		}
+	}
+	if rows < 6 {
+		t.Errorf("the table holds %d rows, want its header and five songs", rows)
 	}
 	for _, shelf := range []string{"Other Versions", "Music Videos", "More to Hear", "More by Mia Vale", "Featured in Playlists", "You Might Also Like"} {
 		if h, ok := tr.Find(ui.RoleHeading, shelf); !ok || h.Level != 2 {
@@ -327,4 +334,33 @@ func TestA11yLoadingAndErrorStates(t *testing.T) {
 			t.Errorf("the failure is not an alert:\n%s", tr.Dump())
 		}
 	})
+}
+
+// The countdown moves with the clock, and nothing else of the page is made
+// again: the focus on a control stays through the minute.
+func TestUnreleasedAlbumKeepsFocusAsTheClockMoves(t *testing.T) {
+	r := newRig(t, "/album/100", 1132, 1000)
+	release := r.now.Add(5*time.Hour + 12*time.Minute)
+	r.addCatalog(saltFlats(func(p *services.CatalogAlbum) {
+		p.Album.Prerelease, p.Album.ReleaseAt, p.Album.ReleaseDate = true, release.UnixMilli(), release.Format("2006-01-02")
+		for i := 2; i < 5; i++ {
+			p.Tracks[i].Playable = false
+		}
+	}))
+	r.shows("Out in 5 hours, 12 minutes", "Play the 2 songs out now")
+	r.tt.Settle()
+	const play = "Play the 2 songs out now"
+	if err := r.tt.Focus(play); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := r.tt.Find(play)
+	r.now = r.now.Add(clockStep + time.Second)
+	r.tt.Advance(clockStep + time.Second)
+	r.tt.Until("the countdown", r.tt.Shows("Out in 5 hours, 11 minutes"))
+	if !r.tt.Focused(play) {
+		t.Errorf("the focus left %q as the clock moved", play)
+	}
+	if after, _ := r.tt.Find(play); after != before {
+		t.Errorf("%q was made again: at %v, was %v", play, after, before)
+	}
 }

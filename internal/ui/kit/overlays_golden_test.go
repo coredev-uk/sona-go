@@ -39,6 +39,12 @@ func init() {
 	}
 }
 
+// overlaysMode is the mode the scenes of the area's tests are made in: they
+// read the colours as their elements are made (the shell makes a window's
+// content again when the look changes), so a scene is made in its mode, not
+// switched after.
+var overlaysMode = theme.ModeLight
+
 // overlaysGolden compares img with the stored golden: a channel may differ
 // by 6 of 255 (the CPU renderer's anti-aliasing across machines) in at most
 // 0.5 % of the pixels.
@@ -139,14 +145,15 @@ var overlaysScenes = []struct {
 	}},
 	{"dialog", func(t *testing.T) *ui.Tester {
 		a, tt := newDialogApp(t, DialogOpts{Title: "Rename playlist", Description: "Pick a name that says what is in it."})
-		a.footer, a.open = true, true
+		a.footer = true
+		a.open.Set(true)
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 		return tt
 	}},
 	{"release-notes", func(t *testing.T) *ui.Tester {
 		a, tt := newNotesApp(t, releaseNotesGolden, 720, 640)
-		a.open = true
+		a.open.Set(true)
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 		return tt
@@ -155,7 +162,7 @@ var overlaysScenes = []struct {
 		// A link with the keyboard focus, as Tab reaches it: ring and address.
 		a, tt := newNotesApp(t, releaseNotesGolden, 720, 640)
 		a.spec.Primary = ReleaseNotesAction{}
-		a.open = true
+		a.open.Set(true)
 		tt.Frame()
 		tt.Key(0, ui.KeyTab)
 		tt.Advance(400 * time.Millisecond)
@@ -198,14 +205,14 @@ var overlaysScenes = []struct {
 	}},
 	{"popover", func(t *testing.T) *ui.Tester {
 		a, tt := newPaletteApp(t)
-		a.popOpen = true
+		a.popOpen.Set(true)
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 		return tt
 	}},
 	{"actions-bulk", func(t *testing.T) *ui.Tester {
 		a, tt := newListApp(t)
-		a.scope.sel = []int{0, 2}
+		a.selectRows(0, 2)
 		tt.Frame()
 		_ = tt.RightClick("Karma Police")
 		tt.Advance(400 * time.Millisecond)
@@ -213,7 +220,9 @@ var overlaysScenes = []struct {
 	}},
 	{"artist-chooser", func(t *testing.T) *ui.Tester {
 		a := &artistApp{artists: []services.Artist{{ID: "1", Name: "Luis Fonsi"}, {ID: "2", Name: "Daddy Yankee"}}, text: "Luis Fonsi & Daddy Yankee"}
-		tt := newArtistApp(t, a)
+		theme.SetMode(overlaysMode)
+		tt := ui.NewTester(a.view, 480, 300)
+		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 		tt.Key(0, ui.KeyTab)
 		tt.Key(0, ui.KeyEnter)
 		tt.Key(0, ui.KeyDown)
@@ -222,7 +231,9 @@ var overlaysScenes = []struct {
 	}},
 	{"artist-chooser-three", func(t *testing.T) *ui.Tester {
 		a := &artistApp{artists: []services.Artist{{ID: "1", Name: "Daft Punk"}, {ID: "2", Name: "Pharrell Williams"}, {ID: "3", Name: "Nile Rodgers"}}, text: "Daft Punk, Pharrell Williams & Nile Rodgers"}
-		tt := newArtistApp(t, a)
+		theme.SetMode(overlaysMode)
+		tt := ui.NewTester(a.view, 480, 300)
+		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 		_ = tt.Click(a.text)
 		tt.Advance(400 * time.Millisecond)
 		return tt
@@ -262,8 +273,9 @@ func TestOverlaysGoldens(t *testing.T) {
 				name, mode = "overlays-"+sc.name+"-dark", theme.ModeDark
 			}
 			t.Run(name, func(t *testing.T) {
+				overlaysMode = mode
+				t.Cleanup(func() { overlaysMode = theme.ModeLight })
 				tt := sc.build(t)
-				theme.SetMode(mode)
 				tt.SetDark(dark)
 				tt.Frame()
 				tt.Advance(400 * time.Millisecond)

@@ -3,6 +3,7 @@ package home
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -34,35 +35,18 @@ const (
 // indexLine is the state of one index line: whether it is open, its width
 // and its cover row (selection, navigation, menu).
 type indexLine struct {
-	open  bool
+	open  *ui.Signal[bool]
 	width kit.WidthTracker
 	row   kit.CoverState
 	menus *kit.ActionMenus
 	cap   captioned
-
-	// holds is what the line's section holds, kept for the items and i18n
-	// revision it was formatted for.
-	holds      string
-	holdsFirst *services.Item
-	holdsN     int
-	holdsRev   uint64
-}
-
-// summary is what the section holds, formatted again only when its items or
-// the translations change.
-func (ln *indexLine) summary(items []services.Item) string {
-	var first *services.Item
-	if len(items) > 0 {
-		first = &items[0]
-	}
-	if rev := i18n.Revision(); ln.holdsFirst != first || ln.holdsN != len(items) || ln.holdsRev != rev {
-		ln.holds, ln.holdsFirst, ln.holdsN, ln.holdsRev = holds(items), first, len(items), rev
-	}
-	return ln.holds
 }
 
 func (h *home) indexState(id string) *indexLine {
 	ln := kit.Entry(&h.index, id)
+	if ln.open == nil {
+		ln.open = ui.NewSignal(false)
+	}
 	kit.MenusIn(&ln.menus, h.env.Actions, &ln.row.Sel)
 	return ln
 }
@@ -71,114 +55,127 @@ func (h *home) indexState(id string) *indexLine {
 // like), one line each: the title, what it holds, and a strip of its covers. A
 // line opens its shelf in place. Twelve shelves take one screen instead of
 // four, and their full-size covers load only when asked for.
-func (h *home) shelfIndex(c *ui.Context, sections []services.Section, ctx kit.ItemsCtx) {
-	kit.RuledShelf(c, kit.RuledOpts{Title: i18n.T("More for You")}, func() {
-		ui.Column(c.Key("list")).Role(ui.RoleList).Children(func() {
+func (h *home) shelfIndex(sections []services.Section, ctx kit.ItemsCtx) {
+	kit.RuledShelf(kit.RuledOpts{Title: i18n.T("More for You")}, func() {
+		ui.Column().Key("list").Role(ui.RoleList).Children(func() {
 			for i := range sections {
-				h.indexLine(c, sections[i], ctx)
+				h.indexLine(sections[i], ctx)
 			}
 		})
 	})
 }
 
-func (h *home) indexLine(c *ui.Context, s services.Section, ctx kit.ItemsCtx) {
+// indexLayout is how an index line sets its parts for its width: the title's
+// column, whether what the shelf holds sits beside it, and how many
+// thumbnails fit.
+type indexLayout struct {
+	beside bool
+	col    float32
+	thumbs int
+}
+
+func (h *home) indexLine(sec services.Section, ctx kit.ItemsCtx) {
 	tk := theme.Current()
-	ln := h.indexState(s.ID)
-	summary := ln.summary(s.Items)
-	ui.Column(c.Key(s.ID)).Role(ui.RoleListItem).Children(func() {
-		name := s.Title
+	ln := h.indexState(sec.ID)
+	summary := holds(sec.Items)
+	ui.Column().Key(sec.ID).Role(ui.RoleListItem).Children(func() {
+		name := sec.Title
 		if summary != "" {
 			name += ", " + summary
 		}
-		btn := ui.ButtonBase(c.Key("line")).Height(indexH).FillWidth().Gap(indexGap).PaddingX(indexPad).Radius(tk.Radius["md"]).
+		btn := ui.ButtonBase().Key("line").Style(s.Height(indexH), s.Width(s.Fill), s.Gap(indexGap), s.Padding(0, indexPad, 0, indexPad), s.Radius(tk.Radius["md"]),
+			s.Background(s.Transparent), s.Hover(s.Background(theme.C("hover"))), theme.FadeStyle("press")).
 			Role(ui.RoleDisclosure).Expanded(ln.open).Label(name)
-		width := ln.width.Track(c, btn)
-		bg := ui.Transparent
-		if btn.Hovered() {
-			bg = theme.C("hover")
-		}
-		btn.Background(bg)
-		theme.Fade(btn, "press")
-		btn.Children(func() {
-			ic := theme.Glyph(c, "chevron-right", indexChevron, theme.GlyphOpts{Color: theme.C("ink-muted")}).Shrink(0)
-			turn := float32(0)
-			if ln.open {
-				turn = 90
-			}
-			if theme.ReducedMotion() {
-				ic.Rotate(turn)
-			} else {
-				ic.Rotate(ic.Animate("turn", turn, tk.Motion["press"].Duration))
-			}
-			inner := width - 2*indexPad
-			// A ledger line: the title, what it holds in a column of its
-			// own and the covers at the far end; narrow, what it holds sits
-			// under the title.
-			holdsBeside := inner >= indexWide
+		width := ln.width.Track(btn)
+		// A ledger line: the title, what it holds in a column of its own and
+		// the covers at the far end; narrow, what it holds sits under the
+		// title.
+		lay := ui.NewMemo(func() indexLayout {
+			inner := width() - 2*indexPad
+			beside := inner >= indexWide
 			col := min(max(indexColShare*inner, indexColMin), indexColMax)
-			ui.Column(c.Key("title")).Width(col).Shrink(0).MinWidth(0).Children(func() {
-				theme.Text(c, s.Title, "heading").TextColor(theme.C("ink")).SingleLine().TextAlign(ui.Start)
-				if summary != "" && !holdsBeside {
-					theme.Figures(c, summary, "meta").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start)
-				}
-			})
 			taken := indexChevron + col + 2*indexGap
-			if holdsBeside {
-				theme.Figures(c, summary, "sub").TextColor(theme.C("ink-muted")).SingleLine().
-					Width(indexHolds).Shrink(0).TextAlign(ui.Start)
+			if beside {
 				taken += indexHolds + indexGap
 			}
-			// Open, the shelf's own covers are right below: no strip.
-			ui.Row(c.Key("strip")).Grow(1).MinWidth(0).Gap(thumbGap).Justify(ui.End).ClipX().Role(ui.RoleNone).Children(func() {
-				if ln.open || width <= 0 {
-					return
+			thumbs := max(0, int((inner-taken+thumbGap)/(thumb+thumbGap)))
+			return indexLayout{beside: beside, col: col, thumbs: min(len(sec.Items), thumbs)}
+		})
+		btn.Children(func() {
+			ic := theme.Glyph("chevron-right", indexChevron, theme.GlyphOpts{Color: theme.C("ink-muted")}).Style(s.NoShrink(true))
+			ic.Style(s.Rotate(func() float32 {
+				if ln.open.Get() {
+					return 90
 				}
-				strip := inner - taken
-				for i := range min(len(s.Items), max(0, int((strip+thumbGap)/(thumb+thumbGap)))) {
-					it := &s.Items[i]
-					art := it.Art.Small
-					if art == "" {
-						art = it.Art.Medium
-					}
-					ui.Box(c.Key(i)).Shrink(0).Children(func() {
-						kit.Artwork(c, h.env.Art, art, thumb, kit.ArtOpts{Round: kit.ItemRound(*it)})
+				return 0
+			}))
+			if !theme.ReducedMotion() {
+				m := tk.Motion["press"]
+				ic.Style(ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}}))
+			}
+			ui.Column().Key("title").Style(s.Width(func() float32 { return lay.Get().col }), s.NoShrink(true), s.MinWidth(0)).Children(func() {
+				theme.Text(sec.Title, "heading").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.TextAlign(s.Start))
+				if summary != "" {
+					ui.Show(func() bool { return !lay.Get().beside }, func() {
+						theme.Figures(summary, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start))
 					})
 				}
 			})
+			if summary != "" {
+				ui.Show(func() bool { return lay.Get().beside }, func() {
+					theme.Figures(summary, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Width(indexHolds), s.NoShrink(true), s.TextAlign(s.Start))
+				})
+			}
+			// Open, the shelf's own covers are right below: no strip.
+			ui.Row().Key("strip").Style(s.Grow(1), s.MinWidth(0), s.Gap(thumbGap), s.Justify(s.End), s.Overflow(s.ClipX)).Role(ui.RoleNone).Children(func() {
+				ui.DynamicOn(func() int {
+					if ln.open.Get() {
+						return 0
+					}
+					return lay.Get().thumbs
+				}, func(n int) {
+					for i := range n {
+						it := &sec.Items[i]
+						art := it.Art.Small
+						if art == "" {
+							art = it.Art.Medium
+						}
+						ui.Box().Style(s.NoShrink(true)).Children(func() {
+							kit.Artwork(h.env.Art, art, thumb, kit.ArtOpts{Round: kit.ItemRound(*it)})
+						})
+					}
+				})
+			})
 		})
-		if btn.Clicked() {
-			ln.open = !ln.open
-		}
-		if ln.open {
-			btn.Controls(h.indexPanel(c, ln, s, ctx))
-		}
-		ui.Box(c.Key("rule")).FillWidth().Height(1).Background(kit.Hairline())
+		btn.OnClick(func() { ln.open.Set(!ln.open.Peek()) })
+		ui.Show(ln.open.Get, func() { btn.Controls(h.indexPanel(ln, sec, ctx)) })
+		ui.Box().Key("rule").Style(s.Width(s.Fill), s.Height(1), s.Background(kit.Hairline()))
 	})
 }
 
 // indexPanel is an open line's shelf: its covers in place, and "See all" when
 // the section has a page of its own.
-func (h *home) indexPanel(c *ui.Context, ln *indexLine, s services.Section, ctx kit.ItemsCtx) ui.Element {
-	items := ln.cap.of(s.Items)
-	label := s.Title
+func (h *home) indexPanel(ln *indexLine, sec services.Section, ctx kit.ItemsCtx) ui.Element {
+	items := ln.cap.of(sec.Items)
+	label := sec.Title
 	if label == "" {
 		label = i18n.T("Items")
 	}
-	return ui.Column(c.Key("panel")).Padding(8, indexPad, 32, indexPad).Role(ui.RoleGroup).Label(label).Children(func() {
+	return ui.Column().Key("panel").Style(s.Padding(8, indexPad, 32, indexPad)).Role(ui.RoleGroup).Label(label).Children(func() {
 		tiles := make([]kit.CoverItem, len(items))
 		for i := range items {
 			tiles[i] = kit.CoverItemOf(items[i], ctx, i)
 		}
-		kit.CoverRow(c, &ln.row, tiles, kit.CoverRowOpts{
+		kit.CoverRow(&ln.row, tiles, kit.CoverRowOpts{
 			CoverOpts: kit.CoverOpts{
 				Label: label, Video: kit.RowAspect(items) == kit.AspectVideo, Art: h.env.Art, Motion: h.env.Motion,
 				Menus: ln.menus, Restricted: ctx.Restricted,
 			},
 			Rows: -1,
 		})
-		if more := shelfMore(s); more != "" {
-			ui.Row(c.Key("more")).Margin(16, 0, 0, 0).Children(func() {
-				kit.ShelfSeeAll(c, "see-all", func() {
+		if more := shelfMore(sec); more != "" {
+			ui.Row().Key("more").Style(s.Margin(16, 0, 0, 0)).Children(func() {
+				kit.ShelfSeeAll("see-all", func() {
 					if ctx.Nav != nil {
 						ctx.Nav(more)
 					}

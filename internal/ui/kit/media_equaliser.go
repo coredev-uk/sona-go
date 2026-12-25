@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/playback/levels"
@@ -38,6 +39,13 @@ const (
 	eqRest                // playing, still: covered or motion reduced
 	eqDown                // paused
 )
+
+// eqWant is what the bars are meant to do: the mode, and whether they are held
+// still (the page is covered or motion is reduced).
+type eqWant struct {
+	mode  eqMode
+	still bool
+}
 
 // eqState is what the bars keep from paint to paint: the mode they last
 // showed, when it began and the heights it began from, so that a change of
@@ -115,24 +123,41 @@ func eqEase(u float32) float32 {
 // that is playing: the levels are those of the item the playback has
 // current, so the bars of any other row would show its. It is an image named
 // "Now playing" or "Paused".
-// p says whether the page is covered (nil: never) and where the levels come
-// from (nil: nowhere).
-func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
-	still := p.Covered() || theme.ReducedMotion()
-	mode := eqDown
-	label := i18n.T("Paused")
-	if playing {
-		label = i18n.T("Now playing")
-		mode = eqLive
-		if still {
-			mode = eqRest
+// playing is a bool, or a function, signal or memo of one: the bars follow it,
+// and ease from where they stand as it changes. p says whether the page is
+// covered (nil: never) and where the levels come from (nil: nowhere).
+func EqualiserBars(playing any, p *MotionPolicy) ui.Element {
+	playingOf := getter[bool](playing)
+	// What the bars are meant to do: it follows the track playing or paused, a
+	// cover over the page and the look's reduced motion.
+	want := ui.NewMemo(func() eqWant {
+		still := p.Covered() || theme.ReducedMotion()
+		w := eqWant{mode: eqDown, still: still}
+		if playingOf() {
+			w.mode = eqLive
+			if still {
+				w.mode = eqRest
+			}
 		}
-	}
+		return w
+	})
 	amber := theme.C("amber")
 	width := float32(len(eqBars))*eqBarW + float32(len(eqBars)-1)*eqGap
-	box := ui.Box(c).Size(width, eqHeight).Role(ui.RoleImage).Label(label)
-	st := ui.Local(box, "eq", func() eqState { return eqState{mode: mode} })
+	box := ui.Box().Style(style.Width(width), style.Height(eqHeight)).Role(ui.RoleImage).Label(func() string {
+		if playingOf() {
+			return i18n.T("Now playing")
+		}
+		return i18n.T("Paused")
+	})
+	st := eqState{mode: want.Peek().mode}
+	ui.Effect(func() {
+		want.Get()
+		p.follow() // what is heard changed (MotionPolicy.HeardChanged)
+		box.Repaint()
+	})
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		w := want.Peek()
+		mode, still := w.mode, w.still
 		at := pt.Now()
 		// What the bars do now: following the audio's loudness where it is
 		// known for this frame, waiting where nothing is heard yet (loading,
@@ -187,7 +212,7 @@ func EqualiserBars(c *ui.Context, playing bool, p *MotionPolicy) ui.Element {
 			// frame would move its top a pixel at a time, a few times a
 			// second at 1x; a transform is applied to the pixels, and the
 			// top edge's partial coverage shows as it is.
-			pt.Transform(ui.Scaling(1, level), x, bottom, func() {
+			pt.Transform(ui.Scaling(1, level).Around(x, bottom), func() {
 				pt.Fill(ui.Rect{X: x, Y: bottom - eqHeight, W: eqBarW, H: eqHeight}, amber, eqRadius)
 			})
 		}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -15,7 +16,7 @@ func init() {
 }
 
 // hex is a colour as #rrggbb, with its alpha when it has one.
-func hex(c ui.Color) string {
+func hex(c s.Color) string {
 	if c.A == 255 {
 		return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 	}
@@ -24,33 +25,33 @@ func hex(c ui.Color) string {
 
 // colours is every colour token of the current mode as a swatch, over the
 // ground and over the surface (translucent tokens depend on what is below).
-func colours(c *ui.Context, g *gallery) {
+func colours(g *gallery) {
 	tk := theme.Current()
 	mode := "light"
-	if g.dark {
+	if g.dark.Peek() {
 		mode = "dark"
 	}
-	note(c, fmt.Sprintf("%d colour tokens, %s mode. Edit internal/ui/theme/tokens.json and they change here on the next frame.", len(tk.Color), mode))
+	note(fmt.Sprintf("%d colour tokens, %s mode. Edit internal/ui/theme/tokens.json and they change here on the next frame.", len(tk.Color), mode))
 	names := make([]string, 0, len(tk.Color))
 	for n := range tk.Color {
 		names = append(names, n)
 	}
 	slices.SortFunc(names, strings.Compare)
-	ui.Row(c).Gap(12).Wrap().Margin(16, 0, 0).Children(func() {
+	ui.Row().Style(s.Gap(12), s.Wrap(true), s.Margin(16, 0, 0)).Children(func() {
 		for _, n := range names {
-			swatch(c, n, tk.Color[n])
+			swatch(n, tk.Color[n])
 		}
 	})
 }
 
 // swatch shows a colour as a chip on the ground and one on the surface.
-func swatch(c *ui.Context, name string, col ui.Color) {
-	ui.Column(c).Width(168).Gap(6).Children(func() {
-		ui.Row(c).Height(56).Radius(theme.Current().Radius["md"]).Border(1, theme.C("line")).ClipX().ClipY().Children(func() {
-			ui.Box(c).Grow(1).FillHeight().Background(theme.C("ground")).Children(func() { ui.Box(c).Fill().Background(col) })
-			ui.Box(c).Grow(1).FillHeight().Background(theme.C("surface")).Children(func() { ui.Box(c).Fill().Background(col) })
+func swatch(name string, col s.Color) {
+	ui.Column().Style(s.Width(168), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Height(56), s.Radius(theme.Current().Radius["md"]), s.BorderWidth(1), s.BorderColor(theme.C("line")), s.Overflow(s.ClipY)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(theme.C("ground"))).Children(func() { ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(col)) })
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(theme.C("surface"))).Children(func() { ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(col)) })
 		})
-		text(c, name, "label").TextColor(theme.C("ink")).SingleLine()
-		text(c, hex(col), "meta").TextColor(theme.C("ink-muted")).SingleLine().Selectable()
+		text(name, "label").Style(s.TextColor(theme.C("ink")), s.SingleLine(true))
+		text(hex(col), "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true)).Selectable()
 	})
 }

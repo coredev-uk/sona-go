@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -25,7 +26,7 @@ func WebCueLabel(name string) string {
 // WebCue is the arrow out at the end of a title row (16 DIPs), named "Opens
 // in your browser": the one cue for an item that leaves Sona, on tiles, cards,
 // rows and link tiles alike.
-func WebCue(c *ui.Context) ui.Element {
-	return ui.Row(c.Key("out")).Size(16, 16).Shrink(0).Center().Role(ui.RoleImage).Label(i18n.T("Opens in your browser")).
-		TextColor(theme.C("ink-muted")).Children(func() { ui.Icon(c, theme.Icon("arrow-up-right")).FontSize(16) })
+func WebCue() ui.Element {
+	return ui.Row().Key("out").Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.TextColor(theme.C("ink-muted"))).Role(ui.RoleImage).Label(i18n.T("Opens in your browser")).
+		Children(func() { ui.Icon(theme.Icon("arrow-up-right")).Style(s.FontSize(16)) })
 }

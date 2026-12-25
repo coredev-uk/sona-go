@@ -12,9 +12,10 @@ package player
 import (
 	"context"
 	"errors"
-	"sync"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -51,9 +52,6 @@ type player struct {
 	svc transport
 	// tr is the playback commands the bar, the keys and the lyrics share.
 	tr kit.Transport
-	// repeatSaid is set when the user cycled Repeat from all to one; the next
-	// bar frame announces "Repeat one".
-	repeatSaid bool
 	// volume reports whether Sona sets the playback volume here
 	// (PlatformService capabilities).
 	volume func() bool
@@ -61,18 +59,20 @@ type player struct {
 	// volWheel turns the scrolling over the mute button and the slider into
 	// volume changes (kit.VolumeWheel).
 	volWheel kit.VolumeWheel
-	// rightW is the width of the bar's right group of controls as last laid
-	// out: the least its column keeps.
-	rightW float32
 	// station reads a station's page (RadioService.Station): the bar and
 	// Now Playing take a live station's programme from its schedule.
 	station func(ctx context.Context, id string) (services.StationDetail, error)
 
-	// seek is the seek bar while the user drags it, stageSeek Full-Screen
-	// Lyrics' scrubber (bar.go, seekPad): each its own, so the drags are not
-	// mixed.
-	seek      seekPad
-	stageSeek seekPad
+	// seek is the bar's seek bar and its drag, stageSeek Full-Screen Lyrics'
+	// scrubber (bar.go, seekPad): each its own, so the drags are not mixed.
+	// Both are made where their view is.
+	seek      *seekPad
+	stageSeek *seekPad
+	// curM is the playing item, which wakes its readers only when the item
+	// itself changes (not for each snapshot of the position).
+	curM *ui.Memo[*services.QueueItem]
+	// qv is the queue as the panels show it (queue_ui.go).
+	qv *ui.Memo[queueView]
 
 	// ui is the panels' state (view.go); np is Now Playing's (nowplaying_state.go).
 	ui *view
@@ -83,7 +83,7 @@ type player struct {
 	sleep sleepUI
 	// coverBtn, lyricsBtn and videoBtn are the bar's controls that open Now
 	// Playing, its lyrics and the video view: the focus returns to them on close.
-	coverBtn, lyricsBtn, videoBtn ui.Handle
+	coverBtn, lyricsBtn, videoBtn ui.Element
 	// menus are the playing item's action menus (playing_menu.go): the
 	// bar's song, Now Playing's cover, title and "More" button, and
 	// the queue's Now playing row.
@@ -91,8 +91,9 @@ type player struct {
 	// announce is the track announcer (kit.TrackAnnouncer).
 	announce kit.TrackAnnouncer
 
-	mu     sync.Mutex
-	failed []failure // command failures waiting to be shown (the view shows them)
+	// failed are the command failures waiting to be shown (toasts): the bar
+	// shows them as they arrive.
+	failed *ui.Signal[[]failure]
 }
 
 // failure is a command that failed: what it was, and Go's error code.
@@ -107,7 +108,7 @@ func New(env *module.Env) module.Module {
 	plat := services.Service[services.PlatformService](env.Core)
 	p := newPlayer(env, pb, func() bool { return plat.Capabilities().Playback.Volume })
 	p.np.queueView = p.upNext
-	p.np.rating = func(c *ui.Context, cur *services.QueueItem) { p.ratingButtons(c, cur, false) }
+	p.np.rating = func(cur *services.QueueItem) { p.ratingButtons(cur, false) }
 	return module.Module{
 		ID:        "player",
 		Shortcuts: append(p.shortcuts(), p.nowPlayingShortcuts()...),
@@ -121,7 +122,10 @@ func New(env *module.Env) module.Module {
 }
 
 func newPlayer(env *module.Env, svc transport, volume func() bool) *player {
-	p := &player{env: env, svc: svc, volume: volume, now: time.Now, ui: newView()}
+	p := &player{env: env, svc: svc, volume: volume, now: time.Now, ui: newView(), failed: ui.NewSignalFunc[[]failure](nil, nil)}
+	p.queue.lists = [2]*queueList{newQueueList(), newQueueList()}
+	p.qv = ui.NewMemoFunc(p.computeQueueView, sameQueueView)
+	p.curM = ui.NewMemoFunc(func() *services.QueueItem { return env.Play.State().Current }, sameItem)
 	p.tr = kit.Transport{Svc: svc, Play: env.Play, Fail: p.fail}
 	p.station = func(ctx context.Context, id string) (services.StationDetail, error) {
 		if env.Core == nil {
@@ -143,26 +147,27 @@ func (p *player) run(what func() string, fn func(ctx context.Context) error) {
 	}()
 }
 
-// fail queues a failure for the view and redraws.
+// fail queues a failure for the bar to show, on the main thread.
 func (p *player) fail(what string, err error) {
 	f := failure{what: what, code: services.CodeOf(err)}
 	p.env.Post(func() {
-		p.mu.Lock()
-		p.failed = append(p.failed, f)
-		p.mu.Unlock()
+		p.failed.Set(append(slices.Clone(p.failed.Peek()), f))
 	})
 }
 
-// toasts shows the failures that arrived since the last frame: the
-// command in the title, the code's words below.
-func (p *player) toasts(c *ui.Context) {
-	p.mu.Lock()
-	failed := p.failed
-	p.failed = nil
-	p.mu.Unlock()
-	for _, f := range failed {
-		c.AddToast(ui.Toast{ID: f.what, Title: f.what, Description: i18n.ErrorText(f.code), Type: "error"})
-	}
+// toasts shows the failures as they arrive: the command in the title, the
+// code's words below. Call it once, in the bar.
+func (p *player) toasts() {
+	c := ui.Current()
+	ui.WatchFunc(p.failed.Get, func(failed, _ []failure) {
+		if len(failed) == 0 {
+			return
+		}
+		p.failed.Set(nil)
+		for _, f := range failed {
+			c.AddToast(ui.Toast{ID: f.what, Title: f.what, Description: i18n.ErrorText(f.code), Type: "error"})
+		}
+	}, nil)
 }
 
 // seekBy seeks by delta from the live position, unless the song cannot seek
@@ -203,8 +208,8 @@ func (p *player) cycleRepeat() {
 	mode := nextRepeat(s.Repeat)
 	if s.Repeat == "all" {
 		// all→one changes the name but not the checked state, which is all
-		// VoiceOver hears of a toggle; the bar says it (flushRepeatSaid).
-		p.repeatSaid = true
+		// VoiceOver hears of a toggle: say it.
+		ui.Current().Announce(i18n.T("Repeat one"))
 	}
 	p.env.Play.Patch(func(s *services.PlaybackState) { s.Repeat = mode })
 	p.run(func() string { return i18n.T("Couldn't change repeat") }, func(context.Context) error { return p.svc.SetRepeat(mode) })
@@ -242,13 +247,13 @@ func (p *player) init() {
 // upNext is the Now Playing view's Up next pane: the list, then its foot,
 // the summary (leave closes the view as a station link is followed) and the
 // queue's tools.
-func (p *player) upNext(c *ui.Context, leave func()) {
-	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-		p.queueList(c, true)
-		paneRule(c, "foot-rule")
-		ui.Row(c).FillWidth().Height(paneFootH).Shrink(0).Gap(8).Padding(0, 0, 0, paneInset).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(func() { p.queueSummary(c, leave) })
-			p.queueTools(c)
+func (p *player) upNext(leave func()) {
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+		p.queueList(true)
+		paneRule()
+		ui.Row().Style(style.Width(style.Fill), style.Height(paneFootH), style.NoShrink(true), style.Gap(8), style.Padding(0, 0, 0, paneInset), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { p.queueSummary(leave) })
+			p.queueTools()
 		})
 	})
 }
