@@ -686,7 +686,7 @@ Linux, macOS and Windows all ship releases and play through the CDM host. Every 
 | Updates | Package manager or AppImageUpdate | In place ("Updates") | In place ("Updates") |
 | CDM host sandbox | Namespaces, Landlock, seccomp | `sandbox-exec` | AppContainer ("Sandbox") |
 | Media keys, Now Playing | MPRIS | `internal/nowplaying` over MyGo's `NowPlaying` (MPNowPlayingInfoCenter) | The same, over SystemMediaTransportControls |
-| Notifications | `org.freedesktop.Notifications` | UNUserNotificationCenter (needs the app bundle): title, text and a click, no artwork or Next button | Notification-area balloons shown as toasts (`notify_desktop.go`), same limits |
+| Notifications | `org.freedesktop.Notifications` | UNUserNotificationCenter (needs the app bundle): title, text, a click and a Next button, no artwork | Notification-area balloons shown as toasts (`notify_desktop.go`): title, text and a click, no artwork or Next button |
 | Start at login | XDG autostart entry | SMAppService (needs the bundle) | A `Sona` value in the user's `Run` key (`login_desktop.go`); Task Manager's `StartupApproved` can turn it off; a moved portable copy reads as off |
 | Stay awake while playing | logind `sleep` lock (portal fallback) | `Power.KeepAwake` (IOPMAssertion); `Power.KeepRunning` ends App Nap while music plays or loads | `Power.KeepAwake` (`SystemRequired` request); `Power.KeepRunning` does nothing (`Platform.KeepRunning` is nil) |
 | Screen kept on | n/a | While Full-Screen Lyrics are open and music plays, or the Replay reel runs: `IdleDisplaySleepDisabled` (`Env.Window.KeepScreenOn`) | The same with a `DisplayRequired` request |

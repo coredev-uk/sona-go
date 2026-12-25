@@ -32,7 +32,7 @@ func desktopIntegrations(out *services.Platform, windows *uiapp.Windows) {
 		return
 	}
 	out.Notifications = openNotifier
-	out.PlainNotifications = true
+	out.PlainNotifications, out.NotificationButtons = true, true
 	out.Autostart = desktopLogin{}
 	out.LinkHandler = macLinks{}
 }

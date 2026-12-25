@@ -56,9 +56,12 @@ func (s *settings) playingRows(st func() config.Settings, caps services.Capabili
 // and, once turned on, why none appears.
 func (s *settings) notificationsDesc(caps services.Capabilities, enabled bool, status string) string {
 	var desc string
-	if caps.PlainNotifications {
+	switch {
+	case caps.PlainNotifications && caps.NotificationButtons:
+		desc = i18n.T("Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front.")
+	case caps.PlainNotifications:
 		desc = i18n.T("Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front.")
-	} else {
+	default:
 		desc = i18n.T("Shows the song, artist and artwork when a new track starts, with a Next button. Not shown while Sona's window is in front.")
 	}
 	switch {

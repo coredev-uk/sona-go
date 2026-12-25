@@ -66,9 +66,12 @@ type Platform struct {
 	// platform lacks them.
 	NeedsAppBundle bool
 	// PlainNotifications: the system's notifications show the title and
-	// text and a click that opens Sona, not the artwork nor the Next
-	// button (macOS and Windows: MyGo's notifications have neither).
+	// text and a click that opens Sona, not the artwork (macOS and Windows:
+	// MyGo's notifications have none).
 	PlainNotifications bool
+	// NotificationButtons: plain notifications have the Next button all the
+	// same (macOS; Windows' balloons have no buttons).
+	NotificationButtons bool
 	// DiscordInProcess: the Discord presence runs inside Sona, not as the
 	// `discord` add-on, because the add-on's sandbox can't be given the one
 	// endpoint of Discord's IPC. On Windows that is a named pipe, which an
@@ -207,21 +210,22 @@ func newPlatformService(e *Env) *PlatformService {
 			PrivateListening: pc.PrivateListening,
 			Video:            pc.Video,
 		},
-		MediaControls:      p.MediaControls != nil,
-		Notifications:      p.Notifications != nil,
-		Autostart:          p.Autostart != nil,
-		SleepInhibit:       p.Inhibitor != nil,
-		PowerState:         p.Power != nil,
-		MotionArtwork:      p.MotionArtwork,
-		FileChooser:        p.Files != nil,
-		Share:              p.Share != nil,
-		LinkHandler:        p.LinkHandler != nil,
-		CLI:                p.Commands,
-		NeedsAppBundle:     p.NeedsAppBundle,
-		PlainNotifications: p.PlainNotifications,
-		DiscordPresence:    discord.Supported,
-		Addons:             addons.Supported(),
-		DeveloperTools:     e.Windows != nil && e.Windows.DeveloperTools(),
+		MediaControls:       p.MediaControls != nil,
+		Notifications:       p.Notifications != nil,
+		Autostart:           p.Autostart != nil,
+		SleepInhibit:        p.Inhibitor != nil,
+		PowerState:          p.Power != nil,
+		MotionArtwork:       p.MotionArtwork,
+		FileChooser:         p.Files != nil,
+		Share:               p.Share != nil,
+		LinkHandler:         p.LinkHandler != nil,
+		CLI:                 p.Commands,
+		NeedsAppBundle:      p.NeedsAppBundle,
+		PlainNotifications:  p.PlainNotifications,
+		NotificationButtons: p.NotificationButtons,
+		DiscordPresence:     discord.Supported,
+		Addons:              addons.Supported(),
+		DeveloperTools:      e.Windows != nil && e.Windows.DeveloperTools(),
 		WindowControls: WindowControls{
 			Native:    p.TitleBar.Native,
 			Automatic: p.TitleBar.Automatic,

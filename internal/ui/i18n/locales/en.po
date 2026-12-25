@@ -7051,6 +7051,10 @@ msgid "Shows the inspector of Sona's window: its elements and what each one draw
 msgstr "Shows the inspector of Sona's window: its elements and what each one draws, for debugging and for writing plugins."
 
 #: internal/ui/features/settings/integrations_rows.go
+msgid "Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front."
+msgstr "Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front."
+
+#: internal/ui/features/settings/integrations_rows.go
 msgid "Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front."
 msgstr "Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front."
 

@@ -562,25 +562,33 @@ func TestIntegrationsNotesSayWhenTheDesktopLacksTheService(t *testing.T) {
 
 // macCaps is a Mac running from Sona.app: notifications, the login item,
 // the sleep inhibitor, the power source and the file chooser are there, and
-// the notifications are plain.
+// the notifications are plain, with a Next button.
 func macCaps() services.Capabilities {
 	c := linuxCaps()
-	c.OS, c.PlainNotifications = "darwin", true
+	c.OS, c.PlainNotifications, c.NotificationButtons = "darwin", true, true
 	c.WindowControls = services.WindowControls{Native: "inset", Automatic: "desktop", Style: "auto"}
 	return c
 }
 
-// On macOS a notification is the song and a click, and the login item is in
-// System Settings: the rows don't promise artwork, a Next button or the
+// On macOS a notification is the song, a click and a Next button, and the
+// login item is in System Settings: the rows don't promise artwork or the
 // desktop's startup applications.
 func TestMacRowsDescribeMacOSNotificationsAndLoginItem(t *testing.T) {
 	g := newGeneralRig(t, macCaps(), nil)
 	g.until("rows", g.tt.Shows(
-		"Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front.",
+		"Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front.",
 		"Adds Sona to the login items in System Settings → General."))
-	if g.tt.HasText("Next button") || g.tt.HasText("startup applications") {
+	if g.tt.HasText("startup applications") {
 		t.Errorf("a Linux promise on macOS: %q", g.tt.Texts())
 	}
+}
+
+// Windows' notifications have no buttons, so the row promises none.
+func TestPlainNotificationsWithNoButtonsPromiseNoNext(t *testing.T) {
+	caps := linuxCaps()
+	caps.OS, caps.PlainNotifications = "windows", true
+	g := newGeneralRig(t, caps, nil)
+	g.until("the row", g.tt.Shows("Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front."))
 }
 
 // A system that lets Sona show no notifications says where to turn them on,
