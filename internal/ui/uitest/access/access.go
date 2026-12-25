@@ -17,8 +17,8 @@ import (
 
 // What assistive technology sees of a window, read from a ui.Tester: the
 // tree MyGo describes for it (roles, names, states), as its backends get it,
-// with the nodes' IDs, parents and actions that Tester.AccessAll leaves out
-// (treeHook).
+// with the nodes' actions, states and controlled IDs that Tester.AccessAll
+// leaves out (treeHook).
 //
 // Nested controls (controls inside an element MyGo reads as one piece) are
 // found on the engine's nodes, which it reads by field name through
