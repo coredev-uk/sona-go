@@ -396,8 +396,9 @@ func (m *Menu) panel(lv int, panel ui.Element) {
 	}
 	// A key the focus holds is taken above; Escape is taken for a menu the
 	// focus has left as well. MyGo builds the tips after the view, over every
-	// overlay, so a tip showing elsewhere would take the overlay's Escape and
-	// leave the menu open: the panel takes it first, with the focus in it.
+	// overlay, so a tip of one of the menu's rows would take the overlay's
+	// Escape and leave the menu open: the panel takes it first, with the
+	// focus in it.
 	panel.OverlayShortcut(0, ui.KeyEscape, func() { m.escape(lv) })
 
 	prefix := ui.NewMemo(func() string {

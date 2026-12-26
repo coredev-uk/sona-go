@@ -196,11 +196,10 @@ func TestMenuEscapeClosesAndReturnsFocus(t *testing.T) {
 	}
 }
 
-// A tip showing while the menu is open (the pointer rests on a button the
-// menu does not cover) leaves Escape to the menu, which holds the focus:
-// MyGo builds the tips after the view, over every overlay, so an overlay's
-// Escape alone would go to the tip and leave the menu open.
-func TestMenuEscapeClosesTheMenuUnderAShowingTip(t *testing.T) {
+// While the menu is open no tip of the page behind it shows (the pointer
+// rests on a button the menu does not cover), and Escape is the menu's. MyGo
+// knows the menu by its panel's role.
+func TestNoTipOfThePageShowsWhileTheMenuIsOpen(t *testing.T) {
 	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	a := &menuApp{}
@@ -232,13 +231,20 @@ func TestMenuEscapeClosesTheMenuUnderAShowingTip(t *testing.T) {
 	tt.Frame()
 	tt.Advance(700 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("Far away") {
-		t.Fatalf("the tip does not show while the menu is open: %q", tt.Texts())
+	if tt.HasText("Far away") {
+		t.Errorf("a tip of the page shows while the menu is open: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(50e6)
 	if a.menu.IsOpen() {
-		t.Error("Escape went to the tip and left the menu open")
+		t.Error("Escape left the menu open")
+	}
+	// The tip comes back with the menu gone.
+	tt.MoveTo(ui.Point{X: r.X + r.W/2 + 1, Y: r.Y + r.H/2})
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("Far away") {
+		t.Errorf("no tip once the menu is closed: %q", tt.Texts())
 	}
 }
 
