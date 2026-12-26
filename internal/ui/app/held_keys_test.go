@@ -64,9 +64,17 @@ func TestHeldKeysRepeatWhereAShortcutRepeatsAndPressOnceWhereItToggles(t *testin
 		return n
 	}
 
-	// Shift+Right seeks 10 s with the press and with every repeat.
-	hold(tt, ui.Shift, ui.KeyRight, 3)
-	tt.Until("a seek for the press and each of three repeats", func() bool { return count("seek") >= 4 })
+	// Shift+Right seeks 10 s with the press and with every repeat. Each
+	// reaches the engine before the next comes, as a held key's repeats are
+	// tens of milliseconds apart: seeks and volume changes sent while one is
+	// on its way collapse into the newest (kit.Transport).
+	tt.KeyPress(ui.Shift, ui.KeyRight)
+	tt.Until("a seek for the press", func() bool { return count("seek") >= 1 })
+	for i := range 3 {
+		tt.KeyRepeat(ui.Shift, ui.KeyRight)
+		tt.Until("a seek for the repeat", func() bool { return count("seek") >= i+2 })
+	}
+	tt.KeyRelease(ui.Shift, ui.KeyRight)
 	time.Sleep(50 * time.Millisecond)
 	h.Main.Drain()
 	if n := count("seek"); n != 4 {
@@ -74,10 +82,7 @@ func TestHeldKeysRepeatWhereAShortcutRepeatsAndPressOnceWhereItToggles(t *testin
 	}
 
 	// Ctrl+Down (Cmd+Down on macOS, platformKeys) lowers the volume with the
-	// press and with every repeat. Each reaches the engine before the next
-	// comes, as a held key's repeats are tens of milliseconds apart: volume
-	// changes sent while one is on its way collapse into the newest
-	// (kit.Transport.SetVolume).
+	// press and with every repeat, each before the next as above.
 	before := count("volume")
 	tt.KeyPress(ui.Cmd, ui.KeyDown)
 	tt.Until("a volume for the press", func() bool { return count("volume")-before >= 1 })

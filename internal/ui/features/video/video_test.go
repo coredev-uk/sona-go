@@ -538,8 +538,15 @@ func TestViewHeldKeysSeekOnButTogglePlaybackOnce(t *testing.T) {
 	r := viewRig(t)
 	r.open()
 
-	hold(r, 0, ui.KeyRight, 2)
-	r.svc.Wait(t, 3)
+	// Each seek reaches the service before the next repeat: seeks asked for
+	// while one is on its way collapse into the newest (kit.Transport.SeekTo).
+	r.tt.KeyPress(0, ui.KeyRight)
+	r.svc.Wait(t, 1)
+	for range 2 {
+		r.tt.KeyRepeat(0, ui.KeyRight)
+		r.svc.Wait(t, 1)
+	}
+	r.tt.KeyRelease(0, ui.KeyRight)
 	if got, want := r.svc.Seeks(), []int64{35_000, 40_000, 45_000}; !slices.Equal(got, want) {
 		t.Errorf("Right held for two repeats seeks to %v, want %v", got, want)
 	}
