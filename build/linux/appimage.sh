@@ -18,9 +18,10 @@
 # (libglvnd, the GPU driver; linuxdeploy's own exclude list) and the Vulkan
 # loader. libvulkan.so.1 finds the GPU's ICD through the host's manifests, so
 # a bundled loader could not see a driver newer than itself; it is excluded
-# explicitly (--exclude-library), because libgtk-4 links it. With no Vulkan
-# device on the host, MyGo draws on the CPU. The build fails if one ends up in
-# the AppDir.
+# explicitly, because libgtk-4 links it, and by LINUXDEPLOY_EXCLUDED_LIBRARIES
+# rather than --exclude-library, because the GTK plugin runs linuxdeploy again
+# and only the environment reaches that run. With no Vulkan device on the host,
+# MyGo draws on the CPU. The build fails if one ends up in the AppDir.
 #
 # Audio output inside the AppImage is pulsesink, which talks to PipeWire
 # through pipewire-pulse or to PulseAudio. pipewiresink is not bundled: a
@@ -140,12 +141,12 @@ name="sona-$version-$arch.AppImage"
 (
   cd "$work"
   NO_STRIP=1 OUTPUT="$name" DEPLOY_GTK_VERSION=4 PATH="$tools:$PATH" \
+    LINUXDEPLOY_EXCLUDED_LIBRARIES='libvulkan.so*' \
     LDAI_UPDATE_INFORMATION="gh-releases-zsync|coredev-uk|sona-go|latest|sona-*-$arch.AppImage.zsync" \
     "$tools/linuxdeploy-$arch.AppImage" --appdir "$appdir" \
     --executable "$appdir/usr/bin/sona" \
     --desktop-file "$appdir/usr/share/applications/dev.coredev.Sona.desktop" \
     --icon-file "$root/build/linux/icons/hicolor/512x512/apps/sona.png" --icon-filename sona \
-    --exclude-library 'libvulkan.so*' \
     "${libs[@]}" "${deps[@]}" --plugin gtk --output appimage
 )
 
@@ -156,8 +157,9 @@ if find "$appdir" -iname '*widevine*' | grep -q .; then
   echo "appimage.sh: a Widevine CDM ended up in the AppDir; refusing to package it" >&2
   exit 1
 fi
-if find "$appdir" \( -iname 'libwebkit*' -o -iname 'libsoup*' -o -iname 'libvulkan*' -o -iname 'libgtk-3*' \) | grep -q .; then
-  echo "appimage.sh: WebKitGTK, libsoup, GTK 3 or the Vulkan loader ended up in the AppDir" >&2
+unwanted=$(find "$appdir" \( -iname 'libwebkit*' -o -iname 'libsoup*' -o -iname 'libvulkan*' -o -iname 'libgtk-3*' \))
+if [[ -n $unwanted ]]; then
+  echo "appimage.sh: WebKitGTK, libsoup, GTK 3 or the Vulkan loader ended up in the AppDir:" "$unwanted" >&2
   exit 1
 fi
 [[ -e $appdir/usr/lib/libgtk-4.so.1 ]] || { echo "appimage.sh: GTK 4 is not in the AppDir" >&2; exit 1; }
