@@ -1051,6 +1051,18 @@ func TestViewPageFetchesFiftyAtATimeAsItScrolls(t *testing.T) {
 	if slices.Contains(got, "view 657515 top-songs 400/50") {
 		t.Fatalf("everything was fetched before the list was scrolled: %q", got)
 	}
+	// Where the list stands when it stops short of the end: a scroll range
+	// shorter than the songs fetched, at kit.TrackRowHeight each, is one that
+	// didn't follow the rows.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		vs := r.a.view
+		_, target, asked := vs.pos.Target()
+		t.Logf("scrolled to %v of %v (asked for %v: %v, scrolling %v); last row made %d, pages asked %d; fetches %q",
+			vs.pos.Y(), vs.pos.MaxY(), target, asked, vs.pos.Scrolling(), vs.rangeEnd.Peek(), vs.depth.Peek(), r.cat.asked())
+	})
 	// The end of the list comes into view: the rest follows.
 	r.tt.Until("the last page", func() bool {
 		r.a.view.pos.ScrollTo(0, 1e9) // the user keeps scrolling down
