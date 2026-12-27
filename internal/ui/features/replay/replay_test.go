@@ -244,7 +244,9 @@ func TestAMonthWithANoteIsDisabledAndWhereItIsOpenedTheNoteIsSaid(t *testing.T) 
 	if n.tt.HasText("Replay playlist") || n.tt.HasText("Top Artists") {
 		t.Errorf("a month with a note shows more: %q", n.tt.Texts())
 	}
-	// Opened all the same, the disabled month is still the chosen one.
+	// Opened all the same, the disabled month is still the chosen one. The
+	// months are a query of their own, which may land after the note.
+	n.until("the months", "Nov")
 	nt := access.Read(t, n.tt.Tester)
 	if tab, ok := nt.Find(ui.RoleTab, "Nov"); !ok || !tab.Has(access.Checked) && !tab.Has(access.Selected) {
 		t.Errorf("the month opened is not the chosen tab: %+v\n%s", tab, nt.Dump())

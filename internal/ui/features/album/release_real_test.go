@@ -56,8 +56,10 @@ func TestPreAddedLibraryAlbumComesOutAgainstTheRealLibrary(t *testing.T) {
 	r.now = now
 	r.tt.Advance(10*time.Minute + time.Second)
 	// The library says every song is out at midnight, whether or not Apple has
-	// published them: the page goes straight to an ordinary album page.
-	r.tt.Until("the released page", r.tt.Shows("Released", "Play "+uitest.PreAddedName))
+	// published them: one reload and it is an ordinary album page. Until that
+	// lands it says "Updating the songs", its release date already shown.
+	released := r.tt.Shows("Released", "Play "+uitest.PreAddedName)
+	r.tt.Until("the released page", func() bool { return released() && !r.tt.HasText("Updating the songs") })
 	r.enabled("Play " + uitest.PreAddedName)
 	if d := detail(); d.Album.Prerelease || !slices.Equal(playable(d), []bool{true, true, true, true}) {
 		t.Errorf("after the release: prerelease %v, playable %v, want all four out", d.Album.Prerelease, playable(d))
