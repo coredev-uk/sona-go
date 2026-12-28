@@ -3,6 +3,7 @@ package album
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -16,15 +17,15 @@ import (
 // It is built once per cover and theme (palKey), never per frame.
 type colours struct {
 	band    palette.Sleeve
-	surface ui.Color
-	bandTok map[string]ui.Color
+	surface s.Color
+	bandTok map[string]s.Color
 	// side is the band's far end: the colour of its text's opposite (white
 	// under dark ink, black under light) at up to sideShare, across the band.
 	// The text's contrast, which the surface is chosen for, can only improve
 	// where it lies; and nothing but the head's right end reaches it.
 	side      []ui.GradientStop
 	accent    bool
-	accentTok map[string]ui.Color
+	accentTok map[string]s.Color
 }
 
 // palKey is what colours depend on: when none of it changed the last result
@@ -66,10 +67,10 @@ func (a *album) colours(m *model) *colours {
 	if !ok {
 		return nil
 	}
-	col := &colours{band: pal.Sleeve, surface: ui.Hex(pal.Sleeve.Surface), bandTok: pal.Sleeve.Overrides()}
-	pole := ui.RGB(0, 0, 0)
+	col := &colours{band: pal.Sleeve, surface: s.Hex(pal.Sleeve.Surface), bandTok: pal.Sleeve.Overrides()}
+	pole := s.RGB(0, 0, 0)
 	if palette.Lightness(pal.Sleeve.Ink) < 0.6 {
-		pole = ui.RGB(255, 255, 255)
+		pole = s.RGB(255, 255, 255)
 	}
 	col.side = make([]ui.GradientStop, dissolveStops)
 	for i := range col.side {

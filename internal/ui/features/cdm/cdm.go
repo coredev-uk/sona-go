@@ -8,6 +8,9 @@
 package cdm
 
 import (
+	"strings"
+
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -37,7 +40,7 @@ func New(env *module.Env) module.Module {
 // download runs (an update in the background is not news), an alert when
 // there is no CDM because it failed, and a row without a dot on a computer
 // Google has no CDM for.
-func (c *cdm) status(*ui.Context) module.ActivityStatus {
+func (c *cdm) status() module.ActivityStatus {
 	r := store.UseCDM(c.env.Queries, c.env.Core)
 	st := r.Data
 	switch {
@@ -57,12 +60,19 @@ func (c *cdm) status(*ui.Context) module.ActivityStatus {
 }
 
 // row is the centre's row: the first download with its percent and bar, or
-// why there is no CDM, with Try again where trying again can help.
-func (c *cdm) row(ctx *ui.Context) {
+// why there is no CDM, with Try again where trying again can help. The row is
+// made once; spec follows the mirror.
+func (c *cdm) row() {
+	kit.ActivityRow("cdm:row", c.spec)
+}
+
+// spec is the row's words for the mirror's state (empty while the status
+// has no row).
+func (c *cdm) spec() kit.ActivitySpec {
 	r := store.UseCDM(c.env.Queries, c.env.Core)
 	st := r.Data
 	if !r.HasData {
-		return
+		return kit.ActivitySpec{}
 	}
 	switch {
 	case st.State == "downloading" && !st.Updating:
@@ -70,23 +80,24 @@ func (c *cdm) row(ctx *ui.Context) {
 		if !ok {
 			p = -1
 		}
-		kit.ActivityRow(ctx, "cdm:row", kit.ActivitySpec{
+		return kit.ActivitySpec{
 			Icon: "arrow-down", Title: i18n.T("Downloading Widevine"), Count: i18n.CDMPercent(st),
 			Detail:   i18n.T("Google's Widevine plays protected songs. Sona downloads it once and keeps it up to date."),
 			Progress: &p, ProgressLabel: i18n.T("Widevine download"),
-		})
+		}
 	case st.State == "failed" && st.Code == "unsupported_platform":
-		kit.ActivityRow(ctx, "cdm:row", kit.ActivitySpec{
+		return kit.ActivitySpec{
 			Icon: "circle-slash", Title: i18n.T("Songs can't play on this computer"), Detail: i18n.CDMProblem(st.Code),
-		})
+		}
 	case st.State == "failed":
 		spec := kit.ActivitySpec{Icon: "circle-alert", Alert: true, Title: i18n.T("Couldn't get Widevine"), Detail: i18n.CDMProblem(st.Code)}
 		if store.CDMCanRetry(&st) && c.env.Core != nil {
 			spec.Action = i18n.T("Try again")
 			spec.OnAction = func() { kit.RetryCDMWith(services.Service[services.CDMService](c.env.Core).Retry, nil) }
 		}
-		kit.ActivityRow(ctx, "cdm:row", spec)
+		return spec
 	}
+	return kit.ActivitySpec{}
 }
 
 // init mirrors Go's status. Go sends "cdm:status" for every change once the
@@ -113,78 +124,92 @@ func (c *cdm) apply(s services.CDMStatus) {
 
 // notice is the player bar's line while the song waits for the CDM: still
 // downloading, failed, or ready for another press of play. It links to
-// Settings → Playback (where the download's progress and Retry are) once that
-// page is ported.
-func (c *cdm) notice(ctx *ui.Context) {
-	r := store.UseCDM(c.env.Queries, c.env.Core)
-	st := r.Data
-	switch {
-	case r.HasData && st.State == "ready":
-		ui.Row(ctx).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Icon(ctx, theme.Icon("check")).FontSize(14).TextColor(theme.C("ink")).Shrink(0)
-			line(ctx, i18n.T("Widevine is ready. Press play to start."))
-		})
-	case r.HasData && st.State == "failed":
-		ui.Row(ctx).Gap(6).AlignItems(ui.Center).MinWidth(0).Tooltip(i18n.CDMProblem(st.Code)).Children(func() {
-			// A danger dot: the colour is not the only carrier, the words say it.
-			ui.Box(ctx.Key("cdm-dot")).Size(6, 6).Shrink(0).Radius(3).Background(theme.C("danger"))
-			text := i18n.T("Couldn't get Widevine · Retry in Settings")
-			if st.Code == "unsupported_platform" {
-				text = i18n.T("Songs can't play on this computer")
-			}
-			c.link(ctx, text, i18n.CDMProblem(st.Code))
-		})
-	default:
-		downloading := r.HasData && st.State == "downloading"
-		ui.Row(ctx).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			c.link(ctx, i18n.T("Waiting for Widevine to download"), "")
-			if !downloading {
-				return
-			}
-			// The meter is 48x3 beside the percent: a glance says it is
-			// moving. Unknown size: the empty track and no figure.
-			f, ok := store.CDMProgress(st)
-			value := -1.0
-			if ok {
-				value = f
-			}
-			label := i18n.T("Widevine download")
-			if st.Updating {
-				label = i18n.T("Widevine update")
-			}
-			kit.ProgressBar(ctx.Key("cdm-meter"), value, kit.ProgressOpts{A11yLabel: label, Width: 48, Height: 3})
-			if ok {
-				t := theme.Current().Type["sub"]
-				ui.Text(ctx, i18n.FormatPercent(f)).FontSize(t.Size).FixedLineHeight(t.LineHeight).
-					TextColor(theme.C("ink-muted")).SingleLine().Shrink(0).Role(ui.RoleNone)
-			}
-		})
-	}
+// Settings → Playback (where the download's progress and Retry are). It is
+// made once; the line is made again when the kind of state (or the failure's
+// code) changes, and the meter follows the progress.
+func (c *cdm) notice() {
+	mirror := func() store.Result[services.CDMStatus] { return store.UseCDM(c.env.Queries, c.env.Core) }
+	kind := ui.NewMemo(func() string {
+		r := mirror()
+		switch {
+		case r.HasData && r.Data.State == "ready":
+			return "ready"
+		case r.HasData && r.Data.State == "failed":
+			return "failed:" + r.Data.Code
+		case r.HasData && r.Data.State == "downloading":
+			return "downloading"
+		}
+		return "waiting"
+	})
+	ui.DynamicOn(kind.Get, func(k string) {
+		switch {
+		case k == "ready":
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				ui.Icon(theme.Icon("check")).Style(style.FontSize(14), style.TextColor(theme.C("ink")), style.NoShrink(true))
+				line(i18n.T("Widevine is ready. Press play to start."))
+			})
+		case strings.HasPrefix(k, "failed:"):
+			code := strings.TrimPrefix(k, "failed:")
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Tooltip(i18n.CDMProblem(code)).Children(func() {
+				// A danger dot: the colour is not the only carrier, the words say it.
+				ui.Box().Key("cdm-dot").Style(style.Width(6), style.Height(6), style.NoShrink(true), style.Radius(3), style.Background(theme.C("danger")))
+				text := i18n.T("Couldn't get Widevine · Retry in Settings")
+				if code == "unsupported_platform" {
+					text = i18n.T("Songs can't play on this computer")
+				}
+				c.link(text, i18n.CDMProblem(code))
+			})
+		default:
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				c.link(i18n.T("Waiting for Widevine to download"), "")
+				if k != "downloading" {
+					return
+				}
+				// The meter is 48x3 beside the percent: a glance says it is
+				// moving. Unknown size: the empty track and no figure.
+				progress := func() (float64, bool) { return store.CDMProgress(mirror().Data) }
+				label := func() string {
+					if mirror().Data.Updating {
+						return i18n.T("Widevine update")
+					}
+					return i18n.T("Widevine download")
+				}
+				kit.ProgressBar(func() float64 {
+					if f, ok := progress(); ok {
+						return f
+					}
+					return -1
+				}, kit.ProgressOpts{A11yLabel: label, Width: 48, Height: 3}).Key("cdm-meter")
+				ui.Show(func() bool { _, ok := progress(); return ok }, func() {
+					theme.Text(func() string { f, _ := progress(); return i18n.FormatPercent(f) }, "sub").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.NoShrink(true)).Role(ui.RoleNone)
+				})
+			})
+		}
+	})
 }
 
 // link is text that opens Settings → Playback; plain text while that page is
 // not ported.
 // desc is what the tooltip says, for assistive technology too.
-func (c *cdm) link(ctx *ui.Context, text, desc string) {
+func (c *cdm) link(text, desc string) {
 	if !c.env.Routed("/settings") {
-		line(ctx, text)
+		line(text)
 		return
 	}
-	t := theme.Current().Type["sub"]
 	// The bar is built outside the routed pages, where a ui.Link would hand
 	// its URL to the browser: the link has none and the click goes to the router.
-	l := ui.Link(ctx.Key("cdm-link"), text, "").FontSize(t.Size).FixedLineHeight(t.LineHeight).
-		TextColor(theme.C("ink")).Underline().SingleLine().MinWidth(0).Shrink(1)
+	l := ui.Link(text, "").Key("cdm-link").Style(theme.Type("sub"), style.TextColor(theme.C("ink")), style.Underline(true), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 	if desc != "" {
 		l.Description(desc)
 	}
-	if l.Clicked() && c.env.Nav != nil {
-		c.env.Nav.Push(settingsPlayback)
-	}
+	l.OnClick(func() {
+		if c.env.Nav != nil && c.env.Routed("/settings") {
+			c.env.Nav.Push(settingsPlayback)
+		}
+	})
 }
 
 // line is a plain line in the bar's sub style.
-func line(ctx *ui.Context, text string) {
-	t := theme.Current().Type["sub"]
-	ui.Text(ctx, text).FontSize(t.Size).FixedLineHeight(t.LineHeight).TextColor(theme.C("ink")).SingleLine().MinWidth(0).Shrink(1)
+func line(text string) {
+	theme.Text(text, "sub").Style(style.TextColor(theme.C("ink")), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 }

@@ -92,7 +92,7 @@ func TestRecentlyAddedKeyboardAndSelection(t *testing.T) {
 	r := newGridRig(t, recentPath, nil, uitest.Albums(sevenAlbums...))
 	r.tt.Until("the entries", r.tt.Shows("Paper Planes", "Blue Hour"))
 	sel := &r.l.recent.grids[bucketEarlier].st.Sel
-	if err := r.tt.ClickWith(ui.Cmd, "Paper Planes"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Paper Planes"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 1 || r.router.Location() != recentPath {
@@ -109,10 +109,10 @@ func TestRecentlyAddedKeyboardAndSelection(t *testing.T) {
 		t.Errorf("Shift+Right twice selected %d tiles", sel.Len())
 	}
 	r.tt.Key(0, ui.KeyEscape)
-	if err := r.tt.ClickWith(ui.Cmd, "Paper Planes"); err != nil {
+	if err := clickWith(r.tt, ui.Cmd, "Paper Planes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tt.ClickWith(ui.Shift, "Blue Hour"); err != nil {
+	if err := clickWith(r.tt, ui.Shift, "Blue Hour"); err != nil {
 		t.Fatal(err)
 	}
 	if sel.Len() != 3 || r.router.Location() != recentPath {

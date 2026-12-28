@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -96,36 +97,36 @@ func TestCoverButtonOpensAndClosesNowPlaying(t *testing.T) {
 		t.Fatalf("no disabled cover button while idle: %q", r.tt.Texts())
 	}
 	_ = r.tt.Click("Nothing playing")
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Error("an idle cover opened now playing")
 	}
 	r.seed()
 	r.tt.MustClick("Open now playing")
 	r.tt.Frame()
-	if r.p.ui.overlay != overlayNowPlaying {
-		t.Fatalf("overlay %v", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNowPlaying {
+		t.Fatalf("overlay %v", r.p.ui.overlay.Peek())
 	}
 	if err := r.tt.Click("Close now playing"); err != nil {
 		t.Fatalf("the button should now close it: %v", err)
 	}
-	if r.p.ui.overlay != overlayNone {
-		t.Errorf("overlay %v after closing", r.p.ui.overlay)
+	if r.p.ui.overlay.Peek() != overlayNone {
+		t.Errorf("overlay %v after closing", r.p.ui.overlay.Peek())
 	}
 }
 
 func TestQueueToggleShowsAndHidesTheQueue(t *testing.T) {
 	r := newRig(t, true)
 	r.seed()
-	if r.p.ui.queueOpen {
+	if r.p.ui.queueOpen.Peek() {
 		t.Fatal("the queue starts open")
 	}
 	r.tt.MustClick("Queue")
 	r.tt.Frame()
-	if !r.p.ui.queueOpen {
+	if !r.p.ui.queueOpen.Peek() {
 		t.Error("the Queue button did not show the queue")
 	}
 	_ = r.tt.Click("Queue")
-	if r.p.ui.queueOpen {
+	if r.p.ui.queueOpen.Peek() {
 		t.Error("the Queue button did not hide the queue")
 	}
 }
@@ -586,11 +587,10 @@ func TestBarSpatialGolden(t *testing.T) {
 // normal width and a narrow one.
 func TestBarSeparatorStaysWholeBetweenArtistAndAlbum(t *testing.T) {
 	var natural float32
-	measure := func(c *ui.Context) {
+	measure := func() {
 		sub := theme.Current().Type["sub"]
 		w := func(s string) float32 {
-			v, _ := c.MeasureText(0, ui.Span{Text: s, Font: theme.FontFamily, Size: sub.Size, Weight: int(sub.Weight)})
-			return v
+			return ui.ShapeText(s, style.Of(style.Font(theme.FontFamily), style.FontSize(sub.Size), style.FontWeight(int(sub.Weight))), 0).Width
 		}
 		natural = w("x · x") - 2*w("x") // the spaces count: a bare measure drops them
 	}

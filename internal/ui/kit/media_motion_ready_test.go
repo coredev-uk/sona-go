@@ -24,14 +24,18 @@ import (
 // its first picture (MyGo's engine players are the only ones that behave so;
 // a decoder's are Ready from the start). It skips where the system has no
 // engine.
-func systemOpen(t *testing.T, path string) func(context.Context, string, int) (media.Motion, error) {
+// The player is made on the main thread (MotionPolicy.onMain), as the policy
+// does for media.MainThreadOpen: MyGo's players own signals.
+func systemOpen(t *testing.T, p *MotionPolicy, path string) func(context.Context, string, int) (media.Motion, error) {
 	t.Helper()
-	return func(context.Context, string, int) (media.Motion, error) {
-		p, err := video.Open(path)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", media.ErrDecode, err)
-		}
-		return p.SetLoop(true).SetMuted(true), nil
+	return func(ctx context.Context, _ string, _ int) (media.Motion, error) {
+		return p.onMain(ctx, func() (media.Motion, error) {
+			v, err := video.Open(path)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", media.ErrDecode, err)
+			}
+			return v.SetLoop(true).SetMuted(true), nil
+		})
 	}
 }
 
@@ -54,7 +58,7 @@ func mediaWaitFor(t *testing.T, tt *ui.Tester, e *mediaMotionEnv, what string, c
 func TestMotionCoverFadesInOnlyOnceTheSystemPlayerIsReady(t *testing.T) {
 	clip := mediatest.Clip(t, 90)
 	e := newMediaMotionEnv(t)
-	e.p.open = systemOpen(t, clip)
+	e.p.open = systemOpen(t, e.p, clip)
 	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 
 	// The player has arrived and nothing has built its video yet: opening.
@@ -113,7 +117,7 @@ func TestMotionCoverKeepsTheStillWhenTheSystemPlayerFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := newMediaMotionEnv(t)
-	e.p.open = systemOpen(t, junk)
+	e.p.open = systemOpen(t, e.p, junk)
 	_, tt := newMediaCoverApp(t, e, "/motion/k1/720.mp4")
 	var s *motionSlot
 	mediaWaitFor(t, tt, e, "failure", func() bool {

@@ -3,6 +3,7 @@ package private
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -21,15 +22,15 @@ func goldenPill(t *testing.T, dark bool) *uitest.Session {
 	h := uitest.New(t)
 	m := New(h.Env)
 	m.Init()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(8).Gap(8).AlignItems(ui.Center).Justify(ui.End).Background(theme.C("ground")).Children(func() {
-			h.Env.PlayerControls.Build(c)
-		})
-	}, 1200, 48)
 	if dark {
 		theme.SetMode(theme.ModeDark)
 		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	}
+	tt := h.Tester(t, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8), s.Gap(8), s.Align(s.Center), s.Justify(s.End), s.Background(theme.C("ground"))).Children(func() {
+			h.Env.PlayerControls.Build()
+		})
+	}, 1200, 48)
 	tt.Until("the private state", func() bool {
 		_, ok := store.Peek[services.PrivateState](h.Env.Queries, store.KeyPrivate)
 		return ok

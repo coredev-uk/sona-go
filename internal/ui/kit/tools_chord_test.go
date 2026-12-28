@@ -3,6 +3,7 @@ package kit
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,64 +108,48 @@ func TestIsShiftSlashIsTheKeylessPressOnly(t *testing.T) {
 	}
 }
 
-// A ShiftSlash reports a press it observed once, in the frame after; not one
-// that the focused element took, or that a text field typed.
+// A ShiftSlash runs Do once for a press it observed; not for one that the
+// focused element took, or that a text field typed.
 func TestShiftSlashTakesWhatNoElementTook(t *testing.T) {
-	var s ShiftSlash
-	text := ""
-	var took []bool
+	took := 0
+	s := ShiftSlash{Do: func() { took++ }}
+	text := ui.NewSignal("")
 	takeIt := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		took = append(took, s.Take(c))
-		ui.Column(c).Fill().ObserveInput(s.Observe).Children(func() {
-			b := ui.Button(c, "B")
-			if takeIt {
-				b.HandleInput(func(ev ui.InputEvent) bool {
-					if IsShiftSlash(ev) {
-						TakeShiftSlash()
-						return true
-					}
-					return false
-				})
-			}
-			ui.TextInput(c, &text).Label("F")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).ObserveInput(s.Observe).Children(func() {
+			ui.Button("B").OnKey(func(ev ui.KeyEvent) bool {
+				if takeIt && ev.Key == ui.KeyUnknown && ev.Code == ui.CodeSlash && ev.Mods == ui.Shift && !ev.Repeat {
+					TakeShiftSlash()
+					return true
+				}
+				return false
+			})
+			ui.TextInput(text).Label("F")
 		})
 	}, 400, 300)
 	tt.Frame()
-	press := func() bool {
-		took = nil
+	press := func() int {
+		took = 0
 		tt.CodeDown(ui.Shift, ui.CodeSlash)
 		tt.CodeUp(ui.Shift, ui.CodeSlash)
 		tt.Frame()
-		n := 0
-		for _, t := range took {
-			if t {
-				n++
-			}
-		}
-		if n > 1 {
-			t.Fatalf("one press taken %d times", n)
-		}
-		return n == 1
+		return took
 	}
 	tt.Key(0, ui.KeyTab) // the button
-	if !press() {
-		t.Error("a press from the focused button was not taken")
+	if n := press(); n != 1 {
+		t.Errorf("a press from the focused button ran Do %d times, want 1", n)
 	}
 	takeIt = true
-	tt.Frame()
-	if press() {
-		t.Error("a press the button took itself was taken")
+	if n := press(); n != 0 {
+		t.Errorf("a press the button took itself ran Do %d times", n)
 	}
 	tt.Key(0, ui.KeyTab) // the field
+	took = 0
 	tt.CodeDown(ui.Shift, ui.CodeSlash)
 	tt.Type("?")
 	tt.CodeUp(ui.Shift, ui.CodeSlash)
-	took = nil
 	tt.Frame()
-	for _, t2 := range took {
-		if t2 {
-			t.Errorf("a ? typed in a field was taken (text %q)", text)
-		}
+	if took != 0 {
+		t.Errorf("a ? typed in a field ran Do (text %q)", text.Peek())
 	}
 }

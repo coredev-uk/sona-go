@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -86,6 +87,25 @@ func TestClosingTheWindowKeepsPlayingInTheBackgroundOrQuits(t *testing.T) {
 	if !r.main.shown {
 		t.Error("a quitting close hid the window first")
 	}
+}
+
+// The close button keeps the window and goes to the background; the closes
+// of a quit (Cmd+Q, the app menu's, one Sona did not ask for) let it close,
+// with nothing to hide and no second quit.
+func TestAQuitsCloseClosesTheWindowAndTheButtonKeepsIt(t *testing.T) {
+	r := newWindowsRig(true, false)
+	button := &mygo.CloseEvent{}
+	r.w.closeEvent(r.main, button)
+	if !button.DefaultPrevented() || r.main.shown {
+		t.Fatalf("the close button: prevented %v shown %v, want the window kept and hidden", button.DefaultPrevented(), r.main.shown)
+	}
+	r.w.ShowMain()
+	quit := &mygo.CloseEvent{Quitting: true}
+	r.w.closeEvent(r.main, quit)
+	if quit.DefaultPrevented() || !r.main.shown {
+		t.Fatalf("a quit's close: prevented %v shown %v, want it let through untouched", quit.DefaultPrevented(), r.main.shown)
+	}
+	r.quitCount(t, 0)
 }
 
 func TestWithoutATrayClosingTheWindowQuits(t *testing.T) {
@@ -211,7 +231,7 @@ func TestResumeOpensTheLastPageAndRemembersTheNextOne(t *testing.T) {
 	}
 	pages := pageModule("p", pageDef{"/a", "A", module.NavPrimary, 1}, pageDef{"/b", "B", module.NavPrimary, 2}, pageDef{"/c", "C", module.NavPrimary, 3})
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now}, []module.Factory{pages})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	if loc := a.router.Location(); loc != "/b?x=1" {
 		t.Fatalf("opened on %q, want the last page", loc)
@@ -234,7 +254,7 @@ func TestResumeOpensTheLastPageAndRemembersTheNextOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newApp(Options{Settings: h.Settings}, []module.Factory{pages})
-	t.Cleanup(b.env.Art.Close)
+	t.Cleanup(func() { b.env.Art.Close(); b.env.Art.Wait() })
 	if loc := b.router.Location(); loc != b.start {
 		t.Errorf("a gone route opened %q, want the start page %q", loc, b.start)
 	}
@@ -303,7 +323,7 @@ func TestStatusBannerSaysWhatHoldsTheAccountUp(t *testing.T) {
 	h := uitest.New(t)
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now},
 		[]module.Factory{pageModule("p", pageDef{"/a", "A", module.NavPrimary, 1})})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	tt := h.Tester(t, a.view, 1132, 800)
 	for _, tc := range []struct {
@@ -333,7 +353,7 @@ func TestStatusBannerSaysWhatHoldsTheAccountUp(t *testing.T) {
 		t.Error("Sign in did not open the account dialog")
 	}
 	store.Set(a.env.Queries, store.KeyAuth, services.AuthStatus{State: "signed_in"})
-	tt.Frame()
+	tt.Drain()
 	if tt.HasText("Apple Music asked Sona to sign in again. Your library is still here.") {
 		t.Error("the banner stays once the account is fine")
 	}
@@ -351,7 +371,7 @@ func TestARightToLeftLanguageMirrorsTheWindow(t *testing.T) {
 	}
 	i18n.SetLocale("ar")
 	t.Cleanup(func() { i18n.SetLocale("") })
-	tt.Frame()
+	tt.Drain() // the language's redraw reaches the main thread through the Poster
 	rtl, _ := tt.Find("Albums")
 	if ltr.X > 300 || rtl.X < 800 {
 		t.Errorf("the sidebar link at x %v left to right and x %v right to left, want it moved to the right edge", ltr.X, rtl.X)
@@ -367,7 +387,7 @@ func TestThePseudoLocaleSettingIsShown(t *testing.T) {
 	}
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now},
 		[]module.Factory{pageModule("p", pageDef{"/a", "Albums", module.NavLibrary, 1})})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	t.Cleanup(func() { i18n.SetLocale("") })
 	a.connect()
 	h.Main.Drain()
@@ -406,7 +426,7 @@ func TestChoosingResumeSavesThePageOnScreen(t *testing.T) {
 	h := uitest.New(t)
 	pages := pageModule("p", pageDef{"/a", "A", module.NavPrimary, 1}, pageDef{"/b", "B", module.NavPrimary, 2})
 	a := newApp(Options{Core: h.Core, Settings: h.Settings, Bus: h.Bus, Poster: h.Main.Post, Now: h.Clock.Now}, []module.Factory{pages})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	tt := h.Tester(t, a.view, 1132, 800)
 	tt.Frame()

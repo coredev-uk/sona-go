@@ -74,9 +74,11 @@ type home struct {
 	prof profileAPI
 
 	// refreshing and refreshErr are the Refresh button's mutation
-	// (useMutation's isPending and error).
-	refreshing bool
-	refreshErr error
+	// (useMutation's isPending and error). refreshing outlives the page;
+	// refreshErr is made anew as the page is opened (the mutation belongs to
+	// the page's mount).
+	refreshing *ui.Signal[bool]
+	refreshErr *ui.Signal[error]
 
 	page kit.PageFrame // Home's scroll
 	grid shelfPage
@@ -86,6 +88,8 @@ type home struct {
 	index    map[string]*indexLine
 	local    localState
 	titles   map[string]string // shelf titles seen, for the window title
+	// titlesVer is bumped as titles gains one: the route's title follows it.
+	titlesVer store.Version
 	// releases is the artist tracker's shelf for this visit to the page
 	// (releasesShelf).
 	releases releasesShelf
@@ -118,7 +122,10 @@ func New(env *module.Env) module.Module {
 func newHome(env *module.Env, disc discoverAPI, lib libraryAPI, prof profileAPI) *home {
 	return &home{
 		env: env, disc: disc, lib: lib, prof: prof,
-		titles: map[string]string{},
+		refreshing: ui.NewSignal(false),
+		refreshErr: ui.NewSignal[error](nil),
+		lead:       leadState{open: ui.NewSignal(false)},
+		titles:     map[string]string{},
 	}
 }
 
@@ -176,13 +183,17 @@ func (h *home) open(it services.Item, ctx kit.ItemsCtx) {
 	kit.OpenWithoutPage(it, ctx)
 }
 
-// sectionState is the state of one Home shelf, made when it first shows.
+// sectionState is the state of one Home shelf, made when it first shows. It
+// outlives the shelf's elements: Home's elements are made anew when Apple's
+// page is renewed.
 type sectionState struct {
-	shelf kit.CoverShelfState
-	rows  rowShelf
-	hero  heroCard
-	ed    kit.EditorialState
-	cap   captioned
+	shelf kit.CoverState
+	rows  rowsState
+	// open is whether the shelf shows every item (its "Show all").
+	open *ui.Signal[bool]
+	hero heroCard
+	ed   kit.EditorialState
+	cap  captioned
 	// menus is the shelf's item menu (the editorial sections' wide cards
 	// and the hero's header menu draw on it).
 	menus *kit.ActionMenus
@@ -192,6 +203,9 @@ type sectionState struct {
 
 func (h *home) section(id string) *sectionState {
 	s := kit.Entry(&h.sections, id)
+	if s.open == nil {
+		s.open = ui.NewSignal(false)
+	}
 	kit.MenusIn(&s.menus, h.env.Actions, nil)
 	return s
 }

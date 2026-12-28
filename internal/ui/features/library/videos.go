@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
-	"github.com/coredev-uk/sona-go/internal/ui/account"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
@@ -43,76 +42,94 @@ type connectionChecker interface {
 
 // videosPage is MusicVideosPage: Apple's music videos of the library (they
 // need the network), each opening its page and, where videos play, playing.
-func (l *library) videosPage(c *ui.Context, r *ui.Route) {
+func (l *library) videosPage(r *ui.Route) {
 	pg := &l.videos
-	q := store.Use(l.env.Queries, keyMusicVideos, l.musicVideos, store.Options{Stale: 10 * time.Minute})
-	auth := l.authStatus()
-	out := auth.HasData && account.IsSignedOut(auth.Data.State)
-	offline := auth.HasData && auth.Data.Offline
-	if pg.wasOffline && !offline {
-		l.env.Queries.Invalidate(keyMusicVideos)
-	}
-	pg.wasOffline = offline
+	q := store.Query(l.env.Queries, keyMusicVideos, l.musicVideos, store.Options{Stale: 10 * time.Minute})
+	out := ui.NewMemo(l.signedOut)
+	offline := ui.NewMemo(func() bool {
+		auth := l.authStatus()
+		return auth.HasData && auth.Data.Offline
+	})
 	invalidate := func() { l.env.Queries.Invalidate(keyMusicVideos) }
+	ui.Watch(offline.Get, func(off, _ bool) {
+		if pg.wasOffline && !off {
+			invalidate()
+		}
+		pg.wasOffline = off
+	})
 	// Try again: while the app is offline it checks the connection first, as
 	// Account's Check now does, then reads the videos.
-	reload := invalidate
-	if offline && l.auth != nil {
-		reload = func() {
+	reload := func() {
+		if offline.Peek() && l.auth != nil {
 			l.run(i18n.T("Couldn't reach Apple"), l.auth.Revalidate, func(bool) { invalidate() })
+			return
 		}
+		invalidate()
 	}
 	// A failed read for lack of a connection, loaded videos or not, is the
 	// offline state; a stale flag is not, once the videos have loaded.
-	noConnection := q.Err != nil && services.CodeOf(q.Err) == services.CodeNetwork
-
-	subline := ""
-	if !noConnection && q.HasData && len(q.Data) > 0 {
-		// translators: {0} is the number of music videos.
-		subline = i18n.T("{0, plural, one {# music video} other {# music videos}}", "0", len(q.Data))
+	noConnection := func() bool {
+		err := q.Get().Err
+		return err != nil && services.CodeOf(err) == services.CodeNetwork
 	}
-	pg.Scroll(c, "videos", func(pane *kit.Pane, _ float32) {
-		l.pageHead(c, headOpts{title: i18n.T("Music Videos"), count: subline})
-		switch {
-		case out:
-			kit.EmptyState(c, i18n.T("Sign in to see your music videos"),
-				i18n.T("Music videos you add in Apple Music are listed here after you sign in."),
-				kit.EmptyOpts{Frame: kit.FrameBox, Action: l.signIn()})
-			return
-		case noConnection || (offline && !q.HasData):
-			// The videos are read live from Apple: with no connection there is
-			// nothing to show in their place.
-			kit.EmptyState(c, i18n.T("Music videos need a connection"),
-				i18n.T("Sona reads your music videos from Apple Music, so they appear once you're back online."),
-				kit.EmptyOpts{Frame: kit.FrameBox, Action: &kit.EmptyAction{Label: i18n.T("Try again"), Run: reload}})
-			return
-		case q.Err != nil:
-			kit.QueryError(c, l.env.Queries, i18n.T("Couldn't load your music videos from Apple Music"), q, keyMusicVideos)
-			return
-		case q.HasData && len(q.Data) == 0:
-			kit.EmptyState(c, i18n.T("No music videos in your library"),
-				i18n.T("Music videos you add in Apple Music on any device are listed here."),
-				kit.EmptyOpts{Frame: kit.FrameBox})
-			return
+
+	subline := func() string {
+		if res := q.Get(); !noConnection() && res.HasData && len(res.Data) > 0 {
+			// translators: {0} is the number of music videos.
+			return i18n.T("{0, plural, one {# music video} other {# music videos}}", "0", len(res.Data))
 		}
-		count, at := videosSkeleton, func(int) *kit.CoverItem { return nil }
-		if q.HasData {
-			videos := q.Data
-			canPlay := l.canPlayVideo()
-			count = len(videos)
-			at = func(i int) *kit.CoverItem {
-				t := l.videoTile(videos, i, canPlay)
-				return &t
-			}
-		}
-		kit.CoverGrid(c, &pg.cover, count, at, kit.CoverGridOpts{
-			CoverOpts: kit.CoverOpts{
-				Label: i18n.T("Music videos in your library"), Min: 240, Video: true,
-				Art: l.env.Art, Motion: l.env.Motion, Restricted: l.restricted(),
-				Menus: l.itemMenus(&pg.menus, &pg.cover.Sel),
-			},
-			Pane: pane,
-		})
+		return ""
+	}
+	pg.Scroll(func() string { return "videos" }, func(pane *kit.Pane, _ func() float32) {
+		l.pageHead(headOpts{title: i18n.T("Music Videos"), count: subline})
+		choose(
+			branch{out.Get, func() {
+				kit.EmptyState(i18n.T("Sign in to see your music videos"),
+					i18n.T("Music videos you add in Apple Music are listed here after you sign in."),
+					kit.EmptyOpts{Frame: kit.FrameBox, Action: l.signIn()})
+			}},
+			branch{func() bool { return noConnection() || (offline.Get() && !q.Get().HasData) }, func() {
+				// The videos are read live from Apple: with no connection there is
+				// nothing to show in their place.
+				kit.EmptyState(i18n.T("Music videos need a connection"),
+					i18n.T("Sona reads your music videos from Apple Music, so they appear once you're back online."),
+					kit.EmptyOpts{Frame: kit.FrameBox, Action: &kit.EmptyAction{Label: i18n.T("Try again"), Run: reload}})
+			}},
+			branch{func() bool { return q.Get().Err != nil }, func() {
+				kit.QueryError(l.env.Queries, i18n.T("Couldn't load your music videos from Apple Music"), q.Get, keyMusicVideos)
+			}},
+			branch{func() bool { res := q.Get(); return res.HasData && len(res.Data) == 0 }, func() {
+				kit.EmptyState(i18n.T("No music videos in your library"),
+					i18n.T("Music videos you add in Apple Music on any device are listed here."),
+					kit.EmptyOpts{Frame: kit.FrameBox})
+			}},
+			branch{nil, func() {
+				count := func() int {
+					if res := q.Get(); res.HasData {
+						return len(res.Data)
+					}
+					return videosSkeleton
+				}
+				at := func(i int) *kit.CoverItem {
+					res := q.Get()
+					if !res.HasData {
+						return nil
+					}
+					t := l.videoTile(res.Data, i, l.canPlayVideo())
+					return &t
+				}
+				l.restrictedList(func(restricted bool) {
+					kit.CoverGrid(&pg.cover, count, at, kit.CoverGridOpts{
+						CoverOpts: kit.CoverOpts{
+							Label: i18n.T("Music videos in your library"), Min: 240, Video: true,
+							Art: l.env.Art, Motion: l.env.Motion, Restricted: restricted,
+							Menus: l.itemMenus(&pg.menus, &pg.cover.Sel),
+						},
+						Pane: pane,
+					})
+				})
+			}},
+		)
 	})
 }
 
@@ -166,7 +183,7 @@ func (l *library) videoTile(videos []services.MusicVideo, i int, canPlay bool) k
 	if canPlay {
 		item := kit.MusicVideoItem(v)
 		tile.Item = &item
-		tile.Play = &kit.CoverPlay{Label: v.Name, RunFrom: func(opener *ui.Handle) {
+		tile.Play = &kit.CoverPlay{Label: v.Name, RunFrom: func(opener ui.Element) {
 			l.env.Queue.PlayVideos([]services.MusicVideo{v}, 0, func() { l.env.Video.OpenFrom(opener) })
 		}}
 	}

@@ -91,7 +91,7 @@ func (s trayState) view() trayView {
 }
 
 // tray is Sona's icon in the menu bar (macOS) or the notification area
-// (libayatana-appindicator3 on Linux): transport, private listening, the
+// (a StatusNotifierItem on Linux): transport, private listening, the
 // windows and Quit. A primary click shows Sona where the desktop has one
 // (KDE, GNOME's double click), else opens the menu. It follows the
 // playback mirror, private listening, the mini player and the language.
@@ -152,6 +152,8 @@ func (a *App) newTray(icon []byte, template bool) *tray {
 		a.log.Warn("tray unavailable: closing the window quits", "err", err)
 		return nil
 	}
+	// The macOS status item is an image alone: VoiceOver names it so.
+	t.icon.SetAccessibilityLabel(windowTitle)
 	// A primary click shows Sona, as v0.2.0's did (KDE's click, GNOME's
 	// double click); macOS and Windows open the menu.
 	t.icon.OnClick(a.opts.Windows.ShowMain)

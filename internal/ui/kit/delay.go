@@ -7,9 +7,8 @@ import (
 )
 
 // The two waits of a view that follows what is typed and what loads for it.
-// Each asks for one frame, at the moment its wait ends (Context.After), and
-// nothing in between: the view is not built on a timer, and is built only
-// when something changes.
+// Each runs one timer, ending at the moment its wait is over, and nothing in
+// between: nothing is built on a clock, only what reads the result changes.
 
 const (
 	// TypingRest is how long typed text rests before a view acts on it: the
@@ -27,68 +26,89 @@ const (
 )
 
 // Debounce follows text that is being typed and settles on it once it has
-// rested for TypingRest. The zero value is ready; it keeps no timer, only the
-// time the text last changed.
+// rested for TypingRest. Make it where the text's view is made, with
+// NewDebounce.
 type Debounce struct {
-	started bool
-	settled string    // the text acted on
-	pending string    // the text last seen
-	due     time.Time // when pending has rested long enough
+	settled *ui.Signal[string]
+	cancel  func()
 }
 
-// Follow is called each frame the view is built with the text typed so far.
-// It returns the text that has rested, and whether this call is the one that
-// moved it: a view that writes the text somewhere (the URL) does so on that
-// call, once, and not each frame it differs from what it wrote. The first
-// call settles on the text it is given, and reports no change.
-func (d *Debounce) Follow(c *ui.Context, typed string) (text string, moved bool) {
-	if !d.started {
-		d.started, d.settled, d.pending = true, typed, typed
-		return typed, false
-	}
-	now := c.Now()
-	if typed != d.pending {
-		d.pending, d.due = typed, now.Add(TypingRest)
-	}
-	if d.settled == d.pending {
-		return d.settled, false
-	}
-	if now.Before(d.due) {
-		c.After(d.due.Sub(now))
-		return d.settled, false
-	}
-	d.settled = d.pending
-	return d.settled, true
+// NewDebounce follows typed, a function reading the text typed so far, and
+// settles on it once it has rested for TypingRest; a keystroke inside the
+// wait starts it again, and typing back to what is settled is no move. It
+// starts settled on the text it is given. moved, when not nil, runs once for
+// each move (not for the first text): a view that writes the text somewhere
+// (the URL) does so there, once, and not each time the text is read.
+func NewDebounce(typed func() string, moved func(text string)) *Debounce {
+	c := ui.Current()
+	d := &Debounce{settled: ui.NewSignal(ui.Untrack(typed))}
+	ui.Watch(typed, func(text, _ string) {
+		if d.cancel != nil {
+			d.cancel()
+			d.cancel = nil
+		}
+		if text == d.settled.Peek() {
+			return
+		}
+		d.cancel = c.After(TypingRest, func() {
+			d.cancel = nil
+			d.settled.Set(text)
+			if moved != nil {
+				moved(text)
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		if d.cancel != nil {
+			d.cancel()
+		}
+	})
+	return d
 }
+
+// Text is the text that has rested, followed.
+func (d *Debounce) Text() string { return d.settled.Get() }
 
 // SlowLoad holds a view's loading state back. The view keeps showing what it
-// has while a load replaces it, and draws the loading state only once the
+// has while a load replaces it, and shows the loading state only once the
 // load has lasted LoadingDelay: an answer that beats it is never seen
 // loading, and one that does not shows the state at once and keeps it until
 // the load ends, however many keystrokes ask for another query meanwhile.
-// The zero value is ready.
+// Make it with NewSlowLoad.
 type SlowLoad struct {
-	since time.Time // when the load now under way began; zero while there is none
+	shown  *ui.Signal[bool]
+	cancel func()
 }
 
-// Show is called each frame the view is built with whether a load is under
-// way, and reports whether the loading state shows. A load that goes on from
-// one call to the next keeps its clock, so the query that replaces a pending
-// one does not start the wait again, and a state that showed stays shown;
-// the call that sees the load end (loading false) resets it, so the next
-// load waits the delay again.
-func (s *SlowLoad) Show(c *ui.Context, loading bool) bool {
-	if !loading {
-		s.since = time.Time{}
-		return false
-	}
-	now := c.Now()
-	if s.since.IsZero() {
-		s.since = now
-	}
-	if left := LoadingDelay - now.Sub(s.since); left > 0 {
-		c.After(left)
-		return false
-	}
-	return true
+// NewSlowLoad follows loading, a function telling whether a load is under
+// way. A load that goes on keeps its clock, so the query that replaces a
+// pending one does not start the wait again, and a state that showed stays
+// shown; a load that ends takes the state with it, and the next waits the
+// delay again.
+func NewSlowLoad(loading func() bool) *SlowLoad {
+	c := ui.Current()
+	l := &SlowLoad{shown: ui.NewSignal(false)}
+	ui.Watch(loading, func(on, _ bool) {
+		if l.cancel != nil {
+			l.cancel()
+			l.cancel = nil
+		}
+		if !on {
+			l.shown.Set(false)
+			return
+		}
+		l.cancel = c.After(LoadingDelay, func() {
+			l.cancel = nil
+			l.shown.Set(true)
+		})
+	})
+	ui.OnCleanup(func() {
+		if l.cancel != nil {
+			l.cancel()
+		}
+	})
+	return l
 }
+
+// Showing reports whether the loading state shows, followed.
+func (l *SlowLoad) Showing() bool { return l.shown.Get() }

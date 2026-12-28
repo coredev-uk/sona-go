@@ -1,6 +1,7 @@
 package concerts
 
 import (
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -21,40 +22,37 @@ const (
 	dateWidth = 44
 )
 
-// text is a line of text in a type style and ink colour.
-func text(c *ui.Context, s, style, ink string) ui.Element {
-	return theme.Text(c, s, style).TextColor(theme.C(ink))
+// text is a line of text (a string, or a function, signal or memo of one) in
+// a type style and ink colour.
+func text[V ui.StringValue](v V, style, ink string) ui.Element {
+	return theme.Text(v, style).Style(mygostyle.TextColor(theme.C(ink)))
 }
 
 // figures is text in tabular figures.
-func figures(c *ui.Context, s, style, ink string) ui.Element {
-	return theme.Figures(c, s, style).TextColor(theme.C(ink))
+func figures(s, style, ink string) ui.Element {
+	return theme.Figures(s, style).Style(mygostyle.TextColor(theme.C(ink)))
 }
 
 // rule is the 1px line of a stub, the day's date on one side and its shows
 // on the other: h high, or as high as its row when h is 0.
-func rule(c *ui.Context, h float32) ui.Element {
-	e := ui.Box(c).Width(1).Shrink(0).Role(ui.RoleNone).Background(theme.C("line"))
+func rule(h float32) ui.Element {
+	e := ui.Box().Style(mygostyle.Width(1), mygostyle.NoShrink(true), mygostyle.Background(theme.C("line"))).Role(ui.RoleNone)
 	if h > 0 {
-		e.Height(h)
+		e.Style(mygostyle.Height(h))
 	}
 	return e
 }
 
 // dateBlock is the day on a shelf's row, which has no day heading above it:
 // the weekday over the day number and the month.
-func dateBlock(c *ui.Context, con services.Concert) ui.Element {
-	return ui.Column(c).Width(dateWidth).Shrink(0).Children(func() {
+func dateBlock(con services.Concert) ui.Element {
+	return ui.Column().Style(mygostyle.Width(dateWidth), mygostyle.NoShrink(true)).Children(func() {
 		f := factsOf(con)
-		figures(c, f.weekday, "meta", "ink-muted").SingleLine()
-		figures(c, f.date, "title", "ink").SingleLine()
-		figures(c, f.monthName, "meta", "ink-muted").SingleLine()
+		figures(f.weekday, "meta", "ink-muted").Style(mygostyle.SingleLine(true))
+		figures(f.date, "title", "ink").Style(mygostyle.SingleLine(true))
+		figures(f.monthName, "meta", "ink-muted").Style(mygostyle.SingleLine(true))
 	})
 }
-
-// menuShow draws a tickets menu once the list is built: its panel is an
-// overlay, which stays out of the agenda's focus group.
-type menuShow func(c *ui.Context)
 
 // rowOpts shape a concert row.
 type rowOpts struct {
@@ -73,9 +71,6 @@ type rowOpts struct {
 	// focus; nil rov leaves them as Tab stops.
 	rov *roving
 	row int
-	// menus collects tickets menus to show after the list; nil shows them
-	// in place.
-	menus *[]menuShow
 }
 
 // wide is the agenda's row: the start leads, and the distance sits by the
@@ -96,27 +91,24 @@ func open(env *module.Env, url string) {
 // ticketButton is the tickets control, its arrow after the label (the kit's
 // Button puts icons first): outlined on the agenda, where it is every row's
 // one action, a ghost button on a shelf.
-func ticketButton(c *ui.Context, label, a11y, icon string, outlined bool) ui.Element {
-	e := ui.ButtonBase(c).Height(32).Gap(6).PaddingX(12).Radius(theme.Current().Radius["md"]).Label(a11y)
-	bg := ui.Transparent
-	if e.Hovered() {
-		bg = theme.C("accent-soft")
-	}
-	e.Background(bg).TextColor(theme.C("ink"))
+func ticketButton(label, a11y, icon string, outlined bool) ui.Element {
+	e := ui.ButtonBase().Style(mygostyle.Height(32), mygostyle.Gap(6), mygostyle.Padding(0, 12, 0, 12), mygostyle.Radius(theme.Current().Radius["md"]),
+		mygostyle.TextColor(theme.C("ink")), mygostyle.Background(mygostyle.Transparent),
+		mygostyle.Hover(mygostyle.Background(theme.C("accent-soft")))).Label(a11y)
 	if outlined {
-		e.Border(1, theme.C("control-line"))
+		e.Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(theme.C("control-line")))
 	}
 	theme.Fade(e, "feedback")
 	e.Children(func() {
-		text(c, label, "label", "ink").SingleLine()
-		theme.Glyph(c, icon, 14, theme.GlyphOpts{Color: theme.C("ink"), Inherit: true})
+		text(label, "label", "ink").Style(mygostyle.SingleLine(true))
+		theme.Glyph(icon, 14, theme.GlyphOpts{Color: theme.C("ink"), Inherit: true})
 	})
 	return e
 }
 
 // tickets is the tickets control: one seller is a button, several a menu
 // of them, none nothing.
-func tickets(c *ui.Context, env *module.Env, con services.Concert, o rowOpts) {
+func tickets(env *module.Env, con services.Concert, o rowOpts) {
 	sellers := con.Tickets
 	if len(sellers) == 0 {
 		return
@@ -124,29 +116,29 @@ func tickets(c *ui.Context, env *module.Env, con services.Concert, o rowOpts) {
 	label := i18n.T("Get tickets")
 	if len(sellers) == 1 {
 		a11y := i18n.T("Get tickets for {lineup} from {seller}, opens in your browser", "lineup", con.Lineup, "seller", sellers[0].Vendor)
-		btn := ticketButton(c.Key("tickets"), label, a11y, "arrow-up-right", o.wide())
+		btn := ticketButton(label, a11y, "arrow-up-right", o.wide()).Key("tickets")
 		if o.rov != nil {
 			o.rov.stop(btn, o.row)
 		}
-		if btn.Clicked() {
+		btn.OnClick(func() {
 			open(env, sellers[0].URL)
-		}
+		})
 		return
 	}
 	a11y := i18n.T("Get tickets for {lineup}", "lineup", con.Lineup)
-	btn := ticketButton(c.Key("tickets"), label, a11y, "chevron-down", o.wide())
+	btn := ticketButton(label, a11y, "chevron-down", o.wide()).Key("tickets")
 	if o.rov != nil {
 		o.rov.stop(btn, o.row)
 	}
-	menu := ui.Local(btn, "menu", func() kit.Menu { return kit.Menu{} })
-	btn.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu).Expanded(menu.IsOpen())
-	if btn.Clicked() {
+	menu := &kit.Menu{}
+	btn.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu)
+	btn.OnClick(func() {
 		if menu.IsOpen() {
 			menu.Close()
 		} else {
 			menu.OpenFrom(btn.FocusVisible())
 		}
-	}
+	})
 	items := make([]kit.MenuItem, len(sellers))
 	for i, s := range sellers {
 		items[i] = kit.MenuItem{
@@ -154,29 +146,23 @@ func tickets(c *ui.Context, env *module.Env, con services.Concert, o rowOpts) {
 			Run: func() { open(env, s.URL) },
 		}
 	}
-	show := menuShow(func(c *ui.Context) {
-		menu.Show(c, kit.MenuOpts{ID: "tickets:" + con.ID, Label: a11y}, btn, items)
-	})
-	if o.menus != nil {
-		*o.menus = append(*o.menus, show)
-		return
-	}
-	show(c)
+	menu.Show(kit.MenuOpts{ID: "tickets:" + con.ID, Label: a11y}, btn, func() []kit.MenuItem { return items })
+	btn.Expanded(menu.IsOpen) // after Show, which makes what IsOpen follows
 }
 
 // lineupLink is the line-up as a link to the headliner's page when the page
 // exists, else plain text, in the type style named.
-func lineupLink(c *ui.Context, env *module.Env, con services.Concert, lead *services.ConcertArtist, title, style string, o rowOpts) {
+func lineupLink(env *module.Env, con services.Concert, lead *services.ConcertArtist, title, style string, o rowOpts) {
 	if lead != nil && lead.ID != "" && env.Routed("/artist/"+lead.ID) {
 		t := theme.Current().Type[style]
-		link := ui.Link(c.Key("name"), title, "/artist/"+lead.ID).FontSize(t.Size).FixedLineHeight(t.LineHeight).
-			FontWeight(int(t.Weight)).TextColor(theme.C("ink")).SingleLine().MinWidth(0)
+		link := ui.Link(title, "/artist/"+lead.ID).Key("name").Style(mygostyle.FontSize(t.Size), mygostyle.FixedLineHeight(t.LineHeight), mygostyle.FontWeight(mygostyle.Weight(
+			int(t.Weight))), mygostyle.TextColor(theme.C("ink")), mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 		if o.rov != nil {
 			o.rov.stop(link, o.row)
 		}
 		return
 	}
-	text(c, title, style, "ink").SingleLine().MinWidth(0)
+	text(title, style, "ink").Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 }
 
 // concertRow is one show. On the agenda it reads left to right as a
@@ -185,7 +171,7 @@ func lineupLink(c *ui.Context, env *module.Env, con services.Concert, lead *serv
 // tickets at the row's end. A shelf's row (o.date) puts its date and rule
 // first and its start and distance under the venue; an artist's own (o.artist)
 // leads with the venue.
-func concertRow(c *ui.Context, env *module.Env, con services.Concert, o rowOpts) {
+func concertRow(env *module.Env, con services.Concert, o rowOpts) {
 	var lead *services.ConcertArtist
 	if len(con.Artists) > 0 {
 		lead = &con.Artists[0]
@@ -207,97 +193,94 @@ func concertRow(c *ui.Context, env *module.Env, con services.Concert, o rowOpts)
 		}
 	}
 
-	row := ui.Row(c.Key(con.ID)).MinHeight(rowHeight).Gap(16).Padding(8, 8).AlignItems(ui.Center).
-		Radius(theme.Current().Radius["md"]).Role(ui.RoleListItem)
-	if row.Hovered() {
-		row.Background(theme.C("hover"))
-	}
+	row := ui.Row().Key(con.ID).Style(mygostyle.MinHeight(rowHeight), mygostyle.Gap(16), mygostyle.Padding(8, 8), mygostyle.Align(mygostyle.Center), mygostyle.Radius(theme.Current().Radius["md"]),
+		mygostyle.Hover(mygostyle.Background(theme.C("hover")))).Role(ui.RoleListItem)
 	row.Children(func() {
 		switch {
 		case wide:
-			text(c.Key("time"), f.clock, "label", "ink").Width(timeWidth).Shrink(0)
+			text(f.clock, "label", "ink").Style(mygostyle.Width(timeWidth), mygostyle.NoShrink(true))
 		case o.date:
-			dateBlock(c.Key("date"), con)
-			rule(c.Key("rule"), 48)
+			dateBlock(con)
+			rule(48)
 		}
 		if !o.artist {
 			art := ""
 			if lead != nil {
 				art = lead.Art.Medium
 			}
-			kit.Artwork(c.Key("art"), env.Art, art, portrait, kit.ArtOpts{Round: true, Edge: true})
+			kit.Artwork(env.Art, art, portrait, kit.ArtOpts{Round: true, Edge: true}).Key("art")
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0)).Children(func() {
 			if o.artist {
-				text(c, title, "label", "ink").SingleLine().MinWidth(0)
+				text(title, "label", "ink").Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 			} else if wide {
-				lineupLink(c, env, con, lead, title, "heading", o)
+				lineupLink(env, con, lead, title, "heading", o)
 			} else {
-				lineupLink(c, env, con, lead, title, "label", o)
+				lineupLink(env, con, lead, title, "label", o)
 			}
 			switch {
 			case wide:
-				ui.Row(c).MinWidth(0).Gap(8).Children(func() {
+				ui.Row().Style(mygostyle.MinWidth(0), mygostyle.Gap(8)).Children(func() {
 					if place != "" {
-						text(c, place, "secondary", "ink-muted").SingleLine().MinWidth(0)
+						text(place, "secondary", "ink-muted").Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 					}
 					if f.away != "" {
-						text(c, f.away, "meta", "ink-faint").SingleLine().Shrink(0).Margin(1, 0, 0, 0)
+						text(f.away, "meta", "ink-faint").Style(mygostyle.SingleLine(true), mygostyle.NoShrink(true), mygostyle.Margin(1, 0, 0, 0))
 					}
 				})
 				if con.YourArtist {
-					text(c, i18n.T("Your artist"), "meta", "ink-muted").SingleLine()
+					text(i18n.T("Your artist"), "meta", "ink-muted").Style(mygostyle.SingleLine(true))
 				}
 			default:
 				if place != "" {
-					text(c, place, "secondary", "ink-muted").SingleLine().MinWidth(0)
+					text(place, "secondary", "ink-muted").Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				}
 				if others != "" {
-					text(c, others, "secondary", "ink-muted").SingleLine().MinWidth(0)
+					text(others, "secondary", "ink-muted").Style(mygostyle.SingleLine(true), mygostyle.MinWidth(0))
 				}
 				meta := f.clock
 				if f.away != "" {
 					meta += " · " + f.away
 				}
-				ui.Row(c).MinWidth(0).Gap(4).Children(func() {
-					text(c, meta, "meta", "ink-faint").SingleLine()
+				ui.Row().Style(mygostyle.MinWidth(0), mygostyle.Gap(4)).Children(func() {
+					text(meta, "meta", "ink-faint").Style(mygostyle.SingleLine(true))
 					if con.YourArtist {
 						if meta != "" {
-							text(c, "·", "meta", "ink-faint").SingleLine()
+							text("·", "meta", "ink-faint").Style(mygostyle.SingleLine(true))
 						}
-						text(c, i18n.T("Your artist"), "meta", "ink-muted").SingleLine()
+						text(i18n.T("Your artist"), "meta", "ink-muted").Style(mygostyle.SingleLine(true))
 					}
 				})
 			}
 		})
-		tickets(c, env, con, o)
+		tickets(env, con, o)
 	})
 }
 
 // skeleton is the agenda's frame while it loads: a month heading, then days
 // with their date column, rule and rows at their real height, the first
 // holding two shows. A shelf has no days: see shelfSkeleton.
-func skeleton(c *ui.Context) ui.Element {
-	e := ui.Column(c.Key("skeleton")).Role(ui.RoleStatus).Label(i18n.T("Loading"))
+func skeleton() ui.Element {
+	e := ui.Column().Key("skeleton").Role(ui.RoleStatus).Label(i18n.T("Loading"))
 	e.Children(func() {
-		kit.Skeleton(c.Key("month"), 168, 24).Margin(0, 0, 12, 0)
+		kit.Skeleton(168, 24).Style(mygostyle.Margin(0, 0, 12, 0))
 		for i, shows := range []int{2, 1, 2} {
-			ui.Row(c.Key(i)).FillWidth().AlignItems(ui.Stretch).Padding(4, 0).Children(func() {
-				ui.Column(c.Key("date")).Width(stubWidth).Shrink(0).Padding(10, 0, 0, 0).Gap(4).Children(func() {
-					kit.Skeleton(c.Key("weekday"), 28, 12)
-					kit.Skeleton(c.Key("day"), 40, 36)
+			ui.Row().Key(i).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Stretch), mygostyle.Padding(4, 0)).Children(func() {
+				ui.Column().Key("date").Style(mygostyle.Width(stubWidth), mygostyle.NoShrink(true), mygostyle.Padding(10, 0, 0, 0), mygostyle.Gap(4)).Children(func() {
+					kit.Skeleton(28, 12)
+					kit.Skeleton(40, 36)
 				})
-				rule(c.Key("rule"), 0)
-				ui.Column(c.Key("rows")).Grow(1).MinWidth(0).Margin(0, 0, 0, 8).Children(func() {
+				rule(0)
+				ui.Column().Key("rows").Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Margin(0, 0, 0, 8)).Children(func() {
 					for j := range shows {
-						ui.Row(c.Key(j)).MinHeight(rowHeight).Gap(16).Padding(8, 8).AlignItems(ui.Center).Children(func() {
-							kit.Skeleton(c.Key("time"), 56, 14).Margin(0, 24, 0, 0)
-							kit.Skeleton(c.Key("art"), portrait, portrait).Radius(portrait / 2)
-							ui.Column(c).Grow(1).Gap(8).Children(func() {
-								kit.Skeleton(c.Key("a"), 200, 16)
-								kit.Skeleton(c.Key("b"), 140, 12)
+						ui.Row().Key(j).Style(mygostyle.MinHeight(rowHeight), mygostyle.Gap(16), mygostyle.Padding(8, 8), mygostyle.Align(mygostyle.Center)).Children(func() {
+							kit.Skeleton(56, 14).Style(mygostyle.Margin(0, 24, 0, 0))
+							kit.Skeleton(portrait, portrait).Style(mygostyle.Radius(portrait / 2))
+							ui.Column().Style(mygostyle.Grow(1), mygostyle.Gap(8)).Children(func() {
+								kit.Skeleton(200, 16)
+								kit.Skeleton(140, 12)
 							})
-							kit.Skeleton(c.Key("btn"), 112, 32)
+							kit.Skeleton(112, 32)
 						})
 					}
 				})
@@ -308,19 +291,19 @@ func skeleton(c *ui.Context) ui.Element {
 }
 
 // shelfSkeleton is a shelf's rows while they load.
-func shelfSkeleton(c *ui.Context, rows int) ui.Element {
-	e := ui.Column(c.Key("skeleton")).Role(ui.RoleStatus).Label(i18n.T("Loading"))
+func shelfSkeleton(rows int) ui.Element {
+	e := ui.Column().Key("skeleton").Role(ui.RoleStatus).Label(i18n.T("Loading"))
 	e.Children(func() {
 		for i := range rows {
-			ui.Row(c.Key(i)).MinHeight(rowHeight).Gap(16).Padding(8, 8).AlignItems(ui.Center).Children(func() {
-				kit.Skeleton(c.Key("date"), dateWidth, 40)
-				rule(c.Key("rule"), 48)
-				kit.Skeleton(c.Key("art"), portrait, portrait).Radius(portrait / 2)
-				ui.Column(c).Grow(1).Gap(8).Children(func() {
-					kit.Skeleton(c.Key("a"), 200, 14)
-					kit.Skeleton(c.Key("b"), 140, 12)
+			ui.Row().Key(i).Style(mygostyle.MinHeight(rowHeight), mygostyle.Gap(16), mygostyle.Padding(8, 8), mygostyle.Align(mygostyle.Center)).Children(func() {
+				kit.Skeleton(dateWidth, 40)
+				rule(48)
+				kit.Skeleton(portrait, portrait).Style(mygostyle.Radius(portrait / 2))
+				ui.Column().Style(mygostyle.Grow(1), mygostyle.Gap(8)).Children(func() {
+					kit.Skeleton(200, 14)
+					kit.Skeleton(140, 12)
 				})
-				kit.Skeleton(c.Key("btn"), 80, 32)
+				kit.Skeleton(80, 32)
 			})
 		}
 	})

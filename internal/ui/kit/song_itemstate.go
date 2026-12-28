@@ -102,7 +102,10 @@ type statePending struct {
 // library-actions.ts): states load in batches (every load within a frame
 // is one LibraryService.States call), changes show at once and are put
 // back when they fail, and a toast says what failed. One per feature
-// factory; Use, the buttons and the commands run on the main thread.
+// factory; Use, the buttons and the commands run on the main thread. The
+// states live in the query cache, so what reads Use (or Query, InLibrary)
+// inside a binding, a memo or a Show follows them: a change, an event of Go's
+// and an answer all show where the item is shown.
 type ItemStates struct {
 	q   *store.Client
 	api ItemStateService
@@ -117,6 +120,8 @@ type ItemStates struct {
 	// the query cache (store.Set) happen under mu too, so a late answer can
 	// never land after a newer write.
 	last map[string]knownState
+	// armed is the items whose state is asked again when it turns stale.
+	armed map[string]bool
 }
 
 // knownState is a state, when it was learnt from Go (or written by a change)
@@ -132,7 +137,7 @@ type knownState struct {
 // The Poster is the caller's (Env.Post); store.Set asks for the frames
 // itself, so it is not kept.
 func NewItemStates(q *store.Client, _ store.Poster, api ItemStateService) *ItemStates {
-	return &ItemStates{q: q, api: api, now: time.Now, last: map[string]knownState{}}
+	return &ItemStates{q: q, api: api, now: time.Now, last: map[string]knownState{}, armed: map[string]bool{}}
 }
 
 // load asks for one state, batched with every other made soon.
@@ -267,23 +272,37 @@ func (s *ItemStates) forget(kind, id string) {
 }
 
 // adopt notes a state the query cache holds that this layer did not fetch
-// (an event's payload, Set elsewhere): it is fresh now. It reports whether
-// the state we know is older than stateStale, which the caller refetches;
-// asking again waits another stateStale.
-func (s *ItemStates) adopt(kind, itemID string, st services.ItemState) (stale bool) {
+// (an event's payload, Set elsewhere): it is fresh now, and Load answers
+// with it.
+func (s *ItemStates) adopt(kind, itemID string, st services.ItemState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := stateID(kind, itemID)
-	k, ok := s.last[id]
-	if !ok || k.st != st || k.at.IsZero() {
+	if k, ok := s.last[id]; !ok || k.st != st || k.at.IsZero() {
 		s.last[id] = knownState{st, s.now(), k.gen}
-		return false
 	}
-	if s.now().Sub(k.at) >= stateStale {
-		s.last[id] = knownState{st, s.now(), k.gen} // one refetch per stale time
-		return true
+}
+
+// refreshLater has the state asked again once it turns stale (v0.2.0's
+// STALE_MS), even while the item stays on screen: a view runs once and reads
+// the state when it changes, so nothing would ask again. The refetch
+// happens only for a state a view still reads (Invalidate leaves the others
+// to the next read); its answer wakes the reader, which arms the next one.
+func (s *ItemStates) refreshLater(kind, itemID string) {
+	id := stateID(kind, itemID)
+	s.mu.Lock()
+	if s.armed[id] {
+		s.mu.Unlock()
+		return
 	}
-	return false
+	s.armed[id] = true
+	s.mu.Unlock()
+	time.AfterFunc(stateStale, func() {
+		s.mu.Lock()
+		delete(s.armed, id)
+		s.mu.Unlock()
+		s.q.Invalidate(StateKey(kind, itemID))
+	})
 }
 
 // StateOfArtist and StateOfPlaylist are the StateItem of those DTOs.
@@ -318,7 +337,8 @@ func (s *ItemStates) Load(ctx context.Context, kind string, it StateItem) (servi
 }
 
 // Use is an item's library state and rating; no data while it loads, and
-// never loaded for an item without an ID.
+// never loaded for an item without an ID. It is followed: read it in a
+// binding, a memo or a Show (Query keeps it in a memo), never in a handler.
 func (s *ItemStates) Use(kind string, it StateItem) store.Result[services.ItemState] {
 	if it.ID == "" {
 		return store.Result[services.ItemState]{}
@@ -333,12 +353,19 @@ func (s *ItemStates) Use(kind string, it StateItem) store.Result[services.ItemSt
 		}
 		return st, err
 	}, store.Options{Stale: stateStale})
-	// A state stays fresh for stateStale (v0.2.0's STALE_MS) even while it is
-	// on screen: after that it is asked again, once.
-	if r.HasData && !r.Fetching && s.adopt(kind, it.ID, r.Data) {
-		s.q.Invalidate(key)
+	if r.HasData {
+		s.adopt(kind, it.ID, r.Data)
+		if !r.Fetching {
+			s.refreshLater(kind, it.ID)
+		}
 	}
 	return r
+}
+
+// Query is Use kept in a memo, made where it is called (a component's body, a
+// Show branch, a For row): what reads the memo follows the state.
+func (s *ItemStates) Query(kind string, it StateItem) *ui.Memo[store.Result[services.ItemState]] {
+	return ui.NewMemoFunc(func() store.Result[services.ItemState] { return s.Use(kind, it) }, nil)
 }
 
 // failed toasts what failed and why.
@@ -606,8 +633,8 @@ func (s *ItemStates) RemoveMany(items []KindedItem, what string) {
 // LibraryButton is the header's library control of an item: Add, or "In
 // library" which asks to delete (v0.2.0's LibraryButton over useItemState).
 // addLabel replaces "Add" ("Pre-add").
-func (s *ItemStates) LibraryButton(c *ui.Context, kind string, it StateItem, name, addLabel string) {
-	s.LibraryButtonWith(c, kind, it, name, LibraryOpts{AddLabel: addLabel})
+func (s *ItemStates) LibraryButton(kind string, it StateItem, name, addLabel string) {
+	s.LibraryButtonWith(kind, it, name, LibraryOpts{AddLabel: addLabel})
 }
 
 // InLibrary reports whether an item is in the library: its batched state, or
@@ -621,24 +648,35 @@ func (s *ItemStates) InLibrary(kind string, it StateItem) bool {
 
 // LibraryButtonWith is LibraryButton with the look of its labels and its
 // weight in o (AddLabel, DoneLabel, Lead); the item's state fills in the rest.
-func (s *ItemStates) LibraryButtonWith(c *ui.Context, kind string, it StateItem, name string, o LibraryOpts) {
-	st := s.Use(kind, it)
-	in := it.Source == services.SourceLibrary
-	if st.HasData {
-		in = st.Data.InLibrary
+// The button is made once and follows the item's state.
+func (s *ItemStates) LibraryButtonWith(kind string, it StateItem, name string, o LibraryOpts) {
+	q := s.Query(kind, it)
+	o.Name, o.Playlist = name, kind == StatePlaylists
+	o.InLibrary = func() bool {
+		if st := q.Get(); st.HasData {
+			return st.Data.InLibrary
+		}
+		return it.Source == services.SourceLibrary
 	}
-	o.Name, o.InLibrary, o.Pending, o.Playlist = name, in, !st.HasData, kind == StatePlaylists
-	switch LibraryButton(c, o) {
-	case LibraryAdd:
-		s.Add(kind, it, name)
-	case LibraryRemove:
-		s.Remove(kind, it, name)
-	}
+	o.Pending = func() bool { return !q.Get().HasData }
+	LibraryButton(o, func(a LibraryAction) {
+		switch a {
+		case LibraryAdd:
+			s.Add(kind, it, name)
+		case LibraryRemove:
+			s.Remove(kind, it, name)
+		}
+	})
 }
 
 // RatingButtons is the header's Favourite and Suggest Less of an item
-// (v0.2.0's RatingButtons over useItemState).
-func (s *ItemStates) RatingButtons(c *ui.Context, kind string, it StateItem, name string) {
-	st := s.Use(kind, it)
-	s.Rate(kind, it, name, RatingButtons(c, RatingOpts{Name: name, Rating: st.Data.Rating, Pending: !st.HasData}))
+// (v0.2.0's RatingButtons over useItemState), made once; they follow the
+// item's state.
+func (s *ItemStates) RatingButtons(kind string, it StateItem, name string) {
+	q := s.Query(kind, it)
+	RatingButtons(RatingOpts{
+		Name:    name,
+		Rating:  func() int { return q.Get().Data.Rating },
+		Pending: func() bool { return !q.Get().HasData },
+	}, func(a RatingAction) { s.Rate(kind, it, name, a) })
 }

@@ -18,8 +18,8 @@ import (
 func pageWithButton(*module.Env) module.Module {
 	return module.Module{
 		ID: "behind",
-		Routes: []module.Route{{Pattern: "/", Build: func(c *ui.Context, _ *ui.Route) {
-			kit.Button(c.Key("go"), "Page button", kit.ButtonOpts{})
+		Routes: []module.Route{{Pattern: "/", Build: func(_ *ui.Route) {
+			kit.Button("Page button", kit.ButtonOpts{})
 		}}},
 		Nav: []module.NavItem{{Section: module.NavPrimary, Label: func() string { return "Home" }, Icon: "music", To: "/", Order: 1}},
 	}
@@ -31,7 +31,7 @@ func pageWithButton(*module.Env) module.Module {
 func TestTabInTheNowPlayingRoomNeverReachesThePageBehind(t *testing.T) {
 	h := uitest.New(t)
 	a := newApp(Options{Core: h.Core, Bus: h.Bus, Art: h.Art, Now: h.Clock.Now, Poster: h.Main.Post}, []module.Factory{pageWithButton, player.New})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	tt := h.Tester(t, a.view, 1132, 800)
 

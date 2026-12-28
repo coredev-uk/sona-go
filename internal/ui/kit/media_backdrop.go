@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -38,11 +39,12 @@ const (
 type BackdropOpts struct {
 	// Src is the pre-blurred tiny JPEG of the cover (the DTO's backdrop
 	// URL, "/art/<key>/backdrop.jpg"): the artwork cache makes it in Go,
-	// the UI never blurs.
-	Src string
+	// the UI never blurs. A string, or a function, signal or memo of one: a
+	// new source fades in over the last.
+	Src any
 	// Color is the cover's dominant colour ("#rrggbb"), drawn at once while
-	// the image decodes.
-	Color string
+	// the image decodes. A string, or a function, signal or memo of one.
+	Color any
 	// Tone is the scrim's token: ToneSurface or ToneGround.
 	Tone BackdropTone
 	// Scrim is the scrim's opacity where it is not the theme's
@@ -118,9 +120,17 @@ const backdropZoom = 1.1
 // backdropFade is how long a new image takes to fade in over the last.
 const backdropFade = 300 * time.Millisecond
 
+// backdropState is what a Backdrop's paint draws: the image shown, and the one
+// it fades over. The main thread's: effects write it and the paint reads it.
 type backdropState struct {
 	cur, prev *cover // the image shown, and the one it fades over
-	gen       int    // counts the images shown: each fades in from nothing
+	// look is what the paint needs of the theme and the options, read again
+	// when the look or the colour change.
+	hasColour bool
+	colour    style.Color
+	scrim     style.Color
+	lighter   bool
+	reduced   bool // Reduce effects: the wash is not drawn
 }
 
 // Backdrop is a box whose background is a wash of the cover behind children:
@@ -131,62 +141,111 @@ type backdropState struct {
 // so text keeps 4.5:1 over any cover. Size and place the returned element as
 // any box; what it holds draws over the wash.
 //
-// A new source is decoded before it replaces the last, so a track change
-// never flashes an empty frame, and fades in over it. With neither image nor
-// colour it draws nothing. Reduce effects hides the wash entirely. It is
-// decoration: no role, no input.
+// o.Src and o.Color are strings or functions, signals or memos of one, and
+// follow: a new source is decoded before it replaces the last, so a track
+// change never flashes an empty frame, and fades in over it. With neither
+// image nor colour it draws nothing. Reduce effects hides the wash entirely.
+// It is decoration: no role, no input.
 //
 // The wash's pose is its own paint's: Drift moves it slowly and Beat moves it
 // with the music (see BackdropOpts). Both only change where the picture is
 // drawn, under the same scrim, and neither builds or lays out the view.
-func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.Element {
-	box := ui.Box(c)
-	finish := func() ui.Element {
-		if children != nil {
-			box.Children(children)
-		}
-		return box
-	}
-	if theme.ReduceEffects() {
-		return finish()
-	}
-	st := ui.Local(box, "backdrop", func() backdropState { return backdropState{} })
-	cv := l.backdrop(c, o.Src)
-	switch {
-	case o.Src == "":
-		st.cur, st.prev = nil, nil
-	case cv != nil && cv.bitmap() != nil && cv != st.cur:
-		st.prev, st.cur = st.cur, cv
-		st.gen++
-	}
-	fade := float32(1)
-	if st.cur != nil {
-		fade = box.Keyframes(st.gen, []ui.Keyframe{{At: 0, Value: 0}, {At: backdropFade, Value: 1, Ease: theme.Current().Motion["backdrop"].Ease}})
-		if fade >= 1 {
-			st.prev = nil
-		}
-	}
-	colour, hasColour := ParseHex(o.Color)
-	if st.cur == nil && !hasColour {
-		return finish()
-	}
+func Backdrop(l *ArtLoader, o BackdropOpts, children func()) ui.Element {
+	c := ui.Current()
+	box := ui.Box()
+	var st backdropState
+	srcOf, colourOf := getter[string](o.Src), getter[string](o.Color)
 	tone := "surface"
 	if o.Tone == ToneGround {
 		tone = "ground"
 	}
-	scrimAlpha := theme.Current().Scalar["backdrop-scrim"]
-	if o.Scrim > 0 {
-		scrimAlpha = o.Scrim
+
+	// The theme and the colour, as the paint needs them. The effect runs again
+	// after any theme.Scope around the Backdrop closed, so it keeps its scopes.
+	ui.Effect(theme.Keep(func() {
+		look := theme.CurrentLook()
+		st.reduced = look.ReduceEffects
+		st.colour, st.hasColour = ParseHex(colourOf())
+		alpha := theme.Current().Scalar["backdrop-scrim"]
+		if o.Scrim > 0 {
+			alpha = o.Scrim
+		}
+		st.scrim = theme.C(tone).Alpha(alpha)
+		// The beat's second drawing is lighter where the scrim is dark and
+		// deeper where it is light: towards the cover the contrast floor is
+		// worked out against, white under a dark scrim and black under a light.
+		st.lighter = glowing(theme.C(tone))
+		box.Repaint()
+	}))
+
+	// The cover asked for, and held while the source is.
+	pending := ui.NewSignal[*cover](nil)
+	ui.Watch(func() string {
+		if theme.CurrentLook().ReduceEffects {
+			return ""
+		}
+		return srcOf()
+	}, func(src, _ string) {
+		cv := l.backdrop(src)
+		if cv == nil {
+			st.cur, st.prev = nil, nil
+			box.Repaint()
+		} else {
+			l.hold(cv, c)
+			ui.OnCleanup(func() { l.release(cv, c) })
+		}
+		pending.Set(cv)
+	})
+
+	// The image shown: a cover replaces the last once it has decoded, and
+	// fades in from nothing over it.
+	fade := ui.NewAnimated(1, ui.Animation{})
+	ui.Watch(func() *cover {
+		cv := pending.Get()
+		if cv == nil {
+			return nil
+		}
+		cv.ver.Track()
+		if cv.bitmap() == nil {
+			return nil
+		}
+		return cv
+	}, func(cv, _ *cover) {
+		if cv == nil || cv == st.cur {
+			return
+		}
+		l.hold(cv, c)
+		ui.OnCleanup(func() { l.release(cv, c) })
+		st.prev, st.cur = st.cur, cv
+		fade.Jump(0) // each image fades in from nothing, Play goes on from where the value stands
+		fade.Play([]ui.Keyframe{{At: 0, Value: 0}, {At: backdropFade, Value: 1, Ease: theme.Current().Motion["backdrop"].Ease}})
+		box.Repaint()
+	})
+	ui.Effect(func() {
+		fade.Get()
+		box.Repaint()
+	})
+
+	drift, beat := o.Drift, o.Beat
+	if beat != nil {
+		// The wash paints itself alone, asking for frames by what it hears: it
+		// looks again when the policy changes (MotionPolicy.HeardChanged).
+		ui.Effect(func() {
+			beat.follow()
+			box.Repaint()
+		})
 	}
-	scrim := theme.C(tone).Alpha(scrimAlpha)
-	cur, prev, drift, beat := st.cur, st.prev, o.Drift, o.Beat
-	// The beat's second drawing is lighter where the scrim is dark and
-	// deeper where it is light: towards the cover the contrast floor is
-	// worked out against, white under a dark scrim and black under a light.
-	lighter := glowing(theme.C(tone))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		if hasColour {
-			p.Fill(r, colour, 0)
+		if st.reduced || (st.cur == nil && !st.hasColour) {
+			return
+		}
+		shown := fade.Peek()
+		if shown >= 1 {
+			st.prev = nil
+		}
+		cur, prev := st.cur, st.prev
+		if st.hasColour {
+			p.Fill(r, st.colour, 0)
 		}
 		img := r
 		var glow float32
@@ -195,7 +254,7 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 			if drift != nil {
 				var next time.Duration
 				s, dx, dy, next = drift.at(p.Now(), r, p.Scale())
-				p.After(next)
+				p.RepaintAfter(next)
 			}
 			if beat != nil && (cur != nil || prev != nil) {
 				e := beat.followBeat(p)
@@ -212,17 +271,20 @@ func Backdrop(c *ui.Context, l *ArtLoader, o BackdropOpts, children func()) ui.E
 				drawBackdropImage(p, img, prev, 1)
 			}
 			if cur != nil {
-				drawBackdropImage(p, img, cur, fade)
+				drawBackdropImage(p, img, cur, shown)
 				if glow >= 1.0/255 {
-					if gb := cur.pulse(lighter); gb != nil {
-						drawBackdropBitmap(p, img, gb, glow*fade)
+					if gb := cur.pulse(st.lighter); gb != nil {
+						drawBackdropBitmap(p, img, gb, glow*shown)
 					}
 				}
 			}
 		})
-		p.Fill(r, scrim, 0)
+		p.Fill(r, st.scrim, 0)
 	})
-	return finish()
+	if children != nil {
+		box.Children(children)
+	}
+	return box
 }
 
 // drawBackdropImage draws the cover's bitmap over r at backdropZoom, filling
@@ -258,9 +320,9 @@ func drawBackdropBitmap(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, a float32) {
 		X: r.X - r.W*(backdropZoom-1)/2, Y: r.Y - r.H*(backdropZoom-1)/2,
 		W: r.W * backdropZoom, H: r.H * backdropZoom,
 	}
-	var tint ui.Color
+	var tint style.Color
 	if a < 1 {
-		tint = ui.Color{R: 255, G: 255, B: 255, A: max(1, uint8(a*255+0.5))}
+		tint = style.RGBA(255, 255, 255, a)
 	}
 	p.ImageRegion(bmp, src, dst, ui.ImageOptions{Tint: tint})
 }
@@ -268,16 +330,18 @@ func drawBackdropBitmap(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, a float32) {
 // Wash is what a Backdrop of some options shows, as colours can be read from
 // it: the cover's colour under the scrim.
 type Wash struct {
-	base   ui.Color    // the tone's own colour, where the Backdrop draws nothing
-	under  ui.Color    // the colour behind the image, when there is one
+	base   style.Color // the tone's own colour, where the Backdrop draws nothing
+	under  style.Color // the colour behind the image, when there is one
 	hasCol bool        // under is set
 	tiny   image.Image // the image's pixels, once decoded
 	scrim  float32
 }
 
-// WashOf is the Wash of a Backdrop with o: build it with the view (it asks
-// the loader for the backdrop) and read it anywhere. What fades into the
-// wash (a sheet of text, say) fades to its colour, so the edge does not show.
+// WashOf is the Wash of a Backdrop with o: it asks the loader for the backdrop
+// and reads the options as they are now. Read in a binding it is followed: it
+// runs again when o's source or colour change and when the backdrop arrives.
+// What fades into the wash (a sheet of text, say) fades to its colour, so the
+// edge does not show.
 func (l *ArtLoader) WashOf(o BackdropOpts) Wash {
 	tone := "surface"
 	if o.Tone == ToneGround {
@@ -290,11 +354,14 @@ func (l *ArtLoader) WashOf(o BackdropOpts) Wash {
 	if theme.ReduceEffects() {
 		return w // the Backdrop draws nothing
 	}
-	if c, ok := ParseHex(o.Color); ok {
+	if c, ok := ParseHex(getter[string](o.Color)()); ok {
 		w.under, w.hasCol = c, true
 	}
-	if cv := l.backdrop(nil, o.Src); cv != nil && cv.state == coverReady {
-		w.tiny = cv.tiny
+	if cv := l.backdrop(getter[string](o.Src)()); cv != nil {
+		cv.ver.Track()
+		if cv.state == coverReady {
+			w.tiny = cv.tiny
+		}
 	}
 	return w
 }
@@ -302,12 +369,12 @@ func (l *ArtLoader) WashOf(o BackdropOpts) Wash {
 // At is the colour the Backdrop shows at (x, y) when laid over box (both in
 // window DIPs): the image under the scrim as it draws it, the tone's own
 // colour where it draws nothing (no image or colour yet, or reduce effects).
-func (w Wash) At(box ui.Rect, x, y float32) ui.Color { return w.AtGlow(box, x, y, 0) }
+func (w Wash) At(box ui.Rect, x, y float32) style.Color { return w.AtGlow(box, x, y, 0) }
 
 // AtGlow is At for a wash whose beat has its second drawing at opacity glow
 // (MotionPolicy.BeatGlow): what is painted to match the wash follows it, so
 // that its edge does not show while the wash breathes.
-func (w Wash) AtGlow(box ui.Rect, x, y, glow float32) ui.Color {
+func (w Wash) AtGlow(box ui.Rect, x, y, glow float32) style.Color {
 	under := w.under
 	switch {
 	case w.tiny != nil && box.W > 0 && box.H > 0:
@@ -318,23 +385,23 @@ func (w Wash) AtGlow(box ui.Rect, x, y, glow float32) ui.Color {
 				f := float64(c) / 255
 				return uint8((f+(pulseOf(f, lighter)-f)*float64(glow))*255 + 0.5)
 			}
-			under = ui.Color{R: mix(under.R), G: mix(under.G), B: mix(under.B), A: 255}
+			under = style.RGB(mix(under.R), mix(under.G), mix(under.B))
 		}
 	case !w.hasCol:
 		return w.base
 	}
 	mix := func(over, under uint8) uint8 { return uint8(w.scrim*float32(over) + (1-w.scrim)*float32(under) + 0.5) }
-	return ui.Color{R: mix(w.base.R, under.R), G: mix(w.base.G, under.G), B: mix(w.base.B, under.B), A: 255}
+	return style.RGB(mix(w.base.R, under.R), mix(w.base.G, under.G), mix(w.base.B, under.B))
 }
 
 // sampleBackdrop is the picture's colour at (x, y) of box when drawn as
 // drawBackdropImage draws it: filling box, cropped to its shape, at
 // backdropZoom, sampled bilinearly as the GPU does.
-func sampleBackdrop(img image.Image, box ui.Rect, x, y float32) ui.Color {
+func sampleBackdrop(img image.Image, box ui.Rect, x, y float32) style.Color {
 	b := img.Bounds()
 	w, h := float32(b.Dx()), float32(b.Dy())
 	if w == 0 || h == 0 {
-		return ui.Color{}
+		return style.Color{}
 	}
 	src := ui.Rect{W: w, H: h}
 	if bw, bh := w/h, box.W/box.H; bw > bh {
@@ -363,5 +430,5 @@ func sampleBackdrop(img image.Image, box ui.Rect, x, y float32) ui.Color {
 		bot := c01[i]*(1-fx) + c11[i]*fx
 		out[i] = uint8(top*(1-fy) + bot*fy + 0.5)
 	}
-	return ui.Color{R: out[0], G: out[1], B: out[2], A: 255}
+	return style.RGB(out[0], out[1], out[2])
 }

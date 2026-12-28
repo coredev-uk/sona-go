@@ -115,6 +115,9 @@ func (s *sidebar) ownLevel(id string) (folderID string, list []*services.TreePla
 		}
 		return false
 	}
+	if s.derived == nil {
+		return "", nil, 0, false
+	}
 	ok = find(s.derived.lists.Own, "")
 	return folderID, list, at, ok
 }
@@ -137,6 +140,9 @@ func (s *sidebar) folderNode(id string) *treeNode {
 		}
 		return nil
 	}
+	if s.derived == nil {
+		return nil
+	}
 	return find(s.derived.lists.Own)
 }
 
@@ -144,6 +150,9 @@ func (s *sidebar) folderNode(id string) *treeNode {
 // the top level), in order.
 func (s *sidebar) levelItems(folderID string) []*services.TreePlaylist {
 	if folderID == "" {
+		if s.derived == nil {
+			return nil
+		}
 		return itemsOf(s.derived.lists.Own)
 	}
 	if f := s.folderNode(folderID); f != nil {
@@ -166,14 +175,17 @@ func (s *sidebar) folderName(id string) string {
 // it is the last) a target. A drag that started on another sidebar row places
 // that playlist before or after this one, by where the pointer is on the row,
 // or, in the middle band of a row that takes songs, adds its songs, as a
-// drop of a playlist from anywhere else does. It reports whether a drag it
-// takes is over it and the zone the pointer is in.
-func (p *playlists) dropOnTreeRow(c *ui.Context, e ui.Element, item services.TreePlaylist, next string) (over bool, zone dropZone) {
+// drop of a playlist from anywhere else does. It returns readers of whether a
+// drag it takes is over it and of the zone the pointer is in.
+func (p *playlists) dropOnTreeRow(e ui.Element, item services.TreePlaylist, next string) (over func() bool, zone func() dropZone) {
 	pl := item.Playlist
 	id := "playlist:" + pl.ID
-	h := e.Bounds().H
-	if h == 0 {
-		h = theme.Current().Metric["nav-row"]
+	hint := p.side.hint
+	height := func() float32 {
+		if h := e.Bounds().H; h > 0 {
+			return h
+		}
+		return theme.Current().Metric["nav-row"]
 	}
 	canAdd := func(d *kit.DragPayload) bool {
 		return pl.CanEdit && addable(d) && !slices.ContainsFunc(d.Items, func(it kit.Item) bool { return isPlaylist(it, pl.ID) })
@@ -186,31 +198,30 @@ func (p *playlists) dropOnTreeRow(c *ui.Context, e ui.Element, item services.Tre
 			return canAdd(d)
 		},
 		Describe: func(d *kit.DragPayload) string {
-			if _, ok := draggedPlaylist(d); ok && p.side.hint.target == id {
-				switch p.side.hint.zone {
-				case zoneBefore:
-					return i18n.T("Move before “{name}”", "name", pl.Name)
-				case zoneAfter:
-					return i18n.T("Move after “{name}”", "name", pl.Name)
+			if h := hint.Peek(); h.target == id {
+				if _, ok := draggedPlaylist(d); ok {
+					switch h.zone {
+					case zoneBefore:
+						return i18n.T("Move before “{name}”", "name", pl.Name)
+					case zoneAfter:
+						return i18n.T("Move after “{name}”", "name", pl.Name)
+					}
 				}
 			}
 			return i18n.T("Add to “{name}”", "name", pl.Name)
 		},
 		Hover: func(d *kit.DragPayload, at *kit.DragPoint) {
-			hint := dropHint{}
+			h := dropHint{}
 			if at != nil {
-				hint = dropHint{id, zoneOnto}
+				h = dropHint{id, zoneOnto}
 				if _, ok := draggedPlaylist(d); ok {
-					hint.zone = zoneAt(at.LocalY, h, canAdd(d))
+					h.zone = zoneAt(at.LocalY, height(), canAdd(d))
 				}
 			}
-			if at == nil && p.side.hint.target != id {
+			if at == nil && hint.Peek().target != id {
 				return
 			}
-			if hint != p.side.hint {
-				p.side.hint = hint
-				c.Invalidate()
-			}
+			hint.Set(h)
 		},
 		Drop: func(d *kit.DragPayload, at kit.DragPoint) {
 			dragged, ok := draggedPlaylist(d)
@@ -218,7 +229,7 @@ func (p *playlists) dropOnTreeRow(c *ui.Context, e ui.Element, item services.Tre
 				p.addToPlaylistNow(pl.ID, pl.Name, playlistItems(d.Items), kit.DescribeItems(d.Items))
 				return
 			}
-			switch zoneAt(at.LocalY, h, canAdd(d)) {
+			switch zoneAt(at.LocalY, height(), canAdd(d)) {
 			case zoneBefore:
 				p.place(dragged, item.FolderID, pl.ID)
 			case zoneAfter:
@@ -230,15 +241,19 @@ func (p *playlists) dropOnTreeRow(c *ui.Context, e ui.Element, item services.Tre
 			}
 		},
 	})
-	if over && p.side.hint.target == id {
-		zone = p.side.hint.zone
+	zone = func() dropZone {
+		if h := hint.Get(); h.target == id {
+			return h.zone
+		}
+		return zoneOnto
 	}
 	return over, zone
 }
 
 // dropOnFolder makes e (the row of folder f) a target for a playlist dragged
-// from the sidebar: dropping it moves it into the folder.
-func (p *playlists) dropOnFolder(e ui.Element, f services.PlaylistFolder) bool {
+// from the sidebar: dropping it moves it into the folder. It returns a reader
+// of whether such a drag is over it.
+func (p *playlists) dropOnFolder(e ui.Element, f services.PlaylistFolder) func() bool {
 	return kit.DropOn(e, "folder:"+f.ID, kit.DropTarget{
 		Accepts: func(d *kit.DragPayload) bool { _, ok := draggedPlaylist(d); return ok },
 		Describe: func(d *kit.DragPayload) string {
@@ -346,8 +361,8 @@ func (p *playlists) place(pl services.Playlist, folderID, before string) {
 			return p.api.ReorderPlaylist(ctx, pl.ID, before)
 		},
 		func(ok bool) {
-			if ok {
-				p.side.said = said
+			if ok && p.side.ctx != nil {
+				p.side.ctx.Announce(said)
 			}
 		})
 }

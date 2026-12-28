@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -26,7 +27,7 @@ var updateControls = flag.Bool("update-controls", false, "rewrite internal/ui/ki
 // each image with testdata/golden/controls-<name>-<mode>.png (tolerance: a
 // pixel may differ by 6 per channel, 0.2% of pixels by more). setup may drive
 // the tester (open a popup, move the pointer) before the picture is taken.
-func controlsSheet(t *testing.T, name string, w, h int, build func(c *ui.Context), setup func(tt *ui.Tester)) {
+func controlsSheet(t *testing.T, name string, w, h int, build func(), setup func(tt *ui.Tester)) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("golden images are compared on Linux only: macOS draws text with Core Text")
@@ -45,10 +46,10 @@ func controlsSheet(t *testing.T, name string, w, h int, build func(c *ui.Context
 				theme.SetMode(theme.ModeSystem)
 				theme.SetReducedMotion(false)
 			}()
-			tt := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c)
-				ui.Column(c).Fill().Padding(20).Gap(14).Background(theme.C("ground")).TextColor(theme.C("ink")).Children(func() { build(c) })
-			}, w, h)
+			tt := ui.NewTester(func() {
+				theme.Apply()
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(14), s.Background(theme.C("ground")), s.TextColor(theme.C("ink"))).Children(func() { build() })
+			}, float32(w), float32(h))
 			if setup != nil {
 				setup(tt)
 			}

@@ -2,9 +2,12 @@ package replay
 
 import (
 	"context"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,12 +32,9 @@ const (
 	selectW = 148
 )
 
-// headState is the title line's: its width, and the choice of each control.
+// headState is the title line's: its width.
 type headState struct {
-	line  kit.WidthTracker
-	year  int    // the year tabs' chosen index
-	pick  string // the period Select's value
-	month int    // the month tabs' chosen index (0: the whole year)
+	line kit.WidthTracker
 }
 
 // tab is one period of the switcher.
@@ -105,63 +105,86 @@ func (r *replay) choose(id string) {
 
 // titleLine is the h1 and the period switcher on one line: All Time and the
 // years, as tabs where they fit and as a Select where they do not (a tiled
-// window, a long history). With no tabs the line is the h1 alone, or while
-// the index loads (loading) with a flat bar where the switcher will be.
-func (r *replay) titleLine(c *ui.Context, tabs []tab, cur period, loading bool) {
+// window, a long history). With no tabs (nil) the line is the h1 alone, or
+// while the index loads (loading) with a flat bar where the switcher will be.
+func (r *replay) titleLine(tabs func() []tab, cur func() period, loading bool) {
 	h := &r.head
-	row := ui.Row(c.Key("line")).FillWidth().MinHeight(titleLineH).AlignItems(ui.Center).Gap(titleLineGap).Shrink(0)
-	width := h.line.Track(c, row)
+	row := ui.Row().Key("line").Style(s.Width(s.Fill), s.MinHeight(titleLineH), s.Align(s.Center), s.Gap(titleLineGap), s.NoShrink(true))
+	width := h.line.Track(row)
 	row.Children(func() {
-		theme.Text(c, i18n.T("Replay"), "page").TextColor(theme.C("ink")).SingleLine().Shrink(0).Role(ui.RoleHeading).Level(1)
-		box := ui.Row(c.Key("switcher")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center)
-		box.Children(func() {
-			switch {
-			case len(tabs) == 0:
+		theme.Text(i18n.T("Replay"), "page").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.NoShrink(true)).Role(ui.RoleHeading).Level(1)
+		ui.Row().Key("switcher").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+			if tabs == nil {
 				if loading {
-					kit.Bar(c, 260, 24)
+					kit.Bar(260, 24)
 				}
-			case fit(tabs, width):
-				r.yearTabs(c, tabs, cur)
-			default:
-				r.periodSelect(c, tabs, cur)
+				return
+			}
+			ui.Show(func() bool { return fit(tabs(), width()) }, func() {
+				r.yearTabs(tabs, cur)
+			}, func() {
+				r.periodSelect(tabs, cur)
+			})
+		})
+	})
+}
+
+// yearTabs is the switcher as one tab list. The tabs are made anew when the
+// periods change; a click chooses the period (the route changes), and the
+// route moving (Back) moves the chosen tab.
+func (r *replay) yearTabs(tabs func() []tab, cur func() period) {
+	ui.DynamicOn(func() string {
+		var b strings.Builder
+		for _, t := range tabs() {
+			b.WriteString(t.label)
+			b.WriteByte(0)
+		}
+		return b.String()
+	}, func(string) {
+		at := func() int {
+			want := cur().yearly().id()
+			for i, t := range tabs() {
+				if t.id == want {
+					return i
+				}
+			}
+			return 0
+		}
+		var labels []string
+		for _, t := range ui.Untrack(tabs) {
+			labels = append(labels, t.label)
+		}
+		chosen := ui.NewSignal(ui.Untrack(at))
+		ui.Watch(at, func(i, _ int) { chosen.Set(i) })
+		kit.Tabs(chosen, labels, kit.TabsOpts{Line: true, A11yLabel: i18n.T("Period")}).Key("years")
+		ui.Watch(chosen.Get, func(i, _ int) {
+			if ts := tabs(); i >= 0 && i < len(ts) && ts[i].id != cur().yearly().id() {
+				r.choose(ts[i].id)
 			}
 		})
 	})
 }
 
-// yearTabs is the switcher as one tab list.
-func (r *replay) yearTabs(c *ui.Context, tabs []tab, cur period) {
-	h := &r.head
-	labels := make([]string, len(tabs))
-	want := cur.yearly().id()
-	h.year = 0
-	for i, t := range tabs {
-		labels[i] = t.label
-		if t.id == want {
-			h.year = i
-		}
-	}
-	before := h.year
-	kit.Tabs(c.Key("years"), &h.year, labels, kit.TabsOpts{Line: true, A11yLabel: i18n.T("Period")})
-	if h.year != before {
-		r.choose(tabs[h.year].id)
-	}
-}
-
 // periodSelect is the switcher as a drop-down, for a line too narrow for the
 // tabs.
-func (r *replay) periodSelect(c *ui.Context, tabs []tab, cur period) {
-	h := &r.head
-	items := make([]kit.SelectItem, len(tabs))
-	for i, t := range tabs {
-		items[i] = kit.SelectOption(t.id, t.label)
-	}
-	h.pick = cur.yearly().id()
-	before := h.pick
-	kit.Select(c.Key("period"), &h.pick, items, kit.SelectOpts{Small: true, A11yLabel: i18n.T("Period"), Width: selectW})
-	if h.pick != before {
-		r.choose(h.pick)
-	}
+func (r *replay) periodSelect(tabs func() []tab, cur func() period) {
+	items := ui.NewMemoFunc(func() []kit.SelectItem {
+		ts := tabs()
+		out := make([]kit.SelectItem, len(ts))
+		for i, t := range ts {
+			out[i] = kit.SelectOption(t.id, t.label)
+		}
+		return out
+	}, slices.Equal[[]kit.SelectItem])
+	at := func() string { return cur().yearly().id() }
+	pick := ui.NewSignal(ui.Untrack(at))
+	ui.Watch(at, func(id, _ string) { pick.Set(id) })
+	kit.Select(pick, items, kit.SelectOpts{Small: true, A11yLabel: i18n.T("Period"), Width: selectW}).Key("period")
+	ui.Watch(pick.Get, func(id, _ string) {
+		if id != at() {
+			r.choose(id)
+		}
+	})
 }
 
 // monthsOf is a year's months for the tabs: every month of the calendar, with
@@ -185,44 +208,67 @@ func monthsOf(year int, list []services.ReplayPeriod) (reasons []string) {
 
 // monthRow is the months of the chosen year under the title line: the whole
 // year, then each month by its short name. A month Apple has nothing to show
-// for is disabled, with Apple's sentence as its tooltip.
-func (r *replay) monthRow(c *ui.Context, idx services.ReplayIndex, cur period) {
-	h := &r.head
-	year := cur.year
-	months := store.Use(r.env.Queries, keyMonths(year),
-		func(ctx context.Context) ([]services.ReplayPeriod, error) { return r.api.Months(ctx, year) },
-		store.Options{Stale: stale})
-	row := ui.Row(c.Key("months")).MinHeight(titleLineH).AlignItems(ui.Center).Shrink(0).Margin(2, 0, 0, 0)
+// for is disabled, with Apple's sentence as its tooltip. It is made anew when
+// the year or what Apple has for its months changes.
+func (r *replay) monthRow(d *pageData) {
+	months := store.QueryFunc(r.env.Queries, func() store.Key { return keyMonths(d.cur.Get().year) },
+		func(ctx context.Context, k store.Key) ([]services.ReplayPeriod, error) {
+			return r.api.Months(ctx, k[len(k)-1].(int))
+		}, store.Options{Stale: stale})
+	type monthsKey struct {
+		year       int
+		loading    bool
+		inProgress bool
+		reasons    string
+	}
+	key := func() monthsKey {
+		year := d.cur.Get().year
+		res := months.Get()
+		k := monthsKey{year: year, loading: !res.HasData && res.Err == nil, inProgress: inProgress(d.idx.Get().Data, year)}
+		if res.HasData {
+			k.reasons = strings.Join(monthsOf(year, res.Data), "\x00")
+		}
+		return k
+	}
+	row := ui.Row().Key("months").Style(s.MinHeight(titleLineH), s.Align(s.Center), s.NoShrink(true), s.Margin(2, 0, 0, 0))
 	row.Children(func() {
-		if !months.HasData && months.Err == nil {
-			kit.Bar(c, 420, 24)
-			return
-		}
-		whole := i18n.T("Whole Year")
-		if inProgress(idx, year) {
-			whole = i18n.T("Year So Far")
-		}
-		labels := []string{whole}
-		for m := time.January; m <= time.December; m++ {
-			labels = append(labels, i18n.ShortMonth(m))
-		}
-		var reasons []string
-		if months.HasData {
-			reasons = append([]string{""}, monthsOf(year, months.Data)...)
-		}
-		h.month = 0
-		if cur.kind == services.ReplayMonth {
-			h.month = cur.month
-		}
-		before := h.month
-		kit.Tabs(c.Key("month-tabs"), &h.month, labels, kit.TabsOpts{Line: true, A11yLabel: i18n.T("Month"), Reasons: reasons})
-		if h.month != before {
-			if h.month == 0 {
-				r.choose(yearID(year))
-			} else {
-				r.choose(monthID(year, h.month))
+		ui.DynamicOn(key, func(k monthsKey) {
+			if k.loading {
+				kit.Bar(420, 24)
+				return
 			}
-		}
+			whole := i18n.T("Whole Year")
+			if k.inProgress {
+				whole = i18n.T("Year So Far")
+			}
+			labels := []string{whole}
+			for m := time.January; m <= time.December; m++ {
+				labels = append(labels, i18n.ShortMonth(m))
+			}
+			var reasons []string
+			if k.reasons != "" {
+				reasons = append([]string{""}, strings.Split(k.reasons, "\x00")...)
+			}
+			at := func() int {
+				if c := d.cur.Get(); c.kind == services.ReplayMonth {
+					return c.month
+				}
+				return 0
+			}
+			chosen := ui.NewSignal(ui.Untrack(at))
+			ui.Watch(at, func(m, _ int) { chosen.Set(m) })
+			kit.Tabs(chosen, labels, kit.TabsOpts{Line: true, A11yLabel: i18n.T("Month"), Reasons: reasons}).Key("month-tabs")
+			ui.Watch(chosen.Get, func(m, _ int) {
+				if m == at() {
+					return
+				}
+				if m == 0 {
+					r.choose(yearID(k.year))
+				} else {
+					r.choose(monthID(k.year, m))
+				}
+			})
+		})
 	})
 }
 

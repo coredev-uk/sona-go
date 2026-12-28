@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -22,7 +23,7 @@ type collShelfApp struct {
 	title  string
 }
 
-func newCollShelfApp(t *testing.T, n int, w int) (*collShelfApp, *ui.Tester) {
+func newCollShelfApp(t *testing.T, n int, w int, setup ...func(*collShelfApp)) (*collShelfApp, *ui.Tester) {
 	t.Helper()
 	theme.SetMode(theme.ModeLight)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
@@ -40,14 +41,17 @@ func newCollShelfApp(t *testing.T, n int, w int) (*collShelfApp, *ui.Tester) {
 			Item: &it, Open: func() { a.opened = append(a.opened, id) },
 		})
 	}
-	return a, ui.NewTester(a.view, w, 700)
+	for _, f := range setup {
+		f(a)
+	}
+	return a, ui.NewTester(a.view, float32(w), 700)
 }
 
-func (a *collShelfApp) view(c *ui.Context) {
-	theme.Apply(c)
+func (a *collShelfApp) view() {
+	theme.Apply()
 	a.opts.Art = a.art
-	ui.Column(c).Padding(24, 32).Children(func() {
-		CoverShelf(c, &a.st, a.title, a.items, a.opts)
+	ui.Column().Style(style.Padding(24, 32)).Children(func() {
+		CoverShelf(&a.st, a.title, a.items, a.opts)
 	})
 }
 
@@ -90,8 +94,7 @@ func TestCoverShelfShowsOneRowAndTogglesInPlace(t *testing.T) {
 }
 
 func TestCoverShelfSeeAllReplacesShowAll(t *testing.T) {
-	a, tt := newCollShelfApp(t, 12, 1000)
-	a.opts.More = func() { a.more++ }
+	a, tt := newCollShelfApp(t, 12, 1000, func(a *collShelfApp) { a.opts.More = func() { a.more++ } })
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Show all") {
@@ -126,37 +129,37 @@ func TestCoverRowFitsTheWidthAndReportsColumns(t *testing.T) {
 	a, tt := newCollShelfApp(t, 12, 1000)
 	tt.Frame()
 	tt.Frame()
-	if a.st.cols != 5 {
-		t.Fatalf("columns %d", a.st.cols)
+	if a.st.Row.Columns() != 5 {
+		t.Fatalf("columns %d", a.st.Row.Columns())
 	}
-	tt.SetSize(520, 700)
+	tt.Resize(520, 700)
 	tt.Frame()
 	tt.Frame()
 	// 520-64 = 456: 2 columns.
-	if a.st.cols != 2 || collArtists(tt) != 2 {
-		t.Errorf("columns %d, tiles %d, want 2", a.st.cols, collArtists(tt))
+	if a.st.Row.Columns() != 2 || collArtists(tt) != 2 {
+		t.Errorf("columns %d, tiles %d, want 2", a.st.Row.Columns(), collArtists(tt))
 	}
 }
 
 func TestCoverShelfVideoUsesWiderTiles(t *testing.T) {
-	a, tt := newCollShelfApp(t, 6, 1000)
-	a.opts.Video = true
+	a, tt := newCollShelfApp(t, 6, 1000, func(a *collShelfApp) { a.opts.Video = true })
 	tt.Frame()
 	tt.Frame()
 	// min 240: 1000-64 = 936 → 3 columns.
-	if a.st.cols != 3 {
-		t.Errorf("video columns %d, want 3", a.st.cols)
+	if a.st.Row.Columns() != 3 {
+		t.Errorf("video columns %d, want 3", a.st.Row.Columns())
 	}
 }
 
 func TestCoverTilesNameTheirControls(t *testing.T) {
-	a, tt := newCollShelfApp(t, 3, 1000)
-	a.items[0].Badge = "Out 19 Nov"
-	a.items[1].PlaysOnOpen = true
-	a.items[1].Open = nil
-	a.items[2].Explicit = true
-	a.items[2].Play = &CoverPlay{Label: "Album 2", Run: func() {}}
-	a.opts.Restricted = true
+	_, tt := newCollShelfApp(t, 3, 1000, func(a *collShelfApp) {
+		a.items[0].Badge = "Out 19 Nov"
+		a.items[1].PlaysOnOpen = true
+		a.items[1].Open = nil
+		a.items[2].Explicit = true
+		a.items[2].Play = &CoverPlay{Label: "Album 2", Run: func() {}}
+		a.opts.Restricted = true
+	})
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"Album 0, Out 19 Nov", "Album 1 Play"} {

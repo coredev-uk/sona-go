@@ -3,12 +3,12 @@ package player
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/lyricsync"
-	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -45,7 +45,7 @@ func gapStateOf(i, active, anchor int) gapState {
 // come in the view (--ink-muted in the sheet and in Full-Screen Lyrics), so
 // that the dots fill to --amber-ink as a word lights, and are never brighter
 // than the lines they stand among.
-func gapTone() ui.Color { return theme.C("ink-muted") }
+func gapTone() s.Color { return theme.C("ink-muted") }
 
 // The dots are sized from the font of the line they lead to: each gapDotEm
 // across, gapSpaceEm apart, so that they read as a line of the lyrics.
@@ -131,9 +131,12 @@ func gapPose(gap lyricsync.Span, ms int64, k int, reduced bool) (dotPose, bool) 
 // is asked for the next fill step with a timer. Nothing is asked while
 // nothing plays or once the gap has passed. A dot moves by a transform, never
 // by moving its rectangle, whose edges would snap to whole pixels and step.
-func (p *player) gapDraw(songID string, gap lyricsync.Span, g gapDots, inset float32, right, reduced bool, base, fill ui.Color) func(*ui.Painter, ui.Rect) {
+func (p *player) gapDraw(songID string, gap lyricsync.Span, g gapDots, inset float32, right, reduced bool, base, fill s.Color, shown func() bool) func(*ui.Painter, ui.Rect) {
 	return func(pt *ui.Painter, r ui.Rect) {
-		ms := lyricsync.LyricsClock(p.env.Play.Position().Milliseconds(), lyricsync.Session().Get(songID))
+		if shown != nil && !ui.Untrack(shown) {
+			return
+		}
+		ms := lyricsync.LyricsClock(p.positionNow().Milliseconds(), lyricsync.Session().Get(songID))
 		fills, next := lyricsync.GapFill(gap, ms, reduced)
 		x0 := r.X + inset
 		if right {
@@ -172,9 +175,9 @@ func (p *player) gapDraw(songID string, gap lyricsync.Span, g gapDots, inset flo
 				continue
 			}
 			t := ui.Scaling(pose.scale, pose.scale).Then(ui.Translation((middle-dot.X)*pose.gather, -pose.dy*g.d))
-			pt.Transform(t, dot.X+g.d/2, dot.Y+g.d/2, paint)
+			pt.Transform(t.Around(dot.X+g.d/2, dot.Y+g.d/2), paint)
 		}
-		if p.env.Play.State().State != store.StatePlaying {
+		if !p.playingNow() {
 			return
 		}
 		if moving {
@@ -182,7 +185,7 @@ func (p *player) gapDraw(songID string, gap lyricsync.Span, g gapDots, inset flo
 			return
 		}
 		if next != lyricsync.Never {
-			pt.After(lyricsync.Dur(max(next-ms, 0) + 1))
+			pt.RepaintAfter(lyricsync.Dur(max(next-ms, 0) + 1))
 		}
 	}
 }

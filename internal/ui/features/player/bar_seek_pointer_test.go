@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,31 +48,31 @@ func TestTheSeekBarTakesThePointerAlongTheWholeTopEdge(t *testing.T) {
 	)
 	y := edge.Y + seekHit/2
 	start := edge.X + seekThumb/2
+	// Each seek reaches the service before the next press: seeks asked for
+	// while one is on its way collapse into the newest (kit.Transport.SeekTo).
 	for _, p := range probes {
 		// The slider's content box is its width less the thumb's padding.
 		want := float64(p.x-start) / float64(edge.W-seekThumb) * durMs
 		r.tt.Move(p.x, y)
 		r.tt.Frame()
-		if got := r.tt.Cursor(); got != ui.CursorPointer {
+		if got := r.tt.Cursor(); got != s.CursorPointer {
 			t.Errorf("%s: the cursor over the seek bar is %v, want the pointer's: the pointer is over something else", p.what, got)
 		}
-		r.tt.Press(p.x, y)
+		r.tt.Press(ui.Point{X: p.x, Y: y}, 0)
 		r.tt.Frame()
-		r.tt.Release(p.x, y)
+		r.tt.Release(ui.Point{X: p.x, Y: y})
 		r.tt.Frame()
 		if got := float64(r.env.Play.State().PositionMs); math.Abs(got-want) > slack {
 			t.Errorf("%s: pressing the seek bar at %.0f put the song at %.0f ms, want about %.0f", p.what, p.x, got, want)
 		}
+		r.fake.Wait(t, 1)
 		// Back to the start, so that the next press is a change.
-		r.tt.Press(start, y)
-		r.tt.Release(start, y)
+		r.tt.Press(ui.Point{X: start, Y: y}, 0)
+		r.tt.Release(ui.Point{X: start, Y: y})
 		r.tt.Frame()
-	}
-	if t.Failed() {
-		return
+		r.fake.Wait(t, 1)
 	}
 	// Two seeks for each probe: it, and the one back to the start.
-	r.fake.Wait(t, 2*len(probes))
 	if got := len(r.fake.Seeks()); got != 2*len(probes) {
 		t.Errorf("%d seeks reached the service, want %d", got, 2*len(probes))
 	}

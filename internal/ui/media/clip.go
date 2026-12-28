@@ -70,6 +70,10 @@ type Clip struct {
 	paused bool
 	closed bool
 	err    error
+
+	// changed is what Changed follows, made by its first reader (the main
+	// thread).
+	changed *ui.Signal[uint64]
 }
 
 // clipFrame is a frame decoded ahead, or with no image what stopped decoding.
@@ -107,8 +111,32 @@ func NewClip(d ui.VideoDecoder) (*Clip, error) {
 // Size is the size of the clip's pictures in pixels.
 func (k *Clip) Size() (w, h int) { return k.bmp.Size() }
 
+// Changed has the binding or effect running follow whether the clip plays:
+// Play, Pause and Close move it. A Draw callback painting the clip repaints
+// from an effect on it (ui.Effect(func() { k.Changed(); el.Repaint() })):
+// Paint asks for its own repaints while the clip plays, but a paused clip
+// asks for none, and Play must wake it. Main thread.
+func (k *Clip) Changed() {
+	if k.changed == nil {
+		k.changed = ui.NewSignal[uint64](0)
+	}
+	k.changed.Get()
+}
+
+// wake tells what follows Changed that the clip started or stopped.
+func (k *Clip) wake() {
+	if k.changed != nil {
+		k.changed.Update(func(n uint64) uint64 { return n + 1 })
+	}
+}
+
 // Play goes on from the frame it held.
-func (k *Clip) Play() { k.paused = false }
+func (k *Clip) Play() {
+	if k.paused {
+		k.paused = false
+		k.wake()
+	}
+}
 
 // Pause holds the frame on show, and stops decoding once the frames ahead
 // are ready. The next Paint paints it as it is and asks for no more.
@@ -121,6 +149,7 @@ func (k *Clip) Pause() {
 		k.left = max(k.due.Sub(k.seen), 0)
 		k.due = time.Time{}
 	}
+	k.wake()
 }
 
 // Playing reports whether the clip plays: not paused, closed or failed.
@@ -140,6 +169,7 @@ func (k *Clip) Close() {
 		return
 	}
 	k.closed = true
+	k.wake()
 	close(k.d.quit)
 	done := k.done
 	k.frames, k.done = nil, nil
@@ -159,7 +189,7 @@ func (k *Clip) Close() {
 // and asks for nothing.
 func (k *Clip) Paint(pt *ui.Painter, r ui.Rect) {
 	if wait := k.advance(pt.Now()); wait > 0 {
-		pt.After(wait)
+		pt.RepaintAfter(wait)
 	}
 	pt.Image(k.bmp, r, ui.Cover)
 }

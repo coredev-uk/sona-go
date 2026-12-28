@@ -3,6 +3,8 @@ package search
 import (
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestGroupPageHeaderLinksBackToTheSearch(t *testing.T) {
@@ -47,7 +49,7 @@ func TestGroupPageWaitsForTheEndToComeWithinAScreen(t *testing.T) {
 	}
 	// Scrolling down brings the end within a screen: the next page loads.
 	for i := 0; i < 10 && r.apple.requests("offset=40") == 0; i++ {
-		r.tt.Scroll(600, 200, 0, 600)
+		r.tt.Scroll(ui.Point{X: 600, Y: 200}, 0, 600)
 		r.tt.Drain()
 	}
 	r.tt.Until("the second page", func() bool { return r.apple.requests("offset=40") > 0 })

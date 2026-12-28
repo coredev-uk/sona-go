@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -24,8 +25,8 @@ func newRig(t *testing.T, routes bool, opts ...uitest.Option) *rig {
 	h.Env.HasRoute = func(p string) bool { return routes && p == "/settings" }
 	m := New(h.Env)
 	m.Init()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(8).Children(func() { h.Env.PlayerNotice.Build(c) })
+	tt := h.Tester(t, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8)).Children(func() { h.Env.PlayerNotice.Build() })
 	}, 600, 100)
 	tt.Drain()
 	return &rig{h, tt}
@@ -115,7 +116,7 @@ func snapshotFillsTheMirrorOnlyWhileEmpty(t *testing.T) {
 	// With no event, the snapshot fills it: "" means this platform needs no CDM.
 	h2 := uitest.New(t)
 	New(h2.Env).Init()
-	tt := h2.Tester(t, func(*ui.Context) {}, 100, 100)
+	tt := h2.Tester(t, func() {}, 100, 100)
 	tt.Until("the snapshot", func() bool {
 		_, ok := store.Peek[services.CDMStatus](h2.Env.Queries, store.KeyCDM)
 		return ok
@@ -128,8 +129,8 @@ func TestNoticeLinkOpensSettingsPlaybackThroughTheRouter(t *testing.T) {
 	nav := &uitest.Nav{}
 	h.Env.Nav = nav
 	New(h.Env).Init()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Row(c).Fill().Padding(8).Children(func() { h.Env.PlayerNotice.Build(c) })
+	tt := h.Tester(t, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8)).Children(func() { h.Env.PlayerNotice.Build() })
 	}, 600, 100)
 	tt.Emit(services.EventCDMStatus, services.CDMStatus{State: "failed", Code: "network"})
 	tt.MustClick("Couldn't get Widevine · Retry in Settings")

@@ -3,6 +3,7 @@ package kit
 import (
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -51,9 +52,8 @@ type ReleaseNotesSpec struct {
 // opens it for the update on offer; the What's New window after an update
 // (#675) shows the version just installed in it.
 //
-// Keep one in the state of the module that hosts the dialog, and call Show on
-// every build, whether it is open or not: it builds nothing while it is closed.
-// It must not be copied.
+// Keep one in the state of the module that hosts the dialog, and call Show once,
+// open or not: it makes nothing while it is closed. It must not be copied.
 type ReleaseNotes struct {
 	md *Markdown
 }
@@ -64,49 +64,58 @@ func NewReleaseNotes(open func(url string)) *ReleaseNotes {
 	return &ReleaseNotes{md: NewMarkdown(open)}
 }
 
-// Show builds the dialog while *open is true and returns its panel (a zero
-// Element while closed). The dialog is a modal "dialog" named by its title,
-// at most releaseNotesWidth wide, whose notes scroll within the window; Escape,
-// the X and Close set *open to false and give the focus back to what opened it.
-// Links in the notes open in the browser and take the keyboard focus, so Tab
-// reaches them and the arrow keys, Page Up and Page Down scroll the notes
-// around the focus.
-func (r *ReleaseNotes) Show(c *ui.Context, open *bool, s ReleaseNotesSpec) ui.Element {
-	o := DialogOpts{
-		Title:        i18n.T("What's New in Sona {version}", "version", s.Version),
-		MaxWidth:     releaseNotesWidth,
-		HeadingTitle: true,
+// Show makes the dialog while open is true; call it once. spec is followed
+// while the dialog is open: what it reads (a signal holding the update on
+// offer) changes the title, the date, the notes and the actions in place. The
+// dialog is a modal "dialog" named by its title, at most releaseNotesWidth
+// wide, whose notes scroll within the window; Escape, the X and Close set open
+// to false and give the focus back to what opened it. Links in the notes open
+// in the browser and take the keyboard focus, so Tab reaches them and the arrow
+// keys, Page Up and Page Down scroll the notes around the focus.
+func (r *ReleaseNotes) Show(open *ui.Signal[bool], spec func() ReleaseNotesSpec) {
+	size := ui.Current().Size()
+	title := func() string {
+		return i18n.T("What's New in Sona {version}", "version", spec().Version)
 	}
-	if !s.Published.IsZero() {
-		o.Description = i18n.T("Released {date}", "date", i18n.FormatDate(s.Published, i18n.DateLong))
-	}
-	return Dialog(c, open, o, func() {
-		_, h := c.Size()
-		if s.Notes == "" {
-			theme.Text(c.Key("notes:none"), i18n.T("This release has no notes. The release page may say more."), "body").TextColor(theme.C("ink-muted"))
-		} else {
-			// Padding keeps the text off the scroll bar, which overlays it.
-			ui.Scroll(c.Key("notes:body")).FillWidth().MaxHeight(max(h-releaseNotesChrome, 160)).Padding(0, 12, 0, 0).
-				Focusable().Role(ui.RoleGroup).Label(i18n.T("Release notes")).Children(func() {
-				r.md.View(c.Key("notes:text"), s.Notes)
-			})
+	released := func() string {
+		if sp := spec(); !sp.Published.IsZero() {
+			return i18n.T("Released {date}", "date", i18n.FormatDate(sp.Published, i18n.DateLong))
 		}
-		ui.Row(c.Key("notes:footer")).Gap(8).Justify(ui.End).AlignItems(ui.Center).FillWidth().Wrap().Children(func() {
-			if Button(c.Key("notes:close"), i18n.T("Close"), ButtonOpts{Variant: Outline}).Clicked() {
-				*open = false
+		return ""
+	}
+	DialogFunc(open, func() DialogOpts {
+		return DialogOpts{
+			// The header is made below, from the spec as it changes.
+			HideHeader: true, MaxWidth: releaseNotesWidth, HeadingTitle: true,
+			Panel: func(panel ui.Element) { panel.Label(title).Description(released) },
+		}
+	}, func() {
+		keptDynamic(func() {
+			sp := spec()
+			dialogHeader(title(), released(), false, true)
+			if sp.Notes == "" {
+				theme.Text(i18n.T("This release has no notes. The release page may say more."), "body").Key("notes:none").Style(style.TextColor(theme.C("ink-muted")))
+			} else {
+				// Padding keeps the text off the scroll bar, which overlays it.
+				ui.ScrollView().Key("notes:body").Style(style.Width(style.Fill), style.Padding(0, 12, 0, 0),
+					style.MaxHeight(func() float32 { return max(size.Get().Height-releaseNotesChrome, 160) })).
+					Focusable().Role(ui.RoleGroup).Label(i18n.T("Release notes")).Children(func() {
+					r.md.View(sp.Notes)
+				})
 			}
-			for i, a := range []ReleaseNotesAction{s.Secondary, s.Primary} {
-				if a.Run == nil {
-					continue
+			ui.Row().Key("notes:footer").Style(style.Gap(8), style.Justify(style.End), style.Align(style.Center), style.Width(style.Fill), style.Wrap(true)).Children(func() {
+				Button(i18n.T("Close"), ButtonOpts{Variant: Outline}).OnClick(func() { open.Set(false) })
+				for i, a := range []ReleaseNotesAction{sp.Secondary, sp.Primary} {
+					if a.Run == nil {
+						continue
+					}
+					variant := Outline
+					if i == 1 {
+						variant = Default
+					}
+					Button(a.Label, ButtonOpts{Variant: variant, Icon: a.Icon, IconAfter: a.IconAfter}).OnClick(a.Run)
 				}
-				variant := Outline
-				if i == 1 {
-					variant = Default
-				}
-				if Button(c.Key("notes:action:"+a.Label), a.Label, ButtonOpts{Variant: variant, Icon: a.Icon, IconAfter: a.IconAfter}).Clicked() {
-					a.Run()
-				}
-			}
+			})
 		})
 	})
 }

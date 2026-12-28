@@ -46,8 +46,6 @@ type updates struct {
 	// dialogShown says whether another dialog is open (kit.DialogShown when
 	// nil; tests replace it).
 	dialogShown func() bool
-	// said is the row's title last read out ("" while there is no update).
-	said string
 }
 
 // New is the update notice's module.
@@ -100,18 +98,12 @@ func (u *updates) current() (services.UpdateStatus, bool) {
 }
 
 // status is the Activity's Status: news while the update waits, busy while
-// it downloads, an alert when installing it failed. The row's title is read
-// out as the update turns up and as it changes, once each, whether or not
-// the panel is open: the bell is always built.
-func (u *updates) status(c *ui.Context) module.ActivityStatus {
+// it downloads, an alert when installing it failed. It only reads (the
+// shell follows it in a memo); the row's title is read out by announce.
+func (u *updates) status() module.ActivityStatus {
 	st, ok := u.current()
 	if !ok {
-		u.said = ""
 		return module.ActivityStatus{}
-	}
-	if h := headline(st); h != u.said {
-		u.said = h
-		c.Announce(h)
 	}
 	s := module.ActivityStatus{Shown: true}
 	switch {
@@ -124,6 +116,24 @@ func (u *updates) status(c *ui.Context) module.ActivityStatus {
 		s.News = true
 	}
 	return s
+}
+
+// announce reads the row's title out as the update turns up and as it
+// changes, once each, whether or not the panel is open: it is made with the
+// module's Layer, which is always built.
+func (u *updates) announce() {
+	c := ui.Current()
+	ui.Watch(func() string {
+		st, ok := u.current()
+		if !ok {
+			return ""
+		}
+		return headline(st)
+	}, func(h, _ string) {
+		if h != "" {
+			c.Announce(h)
+		}
+	})
 }
 
 // downloaded is the download's fraction, below 0 until the first bytes.
@@ -152,10 +162,16 @@ func headline(st services.UpdateStatus) string {
 // where the installer is, is one click off: a failure that comes from this
 // install (a folder it can't write, an update file it can't unpack) comes
 // again, and the row must not be a loop of retries.
-func (u *updates) row(c *ui.Context) {
+func (u *updates) row() {
+	kit.ActivityRow("updates:row", u.spec)
+}
+
+// spec is the row's words for the update on offer (empty while there is none:
+// the row is not shown then).
+func (u *updates) spec() kit.ActivitySpec {
 	st, ok := u.current()
 	if !ok {
-		return
+		return kit.ActivitySpec{}
 	}
 	spec := kit.ActivitySpec{Icon: "circle-arrow-up", Title: headline(st)}
 	switch {
@@ -182,7 +198,7 @@ func (u *updates) row(c *ui.Context) {
 			spec.Secondary, spec.OnSecondary = i18n.T("View release"), u.view
 		}
 	}
-	kit.ActivityRow(c, "updates:row", spec)
+	return spec
 }
 
 // installAndRestart installs the update; a failure toasts and the row says

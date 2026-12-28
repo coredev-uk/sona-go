@@ -40,7 +40,7 @@ func TestShortcutsDoNotRunWhileTheSetupIsOpen(t *testing.T) {
 	}
 
 	a := newApp(Options{Core: h.Core, Bus: h.Bus, Art: h.Art, Now: h.Clock.Now, Poster: h.Main.Post}, []module.Factory{player.New, onboarding.New})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	tt := h.Tester(t, a.view, 1132, 800)
 	tt.Until("the engine's start-up events", startedPlaying(a))

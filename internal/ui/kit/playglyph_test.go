@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -16,9 +17,9 @@ func playDisc(t *testing.T, size, scale float32) (*image.RGBA, ui.Rect) {
 	t.Helper()
 	theme.SetMode(theme.ModeLight)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Row(c).Padding(10).Children(func() { PlayButton(c, "Play", size) })
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.Row().Style(style.Padding(10)).Children(func() { PlayButton("Play", size) })
 	}, 80, 80)
 	tt.SetScale(scale)
 	tt.Frame()

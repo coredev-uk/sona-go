@@ -38,16 +38,16 @@ func TestA11yRowsAreNamedLinksInGroupedTables(t *testing.T) {
 	if read, ok := tr.Find(ui.RoleLink, "Paper Boats"); !ok || read.Description != "Hollow Pines · Single · Nov 13" {
 		t.Errorf("a read release: %+v", read)
 	}
-	// The header's controls and each row's opener are focusable; the list is
-	// one stop.
+	// The header's controls and the list's one stop (the row that last had
+	// the focus: the arrows move between rows).
 	stops := access.TabWalk(t, tt, 12)
 	var labels []string
 	for _, s := range stops {
 		labels = append(labels, s.Node.Label)
 	}
-	want := []string{"Mark all as read", "Clear list", "Winter Rooms", "Night Signals", "Paper Boats", "Lantern Season", "Slow Harbour"}
+	want := []string{"Mark all as read", "Clear list", "Winter Rooms"}
 	if !slices.Equal(labels[:min(len(labels), len(want))], want) {
-		t.Errorf("Tab stops %v, want the header's buttons then one stop for each row", labels)
+		t.Errorf("Tab stops %v, want the header's buttons then the list's one stop", labels)
 	}
 }
 
@@ -88,7 +88,7 @@ func TestA11yTheShelfIsAGroupWithAHeadingAndRowsAsLinks(t *testing.T) {
 	for _, s := range access.TabWalk(t, tt, 8) {
 		labels = append(labels, s.Node.Label)
 	}
-	want := []string{"See all", "Winter Rooms", "Night Signals", "Lantern Season"}
+	want := []string{"See all", "Winter Rooms"}
 	if !slices.Equal(labels[:min(len(labels), len(want))], want) {
 		t.Errorf("Tab stops %v, want %v", labels, want)
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/catalog"
@@ -279,21 +280,22 @@ func newPageRig(t *testing.T, start string, ro rigOpts, opts ...uitest.Option) *
 	if w == 0 {
 		w, h = 1132, 1300
 	}
-	r.tt = r.h.Tester(t, func(c *ui.Context) {
+	r.tt = r.h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Background(theme.C("ground")).Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground"))).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				switch {
 				case rt.Match(searchPath):
-					r.s.searchPage(c, rt)
+					r.s.searchPage(rt)
 				case rt.Match(groupPath):
-					r.s.groupPage(c, rt)
+					r.s.groupPage(rt)
 				case rt.Match(profilePath):
-					r.s.profilePage(c, rt)
+					r.s.profilePage(rt)
 				}
 			})
 		})
-		kit.Toaster(c)
+		kit.Toaster()
 	}, w, h)
 	return r
 }
@@ -334,6 +336,7 @@ func (r *pageRig) untilRecent(want ...string) {
 // position is where text first shows, for order checks.
 func (r *pageRig) position(text string) float32 {
 	r.t.Helper()
+	r.tt.Frame() // the layout settles a frame after the texts show
 	rect, ok := r.tt.Find(text)
 	if !ok {
 		r.t.Fatalf("%q is not on screen; texts %q", text, r.tt.Texts())
@@ -343,6 +346,7 @@ func (r *pageRig) position(text string) float32 {
 
 func (r *pageRig) click(label string) {
 	r.t.Helper()
+	r.tt.Frame() // the layout settles a frame after the texts show
 	if err := r.tt.Click(label); err != nil {
 		r.t.Fatal(err)
 	}
@@ -353,11 +357,12 @@ func (r *pageRig) click(label string) {
 // list) has no label of its own to find it by.
 func (r *pageRig) clickText(text string) {
 	r.t.Helper()
+	r.tt.Frame() // the layout settles a frame after the texts show
 	rect, ok := r.tt.Find(text)
 	if !ok {
 		r.t.Fatalf("%q is not shown", text)
 	}
-	r.tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	r.tt.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 }
 
 func TestSearchPageWithoutAQueryShowsTheBrowseCategories(t *testing.T) {
@@ -478,6 +483,7 @@ func TestCatalogSongsShowEightAndPlayFromTheRow(t *testing.T) {
 	if !r.tt.HasText("Blue Song 8") {
 		t.Fatalf("the eighth song is missing; texts %q", r.tt.Texts())
 	}
+	r.tt.Frame() // the layout settles a frame after the texts show
 	rect, _ := r.tt.Find("Blue Song 3")
 	r.tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 	r.tt.Frame()
@@ -499,6 +505,7 @@ func TestCatalogSongsShowEightAndPlayFromTheRow(t *testing.T) {
 func TestCatalogPlayingASongRemembersTheTermAndTheSong(t *testing.T) {
 	r := newPageRig(t, "/search?q=blue", rigOpts{signedIn: true})
 	r.tt.Until("the songs", r.tt.Shows("Blue Song 3"))
+	r.tt.Frame() // the layout settles a frame after the texts show
 	rect, _ := r.tt.Find("Blue Song 3")
 	r.tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 	r.tt.Frame()
@@ -703,6 +710,7 @@ func TestLibraryOpeningAnAlbumRemembersTheLibraryTermAndAlbum(t *testing.T) {
 func TestLibrarySongsPlayRememberOnlyTheTerm(t *testing.T) {
 	r := newPageRig(t, "/search?q=blue&scope=library", rigOpts{})
 	r.tt.Until("the songs", r.tt.Shows("Library songs matching blue", "Blue Hour song 1"))
+	r.tt.Frame() // the layout settles a frame after the texts show
 	rect, _ := r.tt.Find("Blue Hour song 1")
 	r.tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 	r.tt.Frame()
@@ -758,7 +766,7 @@ func TestLibrarySongsToggleShowAllAndFewer(t *testing.T) {
 func TestFocusRequestMovesIntoTheFirstResult(t *testing.T) {
 	r := newPageRig(t, "/search?q=blue", rigOpts{signedIn: true})
 	r.tt.Until("the results", r.tt.Shows("Top Results", "Album · Blue Band"))
-	r.s.field.resultsReq = true
+	r.s.field.toResults.Set(r.s.field.toResults.Peek() + 1)
 	r.tt.Drain()
 	r.tt.Drain()
 	if !r.tt.Focused("Blue Band") {
@@ -804,6 +812,7 @@ func TestPageSongGoldens(t *testing.T) {
 		t.Run("row"+suffix, func(t *testing.T) {
 			r := newPageRig(t, "/search?q=blue", rigOpts{signedIn: true, width: 1132, height: 640}, opts...)
 			r.tt.Until("the results", r.tt.Shows("Top Results", "Song · Blue Band"))
+			r.tt.Frame() // the layout settles a frame after the texts show
 			rect, ok := r.tt.Find("Song · Blue Band")
 			if !ok {
 				t.Fatal("the song row is not shown")
@@ -859,12 +868,12 @@ func TestResultsRailListsTheGroupsAndJumpsToOne(t *testing.T) {
 		}
 	}
 	v := &r.s.pages.search
-	if v.Pos.Y != 0 {
-		t.Fatalf("the page starts scrolled to %v", v.Pos.Y)
+	if v.Pos.Y() != 0 {
+		t.Fatalf("the page starts scrolled to %v", v.Pos.Y())
 	}
 	r.click("Songs, 10")
 	r.tt.Drain()
-	if v.Pos.Y <= 0 {
+	if v.Pos.Y() <= 0 {
 		t.Error("jumping to Songs did not scroll")
 	}
 	if !r.tt.Focused("Songs") {

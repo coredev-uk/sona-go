@@ -47,8 +47,15 @@ type artist struct {
 	// now is the clock an upcoming release is compared with.
 	now func() time.Time
 
-	page pageState
-	view viewState
+	// page and view are the state of the artist page and the see-all page
+	// last made (the shell makes them again when the look changes; they are
+	// kept while it is the same artist).
+	page *pageState
+	view *viewState
+	// rm is the account's restriction as the page showing now follows it: a
+	// memo, so a page is made again when the restriction changes and not as
+	// its query fetches.
+	rm *ui.Memo[bool]
 }
 
 // New is the artist module.
@@ -119,10 +126,30 @@ func keyArtistView(id, view string) store.Key {
 // isLibraryID: library artist IDs start "r."; anything else is catalogue.
 func isLibraryID(id string) bool { return strings.HasPrefix(id, "r.") }
 
-// restricted reports whether the account may not play explicit items.
+// restricted reports whether the account may not play explicit items. Read it
+// in a binding, a memo or a Dynamic: it follows the account's status.
 func (a *artist) restricted() bool {
+	if a.rm != nil {
+		return a.rm.Get()
+	}
+	return a.restrictedNow()
+}
+
+func (a *artist) restrictedNow() bool {
 	r := store.UseAuth(a.env.Queries, a.env.Core)
 	return r.HasData && r.Data.Restricted
+}
+
+// useRestricted makes the page being made follow the account's restriction
+// through a memo, for as long as the page lives.
+func (a *artist) useRestricted() {
+	m := ui.NewMemo(a.restrictedNow)
+	a.rm = m
+	ui.OnCleanup(func() {
+		if a.rm == m {
+			a.rm = nil
+		}
+	})
 }
 
 // open opens a page of the app, when it exists.

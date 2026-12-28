@@ -7,6 +7,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/unicode/norm"
 
@@ -147,14 +148,14 @@ func isPictograph(r rune) bool {
 // hidden from assistive technology: the name is always written beside it.
 // src is a DTO's art URL (decoded at size × scale like Artwork's), "" for
 // none.
-func PersonAvatar(c *ui.Context, l *ArtLoader, name, src string, size float32) ui.Element {
+func PersonAvatar(l *ArtLoader, name, src string, size float32) ui.Element {
 	tone := AvatarTone(name)
 	initials := Initials(name)
 	bg := theme.C(fmt.Sprintf("avatar-%d-bg", tone))
 	fg := theme.C(fmt.Sprintf("avatar-%d-fg", tone))
-	return Artwork(c, l, src, size, ArtOpts{Round: true, Edge: true, Fallback: func(c *ui.Context) {
-		ui.Row(c).Size(size, size).Center().Background(bg).Children(func() {
-			ui.Text(c, initials).FontSize(float32(int(size*0.38 + 0.5))).FontWeight(600).TextColor(fg).SingleLine().
+	return Artwork(l, src, size, ArtOpts{Round: true, Edge: true, Fallback: func() {
+		ui.Row().Style(style.Width(size), style.Height(size), style.Align(style.Center), style.Justify(style.Center), style.Background(bg)).Children(func() {
+			ui.Text(initials).Style(style.FontSize(float32(int(size*0.38+0.5))), style.FontWeight(600), style.TextColor(fg), style.SingleLine(true)).
 				Role(ui.RoleNone) // decoration
 		})
 	}})
@@ -204,17 +205,17 @@ type AvatarOpts struct {
 
 // Avatar is a round picture (32, 24 or 40 DIPs) that falls back to text on
 // the muted fill (text-sm, xs at the small size), as shadcn's avatar.
-func Avatar(c *ui.Context, l *ArtLoader, o AvatarOpts) ui.Element {
+func Avatar(l *ArtLoader, o AvatarOpts) ui.Element {
 	d := o.Size.Diameter()
 	font := float32(14)
 	if o.Size == AvatarSmall {
 		font = 12
 	}
-	root := ui.Box(c).Size(d, d)
+	root := ui.Box().Style(style.Width(d), style.Height(d))
 	root.Children(func() {
-		Artwork(c.Key("picture"), l, o.Src, d, ArtOpts{Round: true, A11yLabel: o.A11yLabel, Fallback: func(c *ui.Context) {
-			ui.Row(c).Size(d, d).Center().Background(theme.C("muted")).Children(func() {
-				ui.Text(c, o.Fallback).FontSize(font).TextColor(theme.C("muted-foreground")).SingleLine().Role(ui.RoleNone)
+		Artwork(l, o.Src, d, ArtOpts{Round: true, A11yLabel: o.A11yLabel, Fallback: func() {
+			ui.Row().Style(style.Width(d), style.Height(d), style.Align(style.Center), style.Justify(style.Center), style.Background(theme.C("muted"))).Children(func() {
+				ui.Text(o.Fallback).Style(style.FontSize(font), style.TextColor(theme.C("muted-foreground")), style.SingleLine(true)).Role(ui.RoleNone)
 			})
 		}})
 		if o.Badge {
@@ -225,8 +226,8 @@ func Avatar(c *ui.Context, l *ArtLoader, o AvatarOpts) ui.Element {
 			case AvatarLarge:
 				dot, ring = 12, 3
 			}
-			ui.Box(c.Key("badge")).Absolute().Right(0).Bottom(0).Size(dot, dot).Radius(dot/2).
-				Background(theme.C("primary")).Border(ring, theme.C("background")).IgnoreInput(true)
+			ui.Box().Key("badge").Style(style.Position(style.Absolute), style.Right(0), style.Bottom(0), style.Radius(dot/2), style.Background(theme.C("primary")), style.BorderWidth(ring), style.BorderColor(theme.C("background")), style.Width(dot), style.Height(dot)).
+				IgnoreInput(true)
 		}
 	})
 	if o.Ring {
@@ -238,14 +239,14 @@ func Avatar(c *ui.Context, l *ArtLoader, o AvatarOpts) ui.Element {
 
 // avatarRing paints the 2 DIP ring round the circle r, outside its edge, as
 // the box-shadow ring (ring-2 ring-background) of v0.2.0's avatars.
-func avatarRing(p *ui.Painter, r ui.Rect, c ui.Color) {
-	p.Stroke(ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}, c, r.W/2+2, 2)
+func avatarRing(p *ui.Painter, r ui.Rect, c style.Color) {
+	p.Border(ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}, c, 2, r.W/2+2)
 }
 
 // AvatarGroup lays avatars out overlapping by 8 DIPs, each with a ring in the
 // background colour, and a "+n" circle for what is not shown (more > 0).
-func AvatarGroup(c *ui.Context, l *ArtLoader, avatars []AvatarOpts, more int) ui.Element {
-	row := ui.Row(c)
+func AvatarGroup(l *ArtLoader, avatars []AvatarOpts, more int) ui.Element {
+	row := ui.Row()
 	size := AvatarDefault
 	if len(avatars) > 0 {
 		size = avatars[0].Size
@@ -253,15 +254,15 @@ func AvatarGroup(c *ui.Context, l *ArtLoader, avatars []AvatarOpts, more int) ui
 	row.Children(func() {
 		for i, a := range avatars {
 			a.Ring = true
-			e := Avatar(c.Key(fmt.Sprintf("avatar-%d", i)), l, a)
+			e := Avatar(l, a)
 			if i > 0 {
-				e.MarginStart(-8)
+				e.Style(style.MarginStart(-8))
 			}
 		}
 		if more > 0 {
-			e := AvatarGroupCount(c.Key("count"), more, size)
+			e := AvatarGroupCount(more, size)
 			if len(avatars) > 0 {
-				e.MarginStart(-8)
+				e.Style(style.MarginStart(-8))
 			}
 		}
 	})
@@ -269,17 +270,17 @@ func AvatarGroup(c *ui.Context, l *ArtLoader, avatars []AvatarOpts, more int) ui
 }
 
 // AvatarGroupCount is the "+n" circle that ends a group.
-func AvatarGroupCount(c *ui.Context, n int, size AvatarSize) ui.Element {
+func AvatarGroupCount(n int, size AvatarSize) ui.Element {
 	d := size.Diameter()
 	font := float32(14)
 	if size == AvatarSmall {
 		font = 12
 	}
 	bg := theme.C("background")
-	e := ui.Row(c).Size(d, d).Center().Radius(d / 2).Background(theme.C("muted"))
+	e := ui.Row().Style(style.Width(d), style.Height(d), style.Align(style.Center), style.Justify(style.Center), style.Radius(d/2), style.Background(theme.C("muted")))
 	e.DrawOver(func(p *ui.Painter, r ui.Rect) { avatarRing(p, r, bg) })
 	e.Children(func() {
-		ui.Text(c, fmt.Sprintf("+%d", n)).FontSize(font).TextColor(theme.C("muted-foreground")).SingleLine()
+		ui.Textf("+%d", n).Style(style.FontSize(font), style.TextColor(theme.C("muted-foreground")), style.SingleLine(true))
 	})
 	return e
 }
@@ -287,15 +288,16 @@ func AvatarGroupCount(c *ui.Context, n int, size AvatarSize) ui.Element {
 // SonaMark is the Sona mark: a record label seen from above, an amber disc
 // with a spindle hole in the surface colour. Decorative; 20 DIPs when size is
 // 0.
-func SonaMark(c *ui.Context, size float32) ui.Element {
+func SonaMark(size float32) ui.Element {
 	if size <= 0 {
 		size = 20
 	}
-	return ui.Box(c).Size(size, size).Draw(func(p *ui.Painter, r ui.Rect) {
+	amber, hole := theme.C("amber"), theme.C("surface")
+	return ui.Box().Style(style.Width(size), style.Height(size)).Draw(func(p *ui.Painter, r ui.Rect) {
 		// The 32-unit viewBox: a disc of radius 15 and a hole of radius 3.
 		k := r.W / 32
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		p.Fill(ui.Rect{X: cx - 15*k, Y: cy - 15*k, W: 30 * k, H: 30 * k}, theme.C("amber"), 15*k)
-		p.Fill(ui.Rect{X: cx - 3*k, Y: cy - 3*k, W: 6 * k, H: 6 * k}, theme.C("surface"), 3*k)
+		p.Fill(ui.Rect{X: cx - 15*k, Y: cy - 15*k, W: 30 * k, H: 30 * k}, amber, 15*k)
+		p.Fill(ui.Rect{X: cx - 3*k, Y: cy - 3*k, W: 6 * k, H: 6 * k}, hole, 3*k)
 	})
 }

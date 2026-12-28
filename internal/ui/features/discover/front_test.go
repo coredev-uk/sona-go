@@ -67,10 +67,23 @@ func newFront(t *testing.T, n int, opts ...rigOption) *rig {
 	r.tt.Until("the front page", r.tt.Shows("Featured"))
 	r.tt.Drain()
 	r.tt.Drain()
+	r.restartRotation()
 	return r
 }
 
-func (r *rig) lead() int { return r.d.front.at }
+// slack is the room a test leaves round the interval's end: each step that
+// sends input ends with a frame, which moves the tester's clock on by 16 ms.
+const slack = 100 * time.Millisecond
+
+// restartRotation starts the lead's interval over from the tester's clock, so
+// that a test counts a whole interval from the end of its set-up.
+func (r *rig) restartRotation() {
+	f := &r.d.front
+	f.paused.Set(true)
+	f.paused.Set(false)
+}
+
+func (r *rig) lead() int { return r.d.front.at.Peek() }
 
 // tick moves the tester's clock on.
 func (r *rig) tick(d time.Duration) {
@@ -82,19 +95,19 @@ func (r *rig) tick(d time.Duration) {
 func (r *rig) away() {
 	r.t.Helper()
 	r.tt.Move(2, 2)
-	r.tt.ClickAt(2, 2)
+	r.tt.ClickAt(ui.Point{X: 2, Y: 2})
 	r.tt.Drain()
 }
 
 // leadBox is the box the lead's art is requested at.
 func (r *rig) leadBox() [2]int {
-	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height)
+	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height())
 	return [2]int{int(lay.lead), int(lay.art)}
 }
 
 // tileBox is the box a queued card's art is requested at.
 func (r *rig) tileBox() [2]int {
-	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height)
+	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height())
 	return [2]int{int(lay.tile), int(lay.tileArt)}
 }
 
@@ -146,18 +159,18 @@ func TestFrontLeadsWithTheFirstCardAndQueuesTheFirstFour(t *testing.T) {
 		t.Errorf("the lead's art was asked for at %v, want %v", got, box)
 	}
 	r.tt.Until("a tile's art", func() bool { return slices.Contains(src.requested(bannerOf(3)), r.tileBox()) })
-	if r.d.front.at != 0 {
-		t.Errorf("the lead is %d, want the first card", r.d.front.at)
+	if r.d.front.at.Peek() != 0 {
+		t.Errorf("the lead is %d, want the first card", r.d.front.at.Peek())
 	}
 }
 
 func TestFrontRotatesToTheNextCardEveryIntervalAndWrapsRound(t *testing.T) {
 	r := newFront(t, 8)
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d just before the interval ends", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(2 * slack)
 	if r.lead() != 1 {
 		t.Fatalf("lead %d after an interval, want 1", r.lead())
 	}
@@ -177,7 +190,7 @@ func TestFrontProgressFillsTheLeadsSegmentAsTheIntervalRuns(t *testing.T) {
 	if !ok {
 		t.Fatal("no hero")
 	}
-	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height)
+	lay := layoutFor(r.d.newPg.pg.Inner(), r.d.newPg.pg.Height())
 	seg := (lay.lead - 3*segmentGap) / 4
 	y := int(hero.Y + lay.art + progressGap + progressHeight/2)
 	// filled is the share of the lead's segment drawn darker than its track,
@@ -228,22 +241,22 @@ func TestFrontQueueStaysStillUntilTheLeadLeavesIt(t *testing.T) {
 	r.tick(rotateEvery)
 	r.tick(rotateEvery)
 	r.tt.Drain()
-	if r.lead() != 2 || r.d.front.window != 0 {
-		t.Fatalf("lead %d, window %d: the queue moved while the lead was in it", r.lead(), r.d.front.window)
+	if r.lead() != 2 || r.d.front.window.Peek() != 0 {
+		t.Fatalf("lead %d, window %d: the queue moved while the lead was in it", r.lead(), r.d.front.window.Peek())
 	}
 	shows([]string{"Card 1", "Card 2", "Card 3", "Card 4"}, []string{"Card 5"})
 	r.tick(rotateEvery)
 	r.tick(rotateEvery)
 	r.tt.Drain()
-	if r.lead() != 4 || r.d.front.window != 4 {
-		t.Fatalf("lead %d, window %d: the queue did not move on when the lead left it", r.lead(), r.d.front.window)
+	if r.lead() != 4 || r.d.front.window.Peek() != 4 {
+		t.Fatalf("lead %d, window %d: the queue did not move on when the lead left it", r.lead(), r.d.front.window.Peek())
 	}
 	shows([]string{"5 of 8", "Card 5", "Card 6", "Card 7", "Card 8"}, []string{"Card 1", "Card 4"})
 	// Chosen out of the queue, the lead starts it again.
 	r.d.front.choose(2)
 	r.tt.Drain()
-	if r.d.front.window != 2 {
-		t.Errorf("window %d after the lead left it for the third card", r.d.front.window)
+	if r.d.front.window.Peek() != 2 {
+		t.Errorf("window %d after the lead left it for the third card", r.d.front.window.Peek())
 	}
 	shows([]string{"Card 3", "Card 4", "Card 5", "Card 6"}, []string{"Card 2", "Card 7"})
 	// Round the end: the queue wraps to the first cards.
@@ -254,13 +267,13 @@ func TestFrontQueueStaysStillUntilTheLeadLeavesIt(t *testing.T) {
 
 func TestFrontCrossFadesTheOldLeadOutAndKeepsItInertOnlyUntilTheFadeEnds(t *testing.T) {
 	r := newFront(t, 8, withAnimations())
-	r.tick(rotateEvery - time.Millisecond)
-	r.tick(time.Millisecond)
+	r.tick(rotateEvery - slack)
+	r.tick(2 * slack)
 	if r.lead() != 1 {
 		t.Fatalf("after a tick: lead %d", r.lead())
 	}
 	// Paused, the progress under the lead stands still: only the fade moves.
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.tt.Drain()
 	named := func() int {
 		n := 0
@@ -305,11 +318,11 @@ func TestFrontShowsAQueuedCardInTheLeadAndGivesItAWholeInterval(t *testing.T) {
 	// The pointer and the focus are on the hero: it holds. Away from it, a
 	// whole interval counts from there.
 	r.away()
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	if r.lead() != 3 {
 		t.Fatalf("lead %d before the interval ended", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(2 * slack)
 	if r.lead() != 4 {
 		t.Errorf("lead %d after the interval, want 4", r.lead())
 	}
@@ -344,11 +357,11 @@ func TestFrontHoldsWhileThePointerIsOverTheHeroAndStartsAWholeIntervalAfterItLea
 	}
 	r.tt.Move(2, 2)
 	r.tt.Drain()
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d before a whole interval after it left", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(2 * slack)
 	if r.lead() != 1 {
 		t.Errorf("lead %d, want 1", r.lead())
 	}
@@ -419,20 +432,20 @@ func TestFrontGoesOnWhenTheFocusIsOnlyWhereAClickLeftIt(t *testing.T) {
 
 func TestFrontStopsWhileTheWindowIsHiddenAndGoesOnWhenItIsBack(t *testing.T) {
 	r := newFront(t, 8)
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	r.env.Motion.SetVisible(false)
-	r.tt.Frame()
+	r.tt.Drain()
 	r.tick(rotateEvery * 3)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d while the window is hidden", r.lead())
 	}
 	r.env.Motion.SetVisible(true)
-	r.tt.Frame()
-	r.tick(rotateEvery - time.Millisecond)
+	r.tt.Drain()
+	r.tick(rotateEvery - slack)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d before a whole interval after the window came back", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(2 * slack)
 	if r.lead() != 1 {
 		t.Errorf("lead %d after it, want 1", r.lead())
 	}
@@ -440,7 +453,7 @@ func TestFrontStopsWhileTheWindowIsHiddenAndGoesOnWhenItIsBack(t *testing.T) {
 
 func TestFrontStopsWhileTheWindowLacksTheFocusAndGoesOnWhenItIsBack(t *testing.T) {
 	r := newFront(t, 8)
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	// Another app (or the mini player) takes the focus; the shell redraws.
 	r.env.Window.SetFocused(false)
 	r.tt.Frame()
@@ -450,11 +463,11 @@ func TestFrontStopsWhileTheWindowLacksTheFocusAndGoesOnWhenItIsBack(t *testing.T
 	}
 	r.env.Window.SetFocused(true)
 	r.tt.Frame()
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d before a whole interval after the focus came back", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(2 * slack)
 	if r.lead() != 1 {
 		t.Errorf("lead %d after it, want 1", r.lead())
 	}
@@ -472,10 +485,10 @@ func TestFrontStopsWhileScrolledOffScreenAndGoesOnWhenBackInView(t *testing.T) {
 	r.tt.Drain()
 	r.tt.Drain()
 
-	r.tick(rotateEvery - time.Millisecond)
+	r.tick(rotateEvery - slack)
 	// Scroll the page until the hero is out of the window (the pointer stays off it).
 	for range 12 {
-		r.tt.Scroll(5, 500, 0, 400)
+		r.tt.Scroll(ui.Point{X: 5, Y: 500}, 0, 400)
 		r.tt.Drain()
 	}
 	if hero, ok := r.tt.Find("Featured"); ok && hero.Y+hero.H > 0 {
@@ -486,17 +499,18 @@ func TestFrontStopsWhileScrolledOffScreenAndGoesOnWhenBackInView(t *testing.T) {
 		t.Fatalf("lead %d while the hero is scrolled off screen", r.lead())
 	}
 	for range 12 {
-		r.tt.Scroll(5, 500, 0, -400)
+		r.tt.Scroll(ui.Point{X: 5, Y: 500}, 0, -400)
 		r.tt.Drain()
 	}
 	if _, ok := r.tt.Find("Featured"); !ok {
 		t.Fatal("the hero is not back after scrolling up")
 	}
-	r.tick(rotateEvery - time.Millisecond)
+	// Scrolling back took frames of the clock while the hero showed again.
+	r.tick(rotateEvery - 2*time.Second)
 	if r.lead() != 0 {
 		t.Fatalf("lead %d before a whole interval after the hero came back", r.lead())
 	}
-	r.tick(time.Millisecond)
+	r.tick(3 * time.Second)
 	if r.lead() != 1 {
 		t.Errorf("lead %d after it, want 1", r.lead())
 	}
@@ -529,7 +543,7 @@ func TestFrontWaitsAWholeIntervalMoreAtATickThatFindsAMenuOpen(t *testing.T) {
 
 func TestFrontWaitsWhileAMenuOfAnotherOwnerIsOpen(t *testing.T) {
 	r := newFront(t, 8)
-	var sidebar kit.Menu // the shell's, not the page's
+	sidebar := &r.sidebar // the shell's, not the page's
 	sidebar.OpenAt(100, 100, true)
 	t.Cleanup(sidebar.Close)
 	r.tick(rotateEvery)
@@ -783,6 +797,7 @@ func newFrontWith(t *testing.T, n int, src *coverSource) *rig {
 	r.tt.Until("the covers", func() bool { return len(src.requested(bannerOf(1))) > 0 })
 	r.tt.Drain()
 	r.tt.Drain()
+	r.restartRotation()
 	return r
 }
 
@@ -817,6 +832,8 @@ func TestFrontCardsThatPlayHaveAPlayControlOnTheLeadAndTheirTile(t *testing.T) {
 	r := newRig(t, "/new", withAPI(api), wideWindow(), withTracks(fakeTracks{songs: map[string][]services.Song{"playlist:1": songs(2), "playlist:2": songs(3)}}))
 	newPageWith(api, r.h.Clock.Now(), heroSection(cards))
 	r.tt.Until("the front page", r.tt.Shows("Play List 1", "Play List 2"))
+	r.tt.Drain() // the first frame measures; the next one lays the cards out
+	r.tt.Drain()
 	if err := r.tt.Click("Play List 2"); err != nil { // its tile's control (the lead is List 1)
 		t.Fatal(err)
 	}
@@ -841,9 +858,11 @@ func TestFrontCardMenuOpensOnRightClickAndShiftF10(t *testing.T) {
 	r.registerPlaylistAction()
 	newPageWith(api, r.h.Clock.Now(), heroSection(cards))
 	r.tt.Until("the front page", r.tt.Shows("Featured"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
+	r.tt.Drain() // the first frame measures; the next one lays the cards out
+	r.tt.Drain()
 	x, y := r.tileCentre("List 2")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Drain()
 	if !r.d.front.menus.IsOpen() || !r.tt.HasText("Do something") {
 		t.Fatalf("a right-click on a queued card opened no menu: %q", r.tt.Texts())
@@ -879,16 +898,16 @@ func TestFrontStartsOverWhenThePageIsBuiltAgain(t *testing.T) {
 	r.away()
 	r.tick(rotateEvery)
 	r.showInLead("Card 4")
-	if r.lead() != 3 || !r.d.front.paused {
-		t.Fatalf("set up: lead %d paused %v", r.lead(), r.d.front.paused)
+	if r.lead() != 3 || !r.d.front.paused.Peek() {
+		t.Fatalf("set up: lead %d paused %v", r.lead(), r.d.front.paused.Peek())
 	}
 	r.router.Replace("/charts")
 	r.tt.Drain()
 	r.router.Replace("/new")
 	r.tt.Drain()
 	r.tt.Drain()
-	if r.lead() != 0 || r.d.front.paused {
-		t.Errorf("after coming back: lead %d paused %v, want the first card and a running rotation", r.lead(), r.d.front.paused)
+	if r.lead() != 0 || r.d.front.paused.Peek() {
+		t.Errorf("after coming back: lead %d paused %v, want the first card and a running rotation", r.lead(), r.d.front.paused.Peek())
 	}
 }
 
@@ -904,7 +923,7 @@ func TestFrontLeadShowsApplesLineAndKeepsItsRowForACardWithout(t *testing.T) {
 	cards[0].Caption, cards[0].Subtitle = "Updated playlist", "Apple Music Pop"
 	newPageWith(api, r.h.Clock.Now(), heroSection(cards))
 	r.tt.Until("the front page", r.tt.Shows("Featured", "Remi Wolf drowns her sorrows in “Champagne”.", "Updated playlist · Apple Music Pop"))
-	r.d.front.paused = true
+	r.d.front.paused.Set(true)
 	r.tt.Drain()
 	lead, ok := access.Read(t, r.tt.Tester).Find(ui.RoleLink, "Card 1")
 	if !ok || !strings.HasPrefix(lead.Description, "Remi Wolf drowns her sorrows") {

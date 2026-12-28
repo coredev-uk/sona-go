@@ -240,7 +240,7 @@ func TestTokenCheckIsAnnounced(t *testing.T) {
 	gate := make(chan struct{})
 	r.api.onToken = func(string) error { <-gate; return nil }
 	r.click("Paste a Music User Token")
-	r.sec.flow.token = strings.Repeat("t", 30)
+	r.sec.flow.token.Set(strings.Repeat("t", 30))
 	r.tt.Drain()
 	r.tt.Announcements()
 	r.click("Use this token")

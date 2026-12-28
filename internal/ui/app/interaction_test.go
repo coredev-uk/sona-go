@@ -30,7 +30,7 @@ func TestInteractionSidebarNavLinks(t *testing.T) {
 	), func(*module.Env) module.Module {
 		// A page with no link of its own, where each gesture starts.
 		return module.Module{ID: "start", Routes: []module.Route{{
-			Pattern: "/start", Build: func(c *ui.Context, _ *ui.Route) { ui.Text(c, "page of Start") },
+			Pattern: "/start", Build: func(_ *ui.Route) { ui.Text("page of Start") },
 		}}}
 	})
 	tt.Frame()
@@ -52,24 +52,24 @@ func TestInteractionSidebarNavLinks(t *testing.T) {
 	for _, c := range []struct{ label, path string }{
 		{"Home", "/home"}, {"Songs", "/songs"}, {"Settings", "/settings"},
 	} {
-		if info, ok := tt.Access(c.label); !ok || info.Role != ui.RoleLink {
+		if info, ok := tt.AccessNamed(c.label); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.label, info.Role, ok)
 		}
 		r, ok := tt.Find(c.label)
 		if !ok {
 			t.Fatalf("no %q in %q", c.label, tt.Texts())
 		}
-		x, y := r.X+r.W/2, r.Y+r.H/2
+		at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
 
 		reset()
-		tt.ClickAt(x, y)
+		tt.ClickAt(at)
 		if got := a.router.Path(); got != c.path {
 			t.Errorf("%s, click: at %q, want %q", c.label, got, c.path)
 		}
 
 		reset()
-		tt.ClickAt(x, y)
-		tt.ClickAt(x, y)
+		tt.ClickAt(at)
+		tt.ClickAt(at)
 		if got := a.router.Path(); got != c.path {
 			t.Errorf("%s, double-click: at %q, want %q", c.label, got, c.path)
 		}

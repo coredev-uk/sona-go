@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // user is a theme file that overrides the light ground and leaves the dark
@@ -106,7 +106,7 @@ func TestHighContrastTextKeeps7To1(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tk := th.Tokens(dark)
 		ground := tk.Color["ground"]
-		tones := []ui.Color{ground, tk.Color["surface"], tk.Color["raised"], tk.Color["hover"], tk.Color["active"], tk.Color["ink"].Alpha(0.12).Over(ground)}
+		tones := []s.Color{ground, tk.Color["surface"], tk.Color["raised"], tk.Color["hover"], tk.Color["active"], tk.Color["ink"].Alpha(0.12).Over(ground)}
 		for _, fg := range textTokens {
 			for i, bg := range tones {
 				if c := Contrast(tk.Color[fg], bg); c < 7 {
@@ -123,7 +123,7 @@ func TestMissingTokensComeFromSona(t *testing.T) {
 		t.Fatal(problems)
 	}
 	light, dark := th.Tokens(false), th.Tokens(true)
-	if light.Color["ground"] != ui.Hex("#f6f6f6") {
+	if light.Color["ground"] != s.Hex("#f6f6f6") {
 		t.Errorf("ground = %v", light.Color["ground"])
 	}
 	base, _ := state.base.Tokens(false)
@@ -204,7 +204,7 @@ func TestAThemeMayPickItsOwnSpotColour(t *testing.T) {
 		t.Fatal(ps)
 	}
 	tk := th.Tokens(false)
-	if tk.Color["play"] != ui.Hex("#e25400") || tk.Color["on-play"] != ui.Hex("#1a0a00") || tk.Color["selection"].R != 0xe2 {
+	if tk.Color["play"] != s.Hex("#e25400") || tk.Color["on-play"] != s.Hex("#1a0a00") || tk.Color["selection"].R != 0xe2 {
 		t.Errorf("the play roles and the selection did not follow: %v %v %v", tk.Color["play"], tk.Color["on-play"], tk.Color["selection"])
 	}
 }

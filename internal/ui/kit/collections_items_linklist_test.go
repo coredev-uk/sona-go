@@ -25,8 +25,8 @@ func exploreItems() []services.Item {
 func linkListApp(t *testing.T, width int, title string, items []services.Item) (*itemsApp, *ui.Tester) {
 	t.Helper()
 	st := &LinkListState{}
-	a, tt := newItemsApp(t, width, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		LinkList(c, st, items, ctx, LinkListOpts{Title: title, First: true})
+	a, tt := newItemsApp(t, width, 500, nil, func(ctx ItemsCtx) {
+		LinkList(st, items, ctx, LinkListOpts{Title: title, First: true})
 	})
 	a.load(t, tt, 0)
 	return a, tt
@@ -128,9 +128,9 @@ func TestLinkListNamesItsRegionByItsTitleAndAContinuationMoreLinks(t *testing.T)
 func TestLinkListTitledIs40DIPsAboveAnUntitledContinuation24(t *testing.T) {
 	gap := func(title string) float32 {
 		st1, st2 := &LinkListState{}, &LinkListState{}
-		a, tt := newItemsApp(t, 600, 600, nil, func(c *ui.Context, ctx ItemsCtx) {
-			LinkList(c, st1, []services.Item{linkItem(services.ItemRoom, "1", "First", "")}, ctx, LinkListOpts{Title: "One", First: true})
-			LinkList(c, st2, []services.Item{linkItem(services.ItemRoom, "2", "Second", "")}, ctx, LinkListOpts{Title: title})
+		a, tt := newItemsApp(t, 600, 600, nil, func(ctx ItemsCtx) {
+			LinkList(st1, []services.Item{linkItem(services.ItemRoom, "1", "First", "")}, ctx, LinkListOpts{Title: "One", First: true})
+			LinkList(st2, []services.Item{linkItem(services.ItemRoom, "2", "Second", "")}, ctx, LinkListOpts{Title: title})
 		})
 		a.load(t, tt, 0)
 		r1, _ := tt.Find("First")

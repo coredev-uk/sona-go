@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -42,45 +43,57 @@ type ToastSpec struct {
 	OnAction func()
 }
 
-// The toast queue: Toast may be called from any goroutine; the Toaster
-// moves what is queued into the window on the next frame (a goroutine
-// posts a redraw, as for any state it changes).
+// The toast queue: ShowToast and CloseToast may be called from any
+// goroutine; they queue, and the Toaster mounted in the window adds the toasts
+// to it on the main thread, through the Poster (SetToastPoster).
 var toasts struct {
 	mu     sync.Mutex
 	queue  []ui.Toast
 	closed []string
 	next   int
 	post   store.Poster
+	// drain moves the queue into the window: set by the newest Toaster, run
+	// on the main thread. owner is that Toaster: when the content that holds
+	// it is made again, the old one's cleanup may run after the new one is
+	// mounted and must leave what the new one took.
+	drain func()
+	owner *toaster
 	// shown are the titles of the toasts the window shows, by ID, as the
-	// last frame of the Toaster drew them.
+	// Toaster added them; a toast leaves it as it closes.
 	shown map[string]string
 }
 
-// SetToastPoster sets how a toast raised off the main thread asks for a
-// frame (the shell's Poster, which redraws the windows).
+// toaster identifies a mounted Toaster (the window's context alone cannot:
+// a window's content made again mounts a new one in the same window).
+type toaster struct{ c *ui.Context }
+
+// SetToastPoster sets how a toast raised off the main thread reaches the
+// window's thread (the shell's Poster). Without one, a toast is added at
+// once, on the caller's thread: for the main thread alone.
 func SetToastPoster(p store.Poster) {
 	toasts.mu.Lock()
 	toasts.post = p
 	toasts.mu.Unlock()
 }
 
-// overlaysWake asks for a frame, so a toast raised from a goroutine shows without
-// waiting for an unrelated redraw.
+// overlaysWake has the Toaster take what is queued, on the main thread.
 func overlaysWake() {
 	toasts.mu.Lock()
-	p := toasts.post
+	p, drain := toasts.post, toasts.drain
 	toasts.mu.Unlock()
-	if p != nil {
-		p(func() {})
+	switch {
+	case drain == nil:
+	case p != nil:
+		p(drain)
+	default:
+		drain()
 	}
 }
 
 // ShowToast queues a toast and returns its ID. Safe from any goroutine; the
-// Toaster shows it on the next frame (SetToastPoster makes it ask for one).
+// Toaster shows it on the main thread.
 func ShowToast(t ToastSpec) string {
 	toasts.mu.Lock()
-	defer overlaysWake()
-	defer toasts.mu.Unlock()
 	if t.ID == "" {
 		toasts.next++
 		t.ID = "kit-toast-" + strconv.Itoa(toasts.next)
@@ -89,6 +102,8 @@ func ShowToast(t ToastSpec) string {
 		ID: t.ID, Title: t.Title, Description: t.Description, Type: string(t.Kind), Timeout: t.Duration,
 		Action: t.Action, OnAction: t.OnAction,
 	})
+	toasts.mu.Unlock()
+	overlaysWake()
 	return t.ID
 }
 
@@ -127,7 +142,8 @@ func CloseToast(id string) {
 func Unavailable(reason string) {
 	const id = "command-unavailable"
 	toasts.mu.Lock()
-	same := toasts.shown[id] == reason
+	// What a Toaster shows counts only while one is mounted.
+	same := toasts.drain != nil && toasts.shown[id] == reason
 	for _, q := range toasts.queue {
 		same = same || q.ID == id && q.Title == reason
 	}
@@ -138,63 +154,87 @@ func Unavailable(reason string) {
 	ShowToast(ToastSpec{ID: id, Title: reason})
 }
 
-// Toaster draws the window's toasts: popover colours, the theme's radius
+// Toaster makes the window's toasts: popover colours, the theme's radius
 // and the kind's icon (check, info, warning, error octagon, spinning
 // loader), at the bottom right, 16 from the right and 88 from the bottom
 // (above the 72 DIP player bar). Mount it once, in the shell. The region is
 // labelled "Notifications"; titles and descriptions are announced politely.
-func Toaster(c *ui.Context) {
-	toasts.mu.Lock()
-	queue, closed := toasts.queue, toasts.closed
-	toasts.queue, toasts.closed = nil, nil
-	toasts.mu.Unlock()
-	for _, id := range closed {
-		c.CloseToast(id)
-	}
-	for _, t := range queue {
-		c.AddToast(t)
-	}
+func Toaster() {
+	c := ui.Current()
+	me := &toaster{c}
 	tk := theme.Current()
-	ui.ToastViewportBase(c.Key("toaster"), func(viewport ui.Element, list []ui.Toast) {
+	flush := func() {
 		toasts.mu.Lock()
+		queue, closed := toasts.queue, toasts.closed
+		toasts.queue, toasts.closed = nil, nil
 		if toasts.shown == nil {
 			toasts.shown = map[string]string{}
 		}
-		clear(toasts.shown)
-		for _, t := range list {
-			toasts.shown[t.ID] = t.Title
+		toasts.mu.Unlock()
+		for _, id := range closed {
+			c.CloseToast(id)
+		}
+		for _, t := range queue {
+			id, title := t.ID, t.Title
+			toasts.mu.Lock()
+			toasts.shown[id] = title
+			toasts.mu.Unlock()
+			prev := t.OnClose
+			t.OnClose = func() {
+				toasts.mu.Lock()
+				if toasts.shown[id] == title {
+					delete(toasts.shown, id)
+				}
+				toasts.mu.Unlock()
+				if prev != nil {
+					prev()
+				}
+			}
+			c.AddToast(t)
+		}
+	}
+	// The queue is taken on the window's thread, as a posted function: of a
+	// window that is gone it stays queued rather than vanish.
+	mine := func() { c.Post(flush) }
+	toasts.mu.Lock()
+	toasts.drain, toasts.owner = mine, me
+	clear(toasts.shown) // a new window shows none
+	toasts.mu.Unlock()
+	ui.OnCleanup(func() {
+		toasts.mu.Lock()
+		if toasts.owner == me { // a newer Toaster keeps what it took
+			toasts.drain, toasts.owner = nil, nil
+			clear(toasts.shown)
 		}
 		toasts.mu.Unlock()
-		viewport.Padding(0, 16, 88, 16).AlignItems(ui.End).Gap(8)
-		if len(list) > 0 {
-			// The region is named while it holds a toast; MyGo announces each
-			// one itself, so nothing has to exist before the message.
-			viewport.Role(ui.RoleGroup).Label(i18n.T("Notifications"))
+	})
+	flush()
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Key("toaster").Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Padding(0, 16, 88, 16), s.Align(s.End), s.Gap(8))
+		// The region is named while it holds a toast; MyGo announces each
+		// one itself, so nothing has to exist before the message.
+		viewport.Role(ui.RoleGroup).Label(i18n.T("Notifications"))
+	}, func(t ui.ToastParts) {
+		sh := tk.Shadow["float"]
+		t.Root.Style(s.Direction(s.Horizontal), s.Width(356), s.Padding(16), s.Gap(6), s.Align(s.Start), s.Radius(tk.Radius["lg"]),
+			s.Background(theme.C("popover")), s.BorderWidth(1), s.BorderColor(theme.C("border")), s.TextColor(theme.C("popover-foreground")),
+			s.Shadow(s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}))
+		if !theme.ReducedMotion() {
+			m := tk.Motion["float"]
+			t.Root.Style(ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}}),
+				s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)))
 		}
-		for _, t := range list {
-			part := ui.ToastBase(c, t)
-			sh := tk.Shadow["float"]
-			part.Root.Row().Width(356).Padding(16).Gap(6).AlignItems(ui.Start).Radius(tk.Radius["lg"]).
-				Background(theme.C("popover")).Border(1, theme.C("border")).TextColor(theme.C("popover-foreground")).
-				Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color)
-			if !theme.ReducedMotion() {
-				m := tk.Motion["float"]
-				part.Root.Transition(ui.ElementTransition{Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{}, Duration: m.Duration, Ease: m.Ease})
+		toastIcon(ToastKind(t.Type))
+		ui.Column().Key("txt").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			theme.Text(t.Title, "secondary").Style(s.FontWeight(500), s.TextColor(theme.C("popover-foreground")))
+			if t.Description != "" {
+				theme.Text(t.Description, "secondary").Style(s.TextColor(theme.C("muted-foreground")))
 			}
-			part.Root.Children(func() {
-				toastIcon(c, ToastKind(t.Type))
-				ui.Column(c.Key("txt")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					theme.Text(c.Key("title"), t.Title, "secondary").FontWeight(500).TextColor(theme.C("popover-foreground"))
-					if t.Description != "" {
-						theme.Text(c.Key("desc"), t.Description, "secondary").TextColor(theme.C("muted-foreground"))
-					}
-				})
-				if t.Action != "" {
-					part.ActionButton().Label(t.Action).Padding(0, 8).Height(24).Radius(tk.Radius["md"]).Background(theme.C("primary")).
-						TextColor(theme.C("primary-foreground")).Center().Children(func() {
-						theme.Text(c.Key("act"), t.Action, "meta").FontWeight(500)
-					})
-				}
+		})
+		if t.Action != "" {
+			t.ActionButton().Style(s.Padding(0, 8), s.Height(24), s.Radius(tk.Radius["md"]), s.Background(theme.C("primary")),
+				s.TextColor(theme.C("primary-foreground")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				theme.Text(t.Action, "meta").Style(s.FontWeight(500))
 			})
 		}
 	})
@@ -202,7 +242,7 @@ func Toaster(c *ui.Context) {
 
 // toastIcon is the icon of a toast kind: 16 DIPs, in the text colour; the
 // loader spins.
-func toastIcon(c *ui.Context, k ToastKind) {
+func toastIcon(k ToastKind) {
 	name := ""
 	switch k {
 	case ToastSuccess:
@@ -219,5 +259,5 @@ func toastIcon(c *ui.Context, k ToastKind) {
 	if name == "" {
 		return
 	}
-	SpinIcon(c.Key("icon"), theme.Icon(name), 16, theme.C("popover-foreground"), k == ToastLoading).Margin(2, 0, 0, 0)
+	SpinIcon(theme.Icon(name), 16, theme.C("popover-foreground"), k == ToastLoading).Style(s.Margin(2, 0, 0, 0))
 }

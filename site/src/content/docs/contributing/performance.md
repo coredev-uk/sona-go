@@ -7,7 +7,7 @@ How to measure the UI's frame cost, start-up and memory. Run every measurement h
 
 ## Measure UI performance
 
-MyGo draws every frame itself, so frame cost is measured in the process, not in a browser.
+MyGo draws every frame itself, and runs a view once rather than every frame, so frame cost is measured in the process, not in a browser.
 
 ### Read frame times
 

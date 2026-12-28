@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -35,21 +36,29 @@ type bandState struct {
 // wash of a cover's pre-blurred backdrop under the ground scrim, full bleed
 // as Home's lead is (the plain ground under Reduce effects). The cover is the
 // Replay playlist's, or a month's number one album's; without either it is
-// the plain head.
-func (r *replay) bandWash(c *ui.Context, wash *services.Item, children func()) {
-	if wash == nil {
-		ui.Column(c.Key("head")).Shrink(0).Children(children)
-		return
-	}
+// the plain head. art and color follow the cover: the band is one element
+// that takes the wash when there is one.
+func (r *replay) bandWash(art, color func() string, children func()) {
 	tk := theme.Current()
-	gutter, bar := r.frame.Gutter(), tk.Metric["scrollbar"]
-	art := wash.Art.Medium
-	if art == "" {
-		art = wash.Art.Large
-	}
+	bar := tk.Metric["scrollbar"]
 	// The band is the backdrop: what it holds draws over the wash.
-	kit.Backdrop(c.Key("head"), r.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(art), Color: wash.Color, Tone: kit.ToneGround}, children).
-		AlignSelf(ui.Stretch).Shrink(0).Padding(kit.PagePadTop, gutter+bar, 24, gutter).Margin(-kit.PagePadTop, -(gutter + bar), 0, -gutter)
+	band := kit.Backdrop(r.env.Art, kit.BackdropOpts{Src: art, Color: color, Tone: kit.ToneGround}, children)
+	band.Key("head").Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
+		if art() == "" && color() == "" {
+			return s.Of()
+		}
+		g := r.gutter()
+		return s.Of(s.AlignSelf(s.Stretch), s.Padding(kit.PagePadTop, g+bar, 24, g), s.Margin(-kit.PagePadTop, -(g+bar), 0, -g))
+	}))
+}
+
+// bandCoverFor is the Replay playlist's cover beside the statement in a
+// statement width wide (0 before it is laid out).
+func bandCoverFor(width float32) float32 {
+	if width > 0 && width < bandNarrowUnder {
+		return bandCoverNarrow
+	}
+	return bandCover
 }
 
 // washOf is the cover the band is washed in: the Replay playlist's, else (a
@@ -87,46 +96,44 @@ func songsIn(it services.Item, s services.ReplaySummary) int {
 // many songs, the amber play disc, Shuffle and the item menu. A month has no
 // playlist, and its statement stands alone. It is text, not a heading: the
 // h1 is "Replay".
-func (r *replay) statement(c *ui.Context, s services.ReplaySummary, idx services.ReplayIndex, ctx kit.ItemsCtx) {
+func (r *replay) statement(sum services.ReplaySummary, idx services.ReplayIndex, ctx kit.ItemsCtx) {
 	st := &r.band
-	row := ui.Row(c.Key("statement")).Gap(bandGap).AlignItems(ui.End).Margin(20, 0, 0, 0)
-	width := st.width.Track(c, row)
-	cover := float32(bandCover)
-	if width > 0 && width < bandNarrowUnder {
-		cover = bandCoverNarrow
+	row := ui.Row().Key("statement").Style(s.Gap(bandGap), s.Align(s.End), s.Margin(20, 0, 0, 0))
+	width := st.width.Track(row)
+	big, what, line := statementLines(sum, idx)
+	if sum.Stale && sum.FetchedAt > 0 {
+		line = i18n.Meta(line, i18n.T("Couldn't refresh · from {fetched}", "fetched", i18n.RelativeTime(time.UnixMilli(sum.FetchedAt), r.now())))
 	}
-	big, what, line := statementLines(s, idx)
-	if s.Stale && s.FetchedAt > 0 {
-		line = i18n.Meta(line, i18n.T("Couldn't refresh · from {fetched}", "fetched", i18n.RelativeTime(time.UnixMilli(s.FetchedAt), r.now())))
-	}
-	pl := s.Playlist
+	pl := sum.Playlist
 	row.Children(func() {
 		if pl != nil {
 			art := pl.Art.Large
 			if art == "" {
 				art = pl.Art.Medium
 			}
-			kit.Artwork(c, r.env.Art, art, cover, kit.ArtOpts{Edge: true})
+			ui.DynamicOn(func() float32 { return bandCoverFor(width()) }, func(cover float32) {
+				kit.Artwork(r.env.Art, art, cover, kit.ArtOpts{Edge: true})
+			})
 		}
-		ui.Column(c.Key("words")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Column().Key("words").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 			// Proportional figures: the number neither updates nor aligns.
-			theme.Text(c, big, "display").TextColor(theme.C("ink")).MaxLines(2).TextAlign(ui.Start)
+			theme.Text(big, "display").Style(s.TextColor(theme.C("ink")), s.MaxLines(2), s.TextAlign(s.Start))
 			if what != "" {
-				theme.Text(c, what, "heading").TextColor(theme.C("ink")).MaxLines(2).TextAlign(ui.Start)
+				theme.Text(what, "heading").Style(s.TextColor(theme.C("ink")), s.MaxLines(2), s.TextAlign(s.Start))
 			}
 			if line != "" {
-				theme.Figures(c, line, "meta").TextColor(theme.C("ink-muted")).SingleLine().Shrink(1).MinWidth(0).
-					Tooltip(line).Margin(8, 0, 0, 0)
+				theme.Figures(line, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.Margin(8, 0, 0, 0)).
+					Tooltip(line)
 			}
 			reel := 0
-			if p := s.Period; p.Kind == services.ReplayYear {
+			if p := sum.Period; p.Kind == services.ReplayYear {
 				reel = p.Year
 			}
 			switch {
 			case pl != nil:
-				r.playlist(c, *pl, songsIn(*pl, s), reel, ctx)
+				r.playlist(*pl, songsIn(*pl, sum), reel, ctx)
 			case reel > 0:
-				ui.Row(c.Key("controls")).Margin(20, 0, 0, 0).Children(func() { r.reelButton(c, reel) })
+				ui.Row().Key("controls").Style(s.Margin(20, 0, 0, 0)).Children(func() { r.reelButton(reel) })
 			}
 		})
 	})
@@ -168,7 +175,7 @@ func statementLines(s services.ReplaySummary, idx services.ReplayIndex) (big, wh
 // Shuffle and the item menu. It plays the playlist, which is the period's top
 // songs. A year's (reel, else 0) has the highlight reel's button beside
 // Shuffle.
-func (r *replay) playlist(c *ui.Context, it services.Item, songs, reel int, ctx kit.ItemsCtx) {
+func (r *replay) playlist(it services.Item, songs, reel int, ctx kit.ItemsCtx) {
 	st := &r.band
 	tk := theme.Current()
 	menus := kit.MenusIn(&st.menus, r.env.Actions, &st.sel)
@@ -182,58 +189,49 @@ func (r *replay) playlist(c *ui.Context, it services.Item, songs, reel int, ctx 
 
 	link := kit.ItemLink(it)
 	canOpen := link != "" && r.opens(link)
-	var opener ui.Element
-	root := ui.Column(c.Key("playlist")).Margin(20, 0, 0, 0).Role(ui.RoleGroup).Label(i18n.T("Replay playlist"))
+	root := ui.Column().Key("playlist").Style(s.Margin(20, 0, 0, 0)).Role(ui.RoleGroup).Label(i18n.T("Replay playlist"))
 	root.Children(func() {
-		ui.Row(c.Key("name")).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		ui.Row().Key("name").Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 			if canOpen {
-				opener = ui.ButtonBase(c.Key("open")).Justify(ui.Start).Radius(tk.Radius["sm"]).Label(it.Name).Role(ui.RoleLink).Shrink(1).MinWidth(0)
+				hovered := ui.NewSignal(false)
+				opener := ui.ButtonBase().Key("open").Style(s.Justify(s.Start), s.Radius(tk.Radius["sm"]), s.Shrink(1), s.MinWidth(0)).Label(it.Name).Role(ui.RoleLink).OnHover(hovered.Set)
 				opener.Children(func() {
-					t := theme.Text(c, it.Name, "label").TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0).TextAlign(ui.Start).Tooltip(it.Name)
-					if opener.Hovered() {
-						t.Underline()
-					}
+					theme.Text(it.Name, "label").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.TextAlign(s.Start), s.Underline(hovered.Get)).Tooltip(it.Name)
 				})
+				kit.ClickOnce(opener, func() { r.openItem(it, ctx) })
 			} else {
-				theme.Text(c, it.Name, "label").TextColor(theme.C("ink")).SingleLine().Shrink(1).MinWidth(0).TextAlign(ui.Start).Tooltip(it.Name)
+				theme.Text(it.Name, "label").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.TextAlign(s.Start)).Tooltip(it.Name)
 			}
 			if songs > 0 {
-				theme.Figures(c, i18n.SongCount(songs), "sub").TextColor(theme.C("ink-muted")).SingleLine().Shrink(0)
+				theme.Figures(i18n.SongCount(songs), "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.NoShrink(true))
 			}
 		})
-		controls := ui.Row(c.Key("controls")).Margin(12, 0, 0, 0).Gap(8).AlignItems(ui.Center)
+		controls := ui.Row().Key("controls").Style(s.Margin(12, 0, 0, 0), s.Gap(8), s.Align(s.Center))
 		controls.Children(func() {
-			play, shuffle := kit.PlayButtons(c, kit.PlayButtonsOpts{
+			kit.PlayButtons(kit.PlayButtonsOpts{
 				Label: it.Name, Shuffle: true, Disabled: !ctx.Players.CanPlay(it),
+				OnPlay:    func() { ctx.Players.PlayItem(it) },
+				OnShuffle: func() { r.shuffle(it) },
 			})
-			if play {
-				ctx.Players.PlayItem(it)
-			}
-			if shuffle {
-				r.shuffle(it)
-			}
 			if reel > 0 {
-				r.reelButton(c, reel)
+				r.reelButton(reel)
 			}
 			if selectable {
-				menus.Trigger(c.Key("more"), controls, kit.ActionTarget{Item: target, Name: it.Name, Key: key}, kit.TriggerOpts{Header: true, Select: &st.sel})
+				menus.Trigger(controls, kit.ActionTarget{Item: target, Name: it.Name, Key: key}, kit.TriggerOpts{Header: true, Select: &st.sel})
 			}
 		})
+		st.sel.OutsidePress(root)
+		if selectable {
+			menus.Popup()
+		}
 	})
-	if canOpen && kit.ClickOnce(opener) {
-		r.openItem(it, ctx)
-	}
-	st.sel.OutsidePress(root)
-	if selectable {
-		menus.Popup(c)
-	}
 }
 
 // reelButton opens the year's highlight reel over the page.
-func (r *replay) reelButton(c *ui.Context, year int) {
-	if kit.Button(c.Key("reel"), i18n.T("Highlight reel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "maximize-2"}).Clicked() {
+func (r *replay) reelButton(year int) {
+	kit.Button(i18n.T("Highlight reel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "maximize-2"}).Key("reel").OnClick(func() {
 		r.openReel(year)
-	}
+	})
 }
 
 // shuffle reads the playlist's songs off the main thread and plays them in a

@@ -348,19 +348,40 @@ func (s *LibraryService) confirmRemoved(kind, lib string) {
 	}
 }
 
-// CopyLink copies an item's music.apple.com link (kind "songs", "albums",
-// "artists", "playlists", "music-videos" or "stations") to the clipboard
-// and returns it. Items with no catalog equivalent (uploads, private
-// playlists) have no link.
-func (s *LibraryService) CopyLink(r ItemRef) (string, error) {
+// link is an item's music.apple.com link (kind "songs", "albums",
+// "artists", "playlists", "music-videos" or "stations"). Items with no
+// catalog equivalent (uploads, private playlists) have none.
+func (s *LibraryService) link(r ItemRef) (string, error) {
 	seg, ok := linkPaths[r.Kind]
 	cat, _ := refIDs(r)
 	if !ok || cat == "" {
 		return "", fmt.Errorf("%w: %s %q has no Apple Music link", ErrInvalidArgument, r.Kind, r.ID)
 	}
-	u := "https://music.apple.com/" + url.PathEscape(s.o.Storefront()) + "/" + seg + "/" + url.PathEscape(cat)
+	return "https://music.apple.com/" + url.PathEscape(s.o.Storefront()) + "/" + seg + "/" + url.PathEscape(cat), nil
+}
+
+// CopyLink copies an item's link to the clipboard and returns it.
+func (s *LibraryService) CopyLink(r ItemRef) (string, error) {
+	u, err := s.link(r)
+	if err != nil {
+		return "", err
+	}
 	if !s.setClipboard(u) {
 		return "", fmt.Errorf("copy link: %w", ErrClipboard)
 	}
 	return u, nil
+}
+
+// ShareLink shows the system's share sheet for an item's link, named title.
+// CodeUnsupported where the system has none (Capabilities.Share).
+func (s *LibraryService) ShareLink(r ItemRef, title string) error {
+	share := s.o.Platform.Share
+	if share == nil {
+		return unsupported("the share sheet")
+	}
+	u, err := s.link(r)
+	if err != nil {
+		return err
+	}
+	return share(title, u)
 }

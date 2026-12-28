@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -211,6 +212,23 @@ func TestRateRemoveAndCopyLink(t *testing.T) {
 	}
 	if _, err := s.CopyLink(ItemRef{Kind: "playlists", ID: "p.9", Source: SourceLibrary}); err == nil {
 		t.Fatal("private playlist has a link")
+	}
+}
+
+func TestShareLinkHandsTheSystemTheItemsLink(t *testing.T) {
+	s, _, _, _ := newStateService(t)
+	song := ItemRef{Kind: "songs", ID: "i.100", Source: SourceLibrary, CatalogID: "100"}
+	if err := s.ShareLink(song, "Airbag"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("no share sheet: %v, want unsupported", err)
+	}
+	var got []string
+	s.o.Platform.Share = func(title, url string) error { got = append(got, title, url); return nil }
+	if err := s.ShareLink(song, "Airbag"); err != nil || !slices.Equal(got, []string{"Airbag", "https://music.apple.com/gb/song/100"}) {
+		t.Errorf("shared %q, %v", got, err)
+	}
+	got = nil
+	if err := s.ShareLink(ItemRef{Kind: "playlists", ID: "p.9", Source: SourceLibrary}, "Mine"); !errors.Is(err, ErrInvalidArgument) || got != nil {
+		t.Errorf("a private playlist: %v, shared %q", err, got)
 	}
 }
 

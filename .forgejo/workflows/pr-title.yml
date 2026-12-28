@@ -18,6 +18,13 @@ jobs:
           TITLE: ${{ forgejo.event.pull_request.title }}
         run: |
           types='feat|fix|perf|refactor|docs|test|ci|build|chore|revert'
+          # A draft's title starts with Forgejo's work-in-progress prefix ("WIP:" or "[WIP]", any
+          # case), which is how Forgejo marks it; marked ready, the title is what follows it.
+          shopt -s nocasematch
+          if [[ $TITLE =~ ^(WIP:|\[WIP\])[[:space:]]*(.*)$ ]]; then
+            TITLE=${BASH_REMATCH[2]}
+          fi
+          shopt -u nocasematch
           if [[ $TITLE =~ ^($types)(\([^\)]+\))?!?:\ [^[:space:]] ]]; then
             echo "ok: $TITLE"
           else

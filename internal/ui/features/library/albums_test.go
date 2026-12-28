@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
 
@@ -138,7 +139,10 @@ func TestAlbumsGridKeyboardAndSelection(t *testing.T) {
 // cover, as a catalogue tile has it; an album that is out has none.
 func TestAlbumsGridTilesSayWhenAPreAddedAlbumIsOut(t *testing.T) {
 	r := newPageRig(t, albumsPath, 1132, 1000, nil, uitest.Albums(sevenAlbums...))
-	tile := r.l.albumTile()
+	// The tiles' maker is made in a view, as a page makes it (it keeps a
+	// timer for the albums not out yet); the albums are made into tiles here.
+	var tile func(*services.Album) kit.CoverItem
+	uitest.NewTester(t, func() { tile = r.l.albumTile() }, 100, 100)
 	soon := services.Album{ID: "l.soon", Name: "Soon", Prerelease: true, ReleaseAt: time.Now().Add(48 * time.Hour).UnixMilli()}
 	if got := tile(&soon).Badge; !strings.HasPrefix(got, "Out ") {
 		t.Errorf("an upcoming album's badge = %q", got)

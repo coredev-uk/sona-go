@@ -138,17 +138,16 @@ func ParseChord(s string) (mods ui.Modifiers, key ui.Key, ok bool) {
 	return mods, key, ok
 }
 
-// ChordPressed reports whether any of chords was pressed this frame: for a
-// dialog's own key that closes it again, which the window's shortcut
-// handler cannot see while the dialog is open. Call it while building the
-// dialog.
-func ChordPressed(c *ui.Context, chords ...string) bool {
-	for _, s := range chords {
-		if mods, key, ok := ParseChord(s); ok && c.Shortcut(mods, key) {
-			return true
+// OnChords runs fn when any of chords is pressed, for as long as the
+// component making it lasts: for a dialog's own key that closes it again,
+// which the window's shortcut handler cannot see while the dialog is open.
+// Call it where the dialog's content is made.
+func OnChords(fn func(), chords ...string) {
+	for _, chord := range chords {
+		if mods, key, ok := ParseChord(chord); ok {
+			ui.Shortcut(mods, key, fn)
 		}
 	}
-	return false
 }
 
 // SlashByPosition is whether the platform gives "?" no Key, which is GTK's
@@ -182,38 +181,36 @@ func TakeShiftSlash() { slashTakes++ }
 
 // ShiftSlash is "?" as a chord where it comes with no Key: an element
 // notes the presses that come to it or to an element inside it (Observe,
-// its ObserveInput), and the view reads them as the chord "?" (Take,
-// Pressed) while building, in the frame after.
+// its ObserveInput), and Do runs for each, after the input has gone where it
+// goes: not for one that the focused element took (TakeShiftSlash) or typed:
+// a "?" typed in a text field is text, as a single-key shortcut steps aside
+// in one.
 type ShiftSlash struct {
-	seen  bool
-	takes int // slashTakes as the press came
+	// Do runs for a "?" press nobody took; nil does nothing.
+	Do func()
 }
 
 // Observe notes an IsShiftSlash press. It is an ObserveInput.
 func (s *ShiftSlash) Observe(ev ui.InputEvent) {
-	if IsShiftSlash(ev) {
-		s.seen, s.takes = true, slashTakes
+	if !IsShiftSlash(ev) {
+		return
 	}
+	c, takes := ui.Current(), slashTakes
+	c.Post(func() {
+		if takes == slashTakes && !c.FocusTakesText() && s.Do != nil {
+			s.Do()
+		}
+	})
 }
 
-// Take reports whether a press came since the last Take, and forgets it.
-// It is false for one that the focused element took (TakeShiftSlash) or
-// typed: a "?" typed in a text field is text, as a single-key shortcut
-// steps aside in one.
-func (s *ShiftSlash) Take(c *ui.Context) bool {
-	seen := s.seen
-	s.seen = false
-	return seen && s.takes == slashTakes && !c.FocusTakesText()
-}
-
-// Pressed is ChordPressed, true too for a press Take reports when chords
-// hold "?" (Shift+/): a dialog's own "?" closes it on GTK and AppKit too.
-func (s *ShiftSlash) Pressed(c *ui.Context, chords ...string) bool {
-	slash := s.Take(c)
-	if ChordPressed(c, chords...) {
-		return true
+// OnChords is the package's OnChords, which runs fn too for a press Observe
+// notes when chords hold "?" (Shift+/): a dialog's own "?" closes it on GTK
+// and AppKit too. It makes fn the Do of s.
+func (s *ShiftSlash) OnChords(fn func(), chords ...string) {
+	OnChords(fn, chords...)
+	if slices.ContainsFunc(chords, IsShiftSlashChord) {
+		s.Do = fn
 	}
-	return slash && slices.ContainsFunc(chords, IsShiftSlashChord)
 }
 
 // IsShiftSlashChord reports whether chord is "?" (Shift+/ by another

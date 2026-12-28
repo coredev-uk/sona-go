@@ -25,10 +25,10 @@
 # SONA_DISCORD_CLIENT_ID, when set, are passed to the build
 # (build/linux/Taskfile.yml) and never printed.
 #
-# The build is MyGo's production build (mygo_noinspector,sqlite_fts5, with
-# -X main.version from VERSION; build/linux/Taskfile.yml) on a snapshot of
-# the working tree, so the host's bin/ is never touched. Secrets (.env,
-# *.p8) and local databases are excluded from the snapshot.
+# The build is MyGo's production build (mygo_noinspector,mygo_nowebview,
+# sqlite_fts5, with -X main.version from VERSION; build/linux/Taskfile.yml) on
+# a snapshot of the working tree, so the host's bin/ is never touched.
+# Secrets (.env, *.p8) and local databases are excluded from the snapshot.
 #
 # Needs podman or docker; falls back to `nix run nixpkgs#podman`.
 set -euo pipefail

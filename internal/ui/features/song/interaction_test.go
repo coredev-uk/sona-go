@@ -98,7 +98,7 @@ func (p iaPage) clear() {
 
 // top scrolls the page to its top (Tab scrolls to the control it reaches).
 func (p iaPage) top() {
-	p.r.tt.Scroll(600, 400, 0, -10000)
+	p.r.tt.Scroll(ui.Point{X: 600, Y: 400}, 0, -10000)
 	p.r.tt.Settle()
 }
 
@@ -128,12 +128,11 @@ func (p iaPage) gestures(label string) iaGest {
 	var g iaGest
 	p.reset()
 	x, y := at()
-	p.r.tt.ClickAt(x, y)
+	p.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = p.fx()
 	p.reset()
 	x, y = at()
-	p.r.tt.ClickAt(x, y)
-	p.r.tt.ClickAt(x, y)
+	clickTimes(p.r.tt, ui.Point{X: x, Y: y}, 2)
 	g.dbl = p.fx()
 	// The keys, on one focus: Enter goes last, for it may open a page.
 	p.reset()
@@ -150,7 +149,7 @@ func (p iaPage) gestures(label string) iaGest {
 	p.reset()
 	p.top()
 	x, y = at()
-	p.r.tt.RightClickAt(x, y)
+	p.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = p.fx()
 	p.reset()
 	return g
@@ -180,8 +179,7 @@ func TestInteractionSongHeaderPlayUnplayable(t *testing.T) {
 	pg := iaPage{r}
 	pg.reset()
 	x, y := func() (float32, float32) { b, _ := r.tt.Find("Play Airbag"); return b.X + b.W/2, b.Y + b.H/2 }()
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	clickTimes(r.tt, ui.Point{X: x, Y: y}, 2)
 	if got := pg.fx(); got != "nothing" {
 		t.Errorf("a double-click on a disabled Play did %s", got)
 	}
@@ -198,7 +196,7 @@ func TestInteractionSongBylineLinks(t *testing.T) {
 		{"Radiohead", "/artist/a1"},
 		{"OK Computer", "/album/al1?song=1440"},
 	} {
-		if info, ok := r.tt.Access(c.label); !ok || info.Role != ui.RoleLink {
+		if info, ok := r.tt.AccessNamed(c.label); !ok || info.Role != ui.RoleLink {
 			t.Errorf("%s: role %v (found %v), want a link", c.label, info.Role, ok)
 		}
 		to := "nav " + c.loc

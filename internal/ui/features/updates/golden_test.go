@@ -3,6 +3,7 @@ package updates
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -21,17 +22,16 @@ func goldenRow(t *testing.T, dark bool) *uitest.Session {
 	h := uitest.New(t)
 	m := newUpdates(h.Env, nil, nil).module()
 	m.Init()
-	tt := h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(8).Background(theme.C("raised")).Children(func() {
-			if a := m.Slots.Activity; a.Status(c).Shown {
-				a.Build(c)
-			}
-		})
-	}, 360, 120)
 	if dark {
 		theme.SetMode(theme.ModeDark)
 		t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	}
+	tt := h.Tester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(8), s.Background(theme.C("raised"))).Children(func() {
+			a := m.Slots.Activity
+			ui.Show(func() bool { return a.Status().Shown }, a.Build)
+		})
+	}, 360, 120)
 	h.Bus.Emit(services.EventUpdateAvailable, services.UpdateStatus{Current: "0.2.0", Checkable: true, Latest: "0.3.0", Available: true, SelfUpdate: true})
 	tt.Until("the row", tt.Shows("Install and restart"))
 	tt.Settle()

@@ -161,8 +161,8 @@ func TestPickingAResultOpensItsSectionAndLandsOnTheRow(t *testing.T) {
 	if got := r.router.Location(); got != "/settings?section=appearance" {
 		t.Errorf("location %q", got)
 	}
-	if r.s.find.query != "" {
-		t.Errorf("the query was not cleared: %q", r.s.find.query)
+	if r.s.find.query.Peek() != "" {
+		t.Errorf("the query was not cleared: %q", r.s.find.query.Peek())
 	}
 }
 

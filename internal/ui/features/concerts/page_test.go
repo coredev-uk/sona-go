@@ -200,7 +200,7 @@ func TestPageSaysWhenNothingIsListed(t *testing.T) {
 	r := newRig(t, "/concerts", 1132, 800)
 	r.shows("No concerts", "No upcoming concerts. Please check back later. A larger city nearby may have some.", "Set location")
 	r.tt.MustClick("Set location")
-	r.shows("Search cities")
+	r.shows("Location")
 }
 
 func TestPageSaysWhenNothingMatchesTheFilters(t *testing.T) {

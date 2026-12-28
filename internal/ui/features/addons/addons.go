@@ -69,6 +69,9 @@ type feature struct {
 	// infos is the add-ons and where each stands, for the notification
 	// centre's rows (main thread).
 	infos []services.AddonInfo
+	// ver is what readers of commands and infos follow: bumped when either
+	// is replaced.
+	ver store.Version
 }
 
 // New is the add-ons module.
@@ -77,7 +80,7 @@ func New(env *module.Env) module.Module {
 	if env.Core != nil {
 		f.api = services.Service[services.AddonsService](env.Core)
 	}
-	env.AddonCommands = func() []module.Shortcut { return f.commands }
+	env.AddonCommands = func() []module.Shortcut { f.ver.Track(); return f.commands }
 	return module.Module{
 		ID:    "addons",
 		Slots: module.Slots{Activity: &module.Activity{Status: f.status, Build: f.rows}},
@@ -87,6 +90,7 @@ func New(env *module.Env) module.Module {
 			}
 			store.On(env.Bus, services.EventAddonsChanged, func(list []services.AddonInfo) {
 				f.infos = list
+				f.ver.Bump()
 				f.refresh()
 			})
 			store.On(env.Bus, services.EventAddonsDevAsk, f.devAsk)
@@ -97,6 +101,7 @@ func New(env *module.Env) module.Module {
 				}
 			})
 			f.infos = f.api.List()
+			f.ver.Bump()
 			f.refresh()
 		},
 	}
@@ -159,6 +164,7 @@ func (f *feature) apply(list []services.AddonContribution) {
 		f.env.Actions.ReplacePrefix("addon.", defs...)
 	}
 	f.commands = cmds
+	f.ver.Bump()
 }
 
 // kinds maps an action's kind to the menu's.
@@ -319,6 +325,7 @@ func safeLink(raw string) (link, host string, ok bool) {
 // for the person's approval, or can't run at all. One that crashed and was
 // switched off is an entry of the centre instead (Go posts it).
 func (f *feature) waiting() []services.AddonInfo {
+	f.ver.Track()
 	var out []services.AddonInfo
 	for _, a := range f.infos {
 		switch a.State {
@@ -331,7 +338,7 @@ func (f *feature) waiting() []services.AddonInfo {
 
 // status is the Activity's Status: news while an add-on waits for an
 // approval, an alert while one can't run.
-func (f *feature) status(*ui.Context) module.ActivityStatus {
+func (f *feature) status() module.ActivityStatus {
 	var s module.ActivityStatus
 	for _, a := range f.waiting() {
 		s.Shown = true
@@ -345,25 +352,32 @@ func (f *feature) status(*ui.Context) module.ActivityStatus {
 }
 
 // rows is the Activity's rows: one per add-on that waits, each with Review,
-// which opens Settings → Add-ons where the approval and the log are.
-func (f *feature) rows(c *ui.Context) {
-	for _, a := range f.waiting() {
-		name := clean(a.Name, 60)
-		if name == "" {
-			name = clean(a.ID, 60)
-		}
-		spec := kit.ActivitySpec{Action: i18n.T("Review"), OnAction: f.review}
-		if a.State == services.AddonNeedsApproval {
-			spec.Icon = "shield-alert"
-			spec.Title = i18n.T("{name} needs your approval", "name", name)
-			spec.Detail = i18n.T("It asks for a permission you haven't approved. It doesn't run until you do.")
-		} else {
-			spec.Icon, spec.Alert = "circle-alert", true
-			spec.Title = i18n.T("{name} can't run", "name", name)
-			spec.Detail = i18n.T("Settings → Add-ons says why.")
-		}
-		kit.ActivityRow(c, "addon:"+a.ID, spec)
+// which opens Settings → Add-ons where the approval and the log are. The
+// rows follow the add-ons: one is made as its add-on starts to wait and goes
+// with it.
+func (f *feature) rows() {
+	ui.For(f.waiting, func(a services.AddonInfo) string { return a.ID }, func(a services.AddonInfo) {
+		kit.ActivityRow("addon:"+a.ID, func() kit.ActivitySpec { return f.spec(a) })
+	})
+}
+
+// spec is the row of an add-on that waits.
+func (f *feature) spec(a services.AddonInfo) kit.ActivitySpec {
+	name := clean(a.Name, 60)
+	if name == "" {
+		name = clean(a.ID, 60)
 	}
+	spec := kit.ActivitySpec{Action: i18n.T("Review"), OnAction: f.review}
+	if a.State == services.AddonNeedsApproval {
+		spec.Icon = "shield-alert"
+		spec.Title = i18n.T("{name} needs your approval", "name", name)
+		spec.Detail = i18n.T("It asks for a permission you haven't approved. It doesn't run until you do.")
+	} else {
+		spec.Icon, spec.Alert = "circle-alert", true
+		spec.Title = i18n.T("{name} can't run", "name", name)
+		spec.Detail = i18n.T("Settings → Add-ons says why.")
+	}
+	return spec
 }
 
 // review opens Settings → Add-ons.

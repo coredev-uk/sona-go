@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
-	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
@@ -106,8 +105,12 @@ func TestPlaylistPageFoundAndSortedGolden(t *testing.T) {
 			r.p.now = func() time.Time { return goldenNow }
 			theme.SetMode(tc.mode)
 			r.shows("Road Trip", "Glass Harbour", "Apple Orchard")
-			r.p.page.query = "salt"
-			r.p.page.sort.Key, r.p.page.sort.Desc = kit.SortTitle, true
+			if err := r.tt.Focus("Find in playlist"); err != nil {
+				t.Fatal(err)
+			}
+			r.tt.Type("salt")
+			r.click("Title")
+			r.click("Title")
 			r.tt.Frame()
 			r.shows("2 of 6 songs")
 			r.tt.Settle()

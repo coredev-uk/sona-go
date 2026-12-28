@@ -276,11 +276,11 @@ func TestMadeForYouRedirectsHome(t *testing.T) {
 	env.Nav = router
 	l := newLibrary(env, nil, nil)
 	m := l.module()
-	tt := uitest.Tester(t, env, func(c *ui.Context) {
-		router.View(c, func(rt *ui.Route) {
+	tt := uitest.Tester(t, env, func() {
+		router.View(func(rt *ui.Route) {
 			for _, r := range m.Routes {
 				if rt.Match(r.Pattern) {
-					r.Build(c, rt)
+					r.Build(rt)
 				}
 			}
 		})
@@ -299,8 +299,8 @@ func TestListQueriesDropUnknownValues(t *testing.T) {
 		var q listQuery
 		env := uitest.Env(t, uitest.Bare())
 		env.Nav = router
-		tt := uitest.Tester(t, env, func(c *ui.Context) {
-			router.View(c, func(rt *ui.Route) { q = spec.parse(rt) })
+		tt := uitest.Tester(t, env, func() {
+			router.View(func(rt *ui.Route) { q = spec.parse(rt) })
 		}, 100, 100)
 		tt.Drain()
 		return q

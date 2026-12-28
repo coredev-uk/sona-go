@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -22,7 +23,7 @@ type choicesApp struct {
 
 func newChoicesApp(t *testing.T, artists []services.Artist) (*choicesApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	a := &choicesApp{item: song("Stay"), artist: artists}
 	reg := NewActionRegistry(ActionDef{
@@ -41,17 +42,17 @@ func newChoicesApp(t *testing.T, artists []services.Artist) (*choicesApp, *ui.Te
 	return a, ui.NewTester(a.view, 560, 300)
 }
 
-func (a *choicesApp) view(c *ui.Context) {
-	theme.Apply(c)
+func (a *choicesApp) view() {
+	theme.Apply()
 	tgt := ActionTarget{Item: a.item, Name: a.item.Name(), Key: a.item.ID()}
-	ui.Column(c).Padding(20).Children(func() {
-		row := ui.Row(c.Key("row")).Height(40).Width(480).AlignItems(ui.Center)
+	ui.Column().Style(s.Padding(20)).Children(func() {
+		row := ui.Row().Key("row").Style(s.Height(40), s.Width(480), s.Align(s.Center))
 		row.Children(func() {
-			ui.Text(c, a.item.Name()).Grow(1)
-			a.am.Trigger(c, row, tgt, TriggerOpts{Visible: true})
+			ui.Text(a.item.Name()).Style(s.Grow(1))
+			a.am.Trigger(row, tgt, TriggerOpts{Visible: func() bool { return true }})
 		})
 	})
-	a.am.Popup(c)
+	a.am.Popup()
 }
 
 // A song of several artists has "Go to artist" as a submenu with one entry per
@@ -121,7 +122,7 @@ func TestActionChoicesOfOneArtistKeepThePlainRow(t *testing.T) {
 // by Right and closed by Left; Icon and Rule shape the rows, and a choice
 // that is not an entry of a submenu runs with the menu's items.
 func TestActionChoicesNest(t *testing.T) {
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
 	var went []string
 	run := func(name string) func(*ActionContext) {
@@ -144,17 +145,17 @@ func TestActionChoicesNest(t *testing.T) {
 	})
 	am := NewActionMenus(reg, nil)
 	item := song("Stay")
-	view := func(c *ui.Context) {
-		theme.Apply(c)
+	view := func() {
+		theme.Apply()
 		tgt := ActionTarget{Item: item, Name: item.Name(), Key: item.ID()}
-		ui.Column(c).Padding(20).Children(func() {
-			row := ui.Row(c.Key("row")).Height(40).Width(480).AlignItems(ui.Center)
+		ui.Column().Style(s.Padding(20)).Children(func() {
+			row := ui.Row().Key("row").Style(s.Height(40), s.Width(480), s.Align(s.Center))
 			row.Children(func() {
-				ui.Text(c, item.Name()).Grow(1)
-				am.Trigger(c, row, tgt, TriggerOpts{Visible: true})
+				ui.Text(item.Name()).Style(s.Grow(1))
+				am.Trigger(row, tgt, TriggerOpts{Visible: func() bool { return true }})
 			})
 		})
-		am.Popup(c)
+		am.Popup()
 	}
 	tt := ui.NewTester(view, 560, 400)
 	if err := tt.Click("More for Stay"); err != nil {

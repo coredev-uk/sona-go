@@ -4,42 +4,43 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
 type dialogApp struct {
-	open    bool
+	open    *ui.Signal[bool]
 	opts    DialogOpts
 	clicked int
 	behind  int
 	footer  bool // the footer carries its own Close button
 }
 
-func (a *dialogApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-		if Button(c.Key("opener"), "Rename…", ButtonOpts{}).Clicked() {
-			a.open = true
-		}
-		if Button(c.Key("behind"), "Behind", ButtonOpts{}).Clicked() {
+func (a *dialogApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() {
+		Button("Rename…", ButtonOpts{}).OnClick(func() {
+			a.open.Set(true)
+		})
+		Button("Behind", ButtonOpts{}).OnClick(func() {
 			a.behind++
-		}
+		})
 	})
-	Dialog(c, &a.open, a.opts, func() {
-		if Button(c.Key("inside"), "Save", ButtonOpts{}).Clicked() {
+	Dialog(a.open, a.opts, func() {
+		Button("Save", ButtonOpts{}).OnClick(func() {
 			a.clicked++
-		}
-		DialogFooter(c, &a.open, a.footer, func() {})
+		})
+		DialogFooter(a.open, a.footer, func() {})
 	})
 }
 
 func newDialogApp(t *testing.T, o DialogOpts) (*dialogApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	a := &dialogApp{opts: o}
+	a := &dialogApp{opts: o, open: ui.NewSignal(false)}
 	return a, ui.NewTester(a.view, 640, 480)
 }
 
@@ -50,12 +51,12 @@ func TestDialogOpensAndEscapeClosesReturningFocus(t *testing.T) {
 		t.Fatal("opener not focused")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !a.open || !tt.HasText("Rename playlist") || !tt.HasText("Pick a new name.") {
+	if !a.open.Peek() || !tt.HasText("Rename playlist") || !tt.HasText("Pick a new name.") {
 		t.Fatal("dialog did not open with its header")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if a.open {
+	if a.open.Peek() {
 		t.Fatal("Escape did not close the dialog")
 	}
 	if !tt.Focused("Rename…") {
@@ -63,50 +64,59 @@ func TestDialogOpensAndEscapeClosesReturningFocus(t *testing.T) {
 	}
 }
 
-func TestTakeDialogsBuiltCountsOpenDialogsPerFrame(t *testing.T) {
+func TestDialogShownFollowsOpenDialogs(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename"})
-	TakeDialogsBuilt()
+	// Windows of other tests may hold dialogs open: count from what is.
+	base := DialogsOpen()
+	var seen []int
+	tt2 := ui.NewTester(func() {
+		ui.Effect(func() { seen = append(seen, DialogsOpen()) })
+	}, 100, 100)
+	tt2.Frame()
+	a.open.Set(true)
 	tt.Frame()
-	if n := TakeDialogsBuilt(); n != 0 {
-		t.Errorf("a closed dialog counted %d", n)
+	if n := DialogsOpen(); n != base+1 || !DialogShown() {
+		t.Errorf("an open dialog counted %d, want %d", n, base+1)
 	}
-	a.open = true
-	tt.Frame()
-	if n := TakeDialogsBuilt(); n != 1 {
-		t.Errorf("an open dialog counted %d, want 1", n)
+	tt2.Frame()
+	if len(seen) < 2 || seen[len(seen)-1] != base+1 {
+		t.Errorf("DialogsOpen was not followed: %v", seen)
 	}
-	if n := TakeDialogsBuilt(); n != 0 {
-		t.Errorf("the count was not reset: %d", n)
+	a.open.Set(false)
+	tt.Advance(300 * time.Millisecond)
+	if n := DialogsOpen(); n != base {
+		t.Errorf("a closed dialog counted %d, want %d", n, base)
 	}
 }
 
 func TestDialogCloseButtonCloses(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename"})
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
-	if a.open {
+	if a.open.Peek() {
 		t.Error("the X did not close the dialog")
 	}
 }
 
 func TestDialogFooterCloseCloses(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename", HideClose: true})
-	a.footer, a.open = true, true
+	a.footer = true
+	a.open.Set(true)
 	tt.Frame()
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
-	if a.open {
+	if a.open.Peek() {
 		t.Error("the footer's Close did not close the dialog")
 	}
 }
 
 func TestDialogHideCloseDropsTheX(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename", HideClose: true})
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	if _, ok := tt.Find("Close"); ok {
 		t.Error("HideClose left a Close button")
@@ -115,17 +125,17 @@ func TestDialogHideCloseDropsTheX(t *testing.T) {
 
 func TestDialogScrimClickCloses(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename"})
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
-	tt.ClickAt(5, 5)
-	if a.open {
+	tt.ClickAt(ui.Point{X: 5, Y: 5})
+	if a.open.Peek() {
 		t.Error("a click on the scrim did not close the dialog")
 	}
 }
 
 func TestDialogPageBehindIsInert(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename"})
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	for range 4 {
 		tt.Key(0, ui.KeyTab)
@@ -141,13 +151,13 @@ func TestDialogPageBehindIsInert(t *testing.T) {
 
 func TestDialogContentWorks(t *testing.T) {
 	a, tt := newDialogApp(t, DialogOpts{Title: "Rename"})
-	a.open = true
+	a.open.Set(true)
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
-	if a.clicked != 1 || !a.open {
-		t.Errorf("clicked %d, open %v", a.clicked, a.open)
+	if a.clicked != 1 || !a.open.Peek() {
+		t.Errorf("clicked %d, open %v", a.clicked, a.open.Peek())
 	}
 }
 
@@ -157,19 +167,19 @@ type confirmApp struct {
 	o       ConfirmOptions
 }
 
-func (a *confirmApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Children(func() {
-		if Button(c.Key("ask"), "Delete…", ButtonOpts{}).Clicked() {
+func (a *confirmApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20)).Children(func() {
+		Button("Delete…", ButtonOpts{}).OnClick(func() {
 			Confirm(a.o, func(ok bool) { a.answers = append(a.answers, ok) })
-		}
+		})
 	})
-	ConfirmHost(c)
+	ConfirmHost()
 }
 
 func newConfirmApp(t *testing.T) (*confirmApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem); pendingConfirm = nil })
 	a := &confirmApp{o: ConfirmOptions{
 		Title: "Delete “OK Computer” From Your Library?", Body: "It also leaves any playlists it's in.",
@@ -267,20 +277,30 @@ func TestConfirmHoldStaysUpBusyUntilTheCallerEndsIt(t *testing.T) {
 // toastApp mounts the toaster.
 type toastApp struct{ show func() }
 
-func (a *toastApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Children(func() {
-		if Button(c.Key("go"), "Notify", ButtonOpts{}).Clicked() && a.show != nil {
-			a.show()
-		}
+func (a *toastApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20)).Children(func() {
+		Button("Notify", ButtonOpts{}).OnClick(func() {
+			if a.show != nil {
+				a.show()
+			}
+		})
 	})
-	Toaster(c)
+	Toaster()
 }
 
 func newToastApp(t *testing.T) (*toastApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
-	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() {
+		theme.SetMode(theme.ModeSystem)
+		// The Toaster of a window nobody closes must not take the toasts of the
+		// tests after this one.
+		toasts.mu.Lock()
+		toasts.drain, toasts.owner, toasts.queue, toasts.closed = nil, nil, nil, nil
+		clear(toasts.shown)
+		toasts.mu.Unlock()
+	})
 	a := &toastApp{}
 	return a, ui.NewTester(a.view, 640, 480)
 }
@@ -288,6 +308,7 @@ func newToastApp(t *testing.T) (*toastApp, *ui.Tester) {
 func TestToastShowsAnnouncesAndExpires(t *testing.T) {
 	a, tt := newToastApp(t)
 	a.show = func() { ToastErrorf("Couldn't favourite “Airbag”", "Check your connection.") }
+	tt.UseScreenReader()
 	_ = tt.Click("Notify")
 	if !tt.HasText("Couldn't favourite “Airbag”") || !tt.HasText("Check your connection.") {
 		t.Fatal("the toast is not shown")
@@ -297,7 +318,7 @@ func TestToastShowsAnnouncesAndExpires(t *testing.T) {
 	}
 	found := false
 	for _, s := range tt.Announcements() {
-		if s == "Couldn't favourite “Airbag”" {
+		if s == "Couldn't favourite “Airbag”. Check your connection." { // title, then description
 			found = true
 		}
 	}
@@ -344,18 +365,50 @@ func TestToastActionRunsAndCloses(t *testing.T) {
 	}
 }
 
-func TestShowToastAsksForAFrame(t *testing.T) {
+func TestShowToastGoesThroughThePoster(t *testing.T) {
 	var posts int
 	SetToastPoster(func(fn func()) { posts++; fn() })
 	t.Cleanup(func() { SetToastPoster(nil) })
+	_, tt := newToastApp(t)
 	ShowToast(ToastSpec{ID: "p", Title: "x"})
-	CloseToast("p")
-	if posts != 2 {
-		t.Errorf("%d frames asked for, want 2", posts)
+	tt.Frame()
+	if !tt.HasText("x") {
+		t.Error("the toast raised through the Poster is not shown")
 	}
-	toasts.mu.Lock()
-	toasts.queue, toasts.closed = nil, nil
-	toasts.mu.Unlock()
+	CloseToast("p")
+	tt.Frame()
+	if posts != 2 {
+		t.Errorf("%d posts, want 2", posts)
+	}
+	if tt.HasText("x") {
+		t.Error("the toast stayed after CloseToast")
+	}
+}
+
+// The shell makes a window's content again on a look change: the old
+// Toaster's cleanup must not take the toasts away from the new one (the
+// window's context is the same).
+func TestToastsShowAfterTheContentIsMadeAgain(t *testing.T) {
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() {
+		theme.SetMode(theme.ModeSystem)
+		toasts.mu.Lock()
+		toasts.drain, toasts.owner, toasts.queue, toasts.closed = nil, nil, nil, nil
+		clear(toasts.shown)
+		toasts.mu.Unlock()
+	})
+	look := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		ui.DynamicOn(look.Get, func(int) { Toaster() })
+	}, 640, 480)
+	look.Set(1)
+	tt.Frame()
+	ShowToast(ToastSpec{ID: "again", Title: "After the remake"})
+	tt.Frame()
+	if !tt.HasText("After the remake") {
+		t.Error("a toast raised after the content was made again is not shown")
+	}
 }
 
 // HeadingTitle is v0.2.0's `text-heading` DialogTitle: 16/22, so the

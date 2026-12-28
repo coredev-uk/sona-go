@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -34,29 +35,29 @@ func newQueueRig(t *testing.T, inView bool) *queueRig {
 	queueOver(h.Env, r.fake)
 	r.p = newPlayer(h.Env, r.fake, func() bool { return true })
 	r.p.now = h.Clock.Now
-	r.p.ui.queueOpen = true
+	r.p.ui.queueOpen.Set(true)
 	song := services.Song{ID: "i.99", Source: "catalog", Name: "Source song", Artist: "Somebody", Playable: true}
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		r.p.toasts(c)
-		ui.Row(c).Fill().Children(func() {
-			ui.Column(c.Key("page")).Grow(1).Basis(0).Padding(16).Gap(12).Children(func() {
-				kit.Button(c.Key("toggle"), "", kit.ButtonOpts{Variant: kit.Ghost, Icon: "list-music", A11yLabel: "Toggle queue"}).Bind(&r.p.queue.toggle)
-				kit.DragItem(c, kit.DragOpts{
+	r.tt = h.Tester(t, func() {
+		r.p.toasts()
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Key("page").Style(style.Grow(1), style.Basis(0), style.Padding(16), style.Gap(12)).Children(func() {
+				kit.Button("", kit.ButtonOpts{Variant: kit.Ghost, Icon: "list-music", A11yLabel: "Toggle queue"}).Key("toggle").Ref(&r.p.queue.toggle)
+				kit.DragItem(kit.DragOpts{
 					Key: "ext", Row: true,
 					Payload: func() *kit.DragPayload {
 						return &kit.DragPayload{Items: []kit.Item{kit.SongItem(song)}, Label: song.Name}
 					},
-					Outer: func(w ui.Element) { w.Size(160, 40) },
-				}, func(w, s ui.Element) { ui.Text(c, "Source song") })
+					Outer: func(w ui.Element) { w.Style(style.Width(160), style.Height(40)) },
+				}, func(w, s ui.Element) { ui.Text("Source song") })
 			})
 			if inView {
-				ui.Column(c.Key("view")).Width(320).FillHeight().Children(func() {
-					r.p.queueSummary(c, nil)
-					r.p.queueList(c, true)
+				ui.Column().Key("view").Style(style.Width(320), style.Height(style.Fill)).Children(func() {
+					r.p.queueSummary(nil)
+					r.p.queueList(true)
 				})
 				return
 			}
-			r.p.queueAside(c)
+			r.p.queueAside()
 		})
 	}, 1000, 700)
 	return r
@@ -120,7 +121,7 @@ func (r *queueRig) source(t *testing.T) (x, y float32) {
 func (r *queueRig) focusRow(t *testing.T, label string) {
 	t.Helper()
 	x, y := r.at(t, label)
-	r.tt.ClickAt(x, y)
+	r.tt.ClickAt(ui.Point{X: x, Y: y})
 	r.tt.Frame()
 	r.tt.Frame()
 	if !r.tt.Focused(label) {
@@ -130,12 +131,12 @@ func (r *queueRig) focusRow(t *testing.T, label string) {
 
 // dragTo drags from one point to another, the way the kit's own tests do.
 func (r *queueRig) dragTo(fx, fy, tx, ty float32) {
-	r.tt.Press(fx, fy)
+	r.tt.Press(ui.Point{X: fx, Y: fy}, 0)
 	r.tt.Move(fx, fy+10)
 	r.tt.Move(fx, fy+20)
 	r.tt.Move(tx, ty)
 	r.tt.Move(tx+1, ty)
-	r.tt.Release(tx+1, ty)
+	r.tt.Release(ui.Point{X: tx + 1, Y: ty})
 }
 
 // autoPlayFrom makes songs from..end the station's: AutoPlay's, under its heading.
@@ -157,22 +158,22 @@ func TestAsideBuildsOnlyWhileTheQueueIsOpenAndNothingCoversThePage(t *testing.T)
 			t.Errorf("an open queue lacks %q: %q", w, r.tt.Texts())
 		}
 	}
-	r.p.ui.queueOpen = false
+	r.p.ui.queueOpen.Set(false)
 	r.tt.Frame()
 	if r.has("Close queue") || r.has("Song 2, Artist 2") {
 		t.Errorf("a closed queue builds: %q", r.tt.Texts())
 	}
-	r.p.ui.queueOpen = true
-	r.p.ui.overlay = overlayNowPlaying
+	r.p.ui.queueOpen.Set(true)
+	r.p.ui.overlay.Set(overlayNowPlaying)
 	r.tt.Frame()
 	if r.has("Close queue") {
 		t.Errorf("the queue shows under Now Playing: %q", r.tt.Texts())
 	}
-	r.p.ui.overlay = overlayNone
+	r.p.ui.overlay.Set(overlayNone)
 	r.tt.Frame()
 	r.tt.MustClick("Close queue")
 	r.tt.Frame()
-	if r.p.ui.queueOpen || r.has("Close queue") {
+	if r.p.ui.queueOpen.Peek() || r.has("Close queue") {
 		t.Error("Close queue left the queue open")
 	}
 }
@@ -312,9 +313,12 @@ func TestStationPartHasItsHeadingAndTheStationLinksWhereTheRouteExists(t *testin
 	}
 
 	// Without the page the name is plain text.
+	r = newQueueRig(t, false)
 	r.h.Env.HasRoute = func(string) bool { return false }
-	r.nav.Pushed = nil
-	r.tt.Frame()
+	r.seed(5, 0, func(s *services.PlaybackState, q *services.QueueState) {
+		q.Items[3].Auto, q.Items[4].Auto = true, true
+		q.Station = &services.QueueStation{ID: "st.1", Name: "Chill"}
+	})
 	_ = r.tt.Click("Chill")
 	if len(r.nav.Pushed) != 0 {
 		t.Errorf("a link to a page that does not exist pushed %v", r.nav.Pushed)
@@ -340,8 +344,7 @@ func TestRowsDoubleClickPlayAndKeysAct(t *testing.T) {
 	r := newQueueRig(t, false)
 	r.seed(6, 0)
 	x, y := r.at(t, "Up next: Song 2, Artist 2")
-	r.tt.ClickAt(x, y)
-	r.tt.ClickAt(x, y)
+	r.tt.ClickCount(ui.Point{X: x, Y: y}, 2)
 	if got := r.fake.Wait(t, 1); got[len(got)-1] != "jump 1" {
 		t.Fatalf("a double click called %v", got)
 	}
@@ -451,7 +454,11 @@ func TestClearAndAutoPlayCallTheService(t *testing.T) {
 	r.seed(4, 0)
 	r.tt.MustClick("Clear")
 	r.tt.MustClick("AutoPlay")
-	if got := r.fake.Wait(t, 2); !slices.Equal(got, []string{"clear", "autoplay on"}) {
+	// Each click's call runs on its own goroutine, so they reach the fake in
+	// any order.
+	got := slices.Clone(r.fake.Wait(t, 2))
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"autoplay on", "clear"}) {
 		t.Fatalf("calls %v", got)
 	}
 	// The mirror shows it at once.
@@ -485,7 +492,7 @@ func TestRowMenuOffersWhatChangesTheOrder(t *testing.T) {
 	r := newQueueRig(t, false)
 	r.seed(6, 0)
 	x, y := r.at(t, "Song 4, Artist 4")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Frame()
 	for _, w := range []string{"Play", "Play next", "Move to end", "Remove"} {
 		if !r.tt.HasText(w) {
@@ -499,7 +506,7 @@ func TestRowMenuOffersWhatChangesTheOrder(t *testing.T) {
 
 	// The next song needs no Play next; the last, no Move to end.
 	x, y = r.at(t, "Up next: Song 2, Artist 2")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Frame()
 	if r.tt.HasText("Play next") || !r.tt.HasText("Move to end") {
 		t.Errorf("menu of the next song: %q", r.tt.Texts())
@@ -529,7 +536,7 @@ func TestRowMenuPlayAndPlayNextAndTheMoreButton(t *testing.T) {
 	}
 	r.tt.Frame()
 	x, y = r.at(t, "Song 5, Artist 5")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Frame()
 	r.tt.MustClick("Play")
 	if got := r.fake.Wait(t, 1); got[len(got)-1] != "jump 4" {
@@ -550,7 +557,7 @@ func TestThePlayingRowHasNoMenu(t *testing.T) {
 	r := newQueueRig(t, false)
 	r.seed(3, 0)
 	x, y := r.at(t, "Song 1, Artist 1")
-	r.tt.RightClickAt(x, y)
+	r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	r.tt.Frame()
 	// (The other rows' buttons are built at rest, unseen, for screen readers.)
 	if r.tt.HasText("Move to end") || r.tt.HasText("Remove Song 1 from the queue") || r.tt.HasText("More for Song 1") {
@@ -662,7 +669,7 @@ func TestEscapeClosesTheQueueBackOnTheToggle(t *testing.T) {
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Frame()
 	r.tt.Frame()
-	if r.p.ui.queueOpen {
+	if r.p.ui.queueOpen.Peek() {
 		t.Fatal("Escape left the queue open")
 	}
 	if !r.tt.Focused("Toggle queue") {
@@ -681,24 +688,26 @@ func TestOnlyTheRowsShowingAreBuilt(t *testing.T) {
 		}
 		return n
 	}
-	if n := built(); n < 10 || n > 45 {
+	// The rows showing (about 12 in the 650 DIP panel) and a screen of them below.
+	if n := built(); n < 12 || n > 24 {
 		t.Errorf("built %d of 500 rows", n)
 	}
 	if r.has("Song 300, Artist 300") {
 		t.Error("a row far below is built")
 	}
 	x, y := r.at(t, "Song 1, Artist 1")
-	r.tt.Scroll(x, y, 0, 5200)
+	r.tt.Scroll(ui.Point{X: x, Y: y}, 0, 5200)
 	r.tt.Frame()
 	r.tt.Frame()
-	top := int(r.p.queue.lists[0].pos.Y / queueRowH)
+	top, _ := r.p.queue.lists[0].visible()
 	if top < 50 {
-		t.Fatalf("the list scrolled to %v", r.p.queue.lists[0].pos.Y)
+		t.Fatalf("the list scrolled to %v", top)
 	}
 	if !r.tt.HasText(fmt.Sprint("Song ", top+3)) {
 		t.Errorf("the rows at the scroll offset are not built: %q", r.tt.Texts())
 	}
-	if n := built(); n > 45 {
+	// A screen of rows above and below what shows, as well.
+	if n := built(); n < 24 || n > 40 {
 		t.Errorf("built %d rows after scrolling", n)
 	}
 }
@@ -799,7 +808,7 @@ func TestCloseQueueReturnsTheFocusToTheToggle(t *testing.T) {
 	r.tt.MustClick("Close queue")
 	r.tt.Frame()
 	r.tt.Frame()
-	if r.p.ui.queueOpen {
+	if r.p.ui.queueOpen.Peek() {
 		t.Fatal("Close left the queue open")
 	}
 	if !r.tt.Focused("Toggle queue") {

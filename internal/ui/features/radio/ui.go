@@ -16,25 +16,39 @@ const (
 	railMin    = 880 // content width from which a band hangs its heading in a rail
 )
 
-// refresh is v0.2.0's useNow(30 000): the moment a page reads its schedules
-// against, taken again every 30 seconds and never ticking in between. at is
-// the frame time it was last taken at.
-type refresh struct {
-	at  time.Time
-	now int64 // Unix ms
-}
-
 // refreshEvery is how often schedules are read again.
 const refreshEvery = 30 * time.Second
 
-// read is the moment to reason with this frame: wall (the clock the feature
-// reads) when the last reading is 30 seconds old, else the last reading. It
-// asks for the frame that takes the next one.
-func (k *refresh) read(c *ui.Context, wall func() time.Time) int64 {
-	frameTime := c.Now()
-	if k.at.IsZero() || frameTime.Sub(k.at) >= refreshEvery {
-		k.at, k.now = frameTime, wall().UnixMilli()
+// newClock is v0.2.0's useNow(30 000): the moment a page reads its schedules
+// against (Unix ms), taken again every 30 seconds and never ticking in
+// between. It is followed; the timer lasts as long as the component making it.
+func (r *radio) newClock() *ui.Signal[int64] {
+	c := ui.Current()
+	now := ui.NewSignal(r.now().UnixMilli())
+	var cancel func()
+	var arm func()
+	arm = func() {
+		cancel = c.After(refreshEvery, func() {
+			now.Set(r.now().UnixMilli())
+			arm()
+		})
 	}
-	c.After(refreshEvery - frameTime.Sub(k.at))
-	return k.now
+	arm()
+	ui.OnCleanup(func() { cancel() })
+	return now
+}
+
+// listKey tells a slice by where it starts and how long it is: the same while
+// the slice is the one a query handed out.
+type listKey[T any] struct {
+	first *T
+	n     int
+}
+
+func keyOf[T any](list []T) listKey[T] {
+	k := listKey[T]{n: len(list)}
+	if len(list) > 0 {
+		k.first = &list[0]
+	}
+	return k
 }

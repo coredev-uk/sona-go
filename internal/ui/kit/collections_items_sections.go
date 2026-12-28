@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -65,7 +66,8 @@ type EditorialOpts struct {
 // track blocks, station lists, category bricks, link lists and paragraphs.
 // New, Radio, curators, groupings, multirooms and Home share it. Sections are
 // stacked 40 DIPs apart.
-func EditorialSections(c *ui.Context, st *EditorialState, sections []services.Section, ctx ItemsCtx, o EditorialOpts) {
+func EditorialSections[V ui.ListValue[services.Section]](st *EditorialState, sections V, ctx ItemsCtx, o EditorialOpts) {
+	get := listOf[services.Section](sections)
 	moreFor := o.MoreFor
 	if moreFor == nil {
 		moreFor = RoomLink
@@ -73,43 +75,56 @@ func EditorialSections(c *ui.Context, st *EditorialState, sections []services.Se
 	// The menus' popup is drawn once, after the last section.
 	popup := ctx.Menus != nil && !ctx.NoPopup
 	ctx.NoPopup = ctx.NoPopup || popup
-	for i := range sections {
-		s := sections[i]
-		// Each section is built under a key of its own: sections may share a
-		// title (two untitled heroes, "More links").
-		ui.Column(c.Key(strconv.Itoa(i) + ":" + s.ID)).Children(func() {
-			st.section(c, s, ctx, o.First && i == 0, moreFor(s))
+	items := ui.NewMemoFunc(func() []editorialSection {
+		list := get()
+		out := make([]editorialSection, len(list))
+		for i, s := range list {
+			out[i] = editorialSection{i, s}
+		}
+		return out
+	}, nil)
+	// Each section is made under a key of its own: sections may share a
+	// title (two untitled heroes, "More links").
+	keptFor(items, func(e editorialSection) string { return strconv.Itoa(e.index) + ":" + e.s.ID }, func(e editorialSection) {
+		ui.Column().Children(func() {
+			st.section(e.s, ctx, o.First && e.index == 0, moreFor(e.s))
 		})
-	}
+	})
 	if popup {
-		ctx.Menus.Popup(c)
+		ctx.Menus.Popup()
 	}
 }
 
+// editorialSection is a section and its place on the page.
+type editorialSection struct {
+	index int
+	s     services.Section
+}
+
 // section builds one section by its kind.
-func (st *EditorialState) section(c *ui.Context, s services.Section, ctx ItemsCtx, first bool, more string) {
+func (st *EditorialState) section(s services.Section, ctx ItemsCtx, first bool, more string) {
 	switch s.Kind {
 	case services.SectionHero:
-		WideRow(c, stateOf(&st.wides, s.ID), s.Items, ctx, WideRowOpts{
+		WideRow(stateOf(&st.wides, s.ID), s.Items, ctx, WideRowOpts{
 			Title: s.Title, First: first, Min: 420, Ratio: heroRatio,
 		})
 	case services.SectionBricks:
-		WideRow(c, stateOf(&st.wides, s.ID), s.Items, ctx, WideRowOpts{
+		WideRow(stateOf(&st.wides, s.ID), s.Items, ctx, WideRowOpts{
 			Title: s.Title, First: first, Min: 240, Ratio: brickRatio,
 		})
 	case services.SectionTracks:
-		TrackShelf(c, stateOf(&st.tracks, s.ID), s.Items, ctx, TrackShelfOpts{Title: s.Title, First: first, More: more})
+		TrackShelf(stateOf(&st.tracks, s.ID), s.Items, ctx, TrackShelfOpts{Title: s.Title, First: first, More: more})
 	case services.SectionLinks:
-		LinkList(c, stateOf(&st.links, s.ID), s.Items, ctx, LinkListOpts{Title: s.Title, First: first})
+		LinkList(stateOf(&st.links, s.ID), s.Items, ctx, LinkListOpts{Title: s.Title, First: first})
 	case services.SectionStations:
-		Shelf(c, ShelfOpts{Title: s.Title, First: first, More: moreFunc(&ctx, more)}, func() {
+		Shelf(ShelfOpts{Title: s.Title, First: first, More: moreFunc(&ctx, more)}, func() {
 			var stations []services.Station
 			for j := range s.Items {
 				if s.Items[j].Station != nil {
 					stations = append(stations, *s.Items[j].Station)
 				}
 			}
-			StationList(c, stateOf(&st.stations, s.ID), stations, ctx, StationListOpts{
+			StationList(stateOf(&st.stations, s.ID), stations, ctx, StationListOpts{
 				Label: s.Title,
 				OnPlay: func(station services.Station) {
 					// Playing a station plays the section's item for it.
@@ -123,19 +138,16 @@ func (st *EditorialState) section(c *ui.Context, s services.Section, ctx ItemsCt
 			})
 		})
 	case services.SectionText:
-		tk := theme.Current()
-		body := tk.Type["ui"]
-		p := ui.Text(c, s.Text).FontSize(body.Size).FixedLineHeight(body.LineHeight).
-			TextColor(theme.C("ink-muted")).MaxWidth(textMax)
+		p := theme.Text(s.Text, "ui").Style(style.TextColor(theme.C("ink-muted")), style.MaxWidth(textMax))
 		if !first {
-			p.Margin(40, 0, 0, 0)
+			p.Style(style.Margin(40, 0, 0, 0))
 		}
 	case services.SectionPlaylists:
-		ItemShelf(c, stateOf(&st.shelves, s.ID), i18n.T("Playlists"), s.Items, ctx, ItemShelfOpts{First: first, More: more})
+		ItemShelf(stateOf(&st.shelves, s.ID), i18n.T("Playlists"), s.Items, ctx, ItemShelfOpts{First: first, More: more})
 	case services.SectionFeature:
-		ItemShelf(c, stateOf(&st.shelves, s.ID), s.Title, s.Items, ctx, ItemShelfOpts{First: first, More: more, Min: 208})
+		ItemShelf(stateOf(&st.shelves, s.ID), s.Title, s.Items, ctx, ItemShelfOpts{First: first, More: more, Min: 208})
 	default:
-		ItemShelf(c, stateOf(&st.shelves, s.ID), s.Title, s.Items, ctx, ItemShelfOpts{First: first, More: more})
+		ItemShelf(stateOf(&st.shelves, s.ID), s.Title, s.Items, ctx, ItemShelfOpts{First: first, More: more})
 	}
 }
 

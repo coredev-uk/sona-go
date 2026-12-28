@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -34,20 +35,27 @@ func newRig(t *testing.T) *rig {
 	}, func() error { r.installs.Add(1); return nil })
 	m := r.u.module()
 	m.Init()
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			ui.Box(c).Grow(1)
-			ui.Column(c).Width(360).Children(func() {
-				// As the notification centre builds it: Status on every
-				// frame, the row while it is shown.
-				if a := m.Slots.Activity; a.Status(c).Shown {
-					a.Build(c)
-				}
+	r.tt = h.Tester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			ui.Column().Style(s.Width(360)).Children(func() {
+				// As the notification centre builds it: Status in a
+				// memo, the row while it is shown.
+				a := m.Slots.Activity
+				status := ui.NewMemo(func() bool { return a.Status().Shown })
+				ui.Show(status, a.Build)
 			})
-			kit.Toaster(c)
-			m.Slots.Layer(c)
+			kit.Toaster()
+			m.Slots.Layer()
 		})
 	}, 360, 300)
+	// kit counts the dialogs open in a global: close what a test leaves open
+	// so the next one starts with none.
+	t.Cleanup(func() {
+		h.Env.Surfaces.CloseReleaseNotes()
+		h.Env.Surfaces.CloseWhatsNew()
+		r.tt.Drain()
+	})
 	return r
 }
 

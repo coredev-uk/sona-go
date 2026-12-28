@@ -1913,7 +1913,7 @@ msgstr "Couldn't play or pause"
 msgid "Couldn't play that song"
 msgstr "Couldn't play that song"
 
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 #: internal/ui/kit/playerqueue_announce.go
 msgid "Couldn't play this song. Press play to try again."
 msgstr "Couldn't play this song. Press play to try again."
@@ -1927,7 +1927,7 @@ msgstr "Couldn't play this station"
 msgid "Couldn't play this video"
 msgstr "Couldn't play this video"
 
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 #: internal/ui/kit/playerqueue_announce.go
 msgid "Couldn't play this video."
 msgstr "Couldn't play this video."
@@ -1958,8 +1958,7 @@ msgid "Couldn't reach {name}. Check your connection and try again."
 msgstr "Couldn't reach {name}. Check your connection and try again."
 
 #: internal/ui/features/onboarding/playback.go
-#: internal/ui/features/settings/general.go
-#: internal/ui/features/settings/playback.go
+#: internal/ui/features/settings/data.go
 #: internal/ui/features/settings/shortcuts.go
 msgid "Couldn't read Sona's settings"
 msgstr "Couldn't read Sona's settings"
@@ -2117,6 +2116,10 @@ msgstr "Couldn't set the reminder"
 #: internal/ui/features/player/sleep_timer.go
 msgid "Couldn't set the sleep timer"
 msgstr "Couldn't set the sleep timer"
+
+#: internal/ui/features/library/stateitem.go
+msgid "Couldn't share the link"
+msgstr "Couldn't share the link"
 
 #: internal/ui/account/signedin.go
 msgid "Couldn't sign out"
@@ -4005,7 +4008,7 @@ msgstr "Live albums by {artist}"
 msgid "Live broadcast"
 msgstr "Live broadcast"
 
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 #: internal/ui/features/player/queue_summary.go
 #: internal/ui/features/radio/schedule.go
 #: internal/ui/features/search/groups.go
@@ -4399,7 +4402,7 @@ msgstr "Music Videos"
 
 #: internal/ui/features/home/catalogue.go
 #: internal/ui/features/inspect/model.go
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 #: internal/ui/features/player/queue_row.go
 #: internal/ui/features/search/groups.go
 #: internal/ui/features/video/page.go
@@ -5009,6 +5012,7 @@ msgstr "Not supported"
 
 #: internal/ui/features/album/body.go
 #: internal/ui/features/video/page.go
+#: internal/ui/kit/controls_states.go
 msgid "Notes"
 msgstr "Notes"
 
@@ -6427,6 +6431,7 @@ msgid "Repeat off, all or one"
 msgstr "Repeat off, all or one"
 
 #: internal/ui/features/player/bar.go
+#: internal/ui/features/player/player.go
 msgid "Repeat one"
 msgstr "Repeat one"
 
@@ -6871,6 +6876,10 @@ msgstr "Setup Is Done"
 msgid "Setup steps"
 msgstr "Setup steps"
 
+#: internal/ui/features/library/actions.go
+msgid "Share…"
+msgstr "Share…"
+
 #: internal/ui/kit/overlays_palette.go
 msgctxt "keyboard key"
 msgid "Shift"
@@ -7042,6 +7051,10 @@ msgid "Shows the inspector of Sona's window: its elements and what each one draw
 msgstr "Shows the inspector of Sona's window: its elements and what each one draws, for debugging and for writing plugins."
 
 #: internal/ui/features/settings/integrations_rows.go
+msgid "Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front."
+msgstr "Shows the song and artist when a new track starts, with a Next button; click it to open Sona. Not shown while Sona's window is in front."
+
+#: internal/ui/features/settings/integrations_rows.go
 msgid "Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front."
 msgstr "Shows the song and artist when a new track starts; click it to open Sona. Not shown while Sona's window is in front."
 
@@ -7110,7 +7123,7 @@ msgid "Sign in"
 msgstr "Sign in"
 
 #. Line under the title of the small player when playback stopped because Apple Music needs a new sign-in.
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 msgid "Sign in again in Sona to keep playing"
 msgstr "Sign in again in Sona to keep playing"
 
@@ -9107,7 +9120,7 @@ msgid "Waiting for Widevine to download"
 msgstr "Waiting for Widevine to download"
 
 #. Line under the title of the small player while the Widevine decryption module (needed to play Apple Music) downloads.
-#: internal/ui/features/miniplayer/view.go
+#: internal/ui/features/miniplayer/sungline.go
 msgid "Waiting for Widevine: see Settings → Playback in Sona"
 msgstr "Waiting for Widevine: see Settings → Playback in Sona"
 

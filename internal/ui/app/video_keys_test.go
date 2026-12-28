@@ -41,7 +41,7 @@ func TestVideoViewKeysDoNotAlsoRunThePlayersShortcut(t *testing.T) {
 	}
 
 	a := newApp(Options{Core: h.Core, Bus: h.Bus, Art: h.Art, Now: h.Clock.Now, Poster: h.Main.Post}, []module.Factory{video.New, player.New})
-	t.Cleanup(a.env.Art.Close)
+	t.Cleanup(func() { a.env.Art.Close(); a.env.Art.Wait() })
 	a.connect()
 	tt := h.Tester(t, a.view, 1132, 800)
 

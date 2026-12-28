@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/applemusic"
@@ -21,7 +22,7 @@ import (
 
 // controlsTester runs view, in light, in a window w×h under 20 DIPs of
 // padding, as the button tests do.
-func controlsTester(t *testing.T, w, h int, view func(c *ui.Context)) *ui.Tester {
+func controlsTester(t *testing.T, w, h int, view func()) *ui.Tester {
 	t.Helper()
 	theme.SetMode(theme.ModeLight)
 	// The theme's switches are process-wide: start from a known state.
@@ -31,10 +32,22 @@ func controlsTester(t *testing.T, w, h int, view func(c *ui.Context)) *ui.Tester
 		theme.SetMode(theme.ModeSystem)
 		theme.SetReducedMotion(false)
 	})
-	return ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() { view(c) })
-	}, w, h)
+	return ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() { view() })
+	}, float32(w), float32(h))
+}
+
+// countChanges counts the times sig changes after the view is made.
+func countChanges[T comparable](sig *ui.Signal[T], n *int) {
+	first := true
+	ui.Watch(sig.Get, func(T, T) {
+		if first {
+			first = false
+			return
+		}
+		*n++
+	})
 }
 
 func controlsClick(t *testing.T, tt *ui.Tester, name string) {
@@ -61,8 +74,8 @@ func TestButtonVariantsAndSizes(t *testing.T) {
 		want float32
 	}{{SizeXS, 24}, {SizeSM, 32}, {SizeMD, 36}, {SizeLG, 40}} {
 		for _, v := range []ButtonVariant{Default, Ghost, Outline, Play, Destructive, Secondary, Link} {
-			tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-				IconButton(c, "plus", "Go", ButtonOpts{Variant: v, Size: tc.size})
+			tt := controlsTester(t, 200, 100, func() {
+				IconButton("plus", "Go", ButtonOpts{Variant: v, Size: tc.size})
 			})
 			if r := controlsFind(t, tt, "Go"); r.W != tc.want || r.H != tc.want {
 				t.Errorf("variant %d, size %d: icon button %v×%v, want %v square", v, tc.size, r.W, r.H, tc.want)
@@ -103,17 +116,17 @@ func TestDisabledPlayDiscIsHoverToned(t *testing.T) {
 
 func TestTooltipShowsOnHoverAndFocusAndEscapeHidesIt(t *testing.T) {
 	clicks := 0
-	tt := controlsTester(t, 300, 200, func(c *ui.Context) {
-		if Button(c.Key("more"), "", ButtonOpts{Icon: "ellipsis", Variant: Outline, A11yLabel: "More actions", Tip: "Open the menu"}).Clicked() {
+	tt := controlsTester(t, 300, 200, func() {
+		Button("", ButtonOpts{Icon: "ellipsis", Variant: Outline, A11yLabel: "More actions", Tip: "Open the menu"}).OnClick(func() {
 			clicks++
-		}
-		Button(c.Key("other"), "Elsewhere", ButtonOpts{Variant: Outline})
+		})
+		Button("Elsewhere", ButtonOpts{Variant: Outline})
 	})
 	if tt.HasText("Open the menu") {
 		t.Fatal("the tip shows before anything points at it")
 	}
 	r := controlsFind(t, tt, "More actions")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	if !tt.HasText("Open the menu") {
 		t.Fatalf("no tip after resting the pointer on the button: %q", tt.Texts())
@@ -124,7 +137,7 @@ func TestTooltipShowsOnHoverAndFocusAndEscapeHidesIt(t *testing.T) {
 		t.Error("Escape did not hide the tip")
 	}
 	// The keyboard focus brings it at once.
-	tt.Move(250, 190)
+	tt.MoveTo(ui.Point{X: 250, Y: 190})
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(50 * time.Millisecond)
@@ -137,11 +150,11 @@ func TestTooltipShowsOnHoverAndFocusAndEscapeHidesIt(t *testing.T) {
 }
 
 func TestTooltipWithoutTextBuildsNoTip(t *testing.T) {
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		Tooltip(c, ui.Box(c).Size(30, 30).Focusable().Label("Thing"), "")
+	tt := controlsTester(t, 200, 100, func() {
+		Tooltip(ui.Box().Style(style.Width(30), style.Height(30)).Focusable().Label("Thing"), "")
 	})
 	r := controlsFind(t, tt, "Thing")
-	tt.Move(r.X+5, r.Y+5)
+	tt.MoveTo(ui.Point{X: r.X + 5, Y: r.Y + 5})
 	tt.Advance(time.Second)
 	for _, text := range tt.Texts() {
 		if text != "Thing" {
@@ -154,11 +167,11 @@ func TestTooltipWithoutTextBuildsNoTip(t *testing.T) {
 
 func TestBadgeInteractive(t *testing.T) {
 	n := 0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		Badge(c.Key("static"), "Static", BadgeOpts{})
-		if Badge(c.Key("link"), "Jazz", BadgeOpts{Variant: BadgeOutline, Interactive: true}).Clicked() {
+	tt := controlsTester(t, 300, 100, func() {
+		Badge("Static", BadgeOpts{})
+		Badge("Jazz", BadgeOpts{Variant: BadgeOutline, Interactive: true}).OnClick(func() {
 			n++
-		}
+		})
 	})
 	controlsClick(t, tt, "Jazz")
 	if n != 1 {
@@ -174,7 +187,7 @@ func TestBadgeInteractive(t *testing.T) {
 }
 
 func TestExplicitMarkIsAnImageNamedExplicit(t *testing.T) {
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) { ExplicitMark(c) })
+	tt := controlsTester(t, 200, 100, func() { ExplicitMark() })
 	r := controlsFind(t, tt, "Explicit")
 	if r.W != 14 || r.H != 14 {
 		t.Errorf("explicit mark is %v×%v, want 14×14", r.W, r.H)
@@ -182,17 +195,17 @@ func TestExplicitMarkIsAnImageNamedExplicit(t *testing.T) {
 }
 
 func TestTagsShowTheirTitleAsTooltip(t *testing.T) {
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		ui.Row(c).Gap(6).Children(func() {
-			PreviewMark(c.Key("p"))
-			SDMark(c.Key("s"))
+	tt := controlsTester(t, 400, 100, func() {
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			PreviewMark()
+			SDMark()
 		})
 	})
 	for _, text := range []string{"Preview", "SD"} {
 		controlsFind(t, tt, text)
 	}
 	r := controlsFind(t, tt, "Preview")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	if !tt.HasText("Apple Music's 30-second preview, not the full song") {
 		t.Errorf("the Preview tooltip is missing: %q", tt.Texts())
@@ -201,15 +214,15 @@ func TestTagsShowTheirTitleAsTooltip(t *testing.T) {
 
 func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 	var shown bool
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		shown = Badges(c, BadgesOpts{}).Valid()
+	tt := controlsTester(t, 400, 100, func() {
+		shown = Badges(BadgesOpts{}).Valid()
 	})
 	_ = tt
 	if shown {
 		t.Error("Badges built an element with nothing to show")
 	}
-	tt = controlsTester(t, 500, 100, func(c *ui.Context) {
-		Badges(c, BadgesOpts{Explicit: true, Traits: services.Traits{Atmos: true, Spatial: true, HiResLossless: true, Lossless: true, AppleDigitalMaster: true}, Extra: []string{"4K"}})
+	tt = controlsTester(t, 500, 100, func() {
+		Badges(BadgesOpts{Explicit: true, Traits: services.Traits{Atmos: true, Spatial: true, HiResLossless: true, Lossless: true, AppleDigitalMaster: true}, Extra: []string{"4K"}})
 	})
 	for _, want := range []string{"Explicit", "Hi-Res Lossless", "4K"} {
 		controlsFind(t, tt, want)
@@ -226,7 +239,7 @@ func TestBadgesBuildNothingWithoutLabels(t *testing.T) {
 // one that is only Spatial keeps its words.
 func TestBadgesShowTheirMarks(t *testing.T) {
 	read := func(traits services.Traits) (images, texts []string) {
-		tt := controlsTester(t, 500, 100, func(c *ui.Context) { Badges(c, BadgesOpts{Traits: traits}) })
+		tt := controlsTester(t, 500, 100, func() { Badges(BadgesOpts{Traits: traits}) })
 		tree := access.Read(t, tt)
 		for _, name := range []string{"Dolby Atmos", "Apple Digital Master", "Spatial Audio"} {
 			if _, ok := tree.Find(ui.RoleImage, name); ok {
@@ -262,8 +275,8 @@ func TestTraitLabelsOrder(t *testing.T) {
 }
 
 func TestSeparatorIsAHairline(t *testing.T) {
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		ui.Column(c).Width(100).Children(func() { Separator(c, false) })
+	tt := controlsTester(t, 200, 100, func() {
+		ui.Column().Style(style.Width(100)).Children(func() { Separator(false) })
 	})
 	img := tt.Image()
 	if got, want := img.RGBAAt(60, 20), rgb(theme.C("border")); got != want {
@@ -272,17 +285,18 @@ func TestSeparatorIsAHairline(t *testing.T) {
 }
 
 func TestSkeletonPulsesUnlessMotionIsReduced(t *testing.T) {
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) { Skeleton(c, 100, 20) })
+	var win *ui.Context
+	tt := controlsTester(t, 200, 100, func() { win = ui.Current(); Skeleton(100, 20) })
 	if theme.ReducedMotion() {
 		t.Fatal("motion is reduced before the test (a desktop preference or another test's switch)")
 	}
 	px := func() [4]uint8 { p := tt.Image().RGBAAt(60, 30); return [4]uint8{p.R, p.G, p.B, p.A} }
-	// The pulse's phase is the tester's clock modulo 2 s, and that clock
-	// starts at the wall clock: the two samples, half a period apart, are
-	// equal when the start puts them where the cosine is 0. Begin on a whole
-	// period so every run samples the same two phases, the extremes.
+	// The pulse's phase is the tester's clock modulo 2 s: the two samples,
+	// half a period apart, are equal when the start puts them where the
+	// cosine is 0. Begin on a whole period so every run samples the same two
+	// phases, the extremes.
 	const period = 2 * time.Second
-	tt.Advance(period - time.Duration(tt.Now().UnixNano())%period)
+	tt.Advance(period - time.Duration(win.Now().UnixNano())%period)
 	full := px()
 	tt.Advance(period / 2)
 	mid := px()
@@ -294,24 +308,23 @@ func TestSkeletonPulsesUnlessMotionIsReduced(t *testing.T) {
 	tt.Frame()
 	a := px()
 	tt.Advance(time.Second)
-	if b := px(); a != b || tt.FramePending() {
-		t.Errorf("a skeleton still moves under reduced motion: %v then %v (pending %v)", a, b, tt.FramePending())
+	if b := px(); a != b || tt.FrameRequested() {
+		t.Errorf("a skeleton still moves under reduced motion: %v then %v (pending %v)", a, b, tt.FrameRequested())
 	}
 }
 
 // --- Input, SearchField, Combobox -------------------------------------------
 
 func TestInputTypesAndReportsChange(t *testing.T) {
-	v, changed := "", 0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		if Input(c, &v, InputOpts{A11yLabel: "Name", Placeholder: "Your name"}).Changed() {
-			changed++
-		}
+	v := ui.NewSignal("")
+	changed := 0
+	tt := controlsTester(t, 300, 100, func() {
+		Input(v, InputOpts{A11yLabel: "Name", Placeholder: "Your name"}).OnChange(func() { changed++ })
 	})
 	controlsClick(t, tt, "Name")
 	tt.Type("Thom")
-	if v != "Thom" || changed == 0 {
-		t.Errorf("value %q, changed %d", v, changed)
+	if v.Peek() != "Thom" || changed == 0 {
+		t.Errorf("value %q, changed %d", v.Peek(), changed)
 	}
 	if r := controlsFind(t, tt, "Name"); r.H != 36 {
 		t.Errorf("input is %v high, want 36", r.H)
@@ -319,10 +332,10 @@ func TestInputTypesAndReportsChange(t *testing.T) {
 }
 
 func TestInputBorderFollowsFocusAndInvalid(t *testing.T) {
-	v := ""
-	invalid := false
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		Input(c, &v, InputOpts{A11yLabel: "Name", Invalid: invalid})
+	v := ui.NewSignal("")
+	invalid := ui.NewSignal(false)
+	tt := controlsTester(t, 300, 100, func() {
+		Input(v, InputOpts{A11yLabel: "Name", Invalid: invalid})
 	})
 	tt.Advance(time.Second)
 	r := controlsFind(t, tt, "Name")
@@ -341,7 +354,7 @@ func TestInputBorderFollowsFocusAndInvalid(t *testing.T) {
 	if want := rgb(theme.C("ring")); focused == rest {
 		t.Errorf("the focused border is still %v (ring is %v)", focused, want)
 	}
-	invalid = true
+	invalid.Set(true)
 	danger := edge()
 	if want := rgb(theme.C("destructive")); danger != [3]uint8{want.R, want.G, want.B} {
 		t.Errorf("invalid border %v, want destructive %v", danger, want)
@@ -349,30 +362,29 @@ func TestInputBorderFollowsFocusAndInvalid(t *testing.T) {
 }
 
 func TestDisabledInputTakesNothing(t *testing.T) {
-	v := "x"
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		Input(c, &v, InputOpts{A11yLabel: "Name", Disabled: true})
+	v := ui.NewSignal("x")
+	tt := controlsTester(t, 300, 100, func() {
+		Input(v, InputOpts{A11yLabel: "Name", Disabled: true})
 	})
 	_ = tt.Click("Name")
 	tt.Key(0, ui.KeyTab)
 	tt.Type("abc")
-	if v != "x" || tt.Focused("Name") {
-		t.Errorf("a disabled input took %q (focused %v)", v, tt.Focused("Name"))
+	if v.Peek() != "x" || tt.Focused("Name") {
+		t.Errorf("a disabled input took %q (focused %v)", v.Peek(), tt.Focused("Name"))
 	}
 }
 
 func TestSearchFieldTypesClearsAndSubmits(t *testing.T) {
-	q, changed, submitted := "", 0, 0
-	tt := controlsTester(t, 320, 100, func(c *ui.Context) {
-		in := SearchField(c, &q, SearchFieldOpts{Placeholder: "Search your library"})
-		if in.Changed() {
-			changed++
-		}
-		if in.Submitted() {
+	q := ui.NewSignal("")
+	changed, submitted := 0, 0
+	tt := controlsTester(t, 320, 100, func() {
+		in := SearchField(q, SearchFieldOpts{Placeholder: "Search your library"})
+		in.OnChange(func() { changed++ })
+		in.OnSubmit(func() {
 			submitted++
-		}
+		})
 	})
-	if !tt.HasText("Search your library") {
+	if _, ok := tt.Find("Search your library"); !ok {
 		t.Error("no placeholder")
 	}
 	if _, ok := tt.Find("Clear search"); ok {
@@ -380,35 +392,34 @@ func TestSearchFieldTypesClearsAndSubmits(t *testing.T) {
 	}
 	controlsClick(t, tt, "Search your library")
 	tt.Type("kid")
-	if q != "kid" || changed == 0 {
-		t.Fatalf("query %q, changed %d", q, changed)
+	if q.Peek() != "kid" || changed == 0 {
+		t.Fatalf("query %q, changed %d", q.Peek(), changed)
 	}
 	tt.Key(0, ui.KeyEnter)
 	if submitted == 0 {
 		t.Error("Enter was not reported as Submitted")
 	}
 	controlsClick(t, tt, "Clear search")
-	if q != "" {
-		t.Errorf("Clear left %q", q)
+	if q.Peek() != "" {
+		t.Errorf("Clear left %q", q.Peek())
 	}
 	if !tt.Focused("Search your library") {
 		t.Error("the focus did not return to the field after Clear")
 	}
 	tt.Type("a")
 	tt.Key(0, ui.KeyEscape)
-	if q != "" {
-		t.Errorf("Escape left %q", q)
+	if q.Peek() != "" {
+		t.Errorf("Escape left %q", q.Peek())
 	}
 }
 
 func TestComboboxFiltersAndChooses(t *testing.T) {
-	choice := "France"
+	choice := ui.NewSignal("France")
 	changed := 0
 	opts := []string{"France", "Frankfurt", "Freetown", "Germany", "Spain"}
-	tt := controlsTester(t, 360, 300, func(c *ui.Context) {
-		if Combobox(c, &choice, opts, ComboboxOpts{A11yLabel: "Place", Width: 240}).Changed() {
-			changed++
-		}
+	tt := controlsTester(t, 360, 300, func() {
+		countChanges(choice, &changed)
+		Combobox(choice, opts, ComboboxOpts{A11yLabel: "Place", Width: 240})
 	})
 	controlsClick(t, tt, "Place")
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -417,8 +428,8 @@ func TestComboboxFiltersAndChooses(t *testing.T) {
 		t.Errorf("typing did not filter: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	if choice != "Germany" || changed == 0 {
-		t.Errorf("Enter chose %q (changed %d), want Germany", choice, changed)
+	if choice.Peek() != "Germany" || changed == 0 {
+		t.Errorf("Enter chose %q (changed %d), want Germany", choice.Peek(), changed)
 	}
 	// Down shows every option; Down again and Enter choose the second.
 	tt.Key(0, ui.KeyDown)
@@ -427,8 +438,8 @@ func TestComboboxFiltersAndChooses(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if choice == "Germany" {
-		t.Errorf("an arrow and Enter chose nothing: %q", choice)
+	if choice.Peek() == "Germany" {
+		t.Errorf("an arrow and Enter chose nothing: %q", choice.Peek())
 	}
 	// Escape closes, and what was typed goes back to the choice on blur.
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -437,42 +448,71 @@ func TestComboboxFiltersAndChooses(t *testing.T) {
 	if tt.HasText("Spain") {
 		t.Error("Escape left the options open")
 	}
-	before := choice
+	before := choice.Peek()
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if choice != before {
-		t.Errorf("blur changed the choice to %q", choice)
+	if choice.Peek() != before {
+		t.Errorf("blur changed the choice to %q", choice.Peek())
+	}
+}
+
+// A long list stays inside the window: MyGo caps the popup to the room under
+// the field, and the options scroll within it.
+func TestComboboxLongListScrollsWithinTheWindow(t *testing.T) {
+	var opts []string
+	for i := 1; i <= 60; i++ {
+		opts = append(opts, fmt.Sprintf("Place %d", i))
+	}
+	choice := ui.NewSignal("Place 1")
+	tt := controlsTester(t, 300, 260, func() {
+		Combobox(choice, opts, ComboboxOpts{A11yLabel: "Place", Width: 240})
+	})
+	controlsClick(t, tt, "Place")
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if !tt.HasText("Place 3") {
+		t.Fatalf("no options: %q", tt.Texts())
+	}
+	if r := controlsFind(t, tt, "Place 60"); r.Y < 260 {
+		t.Errorf("the last option is at %v inside a window 260 high: the list is not capped", r.Y)
+	}
+	for range len(opts) - 1 {
+		tt.Key(0, ui.KeyDown)
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	if r := controlsFind(t, tt, "Place 60"); r.H == 0 || r.Y+r.H > 260 {
+		t.Errorf("Down to the last option did not scroll it into view: at %v", r)
 	}
 }
 
 // --- Switch ----------------------------------------------------------------
 
 func TestSwitchTogglesByClickAndSpace(t *testing.T) {
-	on, changed := false, 0
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		if Switch(c, &on, SwitchOpts{A11yLabel: "Crossfade"}).Changed() {
-			changed++
-		}
+	on := ui.NewSignal(false)
+	changed := 0
+	tt := controlsTester(t, 200, 100, func() {
+		Switch(on, SwitchOpts{A11yLabel: "Crossfade"}).OnChange(func() { changed++ })
 	})
 	r := controlsFind(t, tt, "Crossfade")
 	if r.W != 32 || r.H < 18 || r.H > 19 {
 		t.Errorf("switch is %v×%v, want 32×18.4", r.W, r.H)
 	}
 	controlsClick(t, tt, "Crossfade")
-	if !on || changed != 1 {
-		t.Fatalf("click: on %v, changed %d", on, changed)
+	if !on.Peek() || changed != 1 {
+		t.Fatalf("click: on.Peek() %v, changed %d", on.Peek(), changed)
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if on {
+	if on.Peek() {
 		t.Error("Space did not turn it off")
 	}
 }
 
 func TestSwitchColoursAndThumb(t *testing.T) {
-	on := true
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		Switch(c, &on, SwitchOpts{A11yLabel: "A"})
+	on := ui.NewSignal(true)
+	tt := controlsTester(t, 200, 100, func() {
+		Switch(on, SwitchOpts{A11yLabel: "A"})
 	})
 	tt.Advance(time.Second)
 	r := controlsFind(t, tt, "A")
@@ -487,7 +527,7 @@ func TestSwitchColoursAndThumb(t *testing.T) {
 	if got := at(r.W - 9); got != [3]uint8{ground.R, ground.G, ground.B} {
 		t.Errorf("checked thumb (at the end) %v, want ground %v", got, ground)
 	}
-	on = false
+	on.Set(false)
 	tt.Frame()
 	tt.Advance(time.Second)
 	off := rgb(theme.C("input"))
@@ -500,9 +540,9 @@ func TestSwitchColoursAndThumb(t *testing.T) {
 }
 
 func TestSwitchSlidesUnlessMotionIsReduced(t *testing.T) {
-	on := false
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		Switch(c, &on, SwitchOpts{A11yLabel: "A"})
+	on := ui.NewSignal(false)
+	tt := controlsTester(t, 200, 100, func() {
+		Switch(on, SwitchOpts{A11yLabel: "A"})
 	})
 	r := controlsFind(t, tt, "A")
 	thumbAt := func() int {
@@ -516,7 +556,7 @@ func TestSwitchSlidesUnlessMotionIsReduced(t *testing.T) {
 		return -1
 	}
 	rest := thumbAt()
-	on = true
+	on.Set(true)
 	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
 	mid := thumbAt()
@@ -525,8 +565,20 @@ func TestSwitchSlidesUnlessMotionIsReduced(t *testing.T) {
 	if rest >= mid || mid >= end {
 		t.Errorf("the thumb did not slide: %d, %d, %d", rest, mid, end)
 	}
+	// The shell makes its content again as motion is reduced: a switch made
+	// then moves at once.
 	theme.SetReducedMotion(true)
-	on = false
+	on = ui.NewSignal(true)
+	tt = ui.NewTester(func() {
+		theme.Apply()
+		ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() {
+			Switch(on, SwitchOpts{A11yLabel: "A"})
+		})
+	}, 200, 100)
+	if got := thumbAt(); got != end {
+		t.Errorf("reduced motion: a checked switch has its thumb at %d, want %d", got, end)
+	}
+	on.Set(false)
 	tt.Frame()
 	if got := thumbAt(); got != rest {
 		t.Errorf("reduced motion: the thumb is at %d at once, want %d", got, rest)
@@ -534,15 +586,15 @@ func TestSwitchSlidesUnlessMotionIsReduced(t *testing.T) {
 }
 
 func TestDisabledSwitchIsInert(t *testing.T) {
-	on := false
-	tt := controlsTester(t, 200, 100, func(c *ui.Context) {
-		Switch(c, &on, SwitchOpts{A11yLabel: "A", Disabled: true})
+	on := ui.NewSignal(false)
+	tt := controlsTester(t, 200, 100, func() {
+		Switch(on, SwitchOpts{A11yLabel: "A", Disabled: true})
 	})
 	_ = tt.Click("A")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if on || tt.Focused("A") {
-		t.Errorf("a disabled switch changed (%v) or took the focus", on)
+	if on.Peek() || tt.Focused("A") {
+		t.Errorf("a disabled switch changed (%v) or took the focus", on.Peek())
 	}
 }
 
@@ -558,11 +610,10 @@ func controlsPlanItems() []SelectItem {
 }
 
 func TestSelectOpensChoosesAndReturnsTheFocus(t *testing.T) {
-	v, changed := "free", 0
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		if Select(c, &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"}).Changed() {
-			changed++
-		}
+	v := ui.NewSignal("free")
+	changed := 0
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"}).OnChange(func() { changed++ })
 	})
 	if !tt.HasText("Free") || tt.HasText("Pro") {
 		t.Fatalf("closed select shows %q", tt.Texts())
@@ -575,8 +626,8 @@ func TestSelectOpensChoosesAndReturnsTheFocus(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if v != "pro" || changed == 0 {
-		t.Fatalf("choice %q, changed %d", v, changed)
+	if v.Peek() != "pro" || changed == 0 {
+		t.Fatalf("choice %q, changed %d", v.Peek(), changed)
 	}
 	if tt.HasText("Teams") {
 		t.Error("the list stays open after a choice")
@@ -591,61 +642,61 @@ func TestSelectOpensChoosesAndReturnsTheFocus(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEscape)
-	if v != "pro" || tt.HasText("Teams") || !tt.Focused("Plan") {
-		t.Errorf("Escape: choice %q, open %v, focus %v", v, tt.HasText("Teams"), tt.Focused("Plan"))
+	if v.Peek() != "pro" || tt.HasText("Teams") || !tt.Focused("Plan") {
+		t.Errorf("Escape: choice %q, open %v, focus %v", v.Peek(), tt.HasText("Teams"), tt.Focused("Plan"))
 	}
 	// A click on a row chooses it.
 	controlsClick(t, tt, "Plan")
 	controlsClick(t, tt, "Team")
-	if v != "team" {
-		t.Errorf("a click chose %q", v)
+	if v.Peek() != "team" {
+		t.Errorf("a click chose %q", v.Peek())
 	}
 }
 
 func TestSelectArrowsSkipDisabledOptions(t *testing.T) {
-	v := "pro"
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		Select(c, &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
+	v := ui.NewSignal("pro")
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter) // open, on Pro
 	tt.Key(0, ui.KeyDown)  // Enterprise is disabled: Team is next
 	tt.Key(0, ui.KeyEnter)
-	if v != "team" {
-		t.Errorf("Down from Pro chose %q, want team", v)
+	if v.Peek() != "team" {
+		t.Errorf("Down from Pro chose %q, want team", v.Peek())
 	}
 }
 
 func TestSelectKeepsTheKeyboardInTheOpenList(t *testing.T) {
-	v := "free"
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		Select(c.Key("a"), &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
-		Button(c.Key("b"), "After", ButtonOpts{})
+	v := ui.NewSignal("free")
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
+		Button("After", ButtonOpts{})
 	})
 	controlsClick(t, tt, "Plan")
 	tt.Key(0, ui.KeyTab)
-	if tt.Focused("After") || !tt.Focused("Plan") {
+	if tt.Focused("After") || !tt.HasText("Teams") {
 		t.Error("Tab left the open list")
 	}
 }
 
 func TestSelectDisabledOptionCannotBeChosen(t *testing.T) {
-	v := "free"
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		Select(c, &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
+	v := ui.NewSignal("free")
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
 	})
 	controlsClick(t, tt, "Plan")
 	_ = tt.Click("Enterprise")
-	if v == "ent" {
+	if v.Peek() == "ent" {
 		t.Error("a disabled option was chosen")
 	}
 }
 
 func TestSelectShowsAPlaceholderAndSizes(t *testing.T) {
-	v := ""
-	tt := controlsTester(t, 360, 200, func(c *ui.Context) {
-		Select(c.Key("a"), &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan", Placeholder: "Pick one"})
-		Select(c.Key("b"), &v, controlsPlanItems(), SelectOpts{A11yLabel: "Small", Small: true})
+	v := ui.NewSignal("")
+	tt := controlsTester(t, 360, 200, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan", Placeholder: "Pick one"})
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Small", Small: true})
 	})
 	if !tt.HasText("Pick one") {
 		t.Errorf("no placeholder: %q", tt.Texts())
@@ -660,9 +711,9 @@ func TestSelectLongListScrollsWithinTheWindow(t *testing.T) {
 	for i := 1; i <= 60; i++ {
 		items = append(items, SelectOption(fmt.Sprint(i), fmt.Sprintf("Language %d", i)))
 	}
-	v := "1"
-	tt := controlsTester(t, 300, 260, func(c *ui.Context) {
-		Select(c, &v, items, SelectOpts{A11yLabel: "Language"})
+	v := ui.NewSignal("1")
+	tt := controlsTester(t, 300, 260, func() {
+		Select(v, items, SelectOpts{A11yLabel: "Language"})
 	})
 	controlsClick(t, tt, "Language")
 	if !tt.HasText("Language 3") {
@@ -686,10 +737,10 @@ func TestSelectPopupSeatsTheChosenOptionOverTheTrigger(t *testing.T) {
 	for i := 1; i <= 7; i++ {
 		items = append(items, SelectOption(fmt.Sprint(i), fmt.Sprintf("Language %d", i)))
 	}
-	v := "4"
-	tt := controlsTester(t, 300, 500, func(c *ui.Context) {
-		ui.Box(c.Key("above")).Height(180)
-		Select(c, &v, items, SelectOpts{A11yLabel: "Language"})
+	v := ui.NewSignal("4")
+	tt := controlsTester(t, 300, 500, func() {
+		ui.Box().Key("above").Style(style.Height(180))
+		Select(v, items, SelectOpts{A11yLabel: "Language"})
 	})
 	trigger := controlsFind(t, tt, "Language")
 	controlsClick(t, tt, "Language")
@@ -712,9 +763,9 @@ func TestSelectPopupStaysInTheWindowAtTheTop(t *testing.T) {
 	for i := 1; i <= 7; i++ {
 		items = append(items, SelectOption(fmt.Sprint(i), fmt.Sprintf("Language %d", i)))
 	}
-	v := "6"
-	tt := controlsTester(t, 300, 500, func(c *ui.Context) {
-		Select(c, &v, items, SelectOpts{A11yLabel: "Language"})
+	v := ui.NewSignal("6")
+	tt := controlsTester(t, 300, 500, func() {
+		Select(v, items, SelectOpts{A11yLabel: "Language"})
 	})
 	controlsClick(t, tt, "Language")
 	for range 6 {
@@ -733,52 +784,51 @@ func controlsSegments() []SegmentOption[string] {
 }
 
 func TestSegmentedChoosesAndReportsEveryClick(t *testing.T) {
-	v, changed := "list", 0
-	tt := controlsTester(t, 360, 100, func(c *ui.Context) {
-		if Segmented(c, &v, controlsSegments(), "View").Changed() {
-			changed++
-		}
+	v := ui.NewSignal("list")
+	changed := 0
+	tt := controlsTester(t, 360, 100, func() {
+		Segmented(v, controlsSegments(), "View", func(string) { changed++ })
 	})
 	if r := controlsFind(t, tt, "View"); r.H != 32 {
 		t.Errorf("control is %v high, want 32", r.H)
 	}
 	controlsClick(t, tt, "Grid")
-	if v != "grid" || changed == 0 {
-		t.Fatalf("click: %q, changed %d", v, changed)
+	if v.Peek() != "grid" || changed == 0 {
+		t.Fatalf("click: %q, changed %d", v.Peek(), changed)
 	}
 	changed = 0
 	controlsClick(t, tt, "Grid")
-	if v != "grid" || changed == 0 {
+	if v.Peek() != "grid" || changed == 0 {
 		t.Errorf("clicking the chosen segment reported nothing (changed %d)", changed)
 	}
 }
 
 func TestSegmentedSegmentsAreToggleButtonsWithTheirOwnTabStop(t *testing.T) {
-	v := "list"
-	tt := controlsTester(t, 360, 100, func(c *ui.Context) { Segmented(c, &v, controlsSegments(), "View") })
+	v := ui.NewSignal("list")
+	tt := controlsTester(t, 360, 100, func() { Segmented(v, controlsSegments(), "View") })
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("List") {
 		t.Fatal("Tab did not reach the first segment")
 	}
 	tt.Key(0, ui.KeyRight)
-	if v != "list" || tt.Focused("Grid") {
-		t.Errorf("an arrow moved the choice (%q) or the focus: v0.2.0's segments were plain buttons", v)
+	if v.Peek() != "list" || tt.Focused("Grid") {
+		t.Errorf("an arrow moved the choice (%q) or the focus: v0.2.0's segments were plain buttons", v.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if v != "grid" {
-		t.Errorf("Space on the second segment chose %q", v)
+	if v.Peek() != "grid" {
+		t.Errorf("Space on the second segment chose %q", v.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if v != "table" {
-		t.Errorf("Enter on the third segment chose %q, want table", v)
+	if v.Peek() != "table" {
+		t.Errorf("Enter on the third segment chose %q, want table", v.Peek())
 	}
 }
 
 func TestSegmentedRaisesTheChosen(t *testing.T) {
-	v := "grid"
-	tt := controlsTester(t, 360, 100, func(c *ui.Context) { Segmented(c, &v, controlsSegments(), "View") })
+	v := ui.NewSignal("grid")
+	tt := controlsTester(t, 360, 100, func() { Segmented(v, controlsSegments(), "View") })
 	tt.Advance(time.Second)
 	on, off := controlsFind(t, tt, "Grid"), controlsFind(t, tt, "List")
 	img := tt.Image()
@@ -795,11 +845,10 @@ func TestSegmentedRaisesTheChosen(t *testing.T) {
 // --- Slider ----------------------------------------------------------------
 
 func TestSliderKeysDragAndLabel(t *testing.T) {
-	v, changed := 50.0, 0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		if Slider(c, &v, 0, 100, SliderOpts{A11yLabel: "Volume", ValueText: "50%", Width: 200}).Changed() {
-			changed++
-		}
+	v := ui.NewSignal(50.0)
+	changed := 0
+	tt := controlsTester(t, 300, 100, func() {
+		Slider(v, 0, 100, SliderOpts{A11yLabel: "Volume", ValueText: "50%", Width: 200}).OnChange(func() { changed++ })
 	})
 	r := controlsFind(t, tt, "Volume")
 	if r.H != 16 {
@@ -810,43 +859,43 @@ func TestSliderKeysDragAndLabel(t *testing.T) {
 		t.Fatal("Tab did not focus the slider")
 	}
 	tt.Key(0, ui.KeyRight)
-	if v != 51 || changed == 0 {
-		t.Errorf("Right: %v, changed %d", v, changed)
+	if v.Peek() != 51 || changed == 0 {
+		t.Errorf("Right: %v, changed %d", v.Peek(), changed)
 	}
 	tt.Key(0, ui.KeyPageUp)
-	if v != 61 {
-		t.Errorf("Page Up: %v, want a tenth of the range more", v)
+	if v.Peek() != 61 {
+		t.Errorf("Page Up: %v, want a tenth of the range more", v.Peek())
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyEnd)
-	if v != 100 {
-		t.Errorf("End: %v", v)
+	if v.Peek() != 100 {
+		t.Errorf("End: %v", v.Peek())
 	}
 	// Pressing the track sets the value from the pointer.
-	tt.ClickAt(r.X+6+(r.W-12)*0.25, r.Y+r.H/2)
-	if v < 24 || v > 26 {
-		t.Errorf("a press at a quarter set %v", v)
+	tt.ClickAt(ui.Point{X: r.X + 6 + (r.W-12)*0.25, Y: r.Y + r.H/2})
+	if v.Peek() < 24 || v.Peek() > 26 {
+		t.Errorf("a press at a quarter set %v", v.Peek())
 	}
 }
 
 func TestDisabledSliderIgnoresPointerAndKeys(t *testing.T) {
-	v := 30.0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		Slider(c, &v, 0, 100, SliderOpts{A11yLabel: "Volume", Disabled: true, Width: 200})
+	v := ui.NewSignal(30.0)
+	tt := controlsTester(t, 300, 100, func() {
+		Slider(v, 0, 100, SliderOpts{A11yLabel: "Volume", Disabled: true, Width: 200})
 	})
 	r := controlsFind(t, tt, "Volume")
-	tt.ClickAt(r.X+r.W-4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
-	if v != 30 {
-		t.Errorf("a disabled slider moved to %v", v)
+	if v.Peek() != 30 {
+		t.Errorf("a disabled slider moved to %v", v.Peek())
 	}
 }
 
 func TestSliderThumbAndRange(t *testing.T) {
-	v := 50.0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		Slider(c, &v, 0, 100, SliderOpts{A11yLabel: "Volume", Width: 200, Range: theme.C("amber")})
+	v := ui.NewSignal(50.0)
+	tt := controlsTester(t, 300, 100, func() {
+		Slider(v, 0, 100, SliderOpts{A11yLabel: "Volume", Width: 200, Range: theme.C("amber")})
 	})
 	r := controlsFind(t, tt, "Volume")
 	img := tt.Image()
@@ -865,14 +914,14 @@ func TestSliderThumbAndRange(t *testing.T) {
 }
 
 func TestVerticalSlider(t *testing.T) {
-	v := 0.0
-	tt := controlsTester(t, 100, 300, func(c *ui.Context) {
-		Slider(c, &v, -12, 12, SliderOpts{A11yLabel: "Gain", Vertical: true, Step: 1})
+	v := ui.NewSignal(0.0)
+	tt := controlsTester(t, 100, 300, func() {
+		Slider(v, -12, 12, SliderOpts{A11yLabel: "Gain", Vertical: true, Step: 1})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyUp)
-	if v != 1 {
-		t.Errorf("Up on a vertical stepped slider: %v, want 1", v)
+	if v.Peek() != 1 {
+		t.Errorf("Up on a vertical stepped slider: %v, want 1", v.Peek())
 	}
 	if r := controlsFind(t, tt, "Gain"); r.H < 176 {
 		t.Errorf("vertical slider is %v high, want at least 176", r.H)
@@ -882,34 +931,35 @@ func TestVerticalSlider(t *testing.T) {
 // --- Tabs ------------------------------------------------------------------
 
 func TestTabsArrowsHomeEndAndPanel(t *testing.T) {
-	sel, changed := 0, 0
+	sel := ui.NewSignal(0)
+	changed := 0
 	labels := []string{"General", "Playback", "Advanced"}
-	tt := controlsTester(t, 400, 200, func(c *ui.Context) {
-		if Tabs(c, &sel, labels, TabsOpts{A11yLabel: "Settings"}).Changed() {
-			changed++
-		}
-		TabPanel(c, labels[sel])
-		ui.Text(c, "Page "+labels[sel])
+	tt := controlsTester(t, 400, 200, func() {
+		Tabs(sel, labels, TabsOpts{A11yLabel: "Settings"}).OnChange(func() { changed++ })
+		ui.Dynamic(func() {
+			TabPanel(labels[sel.Get()])
+			ui.Text("Page " + labels[sel.Get()])
+		})
 	})
 	controlsClick(t, tt, "Playback")
-	if sel != 1 || changed == 0 {
-		t.Fatalf("click: %d, changed %d", sel, changed)
+	if sel.Peek() != 1 || changed == 0 {
+		t.Fatalf("click: %d, changed %d", sel.Peek(), changed)
 	}
 	if !tt.HasText("Page Playback") {
 		t.Error("the panel did not follow")
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
-	if sel != 2 || !tt.Focused("Advanced") {
-		t.Errorf("Right: tab %d, focus on Advanced %v", sel, tt.Focused("Advanced"))
+	if sel.Peek() != 2 || !tt.Focused("Advanced") {
+		t.Errorf("Right: tab %d, focus on Advanced %v", sel.Peek(), tt.Focused("Advanced"))
 	}
 	tt.Key(0, ui.KeyHome)
-	if sel != 0 || !tt.Focused("General") {
-		t.Errorf("Home: tab %d", sel)
+	if sel.Peek() != 0 || !tt.Focused("General") {
+		t.Errorf("Home: tab %d", sel.Peek())
 	}
 	tt.Key(0, ui.KeyEnd)
-	if sel != 2 {
-		t.Errorf("End: tab %d", sel)
+	if sel.Peek() != 2 {
+		t.Errorf("End: tab %d", sel.Peek())
 	}
 	if r := controlsFind(t, tt, "Settings"); r.H != 36 {
 		t.Errorf("tab list is %v high, want 36", r.H)
@@ -917,9 +967,9 @@ func TestTabsArrowsHomeEndAndPanel(t *testing.T) {
 }
 
 func TestTabsVerticalAndLine(t *testing.T) {
-	sel := 0
-	tt := controlsTester(t, 300, 300, func(c *ui.Context) {
-		Tabs(c, &sel, []string{"One", "Two", "Three"}, TabsOpts{Vertical: true, Line: true, A11yLabel: "Pages"})
+	sel := ui.NewSignal(0)
+	tt := controlsTester(t, 300, 300, func() {
+		Tabs(sel, []string{"One", "Two", "Three"}, TabsOpts{Vertical: true, Line: true, A11yLabel: "Pages"})
 	})
 	one, two := controlsFind(t, tt, "One"), controlsFind(t, tt, "Two")
 	if two.Y <= one.Y || two.X != one.X {
@@ -927,18 +977,18 @@ func TestTabsVerticalAndLine(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
-	if sel != 1 {
-		t.Errorf("Down: %d", sel)
+	if sel.Peek() != 1 {
+		t.Errorf("Down: %d", sel.Peek())
 	}
 }
 
 // --- ProgressBar -----------------------------------------------------------
 
 func TestProgressBarValueAndIndeterminate(t *testing.T) {
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		ui.Column(c).Width(200).Gap(10).Children(func() {
-			ProgressBar(c.Key("a"), 0.5, ProgressOpts{A11yLabel: "Download", ValueText: "50%, 3 MB of 6 MB"})
-			ProgressBar(c.Key("b"), -1, ProgressOpts{A11yLabel: "Starting"})
+	tt := controlsTester(t, 300, 100, func() {
+		ui.Column().Style(style.Width(200), style.Gap(10)).Children(func() {
+			ProgressBar(0.5, ProgressOpts{A11yLabel: "Download", ValueText: "50%, 3 MB of 6 MB"})
+			ProgressBar(-1, ProgressOpts{A11yLabel: "Starting"})
 		})
 	})
 	tt.Advance(time.Second)
@@ -958,7 +1008,7 @@ func TestProgressBarValueAndIndeterminate(t *testing.T) {
 	if got := img.RGBAAt(int(b.X+b.W/4), int(b.Y+b.H/2)); got == muted {
 		t.Error("an indeterminate bar is filled")
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the bars keep asking for frames")
 	}
 }
@@ -966,12 +1016,10 @@ func TestProgressBarValueAndIndeterminate(t *testing.T) {
 // --- RatingButtons, LibraryButton, PlayButtons ------------------------------
 
 func TestRatingButtons(t *testing.T) {
-	rating, pending, compact := 0, false, false
-	var got RatingAction
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		if a := RatingButtons(c, RatingOpts{Name: "OK Computer", Rating: rating, Pending: pending, Compact: compact}); a != RateNone {
-			got = a
-		}
+	rating, pending, compact := ui.NewSignal(0), ui.NewSignal(false), false
+	got := RateNone
+	tt := controlsTester(t, 300, 100, func() {
+		RatingButtons(RatingOpts{Name: "OK Computer", Rating: rating.Get, Pending: pending, Compact: compact}, func(a RatingAction) { got = a })
 	})
 	r := controlsFind(t, tt, "Favourite OK Computer")
 	if r.W != 32 {
@@ -985,33 +1033,40 @@ func TestRatingButtons(t *testing.T) {
 	if got != RateSuggestLess {
 		t.Errorf("click asked for %q", got)
 	}
-	rating = 1
+	rating.Set(1)
 	tt.Frame()
 	controlsClick(t, tt, "Undo favourite for OK Computer")
 	if got != RateUnfavorite {
 		t.Errorf("click on a favourite asked for %q", got)
 	}
-	rating = -1
+	rating.Set(-1)
 	tt.Frame()
 	controlsClick(t, tt, "Undo suggest less for OK Computer")
 	if got != RateUndoSuggestLess {
 		t.Errorf("click on a suggested-less item asked for %q", got)
 	}
-	pending, compact = true, true
+	pending.Set(true)
 	tt.Frame()
 	got = RateNone
 	_ = tt.Click("Favourite OK Computer")
 	if got != RateNone {
 		t.Errorf("a pending button reported %q", got)
 	}
+}
+
+// Compact buttons are 24 wide.
+func TestRatingButtonsCompact(t *testing.T) {
+	tt := controlsTester(t, 300, 100, func() {
+		RatingButtons(RatingOpts{Name: "OK Computer", Compact: true}, nil)
+	})
 	if r := controlsFind(t, tt, "Favourite OK Computer"); r.W != 24 {
 		t.Errorf("compact button is %v wide, want 24", r.W)
 	}
 }
 
 func TestRatingButtonsHideSuggestLess(t *testing.T) {
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		RatingButtons(c, RatingOpts{Name: "X", HideSuggestLess: true})
+	tt := controlsTester(t, 300, 100, func() {
+		RatingButtons(RatingOpts{Name: "X", HideSuggestLess: true}, nil)
 	})
 	if _, ok := tt.Find("Suggest less like X"); ok {
 		t.Error("Suggest Less shows although hidden")
@@ -1020,8 +1075,8 @@ func TestRatingButtonsHideSuggestLess(t *testing.T) {
 }
 
 func TestRatingButtonsPressedState(t *testing.T) {
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		ui.Row(c).Children(func() { RatingButtons(c, RatingOpts{Name: "X", Rating: 1}) })
+	tt := controlsTester(t, 300, 100, func() {
+		ui.Row().Children(func() { RatingButtons(RatingOpts{Name: "X", Rating: func() int { return 1 }}, nil) })
 	})
 	tt.Advance(time.Second)
 	// The star is filled ink when it is a favourite.
@@ -1034,32 +1089,34 @@ func TestRatingButtonsPressedState(t *testing.T) {
 }
 
 func TestLibraryButton(t *testing.T) {
-	in, pending, playlist := false, false, false
-	var got LibraryAction
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		if a := LibraryButton(c, LibraryOpts{Name: "OK Computer", InLibrary: in, Pending: pending, Playlist: playlist}); a != LibraryNone {
-			got = a
-		}
-	})
+	in, pending := ui.NewSignal(false), ui.NewSignal(false)
+	got := LibraryNone
+	var playlist bool
+	build := func() {
+		LibraryButton(LibraryOpts{Name: "OK Computer", InLibrary: in, Pending: pending, Playlist: playlist}, func(a LibraryAction) { got = a })
+	}
+	tt := controlsTester(t, 400, 100, build)
 	controlsClick(t, tt, "Add")
 	if got != LibraryAdd {
 		t.Errorf("Add asked for %v", got)
 	}
-	pending = true
+	pending.Set(true)
 	tt.Frame()
 	got = LibraryNone
 	_ = tt.Click("Add")
 	if got != LibraryNone {
 		t.Error("a pending Add reported a click")
 	}
-	pending, in = false, true
+	pending.Set(false)
+	in.Set(true)
 	tt.Frame()
 	controlsClick(t, tt, "In library. Delete “OK Computer” from your library")
 	if got != LibraryRemove {
 		t.Errorf("In library asked for %v", got)
 	}
+	// A playlist keeps a plain label: a library button of its own.
 	playlist = true
-	tt.Frame()
+	tt = controlsTester(t, 400, 100, build)
 	got = LibraryNone
 	_ = tt.Click("In library")
 	if got != LibraryNone {
@@ -1071,24 +1128,23 @@ func TestLibraryButton(t *testing.T) {
 }
 
 func TestLibraryButtonAddLabel(t *testing.T) {
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		LibraryButton(c, LibraryOpts{Name: "X", AddLabel: "Pre-add"})
+	tt := controlsTester(t, 400, 100, func() {
+		LibraryButton(LibraryOpts{Name: "X", AddLabel: "Pre-add"}, nil)
 	})
 	controlsFind(t, tt, "Pre-add")
 }
 
 func TestPlayButtons(t *testing.T) {
 	var play, shuffle bool
-	offer, disabled := true, false
-	opts := PlayButtonsOpts{Label: "OK Computer"}
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		o := opts
-		o.Shuffle, o.Disabled = offer, disabled
-		ui.Row(c).Gap(8).Children(func() {
-			p, s := PlayButtons(c, o)
-			play, shuffle = play || p, shuffle || s
-		})
-	})
+	offer, disabled := true, ui.NewSignal(false)
+	build := func(opts PlayButtonsOpts) func() {
+		return func() {
+			opts.Shuffle, opts.Disabled = offer, disabled
+			opts.OnPlay, opts.OnShuffle = func() { play = true }, func() { shuffle = true }
+			ui.Row().Style(style.Gap(8)).Children(func() { PlayButtons(opts) })
+		}
+	}
+	tt := controlsTester(t, 400, 100, build(PlayButtonsOpts{Label: "OK Computer"}))
 	r := controlsFind(t, tt, "Play OK Computer")
 	if r.W != 40 || r.H != 40 {
 		t.Errorf("disc is %v×%v, want 40", r.W, r.H)
@@ -1103,14 +1159,12 @@ func TestPlayButtons(t *testing.T) {
 		t.Errorf("play %v, shuffle %v", play, shuffle)
 	}
 	offer = false
-	tt.Frame()
+	tt = controlsTester(t, 400, 100, build(PlayButtonsOpts{PlayLabel: "Play your songs"}))
 	if _, ok := tt.Find("Shuffle"); ok {
 		t.Error("Shuffle shows for a single song")
 	}
-	opts = PlayButtonsOpts{PlayLabel: "Play your songs"}
-	tt.Frame()
 	controlsFind(t, tt, "Play your songs")
-	disabled = true
+	disabled.Set(true)
 	tt.Frame()
 	play = false
 	_ = tt.Click("Play your songs")
@@ -1121,10 +1175,10 @@ func TestPlayButtons(t *testing.T) {
 
 func TestPlayButtonIsAnAmberDisc(t *testing.T) {
 	n := 0
-	tt := controlsTester(t, 200, 120, func(c *ui.Context) {
-		if PlayButton(c, "Play Abbey Road", 48).Clicked() {
+	tt := controlsTester(t, 200, 120, func() {
+		PlayButton("Play Abbey Road", 48).OnClick(func() {
 			n++
-		}
+		})
 	})
 	r := controlsFind(t, tt, "Play Abbey Road")
 	if r.W != 48 || r.H != 48 {
@@ -1144,8 +1198,8 @@ func TestPlayButtonIsAnAmberDisc(t *testing.T) {
 
 func TestEmptyStateActionRuns(t *testing.T) {
 	ran := 0
-	tt := controlsTester(t, 500, 300, func(c *ui.Context) {
-		EmptyState(c, "No albums yet", "Add music and it appears here.", EmptyOpts{Action: &EmptyAction{Label: "Browse", Run: func() { ran++ }}})
+	tt := controlsTester(t, 500, 300, func() {
+		EmptyState("No albums yet", "Add music and it appears here.", EmptyOpts{Action: &EmptyAction{Label: "Browse", Run: func() { ran++ }}})
 	})
 	controlsFind(t, tt, "No albums yet")
 	controlsFind(t, tt, "Add music and it appears here.")
@@ -1160,9 +1214,9 @@ func TestEmptyStateActionRuns(t *testing.T) {
 }
 
 func TestEmptyStateCoversDrawsOneRowOfSlots(t *testing.T) {
-	tt := controlsTester(t, 760, 400, func(c *ui.Context) {
-		ui.Column(c).Width(720).Children(func() {
-			EmptyState(c, "No albums yet", "Add music.", EmptyOpts{Frame: FrameCovers})
+	tt := controlsTester(t, 760, 400, func() {
+		ui.Column().Style(style.Width(720)).Children(func() {
+			EmptyState("No albums yet", "Add music.", EmptyOpts{Frame: FrameCovers})
 		})
 	})
 	tt.Advance(time.Second)
@@ -1191,9 +1245,9 @@ func TestEmptyStateCoversDrawsOneRowOfSlots(t *testing.T) {
 }
 
 func TestErrorBlockWordsGoFailureAndRetries(t *testing.T) {
-	retries, retrying := 0, false
-	tt := controlsTester(t, 600, 200, func(c *ui.Context) {
-		ErrorBlock(c, "Couldn't load this album", &net.DNSError{Err: "no such host"}, ErrorBlockOpts{OnRetry: func() { retries++ }, Retrying: retrying})
+	retries, retrying := 0, ui.NewSignal(false)
+	tt := controlsTester(t, 600, 200, func() {
+		ErrorBlock("Couldn't load this album", &net.DNSError{Err: "no such host"}, ErrorBlockOpts{OnRetry: func() { retries++ }, Retrying: retrying})
 	})
 	controlsFind(t, tt, "Couldn't load this album")
 	if !tt.HasText("Sona couldn't reach the network. Check your connection and try again.") {
@@ -1212,7 +1266,7 @@ func TestErrorBlockWordsGoFailureAndRetries(t *testing.T) {
 	if retries != 1 {
 		t.Errorf("retried %d times", retries)
 	}
-	retrying = true
+	retrying.Set(true)
 	tt.Frame()
 	controlsFind(t, tt, "Retrying…")
 	_ = tt.Click("Retrying…")
@@ -1225,8 +1279,8 @@ func TestErrorBlockWordsGoFailureAndRetries(t *testing.T) {
 }
 
 func TestErrorBlockWithoutRetryHasNoButton(t *testing.T) {
-	tt := controlsTester(t, 600, 200, func(c *ui.Context) {
-		ErrorBlock(c, "Couldn't load this", errors.New("boom"), ErrorBlockOpts{})
+	tt := controlsTester(t, 600, 200, func() {
+		ErrorBlock("Couldn't load this", errors.New("boom"), ErrorBlockOpts{})
 	})
 	if _, ok := tt.Find("Try again"); ok {
 		t.Error("a Try again button without OnRetry")
@@ -1234,28 +1288,30 @@ func TestErrorBlockWithoutRetryHasNoButton(t *testing.T) {
 }
 
 func TestDetailSkeletonIsABusyStatus(t *testing.T) {
-	tt := controlsTester(t, 900, 700, func(c *ui.Context) {
-		ui.Column(c).Width(800).Children(func() { DetailSkeleton(c, true) })
+	tt := controlsTester(t, 900, 700, func() {
+		ui.Column().Style(style.Width(800)).Children(func() { DetailSkeleton(true) })
 	})
 	controlsFind(t, tt, "Loading")
 }
 
 func TestDetailErrorByCode(t *testing.T) {
-	var err error
+	failure := ui.NewSignalFunc[error](nil, nil)
 	back, signIn, retry := 0, 0, 0
-	tt := controlsTester(t, 700, 400, func(c *ui.Context) {
-		DetailError(c, NounArtist, err, DetailErrorOpts{
-			Retry: func() { retry++ }, Back: EmptyAction{Label: "Back to Artists", Run: func() { back++ }}, SignIn: func() { signIn++ },
+	tt := controlsTester(t, 700, 400, func() {
+		ui.Dynamic(func() {
+			DetailError(NounArtist, failure.Get(), DetailErrorOpts{
+				Retry: func() { retry++ }, Back: EmptyAction{Label: "Back to Artists", Run: func() { back++ }}, SignIn: func() { signIn++ },
+			})
 		})
 	})
-	err = fmt.Errorf("artist: %w", applemusic.ErrNotFound)
+	failure.Set(fmt.Errorf("artist: %w", applemusic.ErrNotFound))
 	tt.Frame()
 	controlsFind(t, tt, "This artist isn't available")
 	controlsClick(t, tt, "Back to Artists")
 	if back != 1 {
 		t.Errorf("back ran %d times", back)
 	}
-	err = auth.ErrNotSignedIn
+	failure.Set(auth.ErrNotSignedIn)
 	tt.Frame()
 	controlsFind(t, tt, "Sign in to see this")
 	controlsFind(t, tt, "Apple Music needs a signed-in account to show this artist.")
@@ -1263,7 +1319,7 @@ func TestDetailErrorByCode(t *testing.T) {
 	if signIn != 1 {
 		t.Errorf("sign in ran %d times", signIn)
 	}
-	err = &net.DNSError{Err: "x"}
+	failure.Set(&net.DNSError{Err: "x"})
 	tt.Frame()
 	controlsFind(t, tt, "Couldn't load this artist")
 	controlsClick(t, tt, "Try again")
@@ -1276,8 +1332,8 @@ func TestDetailErrorNouns(t *testing.T) {
 	for noun, want := range map[DetailNoun]string{
 		NounAlbum: "album", NounArtist: "artist", NounPlaylist: "playlist", NounSong: "song", NounMusicVideo: "music video",
 	} {
-		tt := controlsTester(t, 700, 300, func(c *ui.Context) {
-			DetailError(c, noun, applemusic.ErrNotFound, DetailErrorOpts{Back: EmptyAction{Label: "Back"}})
+		tt := controlsTester(t, 700, 300, func() {
+			DetailError(noun, applemusic.ErrNotFound, DetailErrorOpts{Back: EmptyAction{Label: "Back"}})
 		})
 		controlsFind(t, tt, "This "+want+" isn't available")
 	}
@@ -1287,11 +1343,11 @@ func TestDetailErrorNouns(t *testing.T) {
 
 func TestPageHeader(t *testing.T) {
 	n := 0
-	tt := controlsTester(t, 700, 200, func(c *ui.Context) {
-		PageHeader(c, "Albums", "128 albums", func() {
-			if Button(c, "Sort", ButtonOpts{Variant: Outline, Size: SizeSM}).Clicked() {
+	tt := controlsTester(t, 700, 200, func() {
+		PageHeader("Albums", "128 albums", func() {
+			Button("Sort", ButtonOpts{Variant: Outline, Size: SizeSM}).OnClick(func() {
 				n++
-			}
+			})
 		})
 	})
 	controlsFind(t, tt, "Albums")
@@ -1310,15 +1366,15 @@ func TestCollectionHeaderBuildsItsParts(t *testing.T) {
 	l := newArtLoader(&fakeArt{}, nil, 1)
 	t.Cleanup(l.Close)
 	var built []string
-	tt := controlsTester(t, 1100, 400, func(c *ui.Context) {
-		CollectionHeader(c, CollectionHeaderOpts{
+	tt := controlsTester(t, 1100, 400, func() {
+		CollectionHeader(CollectionHeaderOpts{
 			Title: "OK Computer", Loader: l,
-			Byline:      func() { built = append(built, "byline"); ui.Text(c, "Radiohead") },
+			Byline:      func() { built = append(built, "byline"); ui.Text("Radiohead") },
 			Meta:        "Album · 1997",
-			Badges:      func() { Badges(c, BadgesOpts{Explicit: true}) },
+			Badges:      func() { Badges(BadgesOpts{Explicit: true}) },
 			Description: "A long description.",
-			Status:      func() { ui.Text(c, "Out in 3 days") },
-			Actions:     func() { PlayButtons(c, PlayButtonsOpts{Label: "OK Computer"}) },
+			Status:      func() { ui.Text("Out in 3 days") },
+			Actions:     func() { PlayButtons(PlayButtonsOpts{Label: "OK Computer"}) },
 			Wash:        &BackdropOpts{Color: "#ff0000", Tone: ToneGround},
 		})
 	})
@@ -1334,7 +1390,7 @@ func TestCollectionHeaderBuildsItsParts(t *testing.T) {
 		t.Errorf("title at %v: the cover is not 200 wide", title.X)
 	}
 	_ = play
-	tt.SetSize(900, 400)
+	tt.Resize(900, 400)
 	tt.Frame()
 	if title := controlsFind(t, tt, "OK Computer"); title.X > 20+136+28+1 {
 		t.Errorf("narrow title at %v: the cover is not 136 wide", title.X)
@@ -1344,8 +1400,8 @@ func TestCollectionHeaderBuildsItsParts(t *testing.T) {
 func TestNotesClampsAndExpands(t *testing.T) {
 	long := strings.Repeat("A sentence that goes on and on about nothing in particular. ", 12) + "\n\nSecond paragraph."
 	short := "Just one line."
-	text := long
-	tt := controlsTester(t, 700, 600, func(c *ui.Context) { Notes(c, text, 0) })
+	text := ui.NewSignal(long)
+	tt := controlsTester(t, 700, 600, func() { Notes(text, 0) })
 	tt.Advance(100 * time.Millisecond)
 	more, ok := tt.Find("Read more")
 	if !ok {
@@ -1365,7 +1421,7 @@ func TestNotesClampsAndExpands(t *testing.T) {
 	if tt.HasText("Second paragraph.") || !tt.HasText("Read more") {
 		t.Errorf("not collapsed: %q", tt.Texts())
 	}
-	text = short
+	text.Set(short)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	if tt.HasText("Read more") {
@@ -1396,18 +1452,23 @@ func controlsRingAround(tt *ui.Tester, r ui.Rect, off int) bool {
 }
 
 func TestFocusRingShowsForTheKeyboardOnly(t *testing.T) {
-	for name, build := range map[string]func(c *ui.Context){
-		"button": func(c *ui.Context) { Button(c.Key("b"), "Target", ButtonOpts{Variant: Outline, A11yLabel: "Target"}) },
-		"switch": func(c *ui.Context) { on := false; Switch(c.Key("b"), &on, SwitchOpts{A11yLabel: "Target"}) },
-		"tab": func(c *ui.Context) {
-			sel := 0
-			Tabs(c.Key("b"), &sel, []string{"Target", "Other"}, TabsOpts{Line: true, A11yLabel: "Tabs"})
+	for name, build := range map[string]func(){
+		"button": func() {
+			Button("Target", ButtonOpts{Variant: Outline, A11yLabel: "Target"})
+		},
+		"switch": func() {
+			on := ui.NewSignal(false)
+			Switch(on, SwitchOpts{A11yLabel: "Target"})
+		},
+		"tab": func() {
+			sel := ui.NewSignal(0)
+			Tabs(sel, []string{"Target", "Other"}, TabsOpts{Line: true, A11yLabel: "Tabs"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			newTester := func() *ui.Tester {
-				return controlsTester(t, 300, 100, func(c *ui.Context) {
-					ui.Column(c).Fill().Background(theme.C("ground")).Padding(20).Children(func() { build(c) })
+				return controlsTester(t, 300, 100, func() {
+					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground")), style.Padding(20)).Children(func() { build() })
 				})
 			}
 			off := 2
@@ -1417,7 +1478,7 @@ func TestFocusRingShowsForTheKeyboardOnly(t *testing.T) {
 			tt := newTester()
 			r := controlsFind(t, tt, "Target")
 			controlsClick(t, tt, "Target")
-			tt.Move(250, 90)
+			tt.MoveTo(ui.Point{X: 250, Y: 90})
 			tt.Advance(time.Second)
 			if controlsRingAround(tt, r, off) {
 				t.Error("a ring after a mouse click")
@@ -1439,10 +1500,10 @@ func TestFocusRingShowsForTheKeyboardOnly(t *testing.T) {
 }
 
 func TestSliderThumbRingShowsOnKeyboardFocus(t *testing.T) {
-	v := 50.0
-	tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-		ui.Column(c).Fill().Background(theme.C("ground")).Padding(20).Children(func() {
-			Slider(c, &v, 0, 100, SliderOpts{A11yLabel: "Volume", Width: 200})
+	v := ui.NewSignal(50.0)
+	tt := controlsTester(t, 300, 100, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground")), style.Padding(20)).Children(func() {
+			Slider(v, 0, 100, SliderOpts{A11yLabel: "Volume", Width: 200})
 		})
 	})
 	r := controlsFind(t, tt, "Volume")
@@ -1462,9 +1523,9 @@ func TestSliderThumbRingShowsOnKeyboardFocus(t *testing.T) {
 }
 
 func TestSelectOpensWithSpaceAndArrow(t *testing.T) {
-	v := "free"
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		Select(c, &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
+	v := ui.NewSignal("free")
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
 	})
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Plan") {
@@ -1482,11 +1543,11 @@ func TestSelectOpensWithSpaceAndArrow(t *testing.T) {
 }
 
 func TestPlayButtonsTooltipIsPlay(t *testing.T) {
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		ui.Row(c).Children(func() { PlayButtons(c, PlayButtonsOpts{Label: "OK Computer"}) })
+	tt := controlsTester(t, 400, 100, func() {
+		ui.Row().Children(func() { PlayButtons(PlayButtonsOpts{Label: "OK Computer"}) })
 	})
 	r := controlsFind(t, tt, "Play OK Computer")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(time.Second)
 	found := false
 	for _, s := range tt.Texts() {
@@ -1502,8 +1563,8 @@ func TestLabelledButtonHeights(t *testing.T) {
 		size ButtonSize
 		want float32
 	}{{SizeXS, 24}, {SizeSM, 32}, {SizeMD, 36}, {SizeLG, 40}} {
-		tt := controlsTester(t, 300, 100, func(c *ui.Context) {
-			Button(c, "Label", ButtonOpts{Variant: Outline, Size: tc.size, A11yLabel: "Box"})
+		tt := controlsTester(t, 300, 100, func() {
+			Button("Label", ButtonOpts{Variant: Outline, Size: tc.size, A11yLabel: "Box"})
 		})
 		if r := controlsFind(t, tt, "Box"); r.H != tc.want || r.W < 40 {
 			t.Errorf("size %d: labelled button %v, want %v high", tc.size, r, tc.want)
@@ -1512,10 +1573,10 @@ func TestLabelledButtonHeights(t *testing.T) {
 }
 
 func TestScrollAreaTakesTheKeyboard(t *testing.T) {
-	tt := controlsTester(t, 300, 200, func(c *ui.Context) {
-		ui.Scroll(c).Focusable().Size(240, 100).Label("List").Children(func() {
+	tt := controlsTester(t, 300, 200, func() {
+		ui.ScrollView().Focusable().Style(style.Width(240), style.Height(100)).Label("List").Children(func() {
 			for i := 0; i < 40; i++ {
-				ui.Text(c.Key(i), fmt.Sprintf("Row %d", i)).Height(24).Width(200)
+				ui.Textf("Row %d", i).Key(i).Style(style.Height(24), style.Width(200))
 			}
 		})
 	})
@@ -1535,10 +1596,10 @@ func TestScrollAreaTakesTheKeyboard(t *testing.T) {
 // --- Review fixes -----------------------------------------------------------
 
 func TestComboboxChevronIsNoTabStopAndOpensTheList(t *testing.T) {
-	choice := "France"
-	tt := controlsTester(t, 360, 300, func(c *ui.Context) {
-		Combobox(c.Key("a"), &choice, []string{"France", "Spain"}, ComboboxOpts{A11yLabel: "Place", Width: 240})
-		Button(c.Key("b"), "After", ButtonOpts{})
+	choice := ui.NewSignal("France")
+	tt := controlsTester(t, 360, 300, func() {
+		Combobox(choice, []string{"France", "Spain"}, ComboboxOpts{A11yLabel: "Place", Width: 240})
+		Button("After", ButtonOpts{})
 	})
 	tt.Key(0, ui.KeyTab)
 	if !tt.Focused("Place") {
@@ -1549,16 +1610,16 @@ func TestComboboxChevronIsNoTabStopAndOpensTheList(t *testing.T) {
 		t.Error("the chevron took a Tab stop")
 	}
 	r := controlsFind(t, tt, "Place")
-	tt.ClickAt(r.X+r.W-14, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W - 14, Y: r.Y + r.H/2})
 	if !tt.HasText("Spain") {
 		t.Errorf("a click on the chevron did not open the list: %q", tt.Texts())
 	}
 }
 
 func TestSelectHighlightDrawsAnInsetRing(t *testing.T) {
-	v := "free"
-	tt := controlsTester(t, 360, 360, func(c *ui.Context) {
-		Select(c, &v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
+	v := ui.NewSignal("free")
+	tt := controlsTester(t, 360, 360, func() {
+		Select(v, controlsPlanItems(), SelectOpts{A11yLabel: "Plan"})
 	})
 	controlsClick(t, tt, "Plan")
 	tt.Key(0, ui.KeyDown)
@@ -1582,16 +1643,16 @@ func TestSelectHighlightDrawsAnInsetRing(t *testing.T) {
 }
 
 func TestEmptyStateWithoutAnActionRunsBuildsNoButton(t *testing.T) {
-	tt := controlsTester(t, 500, 300, func(c *ui.Context) {
-		EmptyState(c, "Nothing", "Text.", EmptyOpts{Action: &EmptyAction{Label: "Go"}})
+	tt := controlsTester(t, 500, 300, func() {
+		EmptyState("Nothing", "Text.", EmptyOpts{Action: &EmptyAction{Label: "Go"}})
 	})
 	if _, ok := tt.Find("Go"); ok {
 		t.Error("a button that does nothing")
 	}
-	tt = controlsTester(t, 700, 300, func(c *ui.Context) {
-		DetailError(c, NounSong, errors.New("x"), DetailErrorOpts{})
-		DetailError(c.Key("nf"), NounSong, applemusic.ErrNotFound, DetailErrorOpts{})
-		DetailError(c.Key("si"), NounSong, auth.ErrNotSignedIn, DetailErrorOpts{})
+	tt = controlsTester(t, 700, 300, func() {
+		DetailError(NounSong, errors.New("x"), DetailErrorOpts{})
+		DetailError(NounSong, applemusic.ErrNotFound, DetailErrorOpts{})
+		DetailError(NounSong, auth.ErrNotSignedIn, DetailErrorOpts{})
 	})
 	if _, ok := tt.Find("Sign in"); ok {
 		t.Error("a Sign in button without SignIn")
@@ -1599,9 +1660,9 @@ func TestEmptyStateWithoutAnActionRunsBuildsNoButton(t *testing.T) {
 }
 
 func TestSearchFieldIsThirtyTwoHighAndClearIsNamedClearSearch(t *testing.T) {
-	q := "x"
-	tt := controlsTester(t, 320, 100, func(c *ui.Context) {
-		SearchField(c, &q, SearchFieldOpts{Placeholder: "Find"})
+	q := ui.NewSignal("x")
+	tt := controlsTester(t, 320, 100, func() {
+		SearchField(q, SearchFieldOpts{Placeholder: "Find"})
 	})
 	controlsFind(t, tt, "Clear search")
 	if r := controlsFind(t, tt, "Find"); r.H > 32 {
@@ -1610,9 +1671,9 @@ func TestSearchFieldIsThirtyTwoHighAndClearIsNamedClearSearch(t *testing.T) {
 }
 
 func TestSolidPlayGlyphHasNoStroke(t *testing.T) {
-	tt := controlsTester(t, 120, 120, func(c *ui.Context) {
-		ui.Column(c).Fill().Background(theme.C("ground")).Padding(20).Children(func() {
-			ui.Icon(c, theme.IconFilled("play")).FontSize(48).TextColor(theme.C("ink"))
+	tt := controlsTester(t, 120, 120, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.C("ground")), style.Padding(20)).Children(func() {
+			ui.Icon(theme.IconFilled("play")).Style(style.FontSize(48), style.TextColor(theme.C("ink")))
 		})
 	})
 	img := tt.Image()
@@ -1626,9 +1687,9 @@ func TestSolidPlayGlyphHasNoStroke(t *testing.T) {
 func TestCollectionHeaderBleedsToBothEdges(t *testing.T) {
 	l := newArtLoader(&fakeArt{}, nil, 1)
 	t.Cleanup(l.Close)
-	tt := controlsTester(t, 1132, 330, func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(0, 32).Children(func() {
-			CollectionHeader(c, CollectionHeaderOpts{
+	tt := controlsTester(t, 1132, 330, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 32)).Children(func() {
+			CollectionHeader(CollectionHeaderOpts{
 				Title: "T", Loader: l,
 				Wash: &BackdropOpts{Color: "#ff0000", Tone: ToneGround},
 			})
@@ -1657,14 +1718,14 @@ func TestCollectionHeaderWashLetsClicksThrough(t *testing.T) {
 	l := newArtLoader(&fakeArt{}, nil, 1)
 	t.Cleanup(l.Close)
 	clicks := 0
-	tt := controlsTester(t, 1132, 330, func(c *ui.Context) {
-		CollectionHeader(c, CollectionHeaderOpts{
+	tt := controlsTester(t, 1132, 330, func() {
+		CollectionHeader(CollectionHeaderOpts{
 			Title: "T", Loader: l,
 			Wash: &BackdropOpts{Color: "#ff0000", Tone: ToneGround},
 			Actions: func() {
-				if Button(c.Key("go"), "Go", ButtonOpts{}).Clicked() {
+				Button("Go", ButtonOpts{}).OnClick(func() {
 					clicks++
-				}
+				})
 			},
 		})
 	})
@@ -1677,22 +1738,24 @@ func TestCollectionHeaderWashLetsClicksThrough(t *testing.T) {
 }
 
 func TestLibraryButtonLeadAndDoneLabel(t *testing.T) {
-	in, lead := false, true
-	tt := controlsTester(t, 400, 100, func(c *ui.Context) {
-		LibraryButton(c, LibraryOpts{Name: "X", AddLabel: "Pre-add", DoneLabel: "Pre-added", InLibrary: in, Lead: lead})
-	})
+	in := ui.NewSignal(false)
+	build := func(lead bool) func() {
+		return func() {
+			LibraryButton(LibraryOpts{Name: "X", AddLabel: "Pre-add", DoneLabel: "Pre-added", InLibrary: in, Lead: lead}, nil)
+		}
+	}
+	tt := controlsTester(t, 400, 100, build(true))
 	tt.Advance(time.Second)
 	if got, want := face(tt, "Pre-add"), rgb(theme.C("ink")); got != want {
 		t.Errorf("a lead Add is %v, want the primary ink fill %v", got, want)
 	}
-	lead = false
-	tt.Frame()
+	tt = controlsTester(t, 400, 100, build(false))
 	tt.Advance(time.Second)
 	if got, want := face(tt, "Pre-add"), rgb(theme.C("ground")); got != want {
 		t.Errorf("an Add that isn't the lead is %v, want an outline %v", got, want)
 	}
 	// Once in the library the button says what was done, by its own name.
-	in, lead = true, true
+	in.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	controlsFind(t, tt, "Pre-added. Delete “X” from your library")

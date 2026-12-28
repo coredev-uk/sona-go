@@ -91,7 +91,7 @@ func (r *rig) outcome(start string) string {
 func (r *rig) activate(name string) {
 	r.t.Helper()
 	for range 20 {
-		if info, ok := r.tt.Access(name); ok && info.Selected {
+		if info, ok := r.tt.AccessNamed(name); ok && info.Selected {
 			return
 		}
 		r.tt.Key(0, ui.KeyDown)
@@ -133,7 +133,9 @@ func TestInteractionPaletteLibraryEntriesPerKind(t *testing.T) {
 			t.Run(tc.kind+"/"+g.name, func(t *testing.T) {
 				r := ixPalette(t)
 				if tc.kind == "song with no page" {
-					r.routes = slices.DeleteFunc(r.routes, func(p string) bool { return p == "/song/" })
+					r.setRoutes(slices.DeleteFunc(slices.Clone(r.routes), func(p string) bool { return p == "/song/" }))
+					r.settle() // the entries are made again without the page
+					r.tt.Frame()
 				}
 				start := r.router.Location()
 				g.do(r, tc.row)
@@ -205,7 +207,7 @@ func TestInteractionPaletteSpaceIsText(t *testing.T) {
 // cue (a chevron, a play glyph, keycaps) would be drawn, is one flat colour.
 func (r *rig) ixBlankTail(name string) bool {
 	r.t.Helper()
-	info, ok := r.tt.Access(name)
+	info, ok := r.tt.AccessNamed(name)
 	if !ok {
 		r.t.Fatalf("no row %q; texts %q", name, r.tt.Texts())
 	}
@@ -253,7 +255,7 @@ func TestInteractionPaletteEntriesCueWhatEnterDoes(t *testing.T) {
 		}
 	}
 	// With no song page routed the song entry plays, and says so.
-	r.routes = slices.DeleteFunc(r.routes, func(p string) bool { return p == "/song/" })
+	r.setRoutes(slices.DeleteFunc(slices.Clone(r.routes), func(p string) bool { return p == "/song/" }))
 	r.tt.Frame()
 	plays := hash("Quartz Lantern")
 	if plays == opens {
@@ -281,7 +283,7 @@ func TestInteractionPaletteEntriesCueWhatEnterDoes(t *testing.T) {
 // ixTailHash is a hash of the pixels at the right end of the named row.
 func (r *rig) ixTailHash(name string) uint64 {
 	r.t.Helper()
-	info, ok := r.tt.Access(name)
+	info, ok := r.tt.AccessNamed(name)
 	if !ok {
 		r.t.Fatalf("no row %q", name)
 	}
@@ -306,10 +308,10 @@ func (r *rig) ixTailHash(name string) uint64 {
 func TestInteractionPaletteEnterBeforeArrowingRunsTheFirstEntry(t *testing.T) {
 	r := ixPalette(t)
 	start := r.router.Location()
-	if info, ok := r.tt.Access("Zed Artist"); !ok || !info.Selected {
+	if info, ok := r.tt.AccessNamed("Zed Artist"); !ok || !info.Selected {
 		t.Fatal("the first library hit is not the active entry")
 	}
-	if info, ok := r.tt.Access("Search Apple Music for “zed”"); !ok || info.Selected {
+	if info, ok := r.tt.AccessNamed("Search Apple Music for “zed”"); !ok || info.Selected {
 		t.Fatal("the Apple Music search is active before the user moved")
 	}
 	r.tt.Key(0, ui.KeyEnter)
@@ -325,7 +327,7 @@ func TestInteractionPaletteArrowedChoiceSurvivesNewHits(t *testing.T) {
 	r.tt.Key(0, ui.KeyDown)
 	r.settle()
 	r.tt.Frame()
-	if info, ok := r.tt.Access("Zed Album"); !ok || !info.Selected {
+	if info, ok := r.tt.AccessNamed("Zed Album"); !ok || !info.Selected {
 		t.Fatal("Down did not move to the second entry")
 	}
 }

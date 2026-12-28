@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/config"
@@ -116,16 +117,17 @@ func newConnRig(t *testing.T, fake *connFake, integ services.IntegrationsStatus,
 	store.Set(hn.Env.Queries, keyScrobble, fake.Status())
 	store.Set(hn.Env.Queries, keyIntegrations, integ)
 	store.Set(hn.Env.Queries, store.KeyPrivate, services.PrivateState{Source: "setting"})
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(settingsPath) {
-					r.s.page(c, rt)
+					r.s.page(rt)
 				}
 			})
 		})
-		kit.ConfirmHost(c)
+		kit.ConfirmHost()
 	}, 1132, 700)
 	t.Cleanup(kit.CancelConfirm)
 	return &connRig{rig: r, fake: fake, core: hn.Core}
@@ -311,7 +313,7 @@ func TestListenBrainzFormErrorBlankAndEscape(t *testing.T) {
 	r.tt.Until("alert", r.tt.Shows("ListenBrainz didn't accept that token. Copy it again from your ListenBrainz settings."))
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Until("closed", func() bool { return !r.tt.HasText("User token") })
-	if r.s.state["scrobbling"].(*scrobbleUI).lb {
+	if r.s.state["scrobbling"].(*scrobbleUI).lb.Peek() {
 		t.Fatal("form still open")
 	}
 }

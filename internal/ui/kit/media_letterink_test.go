@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -15,7 +16,7 @@ import (
 // glyphs, in ink, where the sweep puts it at clock t and with nothing
 // clipped: what the sweep must come to wherever its clips fall. A swollen
 // word's letters are posed as paintLetter poses them (without the glow).
-func glyphShot(s *SweepText, bg, ink ui.Color, scale float32, t time.Duration) *image.RGBA {
+func glyphShot(s *SweepText, bg, ink style.Color, scale float32, t time.Duration) *image.RGBA {
 	return rimShot(s, bg, scale, func(p *ui.Painter, x, y float32) {
 		edge, size := s.size*0.5, s.size
 		for k := range s.words {
@@ -34,12 +35,12 @@ func glyphShot(s *SweepText, bg, ink ui.Color, scale float32, t time.Duration) *
 				}
 				c0, cy := x+l.x+l.w/2, y+l.centre
 				draw := func() { p.Glyphs(l.glyphs, x+l.x, y+l.baseline, ink) }
-				p.Transform(ui.Translation(pose.dx*size, (pose.dy-lift)*size), 0, 0, func() {
+				p.Transform(ui.Translation(pose.dx*size, (pose.dy-lift)*size).Around(0, 0), func() {
 					if pose.scale == 1 {
 						draw()
 						return
 					}
-					p.Transform(ui.Scaling(pose.scale, pose.scale), c0, cy, draw)
+					p.Transform(ui.Scaling(pose.scale, pose.scale).Around(c0, cy), draw)
 				})
 			}
 		}
@@ -101,9 +102,9 @@ func TestLiftedLettersKeepAllTheirInk(t *testing.T) {
 		}
 		words := []lyrics.Word{{Begin: 0, End: end, Text: c.text, Background: c.bg}}
 		for _, dark := range []bool{false, true} {
-			bg, ink := ui.RGB(0xfa, 0xf8, 0xf4), ui.RGB(0x18, 0x18, 0x18)
+			bg, ink := style.RGB(0xfa, 0xf8, 0xf4), style.RGB(0x18, 0x18, 0x18)
 			if dark {
-				bg, ink = ui.RGB(0x18, 0x18, 0x18), ui.RGB(0xf0, 0xf0, 0xf0)
+				bg, ink = style.RGB(0x18, 0x18, 0x18), style.RGB(0xf0, 0xf0, 0xf0)
 			}
 			var s *SweepText
 			if c.italic {
@@ -114,7 +115,7 @@ func TestLiftedLettersKeepAllTheirInk(t *testing.T) {
 			for _, scale := range []float32{1, 2} {
 				for at := 10 * ms; at < end+400*ms; at += 30 * ms {
 					got := rimShot(s, bg, scale, func(p *ui.Painter, x, y float32) {
-						s.Paint(p, x, y, ink, ui.Color{}, SweepClock{T: at, Sung: 1}, false)
+						s.Paint(p, x, y, ink, style.Color{}, SweepClock{T: at, Sung: 1}, false)
 					})
 					if n, first := inkOff(got, glyphShot(s, bg, ink, scale, at)); n > 0 {
 						t.Errorf("%q italic=%v bg=%v swell=%v dark=%v at %v×, %v: %d pixels differ from the letters drawn unclipped, the first at %v", c.text, c.italic, c.bg, c.em, dark, scale, at, n, first)
@@ -133,7 +134,7 @@ func TestLiftedLettersKeepAllTheirInk(t *testing.T) {
 // frames, at 60 and at 30 frames a second.
 func TestALettersInkFollowsItsLiftSmoothly(t *testing.T) {
 	useAppFont(t)
-	bg, ink := ui.RGB(255, 255, 255), ui.RGB(0, 0, 0)
+	bg, ink := style.RGB(255, 255, 255), style.RGB(0, 0, 0)
 	for _, c := range []struct {
 		name string
 		size float32
@@ -145,13 +146,14 @@ func TestALettersInkFollowsItsLiftSmoothly(t *testing.T) {
 		l := &w.letters[letter]
 		for _, scale := range []float32{1, 2} {
 			var at time.Duration
-			tt := ui.NewTester(func(ctx *ui.Context) {
-				ui.Box(ctx).Background(bg).Padding(rimPad).Children(func() {
-					ui.Box(ctx.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
-						s.Paint(p, r.X, r.Y, ink, ui.Color{}, SweepClock{T: at, Sung: 1}, false)
+			var sbox ui.Element
+			tt := newShot(&sbox, func() {
+				ui.Box().Style(style.Background(bg), style.Padding(rimPad)).Children(func() {
+					ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
+						s.Paint(p, r.X, r.Y, ink, style.Color{}, SweepClock{T: at, Sung: 1}, false)
 					})
 				})
-			}, int(s.Width())+2*rimPad, int(math.Ceil(float64(s.Height())))+2*rimPad)
+			}, float32(int(s.Width())+2*rimPad), float32(int(math.Ceil(float64(s.Height())))+2*rimPad))
 			tt.SetScale(scale)
 			// The vertical centre of the o's ink, over its box's columns.
 			x0, x1 := int((rimPad+l.x)*scale), int((rimPad+l.x+l.w)*scale)
@@ -210,10 +212,11 @@ func TestPaintAsksForFramesWhileAnythingMoves(t *testing.T) {
 	s := NewSweepText(words, "", 32, 700, 40, 600)
 	var at time.Duration
 	var moving bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Padding(10).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) {
-				moving = s.Paint(p, r.X, r.Y, ui.RGB(0, 0, 0), ui.RGB(200, 0, 0), SweepClock{T: at, Sung: 1}, false)
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		ui.Box().Style(style.Padding(10)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) {
+				moving = s.Paint(p, r.X, r.Y, style.RGB(0, 0, 0), style.RGB(200, 0, 0), SweepClock{T: at, Sung: 1}, false)
 			})
 		})
 	}, 620, 60)
@@ -244,12 +247,12 @@ func TestPaintAsksForFramesWhileAnythingMoves(t *testing.T) {
 // nothing shows: the frame before and the frame after are the same pixels.
 func TestTheHandOverToThePlainTextShowsNothing(t *testing.T) {
 	useAppFont(t)
-	bg, ink := ui.RGB(255, 255, 255), ui.RGB(0, 0, 0)
+	bg, ink := style.RGB(255, 255, 255), style.RGB(0, 0, 0)
 	for _, text := range []string{"office fjord", "Éclat"} {
 		s := NewSweepText([]lyrics.Word{{Begin: 0, End: 800 * ms, Text: text}}, "", 48, 700, 60, 500)
 		shot := func(at time.Duration) *image.RGBA {
 			return rimShot(s, bg, 2, func(p *ui.Painter, x, y float32) {
-				s.Paint(p, x, y, ink, ui.Color{}, SweepClock{T: at, Sung: 1}, false)
+				s.Paint(p, x, y, ink, style.Color{}, SweepClock{T: at, Sung: 1}, false)
 			})
 		}
 		if !s.lifts(SweepClock{T: s.end - ms}) || s.lifts(SweepClock{T: s.end}) {

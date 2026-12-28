@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -24,7 +25,8 @@ type rowsRig struct {
 	rec    *recorder
 	tt     *uitest.Session
 	st     rowsState
-	items  []services.Item
+	items  *ui.Signal[[]services.Item]
+	open   *ui.Signal[bool]
 	o      rowsOpts
 	// tweak changes the context of the frame (a restricted account).
 	tweak func(*kit.ItemsCtx)
@@ -32,10 +34,13 @@ type rowsRig struct {
 	cols int
 }
 
-func newRowsRig(t *testing.T, items []services.Item, o rowsOpts, w, hgt int) *rowsRig {
+// pre runs before the view is made (what the rows are made from: actions
+// registered, the context tweaked).
+func newRowsRig(t *testing.T, items []services.Item, o rowsOpts, w, hgt int, pre ...func(*rowsRig)) *rowsRig {
 	t.Helper()
 	h := uitest.New(t, uitest.Empty())
-	r := &rowsRig{t: t, router: ui.NewRouter("/"), rec: &recorder{}, items: items, o: o}
+	r := &rowsRig{t: t, router: ui.NewRouter("/"), rec: &recorder{}, items: ui.NewSignalFunc(items, nil), open: ui.NewSignal(o.Open != nil && o.Open()), o: o}
+	r.o.Open = r.open.Get
 	env := new(module.Env)
 	*env = *h.Env
 	env.Nav = r.router
@@ -52,16 +57,20 @@ func newRowsRig(t *testing.T, items []services.Item, o rowsOpts, w, hgt int) *ro
 			prev(n)
 		}
 	}
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	for _, f := range pre {
+		f(r)
+	}
+	r.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Padding(24).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ctx := env.ItemsCtx(nil)
 			if r.tweak != nil {
 				r.tweak(&ctx)
 			}
-			r.home.itemRows(c, &r.st, r.items, ctx, r.o)
+			r.home.itemRows(&r.st, r.items.Get, ctx, r.o)
 			// Something after the list to leave it for.
-			kit.Button(c.Key("after"), "After", kit.ButtonOpts{Variant: kit.Outline})
+			kit.Button("After", kit.ButtonOpts{Variant: kit.Outline}).Key("after")
 		})
 	}, w, hgt)
 	r.tt.Frame()
@@ -182,7 +191,7 @@ func TestRowsShowTheRowsAskedForUntilOpened(t *testing.T) {
 	if !r.tt.HasText("Calm") || r.tt.HasText("Dream") {
 		t.Errorf("two rows of two should show four; texts %q", r.tt.Texts())
 	}
-	r.o.Open = true
+	r.open.Set(true)
 	r.tt.Frame()
 	r.tt.Frame()
 	if !r.tt.HasText("Dream") {
@@ -192,11 +201,11 @@ func TestRowsShowTheRowsAskedForUntilOpened(t *testing.T) {
 
 func TestRowsAFocusOnAHiddenRowMovesBackWhenTheListShrinks(t *testing.T) {
 	items := moodStations()
-	r := newRowsRig(t, items, rowsOpts{Label: "Moods", Rows: 3, Open: true}, oneColumn, 600)
+	r := newRowsRig(t, items, rowsOpts{Label: "Moods", Rows: 3, Open: func() bool { return true }}, oneColumn, 600)
 	r.key(ui.KeyTab)
 	r.key(ui.KeyEnd)
 	r.focused("Relax")
-	r.items = items[:2]
+	r.items.Set(items[:2])
 	r.tt.Frame()
 	r.tt.Frame()
 	if f := r.st.nav.Focus(); f > 1 {
@@ -207,9 +216,9 @@ func TestRowsAFocusOnAHiddenRowMovesBackWhenTheListShrinks(t *testing.T) {
 func TestRowsShowAnExplicitMarkAndWithholdThePlayOfExplicitRowsForARestrictedAccount(t *testing.T) {
 	items := moodStations()
 	items[1].Explicit = true
-	r := newRowsRig(t, items, rowsOpts{Label: "Moods", Rows: 3}, oneColumn, 600)
-	r.tweak = func(c *kit.ItemsCtx) { c.Restricted = true }
-	r.tt.Frame()
+	r := newRowsRig(t, items, rowsOpts{Label: "Moods", Rows: 3}, oneColumn, 600, func(r *rowsRig) {
+		r.tweak = func(c *kit.ItemsCtx) { c.Restricted = true }
+	})
 	r.key(ui.KeyTab)
 	r.key(ui.KeyDown)
 	r.key(ui.KeySpace)
@@ -265,7 +274,7 @@ func TestRowsHoverRevealsAPlayButtonNamedForTheRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("hovering shows no play button; texts %q", r.tt.Texts())
 	}
-	r.tt.ClickAt(play.X+play.W/2, play.Y+play.H/2)
+	r.tt.ClickAt(ui.Point{X: play.X + play.W/2, Y: play.Y + play.H/2})
 	r.tt.Frame()
 	if got := r.rec.all(); !slices.Equal(got, []string{"album:a1"}) {
 		t.Errorf("played %q", got)
@@ -291,18 +300,19 @@ func registerStationActions(r *rowsRig, ran *[]string) {
 }
 
 func TestRowsSelectWithTheCommandKeyAndMenuOnARightClick(t *testing.T) {
-	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600)
 	var ran []string
-	registerStationActions(r, &ran)
+	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600, func(r *rowsRig) { registerStationActions(r, &ran) })
 	r.tt.Frame()
 
 	// Cmd+click selects, and does not open.
-	if err := r.tt.ClickWith(ui.Cmd, "Energy"); err != nil {
+	r.tt.HoldModifiers(ui.Cmd)
+	if err := r.tt.Click("Energy"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tt.ClickWith(ui.Cmd, "Focus"); err != nil {
+	if err := r.tt.Click("Focus"); err != nil {
 		t.Fatal(err)
 	}
+	r.tt.HoldModifiers(0)
 	r.tt.Frame()
 	if n := r.st.sel.Len(); n != 2 {
 		t.Fatalf("%d rows selected, want 2", n)
@@ -342,9 +352,8 @@ func TestRowsSelectWithTheCommandKeyAndMenuOnARightClick(t *testing.T) {
 }
 
 func TestRowsRightClickOnARowOutsideTheSelectionMenusItAlone(t *testing.T) {
-	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600)
 	var ran []string
-	registerStationActions(r, &ran)
+	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600, func(r *rowsRig) { registerStationActions(r, &ran) })
 	r.tt.Frame()
 	if err := r.tt.RightClick("Relax"); err != nil {
 		t.Fatal(err)
@@ -368,9 +377,8 @@ func TestRowsRightClickOnARowOutsideTheSelectionMenusItAlone(t *testing.T) {
 }
 
 func TestRowsOpenTheirMenuFromTheKeyboard(t *testing.T) {
-	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600)
 	var ran []string
-	registerStationActions(r, &ran)
+	r := newRowsRig(t, moodStations(), rowsOpts{Label: "Find Your Mood", Rows: 3}, oneColumn, 600, func(r *rowsRig) { registerStationActions(r, &ran) })
 	r.tt.Frame()
 	r.key(ui.KeyTab)
 	r.key(ui.KeyDown)

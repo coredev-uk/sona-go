@@ -34,13 +34,27 @@ var ErrDecode = errors.New("media: motion artwork did not decode")
 // stopped it. The player belongs to the main thread from then on (Close
 // releases the decoder).
 func OpenMotion(ctx context.Context, files MotionFiles, urlPath string, px int) (Motion, error) {
-	codec := Codec()
-	if codec == "" {
-		return nil, ErrNoDecoder
-	}
-	path, err := files.Local(ctx, urlPath, px, codec)
+	path, err := FetchMotion(ctx, files, urlPath, px)
 	if err != nil {
 		return nil, err
 	}
 	return openPlayer(path)
 }
+
+// FetchMotion is the first half of OpenMotion: the local file of the rendition
+// (downloaded when it is not there), which blocks: call it off the main thread.
+// ErrNoDecoder where nothing plays motion artwork.
+func FetchMotion(ctx context.Context, files MotionFiles, urlPath string, px int) (path string, err error) {
+	codec := Codec()
+	if codec == "" {
+		return "", ErrNoDecoder
+	}
+	return files.Local(ctx, urlPath, px, codec)
+}
+
+// OpenMotionFile is the second half of OpenMotion: the player of a file
+// FetchMotion returned. Where MainThreadOpen is true the player is a
+// *ui.VideoPlayer, whose signals belong to the main thread: call it there (it
+// returns at once). Otherwise it decodes the first frame, which blocks: call it
+// off the main thread.
+func OpenMotionFile(path string) (Motion, error) { return openPlayer(path) }

@@ -3,6 +3,7 @@ package onboarding
 import (
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -33,60 +34,54 @@ const stripHeight = 32
 // the heavier weight. It is the strip's keyboard contract turned to a column:
 // one Tab stop, ↑/↓ (and ←/→) moving between the rows, Home and End to the
 // ends, Enter or Space going to the step, and the same named list of one
-// button per step, the current one the current step.
-func (o *onboarding) stepRail(c *ui.Context, step string) {
+// button per step, the current one the current step. It is made for the step
+// it is on (the layer makes it again as the step changes).
+func (o *onboarding) stepRail(step string) {
 	at := stepIndex(step)
-	ui.Column(c.Key("rail")).Width(railWidth).Shrink(0).Padding(railPad, 8).Gap(railGap).Background(theme.C("surface")).
+	ui.Column().Key("rail").Style(style.Width(railWidth), style.NoShrink(true), style.Padding(railPad, 8), style.Gap(railGap), style.Background(theme.C("surface"))).
 		FocusGroup(ui.Horizontal | ui.Vertical).Role(ui.RoleList).Label(i18n.T("Setup steps")).Children(func() {
 		for i, s := range setupSteps {
-			clicked := false
-			ui.Column(c.Key("item:" + s)).FillWidth().Role(ui.RoleListItem).Children(func() {
-				clicked = o.railButton(c, s, i, at, step).Clicked()
+			ui.Column().Key("item:" + s).Style(style.Width(style.Fill)).Role(ui.RoleListItem).Children(func() {
+				o.railButton(s, i, at, step).OnClick(func() { o.goToStep(s) })
 			})
-			if clicked {
-				o.goToStep(s)
-			}
 		}
 	})
 }
 
 // railButton is one row of the rail, the button to the step s (the i-th; at is
 // the current step's index).
-func (o *onboarding) railButton(c *ui.Context, s string, i, at int, step string) ui.Element {
+func (o *onboarding) railButton(s string, i, at int, step string) ui.Element {
 	name := stepName(s)
-	b := ui.ButtonBase(c.Key("step:"+s)).Row().FillWidth().Height(railItem).Padding(0, 12, 0, 16).Gap(10).
-		Justify(ui.Start).AlignItems(ui.Center).Radius(theme.Current().Radius["md"]).Cursor(ui.CursorPointer).Label(name)
 	current := s == step
+	b := ui.ButtonBase().Key("step:"+s).Group().Style(style.Direction(style.Horizontal), style.Width(style.Fill), style.Height(railItem), style.Padding(0, 12, 0, 16), style.Gap(10), style.Justify(style.Start), style.Align(style.Center), style.Radius(theme.Current().Radius["md"]), style.Cursor(style.CursorPointer)).Label(name)
 	if current {
 		b.Current(ui.CurrentStep)
-	}
-	hover := b.Hovered()
-	if hover && !current {
-		b.Background(theme.C("hover"))
+	} else {
+		b.Style(style.Hover(style.Background(theme.C("hover"))))
 	}
 	fg, weight := theme.C("ink-muted"), 400
-	switch {
-	case current:
+	if current {
 		fg, weight = theme.C("ink"), 600
-	case hover:
-		fg = theme.C("ink")
 	}
 	return b.Children(func() {
 		if current {
-			ui.Box(c.Key("bar")).Absolute().Left(0).Top(10).Size(3, railItem-20).Radius(2).Background(theme.C("ink"))
+			ui.Box().Key("bar").Style(style.Position(style.Absolute), style.Left(0), style.Top(10), style.Width(3), style.Height(railItem-20), style.Radius(2), style.Background(theme.C("ink")))
 		}
-		ui.Row(c.Key("marker")).Size(16, 16).Shrink(0).Center().Children(func() {
+		ui.Row().Key("marker").Style(style.Width(16), style.Height(16), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if i < at {
-				ui.Icon(c.Key("done"), theme.Icon("check")).FontSize(14).TextColor(theme.C("ink-muted"))
+				ui.Icon(theme.Icon("check")).Key("done").Style(style.FontSize(14), style.TextColor(theme.C("ink-muted")))
 				return
 			}
 			num := theme.C("ink-faint")
 			if current {
 				num = theme.C("ink")
 			}
-			theme.Figures(c.Key("number"), strconv.Itoa(i+1), "meta").FontWeight(weight).TextColor(num)
+			theme.Figures(strconv.Itoa(i+1), "meta").Style(style.FontWeight(weight), style.TextColor(num))
 		})
-		theme.Text(c.Key("name"), name, "ui").FontWeight(weight).TextColor(fg).SingleLine().MinWidth(0)
+		name := theme.Text(name, "ui").Style(style.FontWeight(weight), style.TextColor(fg), style.SingleLine(true), style.MinWidth(0))
+		if !current {
+			name.Style(style.GroupHover(style.TextColor(theme.C("ink"))))
+		}
 	})
 }
 
@@ -100,18 +95,14 @@ func (o *onboarding) railButton(c *ui.Context, s string, i, at int, step string)
 // on a checked element, which a button must not claim to be). It is a list
 // named "Setup steps" of one item per step (the nav and ol of v0.2.0), and
 // the current step's button is the current step (aria-current="step").
-func (o *onboarding) stepStrip(c *ui.Context, step string) {
+func (o *onboarding) stepStrip(step string) {
 	at := stepIndex(step)
-	ui.Row(c.Key("strip")).FillWidth().Height(stripHeight).Shrink(0).Gap(4).AlignItems(ui.Stretch).
+	ui.Row().Key("strip").Style(style.Width(style.Fill), style.Height(stripHeight), style.NoShrink(true), style.Gap(4), style.Align(style.Stretch)).
 		FocusGroup(ui.Horizontal).Role(ui.RoleList).Label(i18n.T("Setup steps")).Children(func() {
 		for i, s := range setupSteps {
-			clicked := false
-			ui.Column(c.Key("item:" + s)).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Stretch).Role(ui.RoleListItem).Children(func() {
-				clicked = o.stepButton(c, s, i, at, step).Clicked()
+			ui.Column().Key("item:"+s).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Stretch)).Role(ui.RoleListItem).Children(func() {
+				o.stepButton(s, i, at, step).OnClick(func() { o.goToStep(s) })
 			})
-			if clicked {
-				o.goToStep(s)
-			}
 		}
 	})
 }
@@ -119,31 +110,27 @@ func (o *onboarding) stepStrip(c *ui.Context, step string) {
 // stepButton is one segment of the strip: the bar and the step's name, the
 // button to the step s (the i-th; at is the current step's index). The
 // current one is told as the current step.
-func (o *onboarding) stepButton(c *ui.Context, s string, i, at int, step string) ui.Element {
+func (o *onboarding) stepButton(s string, i, at int, step string) ui.Element {
 	name := stepName(s)
-	b := ui.ButtonBase(c.Key("step:"+s)).Column().Grow(1).Gap(6).
-		Padding(4, 0, 2, 0).AlignItems(ui.Stretch).Radius(theme.Current().Radius["sm"]).
-		Cursor(ui.CursorPointer).Label(name)
+	b := ui.ButtonBase().Key("step:"+s).Group().Style(style.Direction(style.Vertical), style.Grow(1), style.Gap(6), style.Padding(4, 0, 2, 0), style.Align(style.Stretch), style.Radius(theme.Current().Radius["sm"]), style.Cursor(style.CursorPointer)).Label(name)
 	if s == step {
 		b.Current(ui.CurrentStep)
 	}
-	hover := b.Hovered()
-	bar := theme.C("ink").Alpha(0.15)
-	switch {
-	case i <= at:
-		bar = theme.C("ink")
-	case hover:
-		bar = theme.C("ink").Alpha(0.35)
-	}
 	fg, weight := theme.C("ink-muted"), 400
-	switch {
-	case s == step:
+	if s == step {
 		fg, weight = theme.C("ink"), 500
-	case hover:
-		fg = theme.C("ink")
 	}
 	return b.Children(func() {
-		ui.Box(c.Key("bar")).Height(4).FillWidth().Shrink(0).Radius(2).Background(bar)
-		theme.Text(c.Key("name"), name, "meta").FontWeight(weight).TextColor(fg).SingleLine().MinWidth(0)
+		bar := ui.Box().Key("bar").Style(style.Height(4), style.Width(style.Fill), style.NoShrink(true), style.Radius(2))
+		if i <= at {
+			bar.Style(style.Background(theme.C("ink")))
+		} else {
+			bar.Style(style.Background(theme.C("ink").Alpha(0.15)), style.GroupHover(style.Background(theme.C("ink").Alpha(0.35))))
+		}
+		label := theme.Text(name, "meta").Key("name").Style(style.FontWeight(weight), style.TextColor(fg), style.SingleLine(true), style.MinWidth(0))
+		if s != step {
+			// The name takes the ink as the pointer comes over the segment.
+			label.Style(style.GroupHover(style.TextColor(theme.C("ink"))))
+		}
 	})
 }

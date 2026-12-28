@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,15 +30,14 @@ const (
 	// rebaseWait is how long a rebase waits for the user's own scroll to come
 	// to rest.
 	rebaseWait = 120 * time.Millisecond
-	// rebaseSlop is how early a build may take the lines for at rest: the
-	// window's frames and the player's clock do not tick together, and the
-	// margin of cascadeSettle leaves the glide long finished.
-	rebaseSlop = 30 * time.Millisecond
 	// userScroll is how long the sheet is left alone after the user scrolled it.
 	userScroll = 4 * time.Second
 	// sweepStep: a line's shaped text is kept per width rounded down to this,
 	// so a window drag reshapes rarely.
 	sweepStep = 8
+	// settleFrames is how many frames a sheet waits for its layout to settle
+	// before it is placed anyway.
+	settleFrames = 8
 )
 
 // lineState is where a line stands against the voice; stPlain is for lyrics
@@ -55,7 +55,7 @@ const (
 // in ink (its words fill with amber) or, timed by line only, amber itself;
 // earlier lines faint, later ones muted, plain lyrics in ink. No transition
 // between states.
-func lineTone(state lineState, wordTimed bool) ui.Color {
+func lineTone(state lineState, wordTimed bool) style.Color {
 	switch {
 	case state == stActive && wordTimed:
 		return theme.C("ink")
@@ -104,17 +104,24 @@ type sweepKey struct {
 type lyricsSheet struct {
 	songID string
 
-	scroll  ui.ScrollState
-	box     ui.Handle
-	content ui.Handle // the column inside the scroller, whose top is where the lines' places are counted from
-	lines   []ui.Handle
-	gapAt   []ui.Handle // the dots of an instrumental gap before a line
+	scroll  *ui.ScrollState
+	box     ui.Element
+	content ui.Element // the column inside the scroller, whose top is where the lines' places are counted from
+	lines   []ui.Element
+	gapAt   []ui.Element // the dots of an instrumental gap before a line
+	// ys and gys are how far each line and each gap's dots are posed from
+	// where the layout has them (the cascade's glide).
+	ys, gys []*ui.Animated
 
-	lastY      float32
-	wasGliding bool
-	userAt     time.Time
-	anchored   int
-	jumped     bool
+	// expectY is where the sheet put the scroll itself: a scroll anywhere
+	// else is the user's.
+	expectY  float32
+	userAt   time.Time
+	anchored int
+	jumped   bool
+	// settling is set while the sheet waits for its layout to settle before
+	// it is placed (settleSheet).
+	settling bool
 
 	// The cascade (follow). The scroll is put where the sung line stands at
 	// the reading position as the line changes, and every line is posed back
@@ -127,24 +134,28 @@ type lyricsSheet struct {
 	up             bool
 	settleAt       time.Time
 	poseLo, poseHi int
-	pad            float32 // the sheet's top padding as the last build set it
-	seen           int     // the anchor of the last build
-	tries          int     // the frames asked for before the first layout let the sheet take its place
+	seen           int // the anchor of the last placing
+	cancelRebase   func()
 
-	// focused is the line that had the focus last (the roving tab stop), -1
-	// before any; want is the line a key asked the focus for.
-	focused, want int
+	// focused is the line that had the focus last, -1 before any; focusAt
+	// follows it and tab says which line is the Tab stop: that one, else the
+	// sung line.
+	focused int
+	focusAt *ui.Signal[int]
+	tab     *ui.Selector[int]
+	// hold keeps the sheet where the user put it for a while (userScroll).
+	hold func()
 
 	lyricsModel
 	sweeps map[sweepKey]*kit.SweepText
 
-	// Last frame's picture, for tests and for the cascade.
+	// The last picture, for tests and for the cascade.
 	active, anchor int
 	width          float32
 }
 
 func newLyricsSheet(songID string) *lyricsSheet {
-	return &lyricsSheet{songID: songID, anchored: -1, seen: -1, focused: -1, want: -1}
+	return &lyricsSheet{songID: songID, anchored: -1, seen: -1, focused: -1, focusAt: ui.NewSignal(-1), scroll: ui.NewScrollState()}
 }
 
 // lyricsModel is what a view of lyrics derives from them, once per lyrics:
@@ -192,8 +203,10 @@ func (sh *lyricsSheet) bind(l *services.Lyrics) {
 	if !sh.lyricsModel.bind(l) {
 		return
 	}
-	sh.lines = make([]ui.Handle, len(l.Lines))
-	sh.gapAt = make([]ui.Handle, len(l.Lines))
+	sh.lines = make([]ui.Element, len(l.Lines))
+	sh.gapAt = make([]ui.Element, len(l.Lines))
+	sh.ys = make([]*ui.Animated, len(l.Lines))
+	sh.gys = make([]*ui.Animated, len(l.Lines))
 	sh.sweeps = map[sweepKey]*kit.SweepText{}
 }
 
@@ -237,9 +250,10 @@ func (sh *lyricsSheet) sweep(k sweepKey, words []services.LyricWord, look lyricL
 }
 
 // lineText is text in an explicit size: the sheets' lines are not in the
-// theme's type scale.
-func lineText(c *ui.Context, s string, size, lineH float32, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, s).FontSize(size).FixedLineHeight(lineH).FontWeight(weight).TextColor(col)
+// theme's type scale. v is the text, or a function, signal or memo giving it;
+// col a colour, or a function giving one.
+func lineText[V ui.StringValue, C style.ColorValue](v V, size, lineH float32, weight int, col C) ui.Element {
+	return ui.Text(v).Style(style.FontSize(size), style.FixedLineHeight(lineH), style.FontWeight(style.Weight(weight)), style.TextColor(col))
 }
 
 // sheetIn is what one build of a sheet needs from its caller.
@@ -247,10 +261,11 @@ type sheetIn struct {
 	look lyricLook
 	// clickable makes synced lines buttons that seek (Now Playing's).
 	clickable bool
-	// wash is the colour of what the sheet sits on at a point of the window
-	// (the cover's wash, with its beat's glow at the given opacity), which
-	// its fades go to; nil: the ground.
-	wash func(x, y, glow float32) ui.Color
+	// wash gives the colour of what the sheet sits on at a point of the
+	// window (the cover's wash, with its beat's glow at the given opacity),
+	// which its fades go to; nil, or a nil result: the ground. It is read in
+	// an effect, so it follows the song and the backdrop arriving.
+	wash func() func(x, y, glow float32) style.Color
 }
 
 // washOf is the cover's wash behind Now Playing and Full-Screen Lyrics.
@@ -259,15 +274,15 @@ func washOf(cur *services.QueueItem) kit.BackdropOpts {
 }
 
 // washAt is the colour of the wash at a point of the window, for the view
-// whose root is root: what the sheet's fades go to. It reads the wash now,
-// so a painter may call it later; nil when there is no song.
-func (p *player) washAt(c *ui.Context, root ui.Handle) func(x, y, glow float32) ui.Color {
-	cur := p.env.Play.State().Current
+// whose root is Now Playing's: what the sheet's fades go to. It is followed
+// (the song, the backdrop arriving), and nil when there is no song.
+func (p *player) washAt() func(x, y, glow float32) style.Color {
+	cur := p.curM.Get()
 	if cur == nil {
 		return nil
 	}
-	w, box := p.env.Art.WashOf(washOf(cur)), root.Bounds(c)
-	return func(x, y, glow float32) ui.Color { return w.AtGlow(box, x, y, glow) }
+	w, root := p.env.Art.WashOf(washOf(cur)), p.np.root
+	return func(x, y, glow float32) style.Color { return w.AtGlow(root.Bounds(), x, y, glow) }
 }
 
 // fadeStep is the width of a piece of a fade, in DIPs: the wash's picture is
@@ -278,7 +293,7 @@ const fadeStep = 16
 // top of r when top, else the bottom), clear at the other, in the colour of
 // the wash there (the ground without one), as the wash is while the music
 // lights it (glow).
-func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y, glow float32) ui.Color, top bool, glow float32) {
+func paintFade(p *ui.Painter, r ui.Rect, wash func(x, y, glow float32) style.Color, top bool, glow float32) {
 	edge := r.Y + r.H
 	if top {
 		edge = r.Y
@@ -312,87 +327,75 @@ func fadeGlow(pt *ui.Painter, motion *kit.MotionPolicy, washed bool) float32 {
 
 func round32(v float32) float32 { return float32(math.Round(float64(v))) }
 
-// lyricsScroller builds the sheet: the lines in verses inside a scroller whose
-// lines glide, one by one, to keep the sung line at the reading position,
-// and which fades out at its top and bottom. It returns the scroller.
-func (p *player) lyricsScroller(c *ui.Context, sh *lyricsSheet, l *services.Lyrics, in sheetIn) ui.Element {
-	sh.bind(l)
-	look := in.look
-	prefs := p.prefsFor().get()
-	reduced := theme.ReducedMotion()
-	now := p.now()
-	s := p.env.Play.State()
-	playing := s.State == "playing"
-	posMs := p.env.Play.Position().Milliseconds()
-	off := lyricsync.Session().Get(sh.songID)
+func abs32(v float32) float32 { return float32(math.Abs(float64(v))) }
 
-	sung := lyricsync.Sheet{Active: -1, Anchor: -1, Next: lyricsync.Never}
-	clock := lyricsync.LyricsClock(posMs, off)
-	if sh.synced {
-		sung = lyricsync.SungLine(sh.spans, clock)
-	}
-	sh.active, sh.anchor = sung.Active, sung.Anchor
-	// A timer waits for the next line or rest instead of polling the position.
-	if playing && sung.Next != lyricsync.Never {
-		c.After(lyricsync.Dur(max(sung.Next-clock, 0) + 1))
-	}
-	if playing && reduced && sh.wordTimed {
-		p.wakeAtWordChange(c, &sh.lyricsModel, lyricsync.WordClock(posMs, off))
-	}
+// positionNow is the playback position as a Draw reads it (not followed).
+func (p *player) positionNow() time.Duration { return ui.Untrack(p.env.Play.Position) }
 
-	// The user moved the sheet (wheel, touchpad, scroll bar): leave it alone a while.
-	gliding := sh.scroll.Scrolling()
-	if !gliding && !sh.wasGliding && sh.scroll.Y != sh.lastY {
-		sh.userAt = now
-	}
-	sh.wasGliding = gliding
+// playingNow reports the song playing, as a Draw reads it (not followed).
+func (p *player) playingNow() bool { return ui.Untrack(p.playing) }
 
-	sheet := ui.Scroll(c.Key("lyrics:" + sh.songID)).TrackScroll(&sh.scroll).Grow(1).Basis(0).MinHeight(0).Scrollbars(false).
-		Role(ui.RoleGroup).Label(i18n.T("Lyrics"))
-	sheet.Bind(&sh.box)
-	if !sh.synced {
-		// Plain lyrics hold no buttons: the sheet itself takes focus to scroll.
-		sheet.Focusable()
-	}
-	view := sheet.Bounds()
-	sh.width = view.W
-	text := view.W - 2*look.padX
-	dots := sh.synced && sung.Anchor >= 0 && lyricsync.HasGap(sh.gaps[sung.Anchor]) && gapStateOf(sung.Anchor, sung.Active, sung.Anchor) != gapPast
-	pad := view.H * look.topPad
-	sh.follow(c, view, sung.Anchor, pad, dots, reduced, now)
-	sheet.Children(func() {
-		ui.Column(c.Key("sheet")).FillWidth().Padding(pad, 0, view.H*look.botPad).Bind(&sh.content).Children(func() {
-			ui.Column(c.Key("column")).FillWidth().Children(func() {
-				p.lyricVerses(c, sh, in, prefs, sung, text, reduced)
-				p.lyricsFooter(c, sh)
-			})
-		})
-	})
-
-	sh.lastY = sh.scroll.Y
-
-	// Fade the sheet out at its top and bottom (.lyrics-fade): no blur. The
-	// fades go to the colour of what is behind the sheet, the cover's wash
-	// when it has one: cut into narrow pieces across, as the wash changes
-	// along the edge.
-	if view.H > 0 {
-		fade := min(look.fadeDIP, view.H/3)
-		// They follow the wash's beat (the glow under its scrim), asking for
-		// the frames it does, or their edge would show as it breathes.
-		wash, motion := in.wash, p.env.Motion
-		ui.Box(c.Key("fade:top")).Absolute().Top(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintFade(pt, r, wash, true, fadeGlow(pt, motion, wash != nil))
-		})
-		ui.Box(c.Key("fade:bottom")).Absolute().Bottom(0).Left(0).Right(0).Height(fade).IgnoreInput(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-			paintFade(pt, r, wash, false, fadeGlow(pt, motion, wash != nil))
-		})
-	}
-	return sheet
+// sungNow is where the voice is: the lines sung, and when that next changes.
+// tick counts the timers that woke it, so that each is a change.
+type sungNow struct {
+	sheet   lyricsync.Sheet
+	clock   int64
+	tick    int
+	playing bool
 }
 
-// wakeAtWordChange asks for a frame when the next word begins or ends: under
-// reduced motion words light whole, and nothing animates in between.
-func (p *player) wakeAtWordChange(c *ui.Context, m *lyricsModel, t int64) {
+// sungMemo follows the sung line of lyrics model m, for the song's timing
+// offset: a memo that is worked out again as the position or the offset
+// changes, and by a timer at the next line or rest while the song plays (and
+// in a word under reduced motion). A seek or a new snapshot wake it too.
+func (p *player) sungMemo(m *lyricsModel, offset func() int64, reduced bool) *ui.Memo[sungNow] {
+	c := ui.Current()
+	tick := ui.NewSignal(0)
+	memo := ui.NewMemo(func() sungNow {
+		n := tick.Get()
+		playing := p.playing()
+		off := offset()
+		posMs := p.env.Play.Position().Milliseconds()
+		clock := lyricsync.LyricsClock(posMs, off)
+		sung := lyricsync.Sheet{Active: -1, Anchor: -1, Next: lyricsync.Never}
+		if m.synced {
+			sung = lyricsync.SungLine(m.spans, clock)
+		}
+		return sungNow{sheet: sung, clock: clock, tick: n, playing: playing}
+	})
+	var cancel func()
+	ui.Watch(memo.Get, func(n, _ sungNow) {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		if !n.playing {
+			return
+		}
+		// A timer waits for the next line or rest instead of polling the position.
+		wake := n.sheet.Next
+		if reduced && m.wordTimed {
+			posMs := n.clock - lyricsync.LeadMs + offset()
+			t := lyricsync.WordClock(posMs, offset())
+			if next := p.nextWordChange(m, t); next != lyricsync.Never {
+				wake = min(wake, n.clock+(next-t))
+			}
+		}
+		if wake != lyricsync.Never {
+			cancel = c.After(lyricsync.Dur(max(wake-n.clock, 0)+1), func() { tick.Set(tick.Peek() + 1) })
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	return memo
+}
+
+// nextWordChange is when the next word begins or ends, for the lines singing
+// at t: under reduced motion words light whole, and nothing animates between.
+func (p *player) nextWordChange(m *lyricsModel, t int64) int64 {
 	singing := lyricsync.SingingLines(m.spans, t)
 	var words []lyricsync.Span
 	for _, i := range singing {
@@ -400,157 +403,364 @@ func (p *player) wakeAtWordChange(c *ui.Context, m *lyricsModel, t int64) {
 			words = append(words, lyricsync.Span{BeginMs: w.BeginMs, EndMs: w.EndMs})
 		}
 	}
-	if next := lyricsync.NextChange(m.spans, singing, words, t); next != lyricsync.Never {
-		c.After(lyricsync.Dur(next - t + 1))
-	}
+	return lyricsync.NextChange(m.spans, singing, words, t)
 }
 
-// follow keeps the sung line (the anchor) at the reading position, line by
-// line: when the line changes the scroll goes to where the line stands a third
-// of the way down, and every line on screen glides to its new place on its own
-// (cascadeAnim), the sung line first and the lines trailing it after it, down
-// on a seek back. The glide is the lines' pose, which only paints; the scroll
-// itself does not glide.
-//
-// A pose can be set to a place but not read back, so the scroll goes to the
-// new place only once the lines have settled (rebase), in a build of its
-// own that jumps: until then the scroll stays where it was and the lines are
-// posed off from the layout. The jump of rebase moves the scroll by what
-// the pose held, and the pose to rest, so nothing shows. The first line, a
-// seek of more than cutFar sheet heights and reduced motion jump to place at
-// once. The user's scroll holds it all still (userScroll); a build that finds
-// the lines on their way and the line changed again moves on from where they
-// are.
-func (sh *lyricsSheet) follow(c *ui.Context, view ui.Rect, anchor int, pad float32, dots, reduced bool, now time.Time) {
-	sh.poseLo, sh.poseHi = 0, -1
-	// The bounds are those of the layout of the build before, whose padding
-	// was sh.pad: lines stand pad - sh.pad further down in this one. The
-	// first layout has no height to take a third of, and a window being resized
-	// changes it: the line is found again.
-	shift := pad - sh.pad
-	sh.pad = pad
-	seen := sh.seen // the line the last build had, which a seek is measured from
-	sh.seen = anchor
-	box, content := sh.box.Bounds(c), sh.content.Bounds(c)
-	if !sh.synced || view.H <= 0 || content.H <= 0 {
-		// Nothing to follow, or not laid out yet: the sheet takes its first
-		// place in a build of the frame after the layout, not at the next line.
-		if sh.synced && !sh.jumped && sh.tries < 3 {
-			sh.tries++
-			c.Invalidate()
-		}
-		return
+// lyricsScroller builds the sheet: the lines in verses inside a scroller whose
+// lines glide, one by one, to keep the sung line at the reading position,
+// and which fades out at its top and bottom. It returns the scroller.
+func (p *player) lyricsScroller(sh *lyricsSheet, l *services.Lyrics, in sheetIn) ui.Element {
+	c := ui.Current()
+	sh.bind(l)
+	look := in.look
+	reduced := theme.ReducedMotion()
+	offset := p.lyricsOffset(sh.songID)
+	sung := p.sungMemo(&sh.lyricsModel, offset, reduced)
+	active := ui.NewMemo(func() int { return sung.Get().sheet.Active })
+	anchor := ui.NewMemo(func() int { return sung.Get().sheet.Anchor })
+
+	sheet := ui.ScrollView().Key("lyrics:"+sh.songID).TrackScroll(sh.scroll).Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Scrollbars(false).
+		Role(ui.RoleGroup).Label(i18n.T("Lyrics"))
+	sh.box = sheet
+	if !sh.synced {
+		// Plain lyrics hold no buttons: the sheet itself takes focus to scroll.
+		sheet.Focusable()
 	}
-	resized := shift != 0
+	size := sheet.Size()
+	textW := func() float32 { return size.Get().Width - 2*look.padX }
+
+	// The sheet goes to the sung line when it changes, and again when the
+	// user's hold on it ends (the hold sits out the changes in between).
+	follow := func() {
+		if sh.synced && !sh.settling {
+			p.placeSheet(sh, look, reduced, false, active.Peek)
+		}
+	}
+	// The user moved the sheet (wheel, touchpad, scroll bar, a key): leave it
+	// alone a while.
+	var endHold func()
+	sh.hold = func() {
+		sh.userAt = c.Now()
+		if endHold != nil {
+			endHold()
+		}
+		endHold = c.After(userScroll, follow)
+	}
+	ui.Watch(sh.scroll.Y, func(y, _ float32) {
+		if abs32(y-min(sh.expectY, max(sh.scroll.MaxY(), 0))) > 0.5 {
+			sh.hold()
+		}
+	})
+	// One line is the Tab stop: the one that had the focus last, else the
+	// sung one. The arrows move between them.
+	sh.tab = ui.NewSelector[int](ui.NewMemo(func() int {
+		if f := sh.focusAt.Get(); f >= 0 {
+			return f
+		}
+		return max(anchor.Get(), 0)
+	}))
+	ui.OnCleanup(func() {
+		if endHold != nil {
+			endHold()
+		}
+	})
+	sheet.Children(func() {
+		sh.content = ui.Column().Key("sheet").Style(style.Width(style.Fill), style.Dynamic(func() style.Attr {
+			h := size.Get().Height
+			return style.Padding(h*look.topPad, 0, h*look.botPad)
+		}))
+		sh.content.Children(func() {
+			ui.Column().Key("column").Style(style.Width(style.Fill)).Children(func() {
+				ui.DynamicOn(p.prefsFor().get, func(prefs lyricsPrefsView) {
+					p.lyricVerses(sh, in, prefs, active.Get, anchor.Get, textW, reduced)
+				})
+				p.lyricsFooter(sh)
+			})
+		})
+	})
+
+	// Follow the sung line: the picture is kept for the tests, and the sheet
+	// goes to where the line stands as the line changes. A sheet made or
+	// resized is placed once its layout has settled (settleSheet): the
+	// column's padding follows the sheet's height, so the lines stand where
+	// they will a frame or two after the size is known.
+	type place struct {
+		active, anchor int
+		size           ui.Size
+	}
+	var settle func()
+	if sh.synced {
+		settle = p.settleSheet(sh, look, reduced, active.Peek)
+	}
+	ui.Watch(func() place { return place{active.Get(), anchor.Get(), size.Get()} }, func(now, was place) {
+		sh.active, sh.anchor = now.active, now.anchor
+		sh.width = now.size.Width
+		if !sh.synced {
+			return
+		}
+		if now.size != was.size {
+			settle()
+			return
+		}
+		follow()
+	})
+	ui.OnCleanup(func() {
+		if sh.cancelRebase != nil {
+			sh.cancelRebase()
+		}
+	})
+
+	// Fade the sheet out at its top and bottom (.lyrics-fade): no blur. The
+	// fades go to the colour of what is behind the sheet, the cover's wash
+	// when it has one: cut into narrow pieces across, as the wash changes
+	// along the edge.
+	fade := func() float32 { return min(look.fadeDIP, size.Get().Height/3) }
+	// They follow the wash's beat (the glow under its scrim), asking for the
+	// frames it does, or their edge would show as it breathes.
+	motion := p.env.Motion
+	var wash func(x, y, glow float32) style.Color
+	top := ui.Box().Key("fade:top").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(fade)).IgnoreInput(true)
+	top.Draw(func(pt *ui.Painter, r ui.Rect) {
+		paintFade(pt, r, wash, true, fadeGlow(pt, motion, wash != nil))
+	})
+	bottom := ui.Box().Key("fade:bottom").Style(style.Position(style.Absolute), style.Bottom(0), style.Left(0), style.Right(0), style.Height(fade)).IgnoreInput(true)
+	bottom.Draw(func(pt *ui.Painter, r ui.Rect) {
+		paintFade(pt, r, wash, false, fadeGlow(pt, motion, wash != nil))
+	})
+	// The fades look again when the wash does: as the song's backdrop comes,
+	// and as the music is heard (or not).
+	ui.Effect(func() {
+		if in.wash != nil {
+			wash = in.wash()
+		}
+		motion.Ambient()
+		top.Repaint()
+		bottom.Repaint()
+	})
+	return sheet
+}
+
+// placeSheet keeps the sung line (the anchor) at the reading position, line
+// by line: when the line changes the scroll goes to where the line stands a
+// third of the way down, and every line on screen glides to its new place on
+// its own (cascadeAnim), the sung one first and the lines trailing it after
+// it, down on a seek back. The glide is the lines' pose, which only paints;
+// the scroll itself does not glide.
+//
+// A pose is not the scroll, so the scroll goes to the new place only once the
+// lines have settled (rebase), in a handler of its own that jumps: until then
+// the scroll stays where it was and the lines are posed off from the layout.
+// The jump of rebase moves the scroll by what the pose held, and the pose to
+// rest, so nothing shows. The first line, a seek of more than cutFar sheet
+// heights and reduced motion jump to place at once. The user's scroll holds it
+// all still (userScroll); a change that finds the lines on their way moves on
+// from where they are. It reports whether the sheet was laid out to be placed.
+func (p *player) placeSheet(sh *lyricsSheet, look lyricLook, reduced, resized bool, active func() int) bool {
+	c := ui.Current()
+	now := c.Now()
+	view, content := sh.box.Bounds(), sh.content.Bounds()
+	if !sh.synced || view.H <= 0 || content.H <= 0 {
+		return false
+	}
+	anchor := sh.anchor
+	seen := sh.seen // the line the last placing had, which a seek is measured from
 	if anchor >= 0 && anchor < len(sh.lines) && (sh.anchored != anchor || resized) && now.Sub(sh.userAt) >= userScroll {
-		if lb := sh.lines[anchor].Bounds(c); lb.H > 0 {
-			top := lb.Y - content.Y + shift
-			if db := sh.gapAt[anchor].Bounds(c); dots && db.H > 0 {
-				top = db.Y - content.Y + shift // the dots lead the line, and are what is sung first
+		if lb := sh.lines[anchor].LayoutBounds(); lb.H > 0 {
+			sh.seen = anchor
+			top := lb.Y - sh.content.LayoutBounds().Y
+			dots := lyricsync.HasGap(sh.gaps[anchor]) && gapStateOf(anchor, active(), anchor) != gapPast
+			if db := sh.gapAt[anchor].LayoutBounds(); dots && db.H > 0 {
+				top = db.Y - sh.content.LayoutBounds().Y // the dots lead the line, and are what is sung first
 			}
 			want := max(0, top-view.H*readAt)
-			if sh.scroll.MaxY > 0 {
-				want = min(want, sh.scroll.MaxY+shift)
+			if m := sh.scroll.MaxY(); m > 0 {
+				want = min(want, m)
 			}
 			sh.anchored = anchor
-			from := sh.scroll.Y
+			from := sh.scroll.Y()
 			switch {
 			case !sh.jumped || resized || reduced || abs(anchor-seen) > cutLines || max(want-from, from-want) > view.H*cutFar:
-				c.DisableAnimations()
-				sh.scroll.Y, sh.off, sh.settleAt = want, 0, time.Time{}
+				sh.scrollTo(want)
+				sh.setOff(0)
+				sh.settleAt = time.Time{}
 			case from-want != sh.off:
 				sh.up = from-want < sh.off
 				sh.off = from - want
 				sh.settleAt = now.Add(cascadeSettle())
+				sh.glide(anchor, reduced)
+				sh.scheduleRebase(c, sh.settleAt.Sub(now)+time.Millisecond)
 			}
 			sh.jumped = true
 		}
 	}
+	return true
+}
 
-	// Rebase: the lines are at rest where the pose has them, so the scroll
-	// goes there and the pose to nothing, in one frame that shows no change.
-	if sh.off != 0 {
+// sheetGeo is what a placing reads of the layout: the sheet's and its
+// column's heights, and where the anchor's line stands in the column.
+type sheetGeo struct{ view, content, top float32 }
+
+// geometry reports the sheet's layout as it stands, and whether there is one
+// to place by.
+func (sh *lyricsSheet) geometry() (sheetGeo, bool) {
+	view, content := sh.box.Bounds(), sh.content.Bounds()
+	if view.H <= 0 || content.H <= 0 {
+		return sheetGeo{}, false
+	}
+	g := sheetGeo{view: view.H, content: content.H}
+	if a := sh.anchor; a >= 0 && a < len(sh.lines) {
+		if lb := sh.lines[a].LayoutBounds(); lb.H > 0 {
+			g.top = lb.Y - sh.content.LayoutBounds().Y
+		}
+	}
+	return g, true
+}
+
+// settleSheet makes the sheet's first placing, and the one after a change of
+// its size: the column's padding follows the sheet's height, which is known
+// only once it has been laid out, so the lines stand in their places a frame
+// or two later. The returned function waits for two frames to lay the sheet
+// out alike, then places the sung line in one jump (a glide would start from
+// where the lines stood before the layout moved them).
+func (p *player) settleSheet(sh *lyricsSheet, look lyricLook, reduced bool, active func() int) (start func()) {
+	var (
+		geo   sheetGeo
+		tries int
+	)
+	loop := ui.OnFrame(func(ui.Frame) bool {
+		tries++
+		g, laid := sh.geometry()
 		switch {
-		case sh.settleAt.Sub(now) > rebaseSlop:
-			c.After(sh.settleAt.Sub(now) + time.Millisecond)
-		case sh.scroll.Scrolling():
-			c.After(rebaseWait) // the user's glide goes on first
-		default:
-			c.DisableAnimations()
-			sh.scroll.Y -= sh.off
-			sh.off = 0
+		case laid && (g == geo || tries >= settleFrames):
+			p.placeSheet(sh, look, reduced, true, active)
+			sh.settling = false
+			return false
+		case !laid && tries >= settleFrames:
+			sh.settling = false
+			return false
+		}
+		geo = g
+		return true
+	})
+	sh.settling = true
+	return func() {
+		geo, tries, sh.settling = sheetGeo{}, 0, true
+		loop.Start()
+	}
+}
+
+// scrollTo puts the scroll at y, as the sheet's own move.
+func (sh *lyricsSheet) scrollTo(y float32) {
+	sh.expectY = y
+	sh.scroll.ScrollTo(0, y)
+}
+
+// setOff poses every line at off at once.
+func (sh *lyricsSheet) setOff(off float32) {
+	sh.off = off
+	for _, y := range sh.ys {
+		if y != nil {
+			y.Jump(off)
 		}
 	}
+	for _, y := range sh.gys {
+		if y != nil {
+			y.Jump(off)
+		}
+	}
+}
 
-	// The lines to pose: those that are, or were, or will be on screen, with
-	// half a sheet to spare, so that a line coming in glides in from where it
-	// was and does not appear.
-	scrolled := box.Y - content.Y // the scroll the layout used
-	lo := min(scrolled, sh.scroll.Y, sh.scroll.Y-sh.off) - view.H/2
-	hi := max(scrolled, sh.scroll.Y, sh.scroll.Y-sh.off) + view.H*1.5
+// glide poses the lines at the shift of the cascade, as the line goes after
+// the sung one: those that are, or were, or will be on screen glide, with
+// half a sheet to spare, so that a line coming in glides in from where it
+// was and does not appear; the others jump.
+func (sh *lyricsSheet) glide(anchor int, reduced bool) {
+	view, content := sh.box.Bounds(), sh.content.LayoutBounds()
+	scrolled := sh.scroll.Y()
+	lo := min(scrolled, scrolled-sh.off) - view.H/2
+	hi := max(scrolled, scrolled-sh.off) + view.H*1.5
+	sh.poseLo, sh.poseHi = 0, -1
 	first := true
-	for i, h := range sh.lines {
-		lb := h.Bounds(c)
-		if lb.H <= 0 || lb.Y-content.Y+shift+lb.H < lo || lb.Y-content.Y+shift > hi {
-			continue
+	move := func(y *ui.Animated, i int, lb ui.Rect) {
+		if y == nil {
+			return
 		}
-		if first {
-			sh.poseLo, first = i, false
+		if lb.H <= 0 || lb.Y-content.Y+lb.H < lo || lb.Y-content.Y > hi {
+			y.Jump(sh.off)
+			return
 		}
-		sh.poseHi = i
+		y.Animate(sh.off, cascadeAnim(i-anchor, sh.up, reduced))
+	}
+	for i, el := range sh.lines {
+		if el.Valid() {
+			lb := el.LayoutBounds()
+			if lb.H > 0 && lb.Y-content.Y+lb.H >= lo && lb.Y-content.Y <= hi {
+				if first {
+					sh.poseLo, first = i, false
+				}
+				sh.poseHi = i
+			}
+			move(sh.ys[i], i, lb)
+		}
+		if g := sh.gapAt[i]; g.Valid() {
+			move(sh.gys[i], i, g.LayoutBounds())
+		}
 	}
 }
 
-// posed reports whether line i is posed by the cascade.
-func (sh *lyricsSheet) posed(i int) bool { return i >= sh.poseLo && i <= sh.poseHi }
-
-// glide poses element e, line i's (or its dots'), at the shift of the
-// cascade, as the line goes after the sung one.
-func (sh *lyricsSheet) glide(e ui.Element, i int, reduced bool) {
-	if sh.posed(i) {
-		e.AnimatePose(ui.Pose{Y: sh.off}, cascadeAnim(i-sh.anchor, sh.up, reduced))
+// scheduleRebase puts the scroll where the lines have glided to, after d.
+func (sh *lyricsSheet) scheduleRebase(c *ui.Context, d time.Duration) {
+	if sh.cancelRebase != nil {
+		sh.cancelRebase()
 	}
+	sh.cancelRebase = c.After(d, func() {
+		sh.cancelRebase = nil
+		if sh.off == 0 {
+			return
+		}
+		if sh.scroll.Scrolling() {
+			sh.scheduleRebase(c, rebaseWait) // the user's glide goes on first
+			return
+		}
+		// The lines are at rest where the pose has them: the scroll goes there
+		// and the pose to nothing, in one frame that shows no change.
+		sh.scrollTo(sh.scroll.Y() - sh.off)
+		sh.setOff(0)
+	})
 }
 
-// userScrolled records that the user moved the sheet (keys).
-func (sh *lyricsSheet) userScrolled(now time.Time) { sh.userAt = now }
+// lineY makes the pose of line i (a gap's dots when gap), kept where the
+// cascade can move it, and gives it to e.
+func (sh *lyricsSheet) lineY(e ui.Element, i int, gap bool) {
+	y := ui.NewAnimated(sh.off, ui.Animation{})
+	if gap {
+		sh.gys[i] = y
+	} else {
+		sh.ys[i] = y
+	}
+	e.Style(ui.LivePose(ui.AnimatedPose{Y: y}))
+}
 
 // lyricVerses builds the lines, a verse at a time.
-func (p *player) lyricVerses(c *ui.Context, sh *lyricsSheet, in sheetIn, prefs lyricsPrefsView, sung lyricsync.Sheet, textW float32, reduced bool) {
+func (p *player) lyricVerses(sh *lyricsSheet, in sheetIn, prefs lyricsPrefsView, active, anchor func() int, textW func() float32, reduced bool) {
 	l := sh.lyr
 	duet := false
 	for _, v := range sh.voices {
 		duet = duet || v == lyricsync.VoiceTwo
 	}
-	tabStop := sh.focused
-	if tabStop < 0 {
-		tabStop = max(sung.Anchor, 0)
-	}
 	for v, ids := range sh.verseList {
-		verse := ui.Column(c.Key("verse:" + strconv.Itoa(v))).FillWidth()
+		verse := ui.Column().Key("verse:" + strconv.Itoa(v)).Style(style.Width(style.Fill))
 		if v > 0 {
-			verse.Margin(in.look.verseGap, 0, 0, 0)
+			verse.Style(style.Margin(in.look.verseGap, 0, 0, 0))
 		}
 		verse.Children(func() {
 			for _, i := range ids {
-				state := stPlain
-				if sh.synced {
-					switch {
-					case i == sung.Active:
-						state = stActive
-					case i < max(sung.Active, sung.Anchor):
-						state = stPast
-					default:
-						state = stFuture
-					}
-				}
 				if sh.synced && lyricsync.HasGap(sh.gaps[i]) {
-					p.lyricGap(c, sh, i, in, gapStateOf(i, sung.Active, sung.Anchor), reduced)
+					p.lyricGap(sh, i, in, active, anchor, reduced)
 				}
 				together := duet && sh.voices[i] == lyricsync.VoiceAll && (i == 0 || sh.voices[i-1] != lyricsync.VoiceAll)
-				p.lyricLine(c, sh, &l.Lines[i], i, lineIn{
-					sheetIn: in, state: state, prefs: prefs, together: together, textW: textW, reduced: reduced,
-					tabbable: i == tabStop || i == sh.want,
+				p.lyricLine(sh, &l.Lines[i], i, lineIn{
+					sheetIn: in, prefs: prefs, together: together, textW: textW, reduced: reduced, active: active, anchor: anchor,
 				})
 			}
 		})
@@ -560,15 +770,15 @@ func (p *player) lyricVerses(c *ui.Context, sh *lyricsSheet, in sheetIn, prefs l
 // lyricGap is the instrumental gap before line i: its dots in the height of a
 // line, at the lines' reading edge. Once passed they stay in the column, so
 // that nothing moves, but are not drawn and name nothing.
-func (p *player) lyricGap(c *ui.Context, sh *lyricsSheet, i int, in sheetIn, state gapState, reduced bool) {
+func (p *player) lyricGap(sh *lyricsSheet, i int, in sheetIn, active, anchor func() int, reduced bool) {
 	look := in.look
-	row := ui.Box(c.Key("gap:" + strconv.Itoa(i))).FillWidth().Height(look.lineH + 2*look.padY).Bind(&sh.gapAt[i])
-	if state == gapPast {
-		return
-	}
-	sh.glide(row, i, reduced)
-	row.Role(ui.RoleImage).Label(gapLabel()).
-		Draw(p.gapDraw(sh.songID, sh.gaps[i], dotsFor(look.size), look.padX, rtl(sh.lyr.Lines[i].Text), reduced, gapTone(), theme.C("amber-ink")))
+	row := ui.Box().Key("gap:"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Height(look.lineH+2*look.padY))
+	sh.gapAt[i] = row
+	sh.lineY(row, i, true)
+	past := func() bool { return gapStateOf(i, active(), anchor()) == gapPast }
+	row.Role(ui.RoleImage).Label(gapLabel()).AccessHidden(past).
+		Draw(p.gapDraw(sh.songID, sh.gaps[i], dotsFor(look.size), look.padX, rtl(sh.lyr.Lines[i].Text), reduced, gapTone(), theme.C("amber-ink"), func() bool { return !past() }))
+	ui.Effect(func() { past(); row.Repaint() })
 }
 
 // lyricsPrefsView is the Translation and Pronunciation choices.
@@ -577,111 +787,119 @@ type lyricsPrefsView = lyricsync.Prefs
 // lineIn is what a line's build needs.
 type lineIn struct {
 	sheetIn
-	state    lineState
-	prefs    lyricsPrefsView
-	together bool
-	textW    float32
-	reduced  bool
-	tabbable bool
+	prefs          lyricsPrefsView
+	together       bool
+	textW          func() float32
+	reduced        bool
+	active, anchor func() int
 }
 
 // lyricLine is one line: the main vocal, then the background vocals,
 // the romanisation and the translation, each on its own line. A synced line
 // in Now Playing is a button that seeks to it.
-func (p *player) lyricLine(c *ui.Context, sh *lyricsSheet, ln *services.LyricLine, i int, in lineIn) {
+func (p *player) lyricLine(sh *lyricsSheet, ln *services.LyricLine, i int, in lineIn) {
 	look := in.look
 	voice := sh.voices[i]
 	other := voice == lyricsync.VoiceTwo
 	shown := lyricsync.Shown(ln, in.prefs)
-	tone := lineTone(in.state, len(ln.Words) > 0)
 	sub := theme.C("ink-muted")
 	clickable := in.clickable && sh.synced
+	wordTimed := len(ln.Words) > 0
+	state := func() lineState {
+		if !sh.synced {
+			return stPlain
+		}
+		a, an := in.active(), in.anchor()
+		switch {
+		case i == a:
+			return stActive
+		case i < max(a, an):
+			return stPast
+		}
+		return stFuture
+	}
+	tone := func() style.Color { return lineTone(state(), wordTimed) }
 
-	row := ui.Column(c.Key("line:"+strconv.Itoa(i))).FillWidth().Padding(look.padY, look.padX).Bind(&sh.lines[i])
-	sh.glide(row, i, in.reduced)
-	startPad := look.padX
+	row := ui.Column().Key("line:"+strconv.Itoa(i)).Style(style.Width(style.Fill), style.Padding(look.padY, look.padX))
+	sh.lines[i] = row
+	sh.lineY(row, i, false)
 	if other {
-		startPad += look.indent
-		row.PaddingStart(startPad)
+		row.Style(style.PaddingStart(look.padX + look.indent))
 	}
 	if clickable {
-		row.Role(ui.RoleButton).Label(ln.Text).Lang(sh.lyr.Language).Cursor(ui.CursorPointer).Radius(theme.Current().Radius["md"])
-		if in.state == stActive {
-			row.Current(ui.CurrentItem)
-		}
-		if in.tabbable {
-			row.Focusable()
-		}
-		if row.Hovered() {
-			row.Background(theme.C("ink").Alpha(0.05))
-		}
-		if row.Focused() {
-			sh.focused = i
-			if sh.want == i {
-				sh.want = -1
+		row.Role(ui.RoleButton).Label(ln.Text).Lang(sh.lyr.Language).
+			Style(style.Cursor(style.CursorPointer), style.Radius(theme.Current().Radius["md"]), style.Hover(style.Background(theme.C("ink").Alpha(0.05))))
+		ui.Watch(func() bool { return sh.tab.Is(i) }, func(stop, _ bool) { row.TabStop(stop) })
+		ui.Watch(func() bool { return state() == stActive }, func(on, _ bool) {
+			if on {
+				row.Current(ui.CurrentItem)
+			} else {
+				row.Current(ui.CurrentNone)
 			}
-		}
-		p.lineKeys(c, sh, row, i, ln)
+		})
+		row.OnFocus(func(on bool) {
+			if on {
+				sh.focused = i
+				sh.focusAt.Set(i)
+			}
+		})
+		row.OnKey(func(k ui.KeyEvent) bool {
+			last := len(sh.lines) - 1
+			var to int
+			switch {
+			case k.Mods != 0:
+				return false
+			case k.Key == ui.KeyDown:
+				to = min(i+1, last)
+			case k.Key == ui.KeyUp:
+				to = max(i-1, 0)
+			case k.Key == ui.KeyHome:
+				to = 0
+			case k.Key == ui.KeyEnd:
+				to = last
+			default:
+				return false
+			}
+			sh.hold()
+			sh.lines[to].Focus()
+			return true
+		})
+		row.OnShortcut(0, ui.KeyEnter, func() { p.seekLine(ln) })
+		row.OnShortcut(0, ui.KeySpace, func() { p.seekLine(ln) })
+		row.OnClick(func() {
+			sh.userAt = time.Time{}
+			p.seekLine(ln)
+		})
 	}
 
-	width := in.textW
+	indent := float32(0)
 	if other {
-		width -= look.indent
+		indent = look.indent
 	}
+	width := func() float32 { return in.textW() - indent }
 	row.Children(func() {
 		if in.together {
-			lineText(c.Key("together"), i18n.T("Together"), look.togetherSize, look.togetherSize*1.3, 500, theme.C("ink-muted")).Margin(0, 0, 2, 0)
+			lineText(i18n.T("Together"), look.togetherSize, look.togetherSize*1.3, 500, theme.C("ink-muted")).Style(style.Margin(0, 0, 2, 0))
 		}
-		p.lyricPart(c.Key("lead"), sh, i, 0, shown.Lead, tone, look, width, other, in.reduced, false)
+		p.lyricPart(sh, i, 0, shown.Lead, tone, look, width, other, in.reduced, false, state)
 		if shown.Background.Text != "" || len(shown.Background.Words) > 0 {
-			p.lyricPart(c.Key("bg"), sh, i, 1, shown.Background, sub, look, width, other, in.reduced, true)
+			p.lyricPart(sh, i, 1, shown.Background, func() style.Color { return sub }, look, width, other, in.reduced, true, state)
 		}
 		if shown.Pronunciation != nil {
-			p.lyricPart(c.Key("pron"), sh, i, 2, *shown.Pronunciation, sub, look, width, other, in.reduced, false)
+			p.lyricPart(sh, i, 2, *shown.Pronunciation, func() style.Color { return sub }, look, width, other, in.reduced, false, state)
 		}
 		if shown.Translation != "" {
-			t := lineText(c.Key("tr"), shown.Translation, look.subSize, look.subLineH, 400, sub).Margin(look.subGap, 0, 0, 0).Lang(sh.lyr.TranslationLanguage)
+			t := lineText(shown.Translation, look.subSize, look.subLineH, 400, sub).Style(style.Margin(look.subGap, 0, 0, 0)).Lang(sh.lyr.TranslationLanguage)
 			if other {
-				t.Italic()
+				t.Style(style.Italic(true))
 			}
 		}
 	})
-	if clickable && row.Clicked() {
-		sh.userAt = time.Time{}
-		p.seekLine(ln)
-	}
-}
-
-// lineKeys moves the focus between synced lines: one Tab stop, the arrows
-// inside; Home and End go to the ends. Enter and Space seek.
-func (p *player) lineKeys(c *ui.Context, sh *lyricsSheet, row ui.Element, i int, ln *services.LyricLine) {
-	if !row.Focused() {
-		return
-	}
-	last := len(sh.lines) - 1
-	to := -1
-	switch {
-	case row.Shortcut(0, ui.KeyDown):
-		to = min(i+1, last)
-	case row.Shortcut(0, ui.KeyUp):
-		to = max(i-1, 0)
-	case row.Shortcut(0, ui.KeyHome):
-		to = 0
-	case row.Shortcut(0, ui.KeyEnd):
-		to = last
-	case row.Shortcut(0, ui.KeyEnter), row.Shortcut(0, ui.KeySpace):
-		p.seekLine(ln)
-	}
-	if to >= 0 {
-		sh.userScrolled(p.now())
-		sh.want, sh.focused = to, to
-		sh.lines[to].Focus(c)
-	}
 }
 
 // lyricPart is one text of a line: word-timed texts are a sweep painted from
 // the clock; others plain text.
-func (p *player) lyricPart(c *ui.Context, sh *lyricsSheet, i int, part uint8, t lyricsync.Text, base ui.Color, look lyricLook, width float32, italic, reduced, bg bool) {
+func (p *player) lyricPart(sh *lyricsSheet, i int, part uint8, t lyricsync.Text, base func() style.Color, look lyricLook, width func() float32, italic, reduced, bg bool, state func() lineState) {
 	size, lineH, weight := look.size, look.lineH, look.weight
 	margin := float32(0)
 	if part != 0 {
@@ -690,18 +908,24 @@ func (p *player) lyricPart(c *ui.Context, sh *lyricsSheet, i int, part uint8, t 
 			weight = 600
 		}
 	}
-	w := float32(math.Floor(float64(width/sweepStep))) * sweepStep
-	if len(t.Words) == 0 || !sh.wordTimed || w <= 0 {
-		e := lineText(c, t.Text, size, lineH, weight, base).Margin(margin, 0, 0, 0).Lang(sh.partLang(part))
+	if len(t.Words) == 0 || !sh.wordTimed {
+		e := lineText(t.Text, size, lineH, weight, base).Style(style.Margin(margin, 0, 0, 0)).Lang(sh.partLang(part))
 		if italic {
-			e.Italic()
+			e.Style(style.Italic(true))
 		}
 		return
 	}
 	key := sweepKey{line: i, part: part, italic: italic, whole: reduced}
-	sw := sh.sweep(key, t.Words, look, bg, w)
-	ui.Box(c).FillWidth().Height(sw.Height()).Margin(margin, 0, 0, 0).Role(ui.RoleText).Label(t.Text).Lang(sh.partLang(part)).
-		Draw(p.sweepDraw(sw, sh.songID, sh.spans, i, t, base, theme.C("amber-ink"), reduced))
+	step := func(w float32) float32 { return float32(math.Floor(float64(w/sweepStep))) * sweepStep }
+	box := ui.Box().Style(style.Width(style.Fill), style.Margin(margin, 0, 0, 0), style.Height(func() float32 {
+		if w := step(width()); w > 0 {
+			return sh.sweep(key, t.Words, look, bg, w).Height()
+		}
+		return lineH
+	})).Role(ui.RoleText).Label(t.Text).Lang(sh.partLang(part))
+	draw := p.sweepDraw(sh, key, i, t, look, bg, base, theme.C("amber-ink"), reduced, step)
+	box.Draw(draw)
+	ui.Effect(func() { state(); box.Repaint() })
 }
 
 // sweepDraw paints a word-timed text of line i from the clock: each word
@@ -712,33 +936,38 @@ func (p *player) lyricPart(c *ui.Context, sh *lyricsSheet, i int, part uint8, t 
 // the first it sleeps until the next change: a word beginning or ending, the
 // line ending or the voice resting. Under reduced motion, or while nothing
 // plays, it asks for nothing, and nothing lifts.
-func (p *player) sweepDraw(sw *kit.SweepText, songID string, spans []lyricsync.Span, i int, t lyricsync.Text, base, fill ui.Color, reduced bool) func(*ui.Painter, ui.Rect) {
+func (p *player) sweepDraw(sh *lyricsSheet, key sweepKey, i int, t lyricsync.Text, look lyricLook, bg bool, base func() style.Color, fill style.Color, reduced bool, step func(float32) float32) func(*ui.Painter, ui.Rect) {
 	right := rtl(t.Text)
 	return func(pt *ui.Painter, r ui.Rect) {
-		ms := lyricsync.WordClock(p.env.Play.Position().Milliseconds(), lyricsync.Session().Get(songID))
+		w := step(r.W)
+		if w <= 0 {
+			return
+		}
+		sw := sh.sweep(key, t.Words, look, bg, w)
+		ms := lyricsync.WordClock(p.positionNow().Milliseconds(), lyricsync.Session().Get(sh.songID))
 		var f float32
-		if lyricsync.IsSinging(spans, ms, i) {
+		if lyricsync.IsSinging(sh.spans, ms, i) {
 			f = 1
 		}
 		x := r.X
 		if right {
 			x = r.X + r.W - sw.Width()
 		}
-		moving := sw.Paint(pt, x, r.Y, base, fill, kit.SweepClock{T: lyricsync.Dur(ms), Sung: f, Still: reduced}, right)
-		if reduced || p.env.Play.State().State != "playing" {
+		moving := sw.Paint(pt, x, r.Y, ui.Untrack(base), fill, kit.SweepClock{T: lyricsync.Dur(ms), Sung: f, Still: reduced}, right)
+		if !p.playingNow() {
 			return
 		}
 		if moving {
 			kit.AnimationFrames(pt)
-		} else if next := nextSweepEdge(spans, i, t.Words, ms); next != lyricsync.Never {
-			pt.After(lyricsync.Dur(next - ms + 1))
+		} else if next := nextSweepEdge(sh.spans, i, t.Words, ms); next != lyricsync.Never {
+			pt.RepaintAfter(lyricsync.Dur(next - ms + 1))
 		}
 	}
 }
 
 // lyricsFooter is the credits under the lines: "Written by" and
 // "Lyrics from", in the sheet.
-func (p *player) lyricsFooter(c *ui.Context, sh *lyricsSheet) {
+func (p *player) lyricsFooter(sh *lyricsSheet) {
 	l := sh.lyr
 	writers := ""
 	for i, w := range l.Songwriters {
@@ -749,18 +978,15 @@ func (p *player) lyricsFooter(c *ui.Context, sh *lyricsSheet) {
 	}
 	source := lyricsSourceName(l.Provider)
 	muted := theme.C("ink-muted")
-	sub := theme.Current().Type["sub"]
 	if writers != "" {
-		ui.Text(c.Key("writers"), i18n.T("Written by {writers}", "writers", writers)).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-			TextColor(muted).Padding(0, 12).Margin(40, 0, 0, 0)
+		ui.Text(i18n.T("Written by {writers}", "writers", writers)).Key("writers").Style(theme.Type("sub"), style.TextColor(muted), style.Padding(0, 12), style.Margin(40, 0, 0, 0))
 	}
 	if source != "" {
 		top := float32(40)
 		if writers != "" {
 			top = 4
 		}
-		ui.Text(c.Key("source"), i18n.T("Lyrics from {source}", "source", source)).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-			TextColor(muted).Padding(0, 12).Margin(top, 0, 0, 0)
+		ui.Text(i18n.T("Lyrics from {source}", "source", source)).Key("source").Style(theme.Type("sub"), style.TextColor(muted), style.Padding(0, 12), style.Margin(top, 0, 0, 0))
 	}
 }
 

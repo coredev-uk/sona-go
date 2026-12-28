@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -53,11 +54,19 @@ func TestSaveLoad(t *testing.T) {
 	SetLocation(func() string { return loc })
 	open := true
 	Flag("queue.open", &open)
-	tt := ui.NewTester(func(c *ui.Context) {
-		pos := ui.ScrollState{Y: 640}
-		Scroll(c, &pos)
+	pos := ui.NewScrollState()
+	pos.ScrollTo(0, 640)
+	tt := ui.NewTester(func() {
+		Scroll(pos)
+		ui.ScrollView().TrackScroll(pos).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(50), s.Height(2000))
+		})
 	}, 100, 100)
 	tt.Frame()
+	tt.Frame()
+	if pos.Y() != 640 {
+		t.Fatalf("the page scrolled to %v, want 640", pos.Y())
+	}
 
 	Save(loc, &Window{X: 10, Y: 20, Width: 1000, Height: 700, Maximised: true})
 	st, ok := Load()
@@ -99,31 +108,32 @@ func TestScrollWaitsForContent(t *testing.T) {
 	isolate(t)
 	loc := "/library/albums"
 	SetLocation(func() string { return loc })
-	var pos ui.ScrollState
-	height := float32(200) // the content's height: short until the data is in
-	tt := ui.NewTester(func(c *ui.Context) {
-		Scroll(c, &pos)
-		ui.Scroll(c).TrackScroll(&pos).Fill().Children(func() {
-			ui.Box(c).Width(50).Height(height)
+	pos := ui.NewScrollState()
+	height := ui.NewSignal(float32(200)) // the content's height: short until the data is in
+	Restore(State{Scroll: map[string]float32{loc: 500}})
+	tt := ui.NewTester(func() {
+		Scroll(pos)
+		ui.ScrollView().TrackScroll(pos).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(50), s.Height(height))
 		})
 	}, 100, 100)
-
-	Restore(State{Scroll: map[string]float32{loc: 500}})
 	tt.Frame()
-	if pos.Y >= 500 {
-		t.Fatalf("content too short to scroll to 500, at %v", pos.Y)
+	if pos.Y() >= 500 {
+		t.Fatalf("content too short to scroll to 500, at %v", pos.Y())
 	}
-	height = 2000
+	height.Set(2000)
 	tt.Frame()
 	tt.Frame()
-	if pos.Y != 500 {
-		t.Fatalf("offset %v, want 500", pos.Y)
+	tt.Frame()
+	if pos.Y() != 500 {
+		t.Fatalf("offset %v, want 500", pos.Y())
 	}
 	// Landed: the user's own scrolling is not overridden.
-	pos.Y = 300
+	pos.ScrollTo(0, 300)
 	tt.Frame()
-	if pos.Y != 300 {
-		t.Fatalf("offset %v, want the user's 300", pos.Y)
+	tt.Frame()
+	if pos.Y() != 300 {
+		t.Fatalf("offset %v, want the user's 300", pos.Y())
 	}
 }
 
@@ -148,14 +158,14 @@ func TestScrollSettlesAtTheEnd(t *testing.T) {
 	isolate(t)
 	loc := "/short"
 	SetLocation(func() string { return loc })
-	var pos ui.ScrollState
-	tt := ui.NewTester(func(c *ui.Context) {
-		Scroll(c, &pos)
-		ui.Scroll(c).TrackScroll(&pos).Fill().Children(func() {
-			ui.Box(c).Width(50).Height(180)
+	pos := ui.NewScrollState()
+	Restore(State{Scroll: map[string]float32{loc: 5000}})
+	tt := ui.NewTester(func() {
+		Scroll(pos)
+		ui.ScrollView().TrackScroll(pos).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(50), s.Height(180))
 		})
 	}, 100, 100)
-	Restore(State{Scroll: map[string]float32{loc: 5000}})
 	for range settleFrames + 5 {
 		tt.Frame()
 	}

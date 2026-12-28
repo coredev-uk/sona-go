@@ -18,22 +18,27 @@ func station(id, name, provider string) services.Station {
 }
 
 // stationApp is a station list on a page 600 wide: two columns.
-func stationApp(t *testing.T, stations []services.Station, current string, onAir *services.OnAir) (*itemsApp, *ui.Tester, *[]string) {
+func stationApp(t *testing.T, stations []services.Station, current string, onAir *services.OnAir, tweak ...func(*ItemsCtx)) (*itemsApp, *ui.Tester, *[]string) {
 	t.Helper()
 	var played []string
 	st := &StationListState{}
-	a, tt := newItemsApp(t, 600, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		StationList(c, st, stations, ctx, StationListOpts{
+	a, tt := newItemsApp(t, 600, 400, nil, func(ctx ItemsCtx) {
+		StationList(st, stations, ctx, StationListOpts{
 			Label:  "Local Broadcasters",
 			OnPlay: func(s services.Station) { played = append(played, s.ID) },
 		})
-	})
-	a.tweak = func(ctx *ItemsCtx) {
+	}, func(ctx *ItemsCtx) {
 		if current != "" {
-			ctx.Current = &services.QueueItem{ID: current}
+			ctx.Current = queueCurrent(&services.QueueItem{ID: current})
 		}
-		ctx.Playing, ctx.OnAir = true, onAir
-	}
+		ctx.Playing = is(true)
+		if onAir != nil {
+			ctx.OnAir = func() *services.OnAir { return onAir }
+		}
+		for _, f := range tweak {
+			f(ctx)
+		}
+	})
 	a.load(t, tt, 0)
 	return a, tt, &played
 }
@@ -129,11 +134,7 @@ func TestStationListMarksThePlayingStationPausesItFromItsNameAndShowsWhatIsOnAir
 }
 
 func TestStationListPausedStationIsNamedPlayAndStillToggles(t *testing.T) {
-	a, tt, _ := stationApp(t, []services.Station{capital}, capital.ID, nil)
-	a.tweak = func(ctx *ItemsCtx) {
-		ctx.Current = &services.QueueItem{ID: capital.ID}
-		ctx.Playing = false
-	}
+	a, tt, _ := stationApp(t, []services.Station{capital}, capital.ID, nil, func(ctx *ItemsCtx) { ctx.Playing = is(false) })
 	tt.Frame()
 	if err := tt.Click("Capital Play"); err != nil {
 		t.Fatal(err)
@@ -178,9 +179,9 @@ func TestStationListUnplayableStationsReasonShowsAsTheTitle(t *testing.T) {
 		if s.HasPage {
 			// The page's play button carries the reason; the link does not.
 			btn, _ := tt.Find("Play " + s.Name)
-			tt.Move(btn.X+btn.W/2, btn.Y+btn.H/2)
+			tt.MoveTo(pt(btn.X+btn.W/2, btn.Y+btn.H/2))
 		} else {
-			tt.Move(name.X+name.W/2, name.Y+name.H/2)
+			tt.MoveTo(pt(name.X+name.W/2, name.Y+name.H/2))
 		}
 		tt.Advance(2 * time.Second)
 		if !tt.HasText(reason) {
@@ -190,7 +191,7 @@ func TestStationListUnplayableStationsReasonShowsAsTheTitle(t *testing.T) {
 	// A playable station has none.
 	_, tt, _ := stationApp(t, []services.Station{capital}, "", nil)
 	name, _ := tt.Find("Capital")
-	tt.Move(name.X+name.W/2, name.Y+name.H/2)
+	tt.MoveTo(pt(name.X+name.W/2, name.Y+name.H/2))
 	tt.Advance(2 * time.Second)
 	if tt.HasText(reason) {
 		t.Error("a playable station shows a reason")

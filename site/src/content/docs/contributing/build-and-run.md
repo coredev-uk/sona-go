@@ -42,7 +42,7 @@ This writes `bin/sona`: no inspector, MyGo in production mode. A build that sets
   - A development build always has it.
   - A release build has it while **Settings → Diagnostics → Developer tools** is on (off by default), so add-on developers can use it on an installed Sona ([Add-on Reference](/reference/addons/#developing-an-add-on)).
 - `go tool mygo vet internal/ui` finds build values kept past their frame, the usual cause of a view that updates one frame late.
-- MyGo loads GTK3 and the GL libraries by soname. Inside devenv `LD_LIBRARY_PATH` carries them; elsewhere install GTK 3, Pango, libepoxy and a GL driver.
+- MyGo loads GTK 4 (4.14 or later), the Vulkan loader and the GL libraries by soname. Inside devenv `LD_LIBRARY_PATH` carries them; elsewhere install GTK 4.14 or later, Pango, the Vulkan loader, libepoxy and a GPU driver (without a Vulkan device MyGo draws on the CPU).
 - UI behaviour is tested without a window by `ui.Tester` ([Test Your Change](/contributing/test/#test-ui-behaviour)).
 
 ## Play without an account

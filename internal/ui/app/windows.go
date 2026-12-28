@@ -60,8 +60,7 @@ type Windows struct {
 	dev bool
 	// tray: Sona's tray icon is up (HasTray); set once, before the window.
 	tray atomic.Bool
-	// quitting: a quit started (ours, Cmd+Q, the menu's): windows close for
-	// real from here on.
+	// quitting: Sona asked to quit (Quit); a second ask is the same quit.
 	quitting atomic.Bool
 	// run runs fn on the main thread and waits (mygo.RunOnMain; the tests
 	// run it in place).
@@ -103,7 +102,6 @@ func (w *Windows) attach(win *mygo.Window, mem *windowMemory, hooks windowHooks)
 	win.OnFocus(func() { w.focusChanged(true) })
 	win.OnBlur(func() { w.focusChanged(false) })
 	win.OnClose(func(e *mygo.CloseEvent) { w.closeEvent(win, e) })
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.quitting.Store(true) })
 	// The Dock icon (macOS) or the launcher with no window shown: the main
 	// window comes back.
 	mygo.App.OnActivate(func(visible bool) {
@@ -120,10 +118,11 @@ func (w *Windows) bind(win native, mem *windowMemory, hooks windowHooks) {
 	w.mu.Unlock()
 }
 
-// closeEvent is a window's close request: let it close while quitting, else
-// keep the window and do what closing it means.
+// closeEvent is a window's close request: let it close when the app quits
+// (CloseEvent.Quitting: Quit, Cmd+Q, the app menu's, SIGTERM, the session
+// ending), else keep the window and do what closing it means.
 func (w *Windows) closeEvent(win native, e *mygo.CloseEvent) {
-	if w.quitting.Load() {
+	if e.Quitting {
 		return
 	}
 	e.PreventDefault()

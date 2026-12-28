@@ -7,6 +7,7 @@ import (
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
 // ItemsCtx is the context the shared item components (kit.ItemShelf,
@@ -14,7 +15,8 @@ import (
 // Env (v0.2.0's router, browser, play registry and now-playing context): the
 // router, the browser for web-only items, the item-play registry, the
 // account's explicit-content restriction, artwork, motion and what plays.
-// Build it each frame, on the main thread; menus is the page's item menu (nil:
+// Build it where the page is made, on the main thread; what plays is followed
+// (its funcs read the playback mirror). menus is the page's item menu (nil:
 // none).
 func (e *Env) ItemsCtx(menus *kit.ActionMenus) kit.ItemsCtx {
 	ctx := kit.ItemsCtx{
@@ -52,10 +54,13 @@ func (e *Env) ItemsCtx(menus *kit.ActionMenus) kit.ItemsCtx {
 		}
 	}
 	if e.Play != nil {
-		st := e.Play.State()
-		ctx.Current = st.Current
-		ctx.Playing = st.State == "playing" || st.State == "loading"
-		ctx.OnAir = st.OnAir
+		play := e.Play
+		ctx.Current = func() *services.QueueItem { return play.State().Current }
+		ctx.Playing = func() bool {
+			st := play.State().State
+			return st == store.StatePlaying || st == store.StateLoading
+		}
+		ctx.OnAir = func() *services.OnAir { return play.State().OnAir }
 	}
 	return ctx
 }

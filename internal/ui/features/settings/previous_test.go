@@ -127,12 +127,12 @@ func TestAFailedRestoreSaysWhyAndCanBeTriedAgain(t *testing.T) {
 	if g.tt.HasText("Restoring…") {
 		t.Error("the row stays busy")
 	}
-	g.prev.mu.Lock()
-	asked := g.prev.asked
-	g.prev.mu.Unlock()
-	if asked < 2 {
-		t.Errorf("the kept version was asked %d times: not read again after the failure", asked)
-	}
+	// The read is on its own goroutine, so it may come after the reason shows.
+	g.tt.Until("the kept version read again after the failure", func() bool {
+		g.prev.mu.Lock()
+		defer g.prev.mu.Unlock()
+		return g.prev.asked >= 2
+	})
 
 	// Pressing Restore… again clears the reason and tries again.
 	g.prev.set(func(p *diagPrevious) { p.err = nil })

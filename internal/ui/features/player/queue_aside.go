@@ -1,6 +1,7 @@
 package player
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -15,43 +16,47 @@ import (
 // nothing while the queue is closed or Now Playing covers the page. Escape
 // anywhere in it closes it, back on the bar's queue toggle. The whole panel
 // is the queue's drop target.
-func (p *player) queueAside(c *ui.Context) {
-	if !p.ui.queueOpen || p.ui.overlay != overlayNone {
-		if p.queue.menu.IsOpen() {
-			p.queue.menu.Close()
-		}
-		p.queue.over = false
-		if p.queue.hadFocus && !p.ui.queueOpen {
-			// Closed (Close, or the toggle's keys) with the focus inside: it goes
-			// back to the bar's Queue button (v0.2.0's useReturnFocus).
-			p.queue.toggle.Focus(c)
-		}
-		p.queue.hadFocus = false
-		return
+func (p *player) queueAside() {
+	shown := func() bool { return p.ui.queueOpen.Get() && p.ui.overlay.Get() == overlayNone }
+	ui.Show(shown, func() { p.queuePanel() })
+}
+
+// closeQueue closes the panel beside the page; the focus goes back to the
+// bar's Queue button when it was inside.
+func (p *player) closeQueue() {
+	back := p.queue.focusIn != nil && p.queue.focusIn()
+	p.ui.queueOpen.Set(false)
+	if back {
+		p.queue.toggle.Focus()
 	}
-	aside := ui.Row(c.Key("queue-aside")).Width(320).FillHeight().Shrink(0).Background(theme.C("ground")).
+}
+
+// queuePanel is the panel, made while it shows.
+func (p *player) queuePanel() {
+	aside := ui.Row().Key("queue-aside").Style(s.Width(320), s.Height(s.Fill), s.NoShrink(true), s.Background(theme.C("ground"))).
 		// A group, not a region: Orca reads a group's text on entry ("Queue
 		// 2 songs after this one") and nothing on entering a region.
 		Role(ui.RoleGroup).Label(i18n.T("Queue"))
-	p.queue.over = kit.DropOn(aside, queueDropID, p.queueTarget(c, &p.queue.lists[0]))
+	p.queue.over = kit.DropOn(aside, queueDropID, p.queueTarget(p.queue.lists[0]))
+	p.queue.focusIn = aside.FocusWithin
+	ui.OnCleanup(func() {
+		p.queue.focusIn, p.queue.over = nil, nil
+		if p.queue.menu.IsOpen() {
+			p.queue.menu.Close()
+		}
+	})
 	aside.Children(func() {
-		ui.Box(c.Key("edge")).Width(1).FillHeight().Shrink(0).Background(theme.C("line"))
-		ui.Column(c.Key("panel")).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
-			ui.Row(c.Key("header")).Height(48).FillWidth().Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Padding(0, 8, 0, 16).Children(func() {
-				label(c.Key("title"), i18n.T("Queue"), "heading").TextColor(theme.C("ink")).Role(ui.RoleHeading).Level(2)
-				ui.Row(c.Key("actions")).Gap(4).AlignItems(ui.Center).Children(func() {
-					p.queueTools(c)
-					if kit.IconButton(c.Key("close"), "x", i18n.T("Close queue"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
-						p.ui.queueOpen = false
-					}
+		ui.Box().Key("edge").Style(s.Width(1), s.Height(s.Fill), s.NoShrink(true), s.Background(theme.C("line")))
+		ui.Column().Key("panel").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			ui.Row().Key("header").Style(s.Height(48), s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(0, 8, 0, 16)).Children(func() {
+				label(i18n.T("Queue"), "heading").Key("heading").Style(s.TextColor(theme.C("ink"))).Role(ui.RoleHeading).Level(2)
+				ui.Row().Key("actions").Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					p.queueTools()
+					kit.IconButton("x", i18n.T("Close queue"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Key("close").OnClick(p.closeQueue)
 				})
 			})
-			p.queueList(c, false)
+			p.queueList(false)
 		})
 	})
-	p.queue.hadFocus = aside.FocusWithin()
-	if aside.Shortcut(0, ui.KeyEscape) {
-		p.ui.queueOpen = false
-		p.queue.toggle.Focus(c)
-	}
+	aside.OnShortcut(0, ui.KeyEscape, p.closeQueue)
 }

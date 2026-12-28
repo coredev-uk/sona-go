@@ -54,8 +54,9 @@ type fakeAPI struct {
 	// it did (nil: nothing changed).
 	remote func(id string) bool
 	// gate, when set, blocks Add/MoveTrack/RemoveTracks until it is closed
-	// (to keep an edit in flight).
-	gate chan struct{}
+	// (to keep an edit in flight); parked counts the calls blocked on it.
+	gate   chan struct{}
+	parked int
 	// changed, when set, runs after a move or a reorder changed the tree, as
 	// the service's PlaylistsChanged event would.
 	changed func()
@@ -92,10 +93,23 @@ func (f *fakeAPI) did(call string) bool { return slices.Contains(f.asked(), call
 func (f *fakeAPI) wait() {
 	f.mu.Lock()
 	g := f.gate
+	if g != nil {
+		f.parked++
+	}
 	f.mu.Unlock()
 	if g != nil {
 		<-g
+		f.mu.Lock()
+		f.parked--
+		f.mu.Unlock()
 	}
+}
+
+// waiting is how many calls are blocked on the gate.
+func (f *fakeAPI) waiting() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.parked
 }
 
 // setGate sets gate while calls may be running.

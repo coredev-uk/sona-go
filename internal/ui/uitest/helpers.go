@@ -4,6 +4,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -106,3 +108,6 @@ func (tt *Session) Hover(name string) {
 	tt.Move(n.X+n.W/2, n.Y+n.H/2)
 	tt.Advance(time.Second)
 }
+
+// Move is MoveTo for a point given as x and y.
+func (tt *Session) Move(x, y float32) { tt.MoveTo(ui.Point{X: x, Y: y}) }

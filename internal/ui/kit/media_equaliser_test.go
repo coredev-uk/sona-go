@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -89,13 +90,21 @@ func TestEqBarsHaveTheirOwnPeriods(t *testing.T) {
 type mediaEqApp struct {
 	playing bool
 	p       *MotionPolicy
+	sig     *ui.Signal[bool] // playing, which the bars follow
 }
 
-func (a *mediaEqApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Box(c).Padding(10).Children(func() {
-		EqualiserBars(c.Key("eq"), a.playing, a.p)
+func (a *mediaEqApp) view() {
+	theme.Apply()
+	a.sig = ui.NewSignal(a.playing)
+	ui.Box().Style(style.Padding(10)).Children(func() {
+		EqualiserBars(a.sig, a.p)
 	})
+}
+
+// setPlaying plays or pauses the track.
+func (a *mediaEqApp) setPlaying(on bool) {
+	a.playing = on
+	a.sig.Set(on)
 }
 
 // mediaBarHeights are the amber pixels in each bar's column, from the bottom.
@@ -179,7 +188,7 @@ func TestEqualiserBarsDropWhenPausedAndRiseWhenPlayed(t *testing.T) {
 	before := mediaBarCoverage(tt, 1)
 	const floor = eqFloor * eqHeight
 
-	a.playing = false
+	a.setPlaying(false)
 	tt.Frame()
 	prev := mediaBarCoverage(tt, 1)
 	for i := range prev {
@@ -188,7 +197,7 @@ func TestEqualiserBarsDropWhenPausedAndRiseWhenPlayed(t *testing.T) {
 		}
 	}
 	for at := time.Duration(0); at < eqSettle; at += time.Second / 60 {
-		tt.Advance(time.Second / 60)
+		frame60(tt)
 		cov := mediaBarCoverage(tt, 1)
 		for i := range cov {
 			if cov[i] > prev[i]+0.05 {
@@ -203,11 +212,11 @@ func TestEqualiserBarsDropWhenPausedAndRiseWhenPlayed(t *testing.T) {
 			t.Errorf("bar %d settled at %.1f pixels, want the %v DIP stub", i, h, floor)
 		}
 	}
-	if tt.FramePending() {
+	if framePending(tt) {
 		t.Error("dropped bars still ask for frames")
 	}
 
-	a.playing = true
+	a.setPlaying(true)
 	tt.Frame()
 	for i, h := range mediaBarCoverage(tt, 1) {
 		if math.Abs(h-floor) > 0.9 {
@@ -236,12 +245,16 @@ func TestEqualiserBarsMoveSmoothlyByPaintingThemselvesAlone(t *testing.T) {
 	// a pixel instead, so that every frame is a new picture, at 1x and at 2x.
 	for _, scale := range []float32{1, 2} {
 		t.Run(fmt.Sprintf("scale %v", scale), func(t *testing.T) {
+			// A GPU draws the window: the bars ask for 60 frames a second (a
+			// tester draws in memory, where they ask for 30).
+			_, stop := ProbeFrames(true)
+			t.Cleanup(stop)
 			a := &mediaEqApp{playing: true}
 			var n barsPaintedAlone
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
 				n.builds++
-				a.view(c)
-				ui.Box(c.Key("page")).Absolute().Left(0).Top(0).Size(1, 1).Draw(func(*ui.Painter, ui.Rect) { n.whole++ })
+				a.view()
+				ui.Box().Key("page").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(1), style.Height(1)).Draw(func(*ui.Painter, ui.Rect) { n.whole++ })
 			}, 60, 40)
 			tt.SetScale(scale)
 			tt.Frame()
@@ -257,7 +270,7 @@ func TestEqualiserBarsMoveSmoothlyByPaintingThemselvesAlone(t *testing.T) {
 			lowest, highest := prev, prev
 			var widest float64
 			for range frames {
-				tt.Advance(time.Second / 60)
+				frame60(tt)
 				if pix := tt.Image().Pix; !bytes.Equal(pix, prevPix) {
 					changes++
 					prevPix = append(prevPix[:0], pix...)
@@ -301,15 +314,15 @@ func TestEqualiserBarsCostNoFramesWhenPausedOrReduced(t *testing.T) {
 		theme.SetReducedMotion(reduced)
 		a := &mediaEqApp{playing: reduced} // reduced motion: playing, but still
 		var n barsPaintedAlone
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			n.builds++
-			a.view(c)
-			ui.Box(c.Key("page")).Absolute().Left(0).Top(0).Size(1, 1).Draw(func(*ui.Painter, ui.Rect) { n.whole++ })
+			a.view()
+			ui.Box().Key("page").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(1), style.Height(1)).Draw(func(*ui.Painter, ui.Rect) { n.whole++ })
 		}, 60, 40)
 		tt.Frame()
 		n = barsPaintedAlone{}
 		tt.Advance(2 * time.Second)
-		if n != (barsPaintedAlone{}) || tt.FramePending() {
+		if n != (barsPaintedAlone{}) || framePending(tt) {
 			t.Errorf("reduced=%v playing=%v: a still glyph drew frames: %+v", reduced, a.playing, n)
 		}
 	}
@@ -336,10 +349,12 @@ func TestEqualiserBarsStopWhenCoveredOrMotionIsReduced(t *testing.T) {
 		t.Fatal("the bars do not move while playing")
 	}
 	release := e.p.Cover()
+	e.mt.run(t, 0) // the policy wakes what follows it through its Poster
 	if moves() {
 		t.Error("the bars move under Now Playing")
 	}
 	release()
+	e.mt.run(t, 0)
 	if !moves() {
 		t.Error("the bars did not resume")
 	}

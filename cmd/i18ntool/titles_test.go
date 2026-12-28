@@ -24,11 +24,11 @@ func TestCheckTitlesFindsOnlyTitles(t *testing.T) {
 import "github.com/coredev-uk/sona-go/internal/ui/i18n"
 
 func view() {
-	kit.PageHeader(c, i18n.T("Recently added"), i18n.T("Songs you added lately"), nil)
-	kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("Made for You")}, nil)
-	kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("More for you")}, nil)
+	kit.PageHeader(i18n.T("Recently added"), i18n.T("Songs you added lately"), nil)
+	kit.Shelf(kit.ShelfOpts{Title: i18n.T("Made for You")}, nil)
+	kit.Shelf(kit.ShelfOpts{Title: i18n.T("More for you")}, nil)
 	_ = module.Route{Title: func(*ui.Route) string { return i18n.T("Top picks") }}
-	kit.Button(c, i18n.T("Add to library"), o)
+	kit.Button(i18n.T("Add to library"), o)
 	kit.Confirm(kit.ConfirmOptions{Title: i18n.T("Delete the folder?"), ConfirmLabel: i18n.T("Delete folder")}, nil)
 }
 `})

@@ -27,6 +27,8 @@ type Capabilities struct {
 	MotionArtwork bool `json:"motionArtwork"`
 	// FileChooser: the native file dialog (settings import and export).
 	FileChooser bool `json:"fileChooser"`
+	// Share: the system's share sheet (LibraryService.ShareLink).
+	Share bool `json:"share"`
 	// LinkHandler: Sona can say whether it is the default app for Apple
 	// Music links and make itself it (DesktopService.LinkHandler). It can
 	// still report unsupported there for a build that isn't installed.
@@ -37,9 +39,11 @@ type Capabilities struct {
 	// to run Sona.app. False everywhere else.
 	NeedsAppBundle bool `json:"needsAppBundle"`
 	// PlainNotifications: the track notification is the title and text and
-	// a click that opens Sona, with no artwork and no Next button (macOS,
-	// Windows).
+	// a click that opens Sona, with no artwork (macOS, Windows).
 	PlainNotifications bool `json:"plainNotifications"`
+	// NotificationButtons: a plain track notification has a Next button
+	// (macOS).
+	NotificationButtons bool `json:"notificationButtons"`
 	// CLI: `sona <command>` reaches the running instance, and a second
 	// launch hands its links to it.
 	CLI bool `json:"cli"`

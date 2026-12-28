@@ -109,7 +109,7 @@ func iaPlayers(r *rig) *iaRec {
 	for _, kind := range []string{services.ItemSong, services.ItemAlbum, services.ItemPlaylist, services.ItemStation} {
 		p.Register(kind, func(it services.Item) { rec.add(it.Kind + ":" + it.ID) })
 	}
-	p.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { rec.add("video:" + v.ID) })
+	p.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { rec.add("video:" + v.ID) })
 	p.Capabilities = capabilities(true)
 	return rec
 }
@@ -133,7 +133,8 @@ func (x *iaCtx) did() string {
 	if p := x.r.path(); p != x.start {
 		parts = append(parts, "nav "+p)
 	}
-	if at := x.r.d.front.at; at != 0 {
+	if sig := x.r.d.front.at; sig != nil && sig.Peek() != 0 {
+		at := sig.Peek()
 		parts = append(parts, fmt.Sprint("lead is card ", at))
 	}
 	for _, p := range x.rec.all() {
@@ -179,10 +180,10 @@ func (x *iaCtx) do(g gesture, label string, track bool) string {
 	}
 	switch g {
 	case gClick, gDouble:
-		tt.ClickAt(cx, cy)
+		tt.ClickAt(ui.Point{X: cx, Y: cy})
 		tt.Drain()
 		if g == gDouble {
-			tt.ClickAt(cx, cy)
+			tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
 			tt.Drain()
 		}
 	case gEnter, gShiftEnter, gSpace:
@@ -216,7 +217,7 @@ func (x *iaCtx) cue(label string) string {
 		return name == label || name == label+" Play" || name == label+" Pause" || name == label+" Opens in your browser" || strings.HasPrefix(name, label+", ")
 	}
 	for _, role := range []struct {
-		r    ui.Role
+		r    ui.AccessRole
 		name string
 	}{{ui.RoleLink, "link"}, {ui.RoleButton, "button"}, {ui.RoleGroup, "group"}, {ui.RoleListItem, "listitem"}, {ui.RoleRow, "row"}} {
 		for _, a := range x.r.tt.AccessAll() {
@@ -253,6 +254,8 @@ func surfaces() []surface {
 			rec := iaPlayers(r)
 			newPageWith(api, r.h.Clock.Now(), services.Section{ID: "s", Kind: services.SectionShelf, Title: "Shelf", Items: []services.Item{it, iaFiller(1)[0]}})
 			r.tt.Until("the shelf", r.tt.Shows(it.Name))
+			r.tt.Drain()
+			r.tt.Drain()
 			return &iaCtx{r: r, rec: rec, start: "/new"}
 		}},
 		{"room", false, func(t *testing.T, it services.Item) *iaCtx {
@@ -260,6 +263,8 @@ func surfaces() []surface {
 			r := newRig(t, "/room/1", withAPI(api), withSize(1132, 1253))
 			rec := iaPlayers(r)
 			r.tt.Until("the room", r.tt.Shows(it.Name))
+			r.tt.Drain()
+			r.tt.Drain()
 			return &iaCtx{r: r, rec: rec, start: "/room/1"}
 		}},
 		{"topSongs", true, func(t *testing.T, it services.Item) *iaCtx {
@@ -267,6 +272,8 @@ func surfaces() []surface {
 			r, _ := newCharts(t, "/charts", page)
 			rec := iaPlayers(r)
 			r.tt.Until("the chart", r.tt.Shows("Top Songs", "Song 0"))
+			r.tt.Drain()
+			r.tt.Drain()
 			return &iaCtx{r: r, rec: rec, start: "/charts"}
 		}},
 	}

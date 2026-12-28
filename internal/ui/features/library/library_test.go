@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -71,11 +72,11 @@ func newRig(t *testing.T, albums []fixture.Album, width, height int) *rig {
 	r.l.play = services.Service[services.PlaybackService](h.Core)
 	seedAuth(h)
 	r.l.init()
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+	r.tt = h.Tester(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(albumsPath) {
-					r.l.albumsPage(c, rt)
+					r.l.albumsPage(rt)
 				}
 			})
 		})

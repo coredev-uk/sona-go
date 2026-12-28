@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // Luminance is a colour's WCAG relative luminance, 0 (black) to 1 (white).
-func Luminance(c ui.Color) float64 {
+func Luminance(c s.Color) float64 {
 	lin := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.03928 {
@@ -20,7 +20,7 @@ func Luminance(c ui.Color) float64 {
 }
 
 // Contrast is the WCAG contrast ratio of two opaque colours, 1 to 21.
-func Contrast(a, b ui.Color) float64 {
+func Contrast(a, b s.Color) float64 {
 	la, lb := Luminance(a), Luminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -177,8 +177,8 @@ var spotRoles = [...]string{
 func Validate(tk *Tokens) []Problem {
 	mode := modeName(tk.Dark)
 	var out []Problem
-	col := func(name string) ui.Color { return tk.Color[name] }
-	opaque := func(c, under ui.Color) ui.Color {
+	col := func(name string) s.Color { return tk.Color[name] }
+	opaque := func(c, under s.Color) s.Color {
 		if c.A == 255 {
 			return c
 		}
@@ -206,17 +206,17 @@ func Validate(tk *Tokens) []Problem {
 	selectedRow := opaque(col("ink").Alpha(0.12), ground)
 	tones := make([]struct {
 		name string
-		c    ui.Color
+		c    s.Color
 	}, 0, len(rowTones)+1)
 	for _, name := range rowTones {
 		tones = append(tones, struct {
 			name string
-			c    ui.Color
+			c    s.Color
 		}{name, opaque(col(name), ground)})
 	}
 	tones = append(tones, struct {
 		name string
-		c    ui.Color
+		c    s.Color
 	}{"selected row", selectedRow})
 	for _, bg := range tones {
 		for _, fg := range textTokens {
@@ -268,7 +268,7 @@ func Validate(tk *Tokens) []Problem {
 			add(Problem{Kind: ProblemPlayRole, Token: r.role})
 		}
 	}
-	rgbOf := func(c ui.Color) [3]uint8 { return [3]uint8{c.R, c.G, c.B} }
+	rgbOf := func(c s.Color) [3]uint8 { return [3]uint8{c.R, c.G, c.B} }
 	for _, role := range spotRoles {
 		c, ok := tk.Color[role]
 		if !ok || c.A == 0 {

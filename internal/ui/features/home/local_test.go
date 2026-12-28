@@ -42,7 +42,7 @@ func TestRecentlyPlayedListsAppleSongsAndPlaysFromTheRow(t *testing.T) {
 	}
 	// Enter on a row plays the list from it, labelled "recently-played".
 	title, _ := r.tt.Find("Heard 2")
-	r.tt.ClickAt(title.X+title.W/6, title.Y+title.H/2) // on the title, not the artist or album links
+	r.tt.ClickAt(ui.Point{X: title.X + title.W/6, Y: title.Y + title.H/2}) // on the title, not the artist or album links
 	r.tt.Frame()
 	r.tt.Frame()
 	r.tt.Key(0, ui.KeyEnter)

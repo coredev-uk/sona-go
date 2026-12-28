@@ -2,9 +2,11 @@ package player
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -143,25 +145,52 @@ type stage struct {
 	// The last frame's picture, for the keys and the tests.
 	anchor, active int
 	cursor         int // plain lyrics: the line the reader is at
+	cursorSig      *ui.Signal[int]
 	cut            bool
 	colY           float32 // where the column was posed last (it was not before the first frame: anchor < 0)
 
+	// The chrome (the wash's drift, the strip's idle clock) belongs to the
+	// view, not to the song: it is made once as Full-Screen Lyrics opens.
+	*stageChrome
+
+	// in is what the cascade shows now (the lines' ranks and the climb), set
+	// as the sung line changes; rev counts the times the column was laid out
+	// from the start again.
+	in  *ui.Signal[stageIn]
+	rev *ui.Signal[int]
+	// prevShift is the climb the column had before the last change.
+	prevShift float32
+}
+
+// stageChrome is what Full-Screen Lyrics keeps across songs: the root, the
+// wash and the strip are made once as it opens, and only the lyrics are made
+// again for the next song. Main thread only.
+type stageChrome struct {
 	// The wash's drift: started, and when it began.
 	driftAt time.Time
 	drifted bool
 
 	// The chrome: the last time the pointer moved or a key was pressed (zero:
 	// not yet, so it starts hidden), where the pointer was (ptrSeen: it has
-	// been over the view), and whether the strip held the focus when it was
-	// built last.
-	wake         time.Time
-	ptrX, ptrY   float32
-	ptrSeen      bool
-	stripFocused bool
+	// been over the view), and idle: the strip has been left alone for
+	// idleAfter (it starts so).
+	wake       time.Time
+	ptrX, ptrY float32
+	ptrSeen    bool
+	idle       *ui.Signal[bool]
+	cancelIdle func()
+	// toolsW is the width of the strip's right controls (and the gap before
+	// them) as last laid out: the strip is made again each time it comes
+	// back, and keeps room for them from the first frame.
+	toolsW *ui.Signal[float32]
 }
 
-func newStage(songID string) *stage {
-	return &stage{songID: songID, anchor: -1, active: -1}
+func newStageChrome() *stageChrome {
+	return &stageChrome{idle: ui.NewSignal(true), toolsW: ui.NewSignal(float32(0))}
+}
+
+func newStage(songID string, chrome *stageChrome) *stage {
+	return &stage{songID: songID, stageChrome: chrome, anchor: -1, active: -1, rev: ui.NewSignal(0)}
 }
 
 // load derives what the stage needs from the lyrics, once per lyrics.
@@ -174,13 +203,6 @@ func (s *stage) load(l *services.Lyrics) {
 		s.duet = s.duet || v == lyricsync.VoiceTwo
 	}
 	s.fitted = false
-}
-
-// carry takes over the chrome's state from the stage of the song before, so
-// that a song change does not bring the strip back or start the drift again.
-func (s *stage) carry(from *stage) {
-	s.wake, s.ptrX, s.ptrY, s.ptrSeen = from.wake, from.ptrX, from.ptrY, from.ptrSeen
-	s.driftAt, s.drifted, s.stripFocused = from.driftAt, from.drifted, from.stripFocused
 }
 
 // fit shapes for g, the choices and the motion setting: anything shaped for
@@ -341,42 +363,26 @@ func (s *stage) reach(lo, hi int) (restarted bool) {
 // top is where line i's body stands in the column (reach has laid it out).
 func (s *stage) top(i int) float32 { return s.tops[i-s.origin] }
 
-// pose is where a line of rank stands: its stagePose, moved by the shift that
-// puts the sung line in the middle.
-func (in stageIn) pose(rank int) ui.Pose {
-	p := stagePose(rank)
-	p.Y = in.shift
-	return p
-}
-
-// anim is how a line of rank goes to a new pose: after the wait its rank has
-// in the cascade (none when lines jump).
-func (in stageIn) anim(rank int) ui.Animation { return cascadeAnim(rank, in.up, in.instant) }
-
-// stagePose is where a line stands by its rank (how many lines it is from
-// the one in the middle): the sung line whole, the others fainter by the
-// distance, the lines beyond the two shown each way gone. The ink says which
-// are past and which are coming; this only thins the far ones.
-//
-// A pose never carries a Scale, on purpose. The sung line paints its fill
-// through clips (kit.SweepText), and MyGo cuts a clip inside a scaled element
-// with a coverage mask that the CPU rasterises and uploads anew in every
-// frame the scale moves: 15 to 45 masks and 60 ms a frame at each line change
-// on a real GPU (#690), where a translation and a fade cost nothing. The
-// rank is told by the ink, the fade and the place; every line is one size.
-// TestTheGlideNeverScalesALine keeps it so.
-func stagePose(rank int) ui.Pose {
+// stageFade is how much a line of rank is faded: the sung line whole, the
+// others fainter by the distance, the lines beyond the two shown each way
+// gone. The ink says which are past and which are coming; this only thins the
+// far ones. A pose never carries a Scale, on purpose. The sung line paints
+// its fill through clips (kit.SweepText), and MyGo cuts a clip inside a scaled
+// element with a coverage mask that the CPU rasterises and uploads anew in
+// every frame the scale moves: 15 to 45 masks and 60 ms a frame at each line
+// change on a real GPU (#690), where a translation and a fade cost nothing.
+// The rank is told by the ink, the fade and the place; every line is one size.
+func stageFade(rank int) float32 {
 	r := min(abs(rank), stageReach)
-	var fade float32
 	switch {
 	case r >= stageReach:
-		fade = 1
+		return 1
 	case rank == -2:
-		fade = 0.45
+		return 0.45
 	case rank == 2:
-		fade = 0.3
+		return 0.3
 	}
-	return ui.Pose{Fade: fade}
+	return 0
 }
 
 func abs(v int) int {
@@ -400,11 +406,16 @@ type stageIn struct {
 	up      bool
 	instant bool
 
-	// lo is the first line built; lineRank and dotsRank are the rank (the
-	// places from the sung one) of each line built and of the dots before it.
-	lo                 int
+	// lo and hi are the first and the last line built; lineRank and dotsRank
+	// are the rank (the places from the sung one) of each line built and of
+	// the dots before it.
+	lo, hi             int
 	lineRank, dotsRank []int
 }
+
+// anim is how a line of rank goes to a new pose: after the wait its rank has
+// in the cascade (none when lines jump).
+func (in stageIn) anim(rank int) ui.Animation { return cascadeAnim(rank, in.up, in.instant) }
 
 // ranks are how many places from the sung one each line from lo to hi
 // stands, and each instrumental gap's dots. While a gap runs its dots are the
@@ -432,56 +443,37 @@ func (st *stage) ranks(anchor int, dotsSung bool, lo, hi int) (lines, dots []int
 	return lines, dots
 }
 
-// cascade builds the column: the sung line in the middle and the lines
-// around it, all in one size. The lines stand where they stand in the
-// column; each is posed to shift by what puts the sung line (or, in an
-// instrumental gap, its dots) in the middle, with its own rank's fade, and a
-// new pose glides there line by line (cascadeAnim): the sung line
-// first, the lines trailing it after a delay that grows with the
-// distance. The glide is a pose, frames that only paint; the view is built
-// once per line, not once per frame.
-func (p *player) cascade(c *ui.Context, st *stage, in stageIn) {
+// settle works out what the cascade shows for the sung line (anchor, active)
+// now: the lines laid out as far as it needs, the climb that puts the sung
+// line (or, in an instrumental gap, its dots) in the middle, and the ranks of
+// the lines. It reports whether the column was laid out from the start again
+// (so the lines' places are not those of before).
+func (st *stage) settle(g stageGeom, anchor, active int, reduced bool) (in stageIn, restarted bool) {
 	n := len(st.lyr.Lines)
-	lo, hi := max(in.anchor-stageBuild, 0), min(in.anchor+stageBuild, n-1)
-	restarted := st.reach(lo, hi)
-	cut := restarted || st.anchor < 0 || abs(in.anchor-st.anchor) > stageCut
+	lo, hi := max(anchor-stageBuild, 0), min(anchor+stageBuild, n-1)
+	restarted = st.reach(lo, hi)
+	cut := restarted || st.anchor < 0 || abs(anchor-st.anchor) > stageCut
 	first := st.anchor < 0
-	st.anchor, st.active, st.cut = in.anchor, in.active, cut
-	in.instant = in.reduced || cut
-	if in.instant {
-		// Lines jump into place: under reduced motion always, and after a
-		// seek that moves the column further than it climbs.
-		c.DisableAnimations()
-	}
-
+	st.anchor, st.active, st.cut = anchor, active, cut
+	in = stageIn{g: g, anchor: anchor, active: active, reduced: reduced, instant: reduced || cut, lo: lo, hi: hi}
 	// The middle of the sung line itself: what stands under it (background
 	// vocals, the translation) does not move it. In a gap it is the dots'.
-	b := st.block(in.anchor)
-	mid := st.top(in.anchor) + b.lead.Height()/2
-	dotsSung := b.dotsH > 0 && gapStateOf(in.anchor, in.active, in.anchor) == gapSung
+	b := st.block(anchor)
+	mid := st.top(anchor) + b.lead.Height()/2
+	dotsSung := b.dotsH > 0 && gapStateOf(anchor, active, anchor) == gapSung
 	if dotsSung {
-		mid = st.top(in.anchor) - b.above() + b.dotsH/2
+		mid = st.top(anchor) - b.above() + b.dotsH/2
 	}
-	in.lo = lo
-	in.lineRank, in.dotsRank = st.ranks(in.anchor, dotsSung, lo, hi)
-	in.shift = in.g.focus - mid
+	in.lineRank, in.dotsRank = st.ranks(anchor, dotsSung, lo, hi)
+	in.shift = g.focus - mid
 	// The column goes up when its shift falls: the sung line is lower in it.
 	in.up = first || in.shift <= st.colY
-	st.colY = in.shift
-
-	box := ui.Box(c.Key("cascade:" + st.songID)).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).
-		Role(ui.RoleGroup).Label(i18n.T("Lyrics"))
-	if !in.reduced {
-		m := theme.Current().Motion["backdrop"]
-		box.Transition(ui.ElementTransition{
-			Colors: true, Enter: &ui.Motion{Y: 48 * in.g.scale}, Exit: &ui.Motion{}, Duration: m.Duration, Ease: m.Ease,
-		})
+	st.prevShift = st.colY
+	if first {
+		st.prevShift = in.shift
 	}
-	box.Children(func() {
-		for i := lo; i <= hi; i++ {
-			p.stageLine(c, st, in, i)
-		}
-	})
+	st.colY = in.shift
+	return in, restarted
 }
 
 // lineState is where line i stands against the voice.
@@ -497,6 +489,106 @@ func (st *stage) lineState(i int, in stageIn) lineState {
 	return stFuture
 }
 
+// cascade builds the column: the sung line in the middle and the lines
+// around it, all in one size. The lines stand where they stand in the
+// column; each is posed to shift by what puts the sung line (or, in an
+// instrumental gap, its dots) in the middle, with its own rank's fade, and a
+// new pose glides there line by line (cascadeAnim): the sung line
+// first, the lines trailing it after a delay that grows with the
+// distance. The glide is a pose, frames that only paint; the line is made
+// once, not once per frame. sung follows the voice.
+func (p *player) cascade(st *stage, g stageGeom, sung *ui.Memo[sungNow], reduced bool) {
+	st.reduced = reduced
+	update := func(n sungNow) stageIn {
+		anchor := min(max(n.sheet.Anchor, 0), len(st.lyr.Lines)-1)
+		if !st.synced {
+			st.cursor = min(max(st.cursor, 0), len(st.lyr.Lines)-1)
+			anchor = st.cursor
+		}
+		in, restarted := st.settle(g, anchor, n.sheet.Active, reduced)
+		if restarted {
+			st.rev.Set(st.rev.Peek() + 1)
+		}
+		return in
+	}
+	first := update(sung.Peek())
+	st.in = ui.NewSignalFunc(first, nil)
+	// The cursor of plain lyrics moves with the keys (stageStep).
+	cursor := ui.NewSignal(0)
+	st.cursorSig = cursor
+	started := false
+	ui.WatchFunc(func() struct {
+		n      sungNow
+		cursor int
+	} {
+		return struct {
+			n      sungNow
+			cursor int
+		}{sung.Get(), cursor.Get()}
+	}, func(v struct {
+		n      sungNow
+		cursor int
+	}, _ struct {
+		n      sungNow
+		cursor int
+	},
+	) {
+		if !started {
+			started = true
+			return
+		}
+		st.in.Set(update(v.n))
+	}, nil)
+	box := ui.Box().Key("cascade:"+st.songID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true).
+		Role(ui.RoleGroup).Label(i18n.T("Lyrics"))
+	if !reduced {
+		m := theme.Current().Motion["backdrop"]
+		box.Style(style.Enter(style.Y(48*g.scale), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: m.Duration, Ease: m.Ease}, Pose: true, Opacity: true}))
+	}
+	box.Children(func() {
+		span := ui.NewMemoFunc(func() [2]int { in := st.in.Get(); return [2]int{in.lo, in.hi} }, func(a, b [2]int) bool { return a == b })
+		lines := ui.NewMemoFunc(func() []int {
+			r := span.Get()
+			out := make([]int, 0, r[1]-r[0]+1)
+			for i := r[0]; i <= r[1]; i++ {
+				out = append(out, i)
+			}
+			return out
+		}, slices.Equal)
+		ui.For(lines, func(i int) int { return i }, keepArg(func(i int) { p.stageLine(st, i) }))
+	})
+}
+
+// stageRow gives a line or a gap's dots, the element e at line i, the pose
+// of its rank: it moves to the climb (and fades by its rank's fade) as the
+// cascade changes, gliding line by line, or jumping. rank reads the rank
+// the cascade gives line i (ok false: not in the build).
+func (st *stage) stageRow(e ui.Element, i int, rank func(in stageIn) (int, bool), pose func(in stageIn, rank int) (shift, fade float32)) {
+	in0 := st.in.Peek()
+	y := ui.NewAnimated(st.prevShift, ui.Animation{})
+	op := ui.NewAnimated(1, ui.Animation{})
+	if r, ok := rank(in0); ok {
+		_, fade := pose(in0, r)
+		op.Jump(1 - fade)
+	}
+	e.Style(ui.LivePose(ui.AnimatedPose{Y: y}), ui.LiveOpacity(op))
+	ui.WatchFunc(st.in.Get, func(in, _ stageIn) {
+		r, ok := rank(in)
+		if !ok {
+			return
+		}
+		shift, fade := pose(in, r)
+		if in.instant {
+			y.Jump(shift)
+			op.Jump(1 - fade)
+			return
+		}
+		a := in.anim(r)
+		y.Animate(shift, a)
+		op.Animate(1-fade, a)
+	}, nil)
+}
+
 // stageLine is one line of the column: the main vocal, then the background
 // vocals, the romanisation and the translation under it, in the colours of
 // the sheet (the sung line in ink and its words in amber as the voice
@@ -504,31 +596,54 @@ func (st *stage) lineState(i int, in stageIn) lineState {
 // is indented 1.5em and italic, and the first line sung together has its
 // "Together" heading above it. A line with an instrumental gap before it
 // builds the dots (stageGap) first.
-func (p *player) stageLine(c *ui.Context, st *stage, in stageIn, i int) {
+func (p *player) stageLine(st *stage, i int) {
 	b := st.block(i)
-	state := st.lineState(i, in)
-	tone := lineTone(state, len(st.lyr.Lines[i].Words) > 0)
-	sub := theme.C("ink-muted")
-	if state == stPast {
-		sub = theme.C("ink-faint")
-	}
+	in0 := st.in.Peek()
+	g := in0.g
 	fill := theme.C("amber-ink")
-	g := in.g
-
-	if b.dotsH > 0 {
-		p.stageGap(c, st, in, i, b)
+	ink, mutedInk, faint := theme.C("ink"), theme.C("ink-muted"), theme.C("ink-faint")
+	state := func() lineState { return st.lineState(i, st.in.Get()) }
+	wordTimed := len(st.lyr.Lines[i].Words) > 0
+	toneOf := func() style.Color {
+		switch state() {
+		case stActive:
+			if wordTimed {
+				return ink
+			}
+			return theme.C("play-ink")
+		case stPast:
+			return faint
+		case stFuture:
+			return mutedInk
+		}
+		return ink
 	}
-	col := ui.Column(c.Key("line:" + strconv.Itoa(i))).Absolute().Left(g.left + b.indent).Top(st.top(i) - b.headH - b.headGap).
-		Width(g.colW - b.indent).Height(b.headH + b.headGap + b.h).IgnoreInput(true)
-	col.AnimatePose(in.pose(in.lineRank[i-in.lo]), in.anim(in.lineRank[i-in.lo]))
+	subOf := func() style.Color {
+		if state() == stPast {
+			return faint
+		}
+		return mutedInk
+	}
+	if b.dotsH > 0 {
+		p.stageGap(st, i, b)
+	}
+	col := ui.Column().Key("line:"+strconv.Itoa(i)).Style(style.Position(style.Absolute), style.Left(g.left+b.indent), style.Width(g.colW-b.indent), style.Height(b.headH+b.headGap+b.h),
+		style.Top(func() float32 { st.rev.Get(); return st.top(i) - b.headH - b.headGap })).IgnoreInput(true)
+	st.stageRow(col, i, func(in stageIn) (int, bool) {
+		if i < in.lo || i > in.hi {
+			return 0, false
+		}
+		return in.lineRank[i-in.lo], true
+	}, func(in stageIn, rank int) (float32, float32) { return in.shift, stageFade(rank) })
 	col.Children(func() {
 		if b.headed {
-			lineText(c.Key("together"), i18n.T("Together"), b.headH/1.3, b.headH, 500, theme.C("ink-muted")).Margin(0, 0, b.headGap, 0)
+			lineText(i18n.T("Together"), b.headH/1.3, b.headH, 500, mutedInk).Style(style.Margin(0, 0, b.headGap, 0))
 		}
-		part := func(key string, sw *kit.SweepText, t lyricsync.Text, k uint8, base ui.Color, margin float32) {
-			e := ui.Box(c.Key(key)).FillWidth().Height(sw.Height()).Margin(margin, 0, 0, 0).Role(ui.RoleText).Label(t.Text).Lang(st.partLang(k))
+		part := func(key string, sw *kit.SweepText, t lyricsync.Text, k uint8, base func() style.Color, margin float32) {
+			e := ui.Box().Key(key).Style(style.Width(style.Fill), style.Height(sw.Height()), style.Margin(margin, 0, 0, 0)).Role(ui.RoleText).Label(t.Text).Lang(st.partLang(k))
+			ui.Effect(func() { base(); e.Repaint() })
 			if st.wordTimed && len(t.Words) > 0 {
-				e.Draw(p.sweepDraw(sw, st.songID, st.spans, i, t, base, fill, in.reduced))
+				e.Draw(p.stageSweepDraw(st, sw, i, t, base, fill))
 				return
 			}
 			right := rtl(t.Text)
@@ -537,20 +652,47 @@ func (p *player) stageLine(c *ui.Context, st *stage, in stageIn, i int) {
 				if right {
 					x = r.X + r.W - sw.Width()
 				}
-				sw.Paint(pt, x, r.Y, base, base, kit.SweepClock{Still: true}, right)
+				c := ui.Untrack(base)
+				sw.Paint(pt, x, r.Y, c, c, kit.SweepClock{Still: true}, right)
 			})
 		}
-		part("lead", b.lead, b.shown.Lead, 0, tone, 0)
+		part("lead", b.lead, b.shown.Lead, 0, toneOf, 0)
 		if b.bg != nil {
-			part("bg", b.bg, b.shown.Background, 1, sub, b.subGap)
+			part("bg", b.bg, b.shown.Background, 1, subOf, b.subGap)
 		}
 		if b.pron != nil {
-			part("pron", b.pron, *b.shown.Pronunciation, 2, sub, b.subGap)
+			part("pron", b.pron, *b.shown.Pronunciation, 2, subOf, b.subGap)
 		}
 		if b.tr != nil {
-			part("tr", b.tr, lyricsync.Text{Text: b.shown.Translation}, 3, sub, b.subGap)
+			part("tr", b.tr, lyricsync.Text{Text: b.shown.Translation}, 3, subOf, b.subGap)
 		}
 	})
+}
+
+// stageSweepDraw paints a word-timed text of line i of the stage from the
+// clock (see sweepDraw).
+func (p *player) stageSweepDraw(st *stage, sw *kit.SweepText, i int, t lyricsync.Text, base func() style.Color, fill style.Color) func(*ui.Painter, ui.Rect) {
+	right := rtl(t.Text)
+	return func(pt *ui.Painter, r ui.Rect) {
+		ms := lyricsync.WordClock(p.positionNow().Milliseconds(), lyricsync.Session().Get(st.songID))
+		var f float32
+		if lyricsync.IsSinging(st.spans, ms, i) {
+			f = 1
+		}
+		x := r.X
+		if right {
+			x = r.X + r.W - sw.Width()
+		}
+		moving := sw.Paint(pt, x, r.Y, ui.Untrack(base), fill, kit.SweepClock{T: lyricsync.Dur(ms), Sung: f, Still: st.reduced}, right)
+		if !p.playingNow() {
+			return
+		}
+		if moving {
+			kit.AnimationFrames(pt)
+		} else if next := nextSweepEdge(st.spans, i, t.Words, ms); next != lyricsync.Never {
+			pt.RepaintAfter(lyricsync.Dur(next - ms + 1))
+		}
+	}
 }
 
 // stageGap is the dots of the instrumental gap before line i, above the line
@@ -558,22 +700,32 @@ func (p *player) stageLine(c *ui.Context, st *stage, in stageIn, i int) {
 // while the gap runs, a place of their own before it, and gone (faded,
 // glided away with the lines) once the line has begun. Their fill is
 // painted from the clock in steps, by timers (gapDraw).
-func (p *player) stageGap(c *ui.Context, st *stage, in stageIn, i int, b *stageBlock) {
-	g := in.g
-	state := gapStateOf(i, in.active, in.anchor)
-	rank, pose := in.dotsRank[i-in.lo], ui.Pose{Fade: 1, Y: in.shift}
-	switch state {
-	case gapSung:
-		rank, pose = 0, in.pose(0)
-	case gapComing:
-		pose = in.pose(rank)
-	default:
-		rank = in.lineRank[i-in.lo] // gone with its line: after it
-	}
-	e := ui.Box(c.Key("gap:" + strconv.Itoa(i))).Absolute().Left(g.left).Top(st.top(i) - b.above()).Width(g.colW).Height(b.dotsH).IgnoreInput(true)
-	e.AnimatePose(pose, in.anim(rank))
-	if state != gapPast {
-		e.Role(ui.RoleImage).Label(gapLabel()).
-			Draw(p.gapDraw(st.songID, st.gaps[i], b.dots, 0, rtl(st.lyr.Lines[i].Text), in.reduced, gapTone(), theme.C("amber-ink")))
-	}
+func (p *player) stageGap(st *stage, i int, b *stageBlock) {
+	in0 := st.in.Peek()
+	g := in0.g
+	e := ui.Box().Key("gap:"+strconv.Itoa(i)).Style(style.Position(style.Absolute), style.Left(g.left), style.Width(g.colW), style.Height(b.dotsH),
+		style.Top(func() float32 { st.rev.Get(); return st.top(i) - b.above() })).IgnoreInput(true)
+	gstate := func(in stageIn) gapState { return gapStateOf(i, in.active, in.anchor) }
+	st.stageRow(e, i, func(in stageIn) (int, bool) {
+		if i < in.lo || i > in.hi {
+			return 0, false
+		}
+		switch gstate(in) {
+		case gapSung:
+			return 0, true
+		case gapComing:
+			return in.dotsRank[i-in.lo], true
+		}
+		return in.lineRank[i-in.lo], true // gone with its line: after it
+	}, func(in stageIn, rank int) (float32, float32) {
+		fade := stageFade(rank)
+		if gstate(in) == gapPast {
+			fade = 1
+		}
+		return in.shift, fade
+	})
+	shown := func() bool { return gstate(st.in.Get()) != gapPast }
+	e.Role(ui.RoleImage).Label(gapLabel()).Hidden(func() bool { return !shown() })
+	e.Draw(p.gapDraw(st.songID, st.gaps[i], b.dots, 0, rtl(st.lyr.Lines[i].Text), in0.reduced, gapTone(), theme.C("amber-ink"), func() bool { return gstate(st.in.Peek()) != gapPast }))
+	ui.Effect(func() { shown(); e.Repaint() })
 }
