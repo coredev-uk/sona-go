@@ -64,7 +64,8 @@ jobs:
             GIT_CONFIG_VALUE_0="Authorization: Bearer $jwt" knope prepare-release
 
           version=$(tr -d '[:space:]' <VERSION)
-          notes=$(awk '/^## /{n++; next} n==1' CHANGELOG.md)
+          notes=$(awk -v v="$version" '/^## /{p = $2 == v; next} p' CHANGELOG.md)
+          [ -n "$notes" ] || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
           body=$(jq -n --arg v "$version" --arg notes "$notes" '{
             title: "chore: release \($v)",
             body: ("Merging this PR tags v\($v); the tag reaches GitHub through the mirror and release.yml builds and publishes it. Edit the changelog through the merged PRs'"'"' titles, not here: this PR is rewritten on every merge to main.\n" + $notes)
