@@ -37,7 +37,7 @@ func TestGoldenAccountDialogSignedInLight(t *testing.T) {
 
 func TestGoldenAccountDialogStackedDark(t *testing.T) {
 	r := newRig(t, signedOut, uitest.Dark())
-	r.tt.SetSize(600, 700)
+	r.tt.Resize(600, 700)
 	r.h.Env.Surfaces.OpenAccount()
 	r.tt.Drain()
 	r.tt.Advance(500 * time.Millisecond)

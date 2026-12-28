@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 )
@@ -263,15 +265,21 @@ func TestRadioQueriesUseV020Keys(t *testing.T) {
 func TestRadioBandsHeadingStaysInViewWhileItsBandScrolls(t *testing.T) {
 	rg := goldenRigAt(t, radioPath, false, 1132, 700)
 	rg.tt.Until("the page", rg.tt.Shows("Stations", "My Station"))
-	before, ok := rg.tt.Find("Stations")
+	rg.frames()
+	// The band's group is named "Stations" too: the heading is what holds.
+	heading := func() (ui.Rect, bool) {
+		h, ok := rg.tt.AccessByRole(ui.RoleHeading, "Stations")
+		return h.Bounds, ok
+	}
+	before, ok := heading()
 	if !ok {
 		t.Fatalf("no heading: %q", rg.tt.Texts())
 	}
 	// The Stations band starts below the fold of a short window; scroll its
 	// shelves past the heading's own place.
-	rg.tt.Scroll(600, 400, 0, float32(before.Y)+200)
+	rg.tt.Scroll(ui.Point{X: 600, Y: 400}, 0, before.Y+200)
 	rg.tt.Drain()
-	h, ok := rg.tt.Find("Stations")
+	h, ok := heading()
 	if !ok {
 		t.Fatalf("the heading left the frame: %q", rg.tt.Texts())
 	}

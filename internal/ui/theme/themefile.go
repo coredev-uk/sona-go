@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // FormatVersion is the version of the theme file format this Sona reads.
@@ -225,7 +225,7 @@ func checkVariant(base *Document, dark bool, v *variant) []Problem {
 	known := base.raw.Color[mode]
 	merged := maps.Clone(known)
 	maps.Copy(merged, v.color)
-	r := &resolver{src: merged, done: map[string]ui.Color{}, visiting: map[string]bool{}}
+	r := &resolver{src: merged, done: map[string]style.Color{}, visiting: map[string]bool{}}
 	for _, name := range slices.Sorted(maps.Keys(v.color)) {
 		if _, ok := known[name]; !ok {
 			out = append(out, Problem{Kind: ProblemUnknownToken, Mode: mode, Token: name, Detail: "color"})

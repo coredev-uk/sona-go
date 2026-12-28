@@ -45,7 +45,7 @@ func newItemsRec() *itemsRec {
 		}
 		r.songs = append(r.songs, label+"@"+songs[start].Name+"/"+names[0]+".."+names[len(names)-1])
 	})
-	p.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { r.videos = append(r.videos, v.ID) })
+	p.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { r.videos = append(r.videos, v.ID) })
 	r.players = p
 	return r
 }
@@ -268,7 +268,7 @@ func TestCanPlayVideoNeedsAVideoPlayerAndTheCapability(t *testing.T) {
 	if p.CanPlayVideo() {
 		t.Error("videos play with nothing registered")
 	}
-	p.RegisterVideo(func(services.MusicVideo, *ui.Handle) {})
+	p.RegisterVideo(func(services.MusicVideo, ui.Element) {})
 	if p.CanPlayVideo() {
 		t.Error("videos play before Go has answered")
 	}

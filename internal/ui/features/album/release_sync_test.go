@@ -19,7 +19,7 @@ func TestPreAddedAlbumPageComesOutWithItsSongsAfterTheReleaseSync(t *testing.T) 
 		// The bubble's clock starts on 2000-01-01 and moves when the test sleeps.
 		release := time.Date(2000, 1, 3, 0, 0, 0, 0, time.Local)
 		apple := uitest.NewPreAddedApple(release.Format(time.DateOnly))
-		r := newRig(t, "/album/"+uitest.PreAddedID, bubbleW, bubbleH, uitest.Empty(), uitest.Apple(apple), uitest.ServiceClock(time.Now))
+		r := newRig(t, "/album/"+uitest.PreAddedID, bubbleW, 1000, uitest.Empty(), uitest.Apple(apple), uitest.ServiceClock(time.Now))
 		uitest.PreAdded(t, r.h.DB, release.Format(time.DateOnly))
 		r.now = time.Now()
 		lib := services.Service[services.LibraryService](r.h.Core)

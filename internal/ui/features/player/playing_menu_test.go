@@ -36,7 +36,7 @@ func TestBarSongOpensTheSongMenuOnRightClick(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q in %q", from, r.tt.Texts())
 		}
-		r.tt.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
+		r.tt.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		r.tt.Frame()
 		if !r.tt.HasText("Play next") {
 			t.Fatalf("right-click on the %s link opened no menu: %q", from, r.tt.Texts())
@@ -48,7 +48,7 @@ func TestBarSongOpensTheSongMenuOnRightClick(t *testing.T) {
 		}
 	}
 	b, _ := r.tt.Find("Song Title")
-	r.tt.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
+	r.tt.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	r.tt.Frame()
 	for _, w := range []string{"Play next", "Play last", "Go to album"} {
 		if !r.tt.HasText(w) {
@@ -63,7 +63,7 @@ func TestBarSongOpensTheSongMenuOnRightClick(t *testing.T) {
 
 	// The cover too, and a queue action reaches the transport.
 	c, _ := r.tt.Find("Open now playing")
-	r.tt.RightClickAt(c.X+c.W/2, c.Y+c.H/2)
+	r.tt.RightClickAt(ui.Point{X: c.X + c.W/2, Y: c.Y + c.H/2})
 	r.tt.Frame()
 	if err := r.tt.Click("Play next"); err != nil {
 		t.Fatalf("no Play next in the cover's menu: %v (%q)", err, r.tt.Texts())
@@ -100,7 +100,7 @@ func TestBarMenuOfStationsAndNothingPlaying(t *testing.T) {
 	r := newRig(t, true)
 	withActions(r)
 	r.seed(func(s *services.PlaybackState) { s.Current = nil })
-	r.tt.RightClickAt(100, 370)
+	r.tt.RightClickAt(ui.Point{X: 100, Y: 370})
 	r.tt.Frame()
 	if r.tt.HasText("Play next") {
 		t.Error("a menu with nothing playing")
@@ -129,7 +129,7 @@ func TestNowPlayingCoverTitleAndMoreOpenTheSongMenu(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q in %q", from, r.tt.Texts())
 		}
-		r.tt.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
+		r.tt.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		r.tt.Frame()
 		r.tt.Frame()
 		if !r.tt.HasText("Play next") || !r.tt.HasText("Go to album") {
@@ -178,7 +178,7 @@ func TestNowPlayingMenuNavigationClosesTheView(t *testing.T) {
 	if !ok {
 		t.Fatalf("no artist link in %q", r.tt.Texts())
 	}
-	r.tt.RightClickAt(b.X+b.W/2, b.Y+b.H/2)
+	r.tt.RightClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	r.tt.Frame()
 	r.tt.Frame()
 	if !r.tt.HasText("Go to album") {
@@ -193,7 +193,7 @@ func TestNowPlayingMenuNavigationClosesTheView(t *testing.T) {
 	if len(nav.Pushed) != 1 || nav.Pushed[0] != "/album/al1" {
 		t.Errorf("pushed %q", nav.Pushed)
 	}
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Error("Now Playing stayed open over the page the action opened")
 	}
 }

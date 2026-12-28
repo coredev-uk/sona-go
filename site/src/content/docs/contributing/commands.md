@@ -50,10 +50,10 @@ Where a command needs Linux, elsewhere it stops at once and says so. `package` i
 ## build
 
 ```sh
-go build -tags mygo_noinspector,sqlite_fts5 -ldflags "$(bash build/ldflags.sh --no-credentials --goos "$(go env GOOS)")" -o bin/sona ./cmd/sona
+go build -tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -ldflags "$(bash build/ldflags.sh --no-credentials --goos "$(go env GOOS)")" -o bin/sona ./cmd/sona
 ```
 
-- There is no inspector in the binary and MyGo runs in production mode.
+- There is no inspector and no web view code in the binary (every Sona window is native UI), and MyGo runs in production mode.
 - `build/ldflags.sh` is the one place the link flags are assembled: `-w -s`, the version (the `VERSION` file, injected with `-X main.version`), production mode and, per OS, the macOS deployment target or `-H windowsgui`.
 - `--no-credentials` leaves the Last.fm and Discord values out, which only `-trimpath` builds may carry.
 - After changing queries, run `gen` (`sqlc generate -f internal/db/sqlc.yaml`). Migrations are in `internal/db/migrations` (goose).

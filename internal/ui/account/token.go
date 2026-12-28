@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -29,84 +30,81 @@ func tokenErrorText(err error) string {
 
 // tokenPaste is TokenPaste: the manual token paste, the last-resort
 // fallback for developers and odd accounts.
-func (s *Section) tokenPaste(c *ui.Context, f *flow) {
-	if !f.tokenOpen {
+func (s *Section) tokenPaste(f *flow) {
+	ui.Show(f.tokenOpen.Get, func() { s.tokenForm(f) }, func() {
 		// A bare text button: muted ink, flush left, ink and underlined under
 		// the pointer (text-ink-muted hover:text-ink hover:underline).
 		label := i18n.T("Paste a Music User Token")
-		b := ui.ButtonBase(c.Key("open")).Label(label).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		fg := theme.C("ink-muted")
-		if b.Hovered() {
-			fg = theme.C("ink")
-		}
-		hovered := b.Hovered()
+		b := ui.ButtonBase().Key("open").Label(label).Group().Style(style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer))
 		b.Children(func() {
-			ui.Icon(c, theme.Icon("key-round")).FontSize(16).TextColor(fg)
-			t := text(c, label, "body", "ink-muted").TextColor(fg).SingleLine()
-			if hovered {
-				t.Underline()
-			}
+			ui.Icon(theme.Icon("key-round")).Style(style.FontSize(16), style.TextColor(theme.C("ink-muted")), style.GroupHover(style.TextColor(theme.C("ink"))))
+			text(label, "body", "ink-muted").Style(style.SingleLine(true), style.GroupHover(style.TextColor(theme.C("ink")), style.Underline(true)))
 		})
-		if b.Clicked() {
-			f.tokenOpen = true
-		}
-		return
-	}
-	submitted := false
-	if f.tokenBusy && !f.tokenAnnounced {
-		c.Announce(i18n.T("Checking…"))
-	}
-	f.tokenAnnounced = f.tokenBusy
-	ui.Column(c).FillWidth().Gap(12).Busy(f.tokenBusy).Children(func() {
-		field(c.Key("field"), i18n.T("Music User Token"), i18n.T("The token from a signed-in Apple Music web session. Sona checks it with Apple and keeps it in your keyring."), func() {
-			t := theme.Current().Type["secondary"]
-			in := ui.TextAreaBase(c.Key("mut"), &f.token)
-			in.Lines(3, 3).Padding(8, 12).FontSize(t.Size).FixedLineHeight(t.LineHeight).TextColor(theme.C("ink")).FillWidth()
-			fieldFace(in)
-		})
-		if f.tokenError != "" {
-			ui.Row(c.Key("error")).FillWidth().AlignItems(ui.Start).Gap(8).Role(ui.RoleAlert).Children(func() {
-				ui.Icon(c, theme.Icon("circle-alert")).FontSize(16).TextColor(theme.C("danger")).Margin(2, 0, 0, 0).Shrink(0)
-				text(c, f.tokenError, "secondary", "ink").Grow(1).MinWidth(0)
+		b.OnClick(func() { f.tokenOpen.Set(true) })
+	})
+}
+
+// tokenForm is the open token paste: the field, what went wrong, and the
+// buttons.
+func (s *Section) tokenForm(f *flow) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Busy(f.tokenBusy).Children(func() {
+		// The field is made anew each time it is cleared (see flow.tokenGen).
+		ui.DynamicOn(f.tokenGen.Get, func(int) {
+			field(i18n.T("Music User Token"), i18n.T("The token from a signed-in Apple Music web session. Sona checks it with Apple and keeps it in your keyring."), func() {
+				t := theme.Current().Type["secondary"]
+				in := ui.TextAreaBase(f.token)
+				in.Lines(3, 3)
+				in.Key("mut")
+				in.Style(style.Padding(8, 12), style.FontSize(t.Size), style.FixedLineHeight(t.LineHeight), style.TextColor(theme.C("ink")), style.Width(style.Fill))
+				fieldFace(in.Element)
 			})
-		}
-		ui.Row(c.Key("buttons")).Gap(8).Children(func() {
-			label := i18n.T("Use this token")
-			if f.tokenBusy {
-				label = i18n.T("Checking…")
+		})
+		ui.Show(func() bool { return f.tokenError.Get() != "" }, func() {
+			ui.Row().Key("error").Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(8)).Role(ui.RoleAlert).Children(func() {
+				ui.Icon(theme.Icon("circle-alert")).Style(style.FontSize(16), style.TextColor(theme.C("danger")), style.Margin(2, 0, 0, 0), style.NoShrink(true))
+				text(f.tokenError.Get, "secondary", "ink").Style(style.Grow(1), style.MinWidth(0))
+			})
+		})
+		ui.Row().Key("buttons").Style(style.Gap(8)).Children(func() {
+			label := func() string {
+				if f.tokenBusy.Get() {
+					return i18n.T("Checking…")
+				}
+				return i18n.T("Use this token")
 			}
-			if kit.Button(c.Key("use"), label, kit.ButtonOpts{
-				Variant: kit.Outline, Size: kit.SizeSM, Disabled: f.tokenBusy || len(trimmed(f.token)) < minToken,
-			}).Clicked() {
-				submitted = true
-			}
-			if kit.Button(c.Key("cancel"), i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
-				f.tokenOpen, f.token, f.tokenError = false, "", ""
-			}
+			kit.Button(label, kit.ButtonOpts{
+				Variant: kit.Outline, Size: kit.SizeSM, Disabled: func() bool { return f.tokenBusy.Get() || len(trimmed(f.token.Get())) < minToken },
+			}).Key("use").OnClick(func() { s.submitToken(f) })
+			kit.Button(i18n.T("Cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Key("cancel").OnClick(func() {
+				f.tokenOpen.Set(false)
+				f.clearToken()
+			})
 		})
 	})
-	if submitted {
-		s.submitToken(f)
-	}
 }
 
 // submitToken checks the trimmed token with Apple; it is cleared on success.
 func (s *Section) submitToken(f *flow) {
-	token := trimmed(f.token)
-	if f.tokenBusy || len(token) < minToken {
+	token := trimmed(f.token.Peek())
+	if f.tokenBusy.Peek() || len(token) < minToken {
 		return
 	}
-	f.tokenBusy, f.tokenError = true, ""
+	f.tokenBusy.Set(true)
+	f.tokenError.Set("")
 	api := s.d.API
+	gen := f.gen
 	s.call(func() error { return api.SignInWithToken(context.Background(), token) }, func(err error) {
-		if s.flow != f {
+		if f.gen != gen {
 			return
 		}
-		f.tokenBusy = false
 		if err != nil {
-			f.tokenError = tokenErrorText(err)
+			// The answer first: while it is up the form keeps the screen.
+			f.tokenError.Set(tokenErrorText(err))
+			f.tokenBusy.Set(false)
 			return
 		}
-		f.token = ""
+		f.tokenBusy.Set(false)
+		f.token.Set("")
+		renew(f.tokenGen)
 	})
 }

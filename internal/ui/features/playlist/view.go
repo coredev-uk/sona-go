@@ -157,7 +157,7 @@ func (pg *page) view(tracks []services.Song, by []*services.SocialProfile) shown
 	if len(by) > 0 {
 		firstBy = &by[0]
 	}
-	key, desc, query := pg.sort.Key, pg.sort.Desc, pg.query
+	key, desc, query := pg.sort.Active(), pg.sort.Descending(), pg.query.Get()
 	if v.valid && v.tracks == first && v.n == len(tracks) && v.by == firstBy && v.nBy == len(by) && v.key == key && v.desc == desc && v.query == query {
 		return v.shown
 	}
@@ -174,10 +174,8 @@ func (pg *page) view(tracks []services.Song, by []*services.SocialProfile) shown
 	return v.shown
 }
 
-// filtering reports whether the page narrows the playlist to a query.
-func (pg *page) filtering() bool { return strings.TrimSpace(pg.query) != "" }
-
 // clearView puts the songs back in the playlist's order, unfiltered.
 func (pg *page) clearView() {
-	pg.sort.Key, pg.sort.Desc, pg.query = "", false, ""
+	pg.sort.Set("", false)
+	pg.query.Set("")
 }

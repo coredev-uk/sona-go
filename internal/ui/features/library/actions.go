@@ -11,10 +11,12 @@ import (
 )
 
 // actions are the library's item actions (v0.2.0's features/library/
-// actions.ts): add to or remove from the library, Favourite, Suggest less
-// and Copy link, for songs, albums, artists and playlists, the same for a
-// selection, and Copy link for stations. Their labels and availability read
-// the item's library state, loaded (batched) when the menu opens.
+// actions.ts): add to or remove from the library, Favourite, Suggest less,
+// Copy link and Share, for songs, albums, artists and playlists, the
+// library and favourite ones for a selection too, and Copy link and Share
+// for stations. Their labels and availability read the item's library
+// state, loaded (batched) when the menu opens; Share is there only where
+// the system has a share sheet.
 func (l *library) actions() []kit.ActionDef {
 	var defs []kit.ActionDef
 	defs = append(defs, l.itemActions(kit.KindSong, kit.StateSongs, true, true)...)
@@ -31,6 +33,18 @@ func (l *library) actions() []kit.ActionDef {
 		Run: func(a *kit.ActionContext) {
 			s := a.Item().Station()
 			l.copyLink("stations", kit.StateItem{ID: s.ID, Source: services.SourceCatalog})
+		},
+	}, kit.ActionDef{
+		ID:        "library.share.station",
+		Target:    kit.KindStation,
+		Label:     func(*kit.ActionContext) string { return i18n.T("Share…") },
+		Icon:      "share",
+		Group:     kit.GroupItem,
+		Order:     95,
+		Available: func(*kit.ActionContext) bool { return l.shares() },
+		Run: func(a *kit.ActionContext) {
+			s := a.Item().Station()
+			l.shareLink("stations", kit.StateItem{ID: s.ID, Source: services.SourceCatalog}, s.Name)
 		},
 	})
 	return append(defs, l.bulkActions()...)
@@ -93,6 +107,11 @@ func (l *library) itemActions(target kit.ItemKind, kind string, add, remove bool
 		_, si, _ := stateOfItem(a.Item())
 		return si, a.Item().Name()
 	}
+	// linked: Apple Music has a page for the item, so it has a link.
+	linked := func(a *kit.ActionContext) bool {
+		si, _ := item(a)
+		return si.Source == services.SourceCatalog || si.CatalogID != ""
+	}
 	rate := func(on, off kit.RatingAction, rating int) func(*kit.ActionContext) {
 		return func(a *kit.ActionContext) {
 			si, name := item(a)
@@ -141,19 +160,29 @@ func (l *library) itemActions(target kit.ItemKind, kind string, add, remove bool
 			Run:     rate(kit.RateSuggestLess, kit.RateUndoSuggestLess, -1),
 		},
 		{
-			ID:     "library.copy-link." + string(target),
-			Target: target,
-			Label:  func(*kit.ActionContext) string { return i18n.T("Copy link") },
-			Icon:   "link-2",
-			Group:  kit.GroupItem,
-			Order:  90,
-			Available: func(a *kit.ActionContext) bool {
-				si, _ := item(a)
-				return si.Source == services.SourceCatalog || si.CatalogID != ""
-			},
+			ID:        "library.copy-link." + string(target),
+			Target:    target,
+			Label:     func(*kit.ActionContext) string { return i18n.T("Copy link") },
+			Icon:      "link-2",
+			Group:     kit.GroupItem,
+			Order:     90,
+			Available: linked,
 			Run: func(a *kit.ActionContext) {
 				si, _ := item(a)
 				l.copyLink(kind, si)
+			},
+		},
+		{
+			ID:        "library.share." + string(target),
+			Target:    target,
+			Label:     func(*kit.ActionContext) string { return i18n.T("Share…") },
+			Icon:      "share",
+			Group:     kit.GroupItem,
+			Order:     95,
+			Available: func(a *kit.ActionContext) bool { return l.shares() && linked(a) },
+			Run: func(a *kit.ActionContext) {
+				si, name := item(a)
+				l.shareLink(kind, si, name)
 			},
 		},
 	}

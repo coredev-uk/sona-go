@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/media/mediatest"
@@ -28,12 +29,13 @@ func fixtureClip(t *testing.T, frames int) string {
 // Windows) loads only while a ui.Video builds it.
 func shown(m Motion) *ui.Tester {
 	if k, ok := m.(*Clip); ok {
-		return ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Size(96, 64).Draw(func(pt *ui.Painter, r ui.Rect) { k.Paint(pt, r) })
+		return ui.NewTester(func() {
+			el := ui.Box().Style(s.Width(96), s.Height(64)).Draw(func(pt *ui.Painter, r ui.Rect) { k.Paint(pt, r) })
+			ui.Effect(func() { k.Changed(); el.Repaint() })
 		}, 96, 64)
 	}
 	p := m.(*ui.VideoPlayer)
-	return ui.NewTester(func(c *ui.Context) { ui.Video(c, p).Size(96, 64) }, 96, 64)
+	return ui.NewTester(func() { ui.Video(p).Style(s.Width(96), s.Height(64)) }, 96, 64)
 }
 
 // sizeOf is the size of the pictures of m, both kinds of player know it.

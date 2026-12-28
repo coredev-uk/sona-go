@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -21,11 +22,11 @@ type previousAPI interface {
 	RestorePrevious() error
 }
 
-// previousState outlives a frame: a restore in flight and why the last one
-// failed.
+// previousState outlives the section: a restore in flight and why the last
+// one failed.
 type previousState struct {
-	busy    bool
-	failure string
+	busy    *ui.Signal[bool]
+	failure *ui.Signal[string]
 }
 
 // previousVersion is Settings → Diagnostics → Updates → Previous version:
@@ -34,45 +35,53 @@ type previousState struct {
 // development build) or while nothing is kept: UpdatesService.Previous says
 // so, and the row is not a stub that fails when pressed. A restore under way
 // or a failed one keeps the row up.
-func (s *settings) previousVersion(c *ui.Context) {
+func (s *settings) previousVersion() {
 	api := s.diagSeams().previous(s)
 	if api == nil {
 		return
 	}
-	q := store.Use(s.env.Queries, keyPrevious, func(context.Context) (services.PreviousVersion, error) {
-		return api.Previous(), nil
-	})
 	st := stateOf[previousState](s, "previous-version")
-	if (!q.HasData || !q.Data.Available) && !st.busy && st.failure == "" {
-		return
+	if st.busy == nil {
+		st.busy, st.failure = ui.NewSignal(false), ui.NewSignal("")
 	}
-	version := q.Data.Version
-	desc := i18n.T("The version from your last update is kept.")
-	if version != "" {
-		desc = i18n.T("{version} is kept from your last update.", "version", version)
+	q := ui.NewMemoFunc(func() store.Result[services.PreviousVersion] {
+		return store.Use(s.env.Queries, keyPrevious, func(context.Context) (services.PreviousVersion, error) {
+			return api.Previous(), nil
+		})
+	}, nil)
+	shown := func() bool {
+		r := q.Get()
+		return (r.HasData && r.Data.Available) || st.busy.Get() || st.failure.Get() != ""
 	}
-	s.group(c, "previous-version", i18n.T("Updates"), "", func() {
-		s.row(c, rowOpts{
-			ID: "previous-version", Title: i18n.T("Previous version"), Desc: desc,
-			Notes: func() {
-				if st.failure != "" {
-					ui.Column(c.Key("failure")).FillWidth().Margin(8, 0, 0, 0).Children(func() {
-						kit.AlertLine(c, st.failure)
+	version := func() string { return q.Get().Data.Version }
+	desc := func() string {
+		if v := version(); v != "" {
+			return i18n.T("{version} is kept from your last update.", "version", v)
+		}
+		return i18n.T("The version from your last update is kept.")
+	}
+	ui.Show(shown, func() {
+		s.group("previous-version", i18n.T("Updates"), "", func() {
+			s.row(rowOpts{
+				ID: "previous-version", Title: i18n.T("Previous version"), Desc: desc,
+				Notes: func() {
+					ui.Show(func() bool { return st.failure.Get() != "" }, func() {
+						ui.Column().Key("failure").Style(style.Width(style.Fill), style.Margin(8, 0, 0, 0)).Children(func() {
+							kit.AlertLine(st.failure)
+						})
 					})
+				},
+			}, func() ui.Element {
+				label := func() string {
+					if st.busy.Get() {
+						return i18n.T("Restoring…")
+					}
+					return i18n.T("Restore…")
 				}
-			},
-		}, func() ui.Element {
-			label := i18n.T("Restore…")
-			if st.busy {
-				label = i18n.T("Restoring…")
-			}
-			b := kit.Button(c.Key("restore"), label, kit.ButtonOpts{
-				Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-ccw", Spin: st.busy, Disabled: st.busy,
+				return kit.Button(label, kit.ButtonOpts{
+					Variant: kit.Outline, Size: kit.SizeSM, Icon: "rotate-ccw", Spin: st.busy, Disabled: st.busy,
+				}).OnClick(func() { s.askRestore(st, api, version()) })
 			})
-			if b.Clicked() {
-				s.askRestore(st, api, version)
-			}
-			return b
 		})
 	})
 }
@@ -99,18 +108,19 @@ func (s *settings) askRestore(st *previousState, api previousAPI, version string
 // success leaves the question busy until the window closes. A failure closes
 // it and says why in the row.
 func (s *settings) restorePrevious(st *previousState, api previousAPI) {
-	if st.busy {
+	if st.busy.Peek() {
 		return
 	}
-	st.busy, st.failure = true, ""
+	st.busy.Set(true)
+	st.failure.Set("")
 	go func() {
 		err := api.RestorePrevious()
 		s.env.Post(func() {
 			if err == nil {
 				return
 			}
-			st.busy = false
-			st.failure = i18n.T("Couldn't restore the previous version. {reason}", "reason", i18n.ErrorMessage(err))
+			st.busy.Set(false)
+			st.failure.Set(i18n.T("Couldn't restore the previous version. {reason}", "reason", i18n.ErrorMessage(err)))
 			kit.ConfirmClose()
 			s.env.Queries.Invalidate(keyPrevious)
 		})

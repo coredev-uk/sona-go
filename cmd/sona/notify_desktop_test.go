@@ -75,8 +75,9 @@ var (
 	reminderMsg = notify.Notification{Summary: "Album", Body: "Out now", Urgency: notify.UrgencyNormal}
 )
 
-// A track notification is the song and the artist, silent; the Next button
-// and the artwork MyGo can't show are left out; the next song replaces it.
+// A track notification is the song and the artist, silent, with the Next
+// button (the default action is the click, not a button); the artwork MyGo
+// can't show is left out; the next song replaces it.
 func TestNotifierShowsTrackSilentlyAndReplacesIt(t *testing.T) {
 	c := &fakeCenter{}
 	n := newTestNotifier(t, c, new([]string))
@@ -91,6 +92,12 @@ func TestNotifierShowsTrackSilentlyAndReplacesIt(t *testing.T) {
 	first := c.shown[0]
 	if first.Title != "Song" || first.Body != "Artist — Album" || !first.Silent {
 		t.Errorf("track notification = %+v", first)
+	}
+	if want := []mygo.NotificationAction{{ID: "next", Title: "Next"}}; !slices.Equal(first.Buttons, want) {
+		t.Errorf("buttons %+v, want %+v", first.Buttons, want)
+	}
+	if len(c.shown[1].Buttons) != 0 {
+		t.Errorf("a notification with no actions has buttons %+v", c.shown[1].Buttons)
 	}
 }
 
@@ -129,13 +136,15 @@ func TestNotifierClickOpensSonaUntilClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.shown[0].OnClick()
-	if !slices.Equal(actions, []string{notify.DefaultAction}) {
-		t.Fatalf("a click reported %v, want the default action", actions)
+	c.shown[0].OnButton("next")
+	if !slices.Equal(actions, []string{notify.DefaultAction, "next"}) {
+		t.Fatalf("a click and Next reported %v", actions)
 	}
 	n.Close()
 	c.shown[0].OnClick()
-	if len(actions) != 1 {
-		t.Fatalf("a click after Close reported %v", actions)
+	c.shown[0].OnButton("next")
+	if len(actions) != 2 {
+		t.Fatalf("a click and Next after Close reported %v", actions)
 	}
 	if err := n.Show(t.Context(), trackMsg); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("Show after Close = %v", err)

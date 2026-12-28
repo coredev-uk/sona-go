@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -110,6 +111,8 @@ func newPageRigWith(t *testing.T, id string, setup func(*fakeAPI), details ...se
 	r.changed = func(ev services.PlaylistsChanged) { h.Bus.Emit(services.EventPlaylistsChanged, ev) }
 	h.Env.HasRoute = func(string) bool { return r.linked }
 	h.Env.Actions = kit.NewActionRegistry(p.actions()...)
+	h.Env.Actions.SetPoster(h.Main.Post)
+	h.Env.Actions.SetNavigator(router.Push)
 	h.Env.ItemStates = kit.NewItemStates(h.Env.Queries, h.Env.Post, r.states)
 	h.Env.ItemStates.Follow(h.Bus)
 	for _, d := range details {
@@ -118,17 +121,18 @@ func newPageRigWith(t *testing.T, id string, setup func(*fakeAPI), details ...se
 	if setup != nil {
 		setup(api)
 	}
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	r.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			router.View(func(rt *ui.Route) {
 				if rt.Match(playlistPath) {
-					p.playlistPage(c, rt)
+					p.playlistPage(rt)
 				}
 			})
 		})
-		p.dialogHost(c)
-		kit.Toaster(c)
+		p.dialogHost()
+		kit.Toaster()
 	}, rigWidth, 1000)
 	return r
 }
@@ -136,7 +140,8 @@ func newPageRigWith(t *testing.T, id string, setup func(*fakeAPI), details ...se
 // shows waits for every text.
 func (r *pageRig) shows(texts ...string) {
 	r.t.Helper()
-	r.tt.Until("texts "+strings.Join(texts, ", "), r.tt.Shows(texts...))
+	r.tt.Until("texts "+strings.Join(texts, ", "), named(r.tt, texts...))
+	r.tt.Frame() // what showed is laid out
 }
 
 // did waits for the fake service to have been asked call.
@@ -221,4 +226,27 @@ func catalogDetail(id, name string, tracks ...services.Song) services.PlaylistDe
 	d.Playlist.Source, d.Playlist.CatalogID, d.Playlist.CanEdit = services.SourceCatalog, id, false
 	d.Kind, d.InLibrary, d.CanDelete = "editorial", false, false
 	return d
+}
+
+// hasNamed reports whether the window shows text or has an element named so:
+// a text input's placeholder is no text of the window.
+func hasNamed(tt *uitest.Session, text string) bool {
+	if tt.HasText(text) {
+		return true
+	}
+	_, ok := tt.AccessNamed(text)
+	return ok
+}
+
+// named is the condition "every text is shown, or names an element", for
+// Until.
+func named(tt *uitest.Session, texts ...string) func() bool {
+	return func() bool {
+		for _, s := range texts {
+			if !hasNamed(tt, s) {
+				return false
+			}
+		}
+		return true
+	}
 }

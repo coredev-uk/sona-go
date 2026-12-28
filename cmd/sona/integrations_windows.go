@@ -23,6 +23,8 @@ import (
 //   - The file chooser for the settings export and import is the shell's
 //     file dialogs, owned by the main window while it shows
 //     (files_desktop.go, shared with macOS).
+//   - The share sheet for a link is Windows' share window
+//     (share_desktop.go, shared with macOS).
 //   - Open Apple Music links in Sona registers the link schemes for the user
 //     and reads which app Windows opens them with (linkhandler_windows.go).
 //   - KeepRunning stays nil: MyGo's Power.KeepRunning does nothing on
@@ -37,6 +39,7 @@ func desktopIntegrations(out *services.Platform, windows *uiapp.Windows) {
 	out.Inhibitor = func(why func() string) services.SleepInhibitor { return newDesktopInhibitor(why) }
 	out.Power = openDesktopPower
 	out.Files = newDesktopFiles(windows.Main)
+	out.Share = shareLink
 	out.LinkHandler = windowsLinks()
 	out.DiscordInProcess = true
 }

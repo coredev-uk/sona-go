@@ -4,9 +4,11 @@ import (
 	"context"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -39,15 +41,18 @@ type TriggerOpts struct {
 	// collection header's action row); otherwise it is a quiet ghost button
 	// that shows while Visible.
 	Header bool
-	// Visible: the row is hovered or has the focus within. The trigger is
-	// shown while its menu is open as well.
-	Visible bool
+	// Visible says the row is hovered (RowHover); it is read as it changes.
+	// The trigger is shown while the row has the focus within or its menu is
+	// open as well.
+	Visible func() bool
 	// Select is the enclosing list's selection (nil for an item outside a
 	// list): a right-click on an item outside the selection selects it alone
 	// first, so the menu acts on it and not on the selection. Index is the
 	// item's place in that list.
 	Select *Selection
-	Index  int
+	// Index gives the item's place in that list, read as a menu opens (a row
+	// whose list is sorted again changes it); nil is 0.
+	Index func() int
 }
 
 // ActionMenus is the "more" menu of a list's rows and tiles (v0.2.0's
@@ -75,7 +80,9 @@ type ActionMenus struct {
 	// Before, when set, runs just before a chosen action does (a surface that
 	// is not the main window brings it back for an action that needs it).
 	Before func(d *ActionDef)
-	epoch  int // frames, counted by Popup
+	// ver is what the menu's items and OpenKey follow: it changes as a menu
+	// opens and as its data loads.
+	ver store.Version
 }
 
 type overlaysLoaded struct {
@@ -98,9 +105,6 @@ type openMenu struct {
 	cancel  context.CancelFunc
 	// anchored: opened from its trigger rather than at a point.
 	anchored bool
-	// seen is the Popup epoch the menu was last drawn in: a menu whose row
-	// stopped being built (it scrolled out of a virtualised list) closes.
-	seen int
 }
 
 // NewActionMenus returns the menus of a list. sel may be nil (no bulk
@@ -118,11 +122,13 @@ func MenusIn(slot **ActionMenus, reg *ActionRegistry, sel SelectionScope) *Actio
 	return *slot
 }
 
-// IsOpen reports whether a menu shows.
+// IsOpen reports whether a menu shows. Followed.
 func (a *ActionMenus) IsOpen() bool { return a.menu.IsOpen() }
 
 // OpenKey is the selection key of the row whose menu is open ("" when none).
+// Followed.
 func (a *ActionMenus) OpenKey() string {
+	a.ver.Track()
 	if !a.menu.IsOpen() {
 		return ""
 	}
@@ -142,7 +148,7 @@ func (a *ActionMenus) release() {
 // open captures the selection and starts loading the menu data.
 func (a *ActionMenus) open(t ActionTarget, anchored bool) {
 	a.release()
-	cur := openMenu{target: t, items: []Item{t.Item}, anchored: anchored, seen: a.epoch, loaded: map[string]any{}}
+	cur := openMenu{target: t, items: []Item{t.Item}, anchored: anchored, loaded: map[string]any{}}
 	if a.sel != nil && t.Key != "" {
 		if items, idx, ok := a.sel.GroupWith(t.Key); ok && len(items) >= 2 {
 			cur.items, cur.indices, cur.bulk = items, idx, true
@@ -150,6 +156,7 @@ func (a *ActionMenus) open(t ActionTarget, anchored bool) {
 	}
 	a.cur = cur
 	a.loadData()
+	a.ver.Bump()
 }
 
 // actions are the registered actions the open menu lists, unfiltered by
@@ -219,7 +226,7 @@ func (a *ActionMenus) loadData() {
 				return
 			}
 			results <- overlaysLoaded{md.ID, v}
-			post(func() {}) // a frame, which reads the result
+			post(a.ver.Bump) // the menu's items read the result
 		}()
 	}
 }
@@ -227,6 +234,7 @@ func (a *ActionMenus) loadData() {
 // menuItems are the rows of the open menu: the actions available for the
 // target in group order, a separator between neighbouring non-empty groups.
 func (a *ActionMenus) menuItems() []MenuItem {
+	a.ver.Track()
 	ctx := a.context()
 	var out []MenuItem
 	if a.cur.bulk {
@@ -299,122 +307,158 @@ func (a *ActionMenus) choiceItems(d *ActionDef, ctx *ActionContext, choices []Ac
 	return out
 }
 
-func (a *ActionMenus) show(c *ui.Context, anchor ui.Element) {
-	if !a.menu.IsOpen() {
-		a.menu.Show(c, MenuOpts{}, anchor, nil) // runs the row a choice left to run
-		a.release()
-		return
-	}
-	a.cur.seen = a.epoch
-	a.menu.Show(c, MenuOpts{ID: "actions", Label: i18n.T("More for {name}", "name", a.cur.target.Name), Width: 224}, anchor, a.menuItems())
-	if !a.menu.IsOpen() {
-		a.release()
-	}
-}
-
-// Trigger draws the "More for <name>" button of row and, while its menu is
-// open, the menu below it (aligned to its end, 224 DIPs wide). It also wires
-// row to the same menu: a right-click on it (at the pointer) and Shift+F10 or
-// the Menu key while it has the focus within (below it), as Row does, or as
-// it does with TriggerOpts.Select. Every surface that shows the button
-// therefore answers a right-click too. row is the item the button belongs to:
-// a list row or tile, or a page's head (its artwork and title; the buttons on
-// it keep their own press). also are elements inside row that take the
-// pointer themselves (a title that is a link, a result row's open button) and
-// so would not pass a right-click on to it: a right-click on them opens the menu
-// too. Nothing is drawn or wired for a kind with no registered actions. The row
-// variant is a
-// quiet 24 DIP ghost button, visible while the row is hovered, has the
-// focus within or its menu is open; it is not a tab stop (a list is one
-// stop: Shift+F10 or the Menu key on the row open the same menu). The
-// header variant is an always-visible outline icon button.
-func (a *ActionMenus) Trigger(c *ui.Context, row ui.Element, t ActionTarget, o TriggerOpts, also ...ui.Element) ui.Element {
-	if !a.HasMenu(t.Item) {
+// Trigger makes the "More for <name>" button of row; its menu opens below it
+// (aligned to its end, 224 DIPs wide). It also wires row to the same menu: a
+// right-click on it (at the pointer) and Shift+F10 or the Menu key while it has
+// the focus within (below it), as Row does, or as it does with
+// TriggerOpts.Select. Every surface that shows the button therefore answers a
+// right-click too. row is the item the button belongs to: a list row or
+// tile, or a page's head (its artwork and title; the buttons on it keep their
+// own press). also are elements inside row that take the pointer themselves
+// (a title that is a link, a result row's open button) and so would not pass a
+// right-click on to it: a right-click on them opens the menu too. Nothing is
+// made or wired for a kind with no registered actions. Call it once, as the
+// row is made, inside row. The row variant is a quiet 24 DIP ghost button,
+// visible while TriggerOpts.Visible says so, the row has the focus within or
+// its menu is open; it is not a tab stop (a list is one stop: Shift+F10 or the
+// Menu key on the row open the same menu). The header variant is an
+// always-visible outline icon button.
+func (a *ActionMenus) Trigger(row ui.Element, t ActionTarget, o TriggerOpts, also ...ui.Element) ui.Element {
+	if a == nil || a.reg == nil {
 		return ui.Element{}
 	}
+	c := ui.Current()
 	a.wire(o.Select, row, t, o.Index)
 	for _, e := range also {
 		a.rightClick(o.Select, e, t, o.Index)
 	}
-	mine := a.menu.IsOpen() && a.cur.target.Key == t.Key && a.cur.target.Item.Kind == t.Item.Kind &&
-		a.cur.target.Item.ID() == t.Item.ID() && a.cur.anchored
+	mine := func() bool {
+		a.ver.Track()
+		return a.menu.IsOpen() && a.cur.anchored && a.cur.target.Key == t.Key && a.cur.target.Item.Kind == t.Item.Kind &&
+			a.cur.target.Item.ID() == t.Item.ID()
+	}
 	label := i18n.T("More for {name}", "name", t.Name)
 	id := "more:" + t.Key + string(t.Item.Kind) + t.Item.ID()
 	var btn ui.Element
-	clicked := false
-	keyboard := false
+	toggle := func(keyboard bool) {
+		if mine() {
+			a.Close()
+			return
+		}
+		a.open(t, true)
+		a.menu.OpenBelow(btn, keyboard)
+	}
 	if o.Header {
-		btn = Button(c.Key(id), "", ButtonOpts{Variant: Outline, Size: SizeSM, Icon: "ellipsis", A11yLabel: label})
-		clicked, keyboard = btn.Clicked(), btn.FocusVisible()
+		btn = Button("", ButtonOpts{Variant: Outline, Size: SizeSM, Icon: "ellipsis", A11yLabel: label})
+		btn.OnClick(func() { toggle(btn.FocusVisible()) })
 		btn.Role(ui.RoleMenuButton).HasPopup(ui.PopupMenu).Expanded(mine)
 	} else {
-		btn = ui.Row(c.Key(id)).Size(24, 24).Shrink(0).Center().Radius(theme.Current().Radius["md"]).Role(ui.RoleMenuButton).
-			Label(label).Cursor(ui.CursorPointer).HasPopup(ui.PopupMenu).Expanded(mine)
-		fg := theme.C("ink-muted")
-		if btn.Hovered() || mine {
-			fg = theme.C("ink")
-			btn.Background(theme.C("accent-soft"))
-		}
-		if !o.Visible && !mine && !btn.FocusWithin() {
-			btn.Opacity(0)
-		}
-		clicked = btn.Clicked()
-		btn.TextColor(fg).Children(func() { theme.Glyph(c, "ellipsis", 16, theme.GlyphOpts{Color: fg, Inherit: true}) })
+		accent, ink := theme.C("accent-soft"), theme.C("ink")
+		btn = ui.Row().Key(id).Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+			s.Radius(theme.Current().Radius["md"]), s.Cursor(s.CursorPointer),
+			s.Background(func() s.Color {
+				if mine() {
+					return accent
+				}
+				return s.Transparent
+			}),
+			s.TextColor(func() s.Color {
+				if mine() {
+					return ink
+				}
+				return theme.C("ink-muted")
+			}),
+			s.Hover(s.Background(accent), s.TextColor(ink))).
+			Role(ui.RoleMenuButton).Label(label).HasPopup(ui.PopupMenu).Expanded(mine)
+		btn.Style(s.Opacity(func() float32 {
+			if mine() || o.Visible != nil && o.Visible() || btn.FocusWithin() {
+				return 1
+			}
+			return 0
+		}))
+		btn.OnClick(func() { toggle(false) })
+		btn.Children(func() { theme.Glyph("ellipsis", 16, theme.GlyphOpts{Color: theme.C("ink-muted"), Inherit: true}) })
 	}
-	if clicked {
-		if mine {
-			a.Close()
-		} else {
-			a.open(t, true)
-			a.menu.OpenFrom(keyboard)
-			mine = true
-		}
-	}
-	if mine {
-		a.show(c, btn)
-	}
+	// The button went (a row scrolled out of a virtualised list) with its menu
+	// open below it: the menu has nothing to hang from.
+	// Made for every item and shown while the registry has a menu for its kind:
+	// actions registered later (an add-on starting) give the row its button.
+	btn.Hidden(func() bool { return !a.HasMenu(t.Item) })
+	ui.OnCleanup(func() {
+		c.Post(func() {
+			if a.menu.IsOpen() && a.cur.anchored && !a.menu.anchor.Valid() {
+				a.Close()
+			}
+		})
+	})
 	return btn
+}
+
+// RowHover is a reader of whether the pointer is on row, for
+// TriggerOpts.Visible: it takes the row's OnHover.
+func RowHover(row ui.Element) func() bool {
+	on := ui.NewSignal(false)
+	row.OnHover(func(in bool) { on.Set(in) })
+	return on.Get
 }
 
 // Row wires a row or tile to open its menu at a point: right-click (where
 // the pointer is) and Shift+F10 or the Menu key while the row has the
 // focus within (below the row's start). Call it after building the row
-// element; draw the menu with Popup.
-func (a *ActionMenus) Row(row ui.Element, t ActionTarget) { a.wire(nil, row, t, 0) }
+// element; make the menu with Popup.
+func (a *ActionMenus) Row(row ui.Element, t ActionTarget) { a.wire(nil, row, t, nil) }
 
 // HasMenu says whether the item has a more menu: a kind with actions, or one
 // the bulk actions take. False for nil menus or no registry.
+// It follows the registry (Register, ReplacePrefix).
 func (a *ActionMenus) HasMenu(it Item) bool {
-	return a != nil && a.reg != nil && (a.reg.Has(it.Kind) || len(a.reg.BulkFor([]Item{it})) > 0)
+	if a == nil || a.reg == nil {
+		return false
+	}
+	a.reg.Track()
+	return a.reg.Has(it.Kind) || len(a.reg.BulkFor([]Item{it})) > 0
+}
+
+// menuIndex is the item's place in its list: index, 0 for none.
+func menuIndex(index func() int) int {
+	if index == nil {
+		return 0
+	}
+	return index()
 }
 
 // wire opens an item's menu on a right-click on row (at the pointer), or on
 // Shift+F10 or the Menu key while row has the focus within (below it), but
 // first selects the item alone when it is outside the selection (a menu acts on
 // the whole selection only when the item is in it). A nil sel is no selection.
-func (a *ActionMenus) wire(sel *Selection, row ui.Element, t ActionTarget, index int) {
+func (a *ActionMenus) wire(sel *Selection, row ui.Element, t ActionTarget, index func() int) {
 	a.rightClick(sel, row, t, index)
-	if row.Shortcut(ui.Shift, ui.KeyF10) || row.Shortcut(0, ui.KeyContextMenu) {
-		sel.MenuOn(index)
+	below := func() {
+		if !a.HasMenu(t.Item) {
+			return
+		}
+		sel.MenuOn(menuIndex(index))
 		b := row.Bounds()
 		a.OpenAt(t, b.X+16, b.Y+b.H, true)
 	}
+	row.OnShortcut(ui.Shift, ui.KeyF10, below)
+	row.OnShortcut(0, ui.KeyContextMenu, below)
 }
 
-// rightClick opens the item's menu at the pointer when src was right-clicked,
+// rightClick opens the item's menu at the pointer when src is right-clicked,
 // selecting the item alone first when it is outside the selection (sel may be
 // nil).
-func (a *ActionMenus) rightClick(sel *Selection, src ui.Element, t ActionTarget, index int) {
-	if src.RightClicked() {
-		sel.MenuOn(index)
-		x, y, _ := src.PointerPosition()
-		wx, wy := src.LocalToWindow(x, y)
-		a.OpenAt(t, wx, wy, false)
-	}
+func (a *ActionMenus) rightClick(sel *Selection, src ui.Element, t ActionTarget, index func() int) {
+	src.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 1 && a.HasMenu(t.Item) {
+			sel.MenuOn(menuIndex(index))
+			a.OpenAt(t, ev.Window.X, ev.Window.Y, false)
+		}
+	})
 }
 
 // OpenAt opens the target's menu at a point in window DIPs; keyboard starts
-// it on its first row. Draw it with Popup.
+// it on its first row. Make it with Popup.
 func (a *ActionMenus) OpenAt(t ActionTarget, x, y float32, keyboard bool) {
 	if !a.reg.Has(t.Item.Kind) {
 		return
@@ -423,16 +467,19 @@ func (a *ActionMenus) OpenAt(t ActionTarget, x, y float32, keyboard bool) {
 	a.menu.OpenAt(x, y, keyboard)
 }
 
-// Popup draws a menu opened at a point and runs what a chosen row left to
-// run once the menu closed. Call it once per list, after the rows, every
-// frame.
-func (a *ActionMenus) Popup(c *ui.Context) {
-	a.epoch++
-	if a.menu.IsOpen() && a.epoch-a.cur.seen > 1 {
-		a.Close() // its row is no longer built
-	}
-	if a.menu.IsOpen() && a.cur.anchored {
-		return // its Trigger draws it
-	}
-	a.show(c, ui.Element{})
+// Popup makes the menu: once per list or page, inside it. It shows below a
+// Trigger's button or at a point, while open, and runs what a chosen row left
+// to run once the menu closed.
+func (a *ActionMenus) Popup() {
+	a.menu.init()
+	a.menu.Show(MenuOpts{
+		ID: "actions", Width: 224,
+		LabelOf: func() string { return i18n.T("More for {name}", "name", a.cur.target.Name) },
+	}, ui.Element{}, a.menuItems)
+	ui.Watch(a.menu.IsOpen, func(on, _ bool) {
+		if !on {
+			a.release()
+		}
+	})
+	ui.OnCleanup(a.release)
 }

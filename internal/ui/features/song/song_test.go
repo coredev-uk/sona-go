@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/applemusic"
@@ -21,6 +22,15 @@ import (
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/uitest"
 )
+
+// clickTimes presses and releases the pointer at p n times in a row, the
+// presses counted as a double or triple click (Tester.ClickAt counts one).
+func clickTimes(tt *uitest.Session, p ui.Point, n int) {
+	for i := 1; i <= n; i++ {
+		tt.PressButton(p, 0, i)
+		tt.ReleaseButton(p, 0)
+	}
+}
 
 // fakeCatalog answers SongPage from a table and counts the asks; it answers
 // CreditedArtist from a table of credited names too, and records them.
@@ -325,6 +335,7 @@ type rig struct {
 	h       *uitest.Harness
 	tt      *uitest.Session
 	router  *ui.Router
+	remake  *ui.Signal[int] // the shell makes the content again (theme, language, Back): a test sets it
 	s       *song
 	catalog *fakeCatalog
 	lyrics  *fakeLyrics
@@ -354,7 +365,7 @@ func newRigOpts(t *testing.T, w, h int, setup func(*rig), opts []uitest.Option, 
 	t.Helper()
 	hn := uitest.New(t, append([]uitest.Option{uitest.Empty()}, opts...)...)
 	r := &rig{
-		t: t, h: hn, router: ui.NewRouter("/song/1440"),
+		t: t, h: hn, router: ui.NewRouter("/song/1440"), remake: ui.NewSignal(0),
 		catalog: &fakeCatalog{pages: map[string]services.CatalogSong{}},
 		lyrics: &fakeLyrics{l: services.Lyrics{
 			Songwriters: []string{"Thom Yorke", "Jonny Greenwood"},
@@ -396,37 +407,40 @@ func newRigOpts(t *testing.T, w, h int, setup func(*rig), opts []uitest.Option, 
 	if setup != nil {
 		setup(r)
 	}
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
-				switch {
-				case rt.Match(pageSong):
-					r.s.songPage(c, rt)
-				case rt.Match("/album/{id}"):
-					ui.Text(c, "ALBUM PAGE "+rt.Param("id")+" song="+rt.Query("song"))
-					// A row of the album's songs, with its menu.
-					song := ui.Column(c)
-					song.Children(func() {
-						r.rows.Trigger(c, song, kit.ActionTarget{Item: kit.SongItem(services.Song{ID: "1441", CatalogID: "1441", Name: "Paranoid Android"}), Name: "Paranoid Android"},
-							kit.TriggerOpts{Header: true})
-					})
-					r.rows.Popup(c)
-				case rt.Match("/artist/{id}/view/{view}"):
-					ui.Text(c, "ARTIST VIEW "+rt.Param("id")+" "+rt.Param("view"))
-				case rt.Match("/search/{group}"):
-					ui.Text(c, "SEARCH "+rt.Param("group")+" q="+rt.Query("q"))
-				case rt.Match("/artist/{id}"):
-					ui.Text(c, "ARTIST PAGE "+rt.Param("id"))
-				case rt.Match("/library/songs"):
-					ui.Text(c, "SONGS PAGE")
-				case rt.Match("/music-video/{id}"):
-					ui.Text(c, "VIDEO PAGE "+rt.Param("id"))
-				case rt.Match("/song/{id}"):
-				}
+		ui.DynamicOn(r.remake.Get, func(int) {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				r.router.View(func(rt *ui.Route) {
+					switch {
+					case rt.Match(pageSong):
+						r.s.songPage(rt)
+					case rt.Match("/album/{id}"):
+						ui.Text("ALBUM PAGE " + rt.Param("id") + " song=" + rt.Query("song"))
+						// A row of the album's songs, with its menu.
+						song := ui.Column()
+						song.Children(func() {
+							r.rows.Trigger(song, kit.ActionTarget{Item: kit.SongItem(services.Song{ID: "1441", CatalogID: "1441", Name: "Paranoid Android"}), Name: "Paranoid Android"},
+								kit.TriggerOpts{Header: true})
+						})
+						r.rows.Popup()
+					case rt.Match("/artist/{id}/view/{view}"):
+						ui.Text("ARTIST VIEW " + rt.Param("id") + " " + rt.Param("view"))
+					case rt.Match("/search/{group}"):
+						ui.Text("SEARCH " + rt.Param("group") + " q=" + rt.Query("q"))
+					case rt.Match("/artist/{id}"):
+						ui.Text("ARTIST PAGE " + rt.Param("id"))
+					case rt.Match("/library/songs"):
+						ui.Text("SONGS PAGE")
+					case rt.Match("/music-video/{id}"):
+						ui.Text("VIDEO PAGE " + rt.Param("id"))
+					case rt.Match("/song/{id}"):
+					}
+				})
+				kit.ConfirmHost()
+				kit.Toaster()
 			})
-			kit.ConfirmHost(c)
-			kit.Toaster(c)
 		})
 	}, w, h)
 	t.Cleanup(func() { kit.CloseToast(""); kit.CancelConfirm() })
@@ -920,11 +934,14 @@ func TestMusicVideoTilePlaysThroughTheItemPlayers(t *testing.T) {
 	if r.tt.HasText("Play Airbag (Live)") {
 		t.Error("a play control where videos do not play")
 	}
+	// The tiles are made once: where videos play is known as the page is.
+	r = newRig(t, 1132, 1600, airbag())
 	var played []services.MusicVideo
-	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ *ui.Handle) { played = append(played, v) })
+	r.h.Env.Players.RegisterVideo(func(v services.MusicVideo, _ ui.Element) { played = append(played, v) })
 	r.h.Env.Players.Capabilities = func() *services.Capabilities {
 		return &services.Capabilities{Playback: services.PlaybackCapabilities{Available: true, Video: true}}
 	}
+	r.open()
 	r.tt.Until("the play control", r.tt.Shows("Play Airbag (Live)"))
 	r.click("Play Airbag (Live)")
 	if len(played) != 1 || played[0].ID != "v1" || played[0].Name != "Airbag (Live)" {
@@ -1099,5 +1116,31 @@ func TestSignedOutErrorOffersSignIn(t *testing.T) {
 	r.click("Sign in")
 	if !r.h.Env.Surfaces.AccountOpen() {
 		t.Error("Sign in did not open the account dialog")
+	}
+}
+
+// The page made again (the shell does it for a theme or language change and
+// for Back) opens where it was left, and the Play button that had the focus
+// has it again.
+func TestPageMadeAgainKeepsItsScrollPlace(t *testing.T) {
+	r := newRig(t, 1132, 500, airbag())
+	r.open()
+	r.tt.Until("the page", r.tt.Shows("Airbag", "Credits"))
+	r.tt.Scroll(ui.Point{X: 600, Y: 250}, 0, 300)
+	r.tt.Settle()
+	y := r.s.page.Pos.Y()
+	if y <= 0 {
+		t.Fatalf("the page did not scroll: %v", y)
+	}
+	old := r.s.page
+	r.remake.Set(1)
+	r.tt.Drain()
+	r.tt.Until("the page again", r.tt.Shows("Credits"))
+	r.tt.Settle()
+	if r.s.page == old {
+		t.Fatal("the page was not made again")
+	}
+	if got := r.s.page.Pos.Y(); got != y {
+		t.Errorf("made again at %v, was left at %v", got, y)
 	}
 }

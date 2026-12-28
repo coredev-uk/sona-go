@@ -95,42 +95,107 @@ func TestVideoViewWithoutAWindowHasNoFullScreen(t *testing.T) {
 	v.Close()
 }
 
+// openers makes a window of two buttons, a and b, and keeps their elements.
+func openers(t *testing.T) (tt *ui.Tester, a, b ui.Element) {
+	t.Helper()
+	tt = ui.NewTester(func() {
+		ui.Column().Children(func() {
+			ui.Button("Opener A").Ref(&a)
+			ui.Button("Opener B").Ref(&b)
+		})
+	}, 320, 240)
+	return tt, a, b
+}
+
 func TestVideoViewRemembersTheOpenerOfAClosedViewOnly(t *testing.T) {
-	var a, b ui.Handle
+	_, a, b := openers(t)
 	v := NewVideoView(nil, nil)
-	v.OpenFrom(&a)
-	if v.opener != &a {
+	v.OpenFrom(a)
+	if v.opener != a {
 		t.Fatal("OpenFrom did not remember the opener")
 	}
-	v.OpenFrom(&b) // already open: the view keeps the control that opened it
+	v.OpenFrom(b) // already open: the view keeps the control that opened it
 	v.Open()
-	if v.opener != &a {
+	if v.opener != a {
 		t.Error("a view that was open changed its opener")
 	}
 	v.Close()
 	v.Open() // opened by something that is not a control: no opener
-	if v.opener != nil {
+	if v.opener != (ui.Element{}) {
 		t.Error("Open kept the opener of the view before")
 	}
 	v.Toggle()
-	v.ToggleFrom(&b)
-	if !v.IsOpen() || v.opener != &b {
-		t.Errorf("ToggleFrom: open %v opener %v", v.IsOpen(), v.opener == &b)
+	v.ToggleFrom(b)
+	if !v.IsOpen() || v.opener != b {
+		t.Errorf("ToggleFrom: open %v opener is b %v", v.IsOpen(), v.opener == b)
 	}
-	v.ToggleFrom(&a)
+	v.ToggleFrom(a)
 	if v.IsOpen() {
 		t.Error("ToggleFrom did not close an open view")
 	}
 }
 
-func TestVideoViewReturnsNoFocusWithoutAnOpenerOrWhileOpen(t *testing.T) {
-	var h ui.Handle
+func TestVideoViewCloseFocusesTheOpener(t *testing.T) {
+	tt, a, b := openers(t)
 	v := NewVideoView(nil, nil)
-	if v.ReturnFocus(nil) {
-		t.Error("a view nothing opened asked for a focus")
+	if err := tt.Focus("Opener B"); err != nil {
+		t.Fatal(err)
 	}
-	v.OpenFrom(&h)
-	if v.ReturnFocus(nil) {
-		t.Error("an open view asked for a focus")
+	v.OpenFrom(a)
+	tt.Frame()
+	v.Close()
+	tt.Frame()
+	if !tt.Focused("Opener A") {
+		t.Error("closing the view did not focus the control that opened it")
+	}
+
+	// Opened by something that is not a control: the focus stays where it is.
+	if err := tt.Focus("Opener B"); err != nil {
+		t.Fatal(err)
+	}
+	v.Open()
+	v.Close()
+	tt.Frame()
+	if !tt.Focused("Opener B") {
+		t.Error("a view with no opener moved the focus")
+	}
+
+	// The opener is forgotten once the view closed: a second Close is nothing.
+	v.OpenFrom(b)
+	v.Close()
+	tt.Frame()
+	if err := tt.Focus("Opener A"); err != nil {
+		t.Fatal(err)
+	}
+	v.Close()
+	tt.Frame()
+	if !tt.Focused("Opener A") {
+		t.Error("Close of a closed view moved the focus")
+	}
+}
+
+func TestVideoViewCloseOfAGoneOpenerFocusesNothing(t *testing.T) {
+	show := ui.NewSignal(true)
+	var gone, other ui.Element
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			ui.Button("Other").Ref(&other)
+			ui.Show(show, func() { ui.Button("Gone").Ref(&gone) })
+		})
+	}, 320, 240)
+	v := NewVideoView(nil, nil)
+	if err := tt.Focus("Other"); err != nil {
+		t.Fatal(err)
+	}
+	v.OpenFrom(gone)
+	show.Set(false)
+	tt.Frame()
+	if gone.Valid() {
+		t.Fatal("the opener is still there")
+	}
+	v.Close()
+	tt.Frame()
+	if v.IsOpen() || !tt.Focused("Other") {
+		t.Errorf("open %v, focus on Other %v", v.IsOpen(), tt.Focused("Other"))
 	}
 }

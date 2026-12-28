@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
@@ -64,18 +66,12 @@ func (d *discover) chartsFor(genre string) store.Result[services.ChartsPage] {
 // (v0.2.0's useMorePages, fetchNextPage), from the first page's next offset,
 // one when the list nears its end.
 type pager struct {
-	// key identifies the list the pages belong to; another list starts over.
-	key string
 	// want is how many further pages were asked for.
-	want int
+	want *ui.Signal[int]
 }
 
-// reset starts over for the list key.
-func (p *pager) reset(key string) {
-	if p.key != key {
-		*p = pager{key: key}
-	}
-}
+// start makes the pager of a page just made: no further page asked for.
+func (p *pager) start() { p.want = ui.NewSignal(0) }
 
 // itemPages is a list in pages: the first page, and the further ones that
 // arrived.
@@ -106,14 +102,14 @@ func (p *itemPages) at(i int) *services.Item {
 
 // morePages reads the pages asked for so far: base is the list's key, first
 // its first page and next that page's next offset (0: none), and load fetches
-// the page at an offset. Call it every frame; a page is fetched by Use when
-// it is first asked for.
+// the page at an offset. Followed (call it in a memo): a page is fetched by
+// Use when it is first asked for.
 func (d *discover) morePages(p *pager, base store.Key, first []services.Item, next int,
 	load func(ctx context.Context, offset int) (services.ItemPage, error),
 ) itemPages {
 	out := itemPages{first: first, count: len(first)}
 	off := next
-	for k := 0; k < p.want && off > 0; k++ {
+	for k := 0; k < p.want.Get() && off > 0; k++ {
 		offset := off
 		key := append(append(store.Key(nil), base...), "more", next, offset)
 		res := store.Use(d.env.Queries, key, func(ctx context.Context) (services.ItemPage, error) {
@@ -135,9 +131,10 @@ func (d *discover) morePages(p *pager, base store.Key, first []services.Item, ne
 
 // ask is the list reporting the rows it built, first to last: when they come
 // within near of the loaded end, the next page is asked for (once at a time).
+// Call it from a handler.
 func (p *pager) ask(pages *itemPages, end, near int) {
-	if pages.hasMore && !pages.fetching && end >= pages.count-near && p.want == len(pages.more) {
-		p.want++
+	if want := p.want.Peek(); pages.hasMore && !pages.fetching && end >= pages.count-near && want == len(pages.more) {
+		p.want.Set(want + 1)
 	}
 }
 

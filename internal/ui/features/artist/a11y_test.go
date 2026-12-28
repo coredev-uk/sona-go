@@ -105,11 +105,11 @@ func TestA11yCatalogueArtist(t *testing.T) {
 			t.Errorf("%v holds %v, want one cell", row, cells)
 			continue
 		}
-		var roles []ui.Role
+		var roles []ui.AccessRole
 		for _, n := range tr.Children(cells[0]) {
 			roles = append(roles, n.Role)
 		}
-		if !slices.Equal(roles, []ui.Role{ui.RoleLink, ui.RoleMenuButton}) {
+		if !slices.Equal(roles, []ui.AccessRole{ui.RoleLink, ui.RoleMenuButton}) {
 			t.Errorf("%v holds %v, want the link then the More button", cells[0], roles)
 		}
 	}
@@ -170,10 +170,10 @@ func TestA11yReadMoreFocusesAbout(t *testing.T) {
 func TestA11yConcertsShelfSitsAfterTheLead(t *testing.T) {
 	r := newRig(t, "/artist/657515", 1132, 1500, func(r *rig) {
 		r.cat.page = radiohead()
-		r.h.Env.ArtistConcerts = func(c *ui.Context, id string, first bool) {
-			ui.Column(c.Key("concerts")).Role(ui.RoleGroup).Label("Upcoming concerts").Children(func() {
-				ui.Text(c, "Upcoming concerts").Role(ui.RoleHeading).Level(2)
-				kit.Button(c.Key("tickets"), "See tickets", kit.ButtonOpts{})
+		r.h.Env.ArtistConcerts = func(id string, first bool) {
+			ui.Column().Key("concerts").Role(ui.RoleGroup).Label("Upcoming concerts").Children(func() {
+				ui.Text("Upcoming concerts").Role(ui.RoleHeading).Level(2)
+				kit.Button("See tickets", kit.ButtonOpts{}).Key("tickets")
 			})
 		}
 	})

@@ -75,5 +75,6 @@ func New(env *module.Env) module.Module {
 func newSearch(env *module.Env, api searchAPI) *search {
 	s := &search{env: env, api: api, log: env.Log}
 	s.field = newField(s)
+	s.pages.search.allSongs = ui.NewSignal(false)
 	return s
 }

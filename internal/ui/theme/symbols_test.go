@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/uitest/access"
@@ -57,14 +58,14 @@ func withSymbols(t *testing.T, on bool) {
 
 // glyphApp is a button named by its text, with a glyph in a text colour
 // the glyph is told about.
-func glyphApp(name string, o GlyphOpts) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		Apply(c)
-		ui.Row(c).Padding(20).Children(func() {
-			b := ui.ButtonBase(c.Key("b")).Gap(8).Padding(8).TextColor(ui.RGB(0, 0, 255))
+func glyphApp(name string, o GlyphOpts) func() {
+	return func() {
+		Apply()
+		ui.Row().Style(s.Padding(20)).Children(func() {
+			b := ui.ButtonBase().Key("b").Style(s.Gap(8), s.Padding(8), s.TextColor(s.RGB(0, 0, 255)))
 			b.Children(func() {
-				Glyph(c.Key("g"), name, 32, o)
-				ui.Text(c.Key("t"), "Add")
+				Glyph(name, 32, o)
+				ui.Text("Add").Key("t")
 			})
 		})
 	}
@@ -73,7 +74,7 @@ func glyphApp(name string, o GlyphOpts) func(c *ui.Context) {
 func TestGlyphIsNotReadBesideTheButtonsName(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		withSymbols(t, on)
-		tt := ui.NewTester(glyphApp("plus", GlyphOpts{Color: ui.RGB(0, 0, 255), Inherit: true}), 240, 120)
+		tt := ui.NewTester(glyphApp("plus", GlyphOpts{Color: s.RGB(0, 0, 255), Inherit: true}), 240, 120)
 		tr := access.Read(t, tt)
 		if _, ok := tr.Find(ui.RoleButton, "Add"); !ok {
 			t.Errorf("symbols %v: no button named Add:\n%s", on, tr.Dump())
@@ -87,9 +88,9 @@ func TestGlyphIsNotReadBesideTheButtonsName(t *testing.T) {
 func TestNamedGlyphIsAnImage(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		withSymbols(t, on)
-		tt := ui.NewTester(func(c *ui.Context) {
-			Apply(c)
-			Glyph(c, "star", 16, GlyphOpts{Color: C("ink")}).Role(ui.RoleImage).Label("Favourite")
+		tt := ui.NewTester(func() {
+			Apply()
+			Glyph("star", 16, GlyphOpts{Color: C("ink")}).Role(ui.RoleImage).Label("Favourite")
 		}, 120, 60)
 		if tr := access.Read(t, tt); len(tr.FindAll(ui.RoleImage, "Favourite")) != 1 {
 			t.Errorf("symbols %v: no one image named Favourite:\n%s", on, tr.Dump())
@@ -118,7 +119,7 @@ func inkOf(tt *ui.Tester, col [3]uint8) int {
 
 func TestGlyphColour(t *testing.T) {
 	red, blue := [3]uint8{255, 0, 0}, [3]uint8{0, 0, 255}
-	o := GlyphOpts{Color: ui.RGB(255, 0, 0), Inherit: true}
+	o := GlyphOpts{Color: s.RGB(255, 0, 0), Inherit: true}
 	// Lucide inherits the button's blue (and its colour transition); a
 	// symbol takes no text colour, so Color is what it is drawn in.
 	withSymbols(t, false)
@@ -134,7 +135,7 @@ func TestGlyphColour(t *testing.T) {
 	}
 	// Without Inherit, Lucide is drawn in Color too.
 	withSymbols(t, false)
-	tt = ui.NewTester(glyphApp("plus", GlyphOpts{Color: ui.RGB(255, 0, 0)}), 240, 120)
+	tt = ui.NewTester(glyphApp("plus", GlyphOpts{Color: s.RGB(255, 0, 0)}), 240, 120)
 	if inkOf(tt, red) < 40 {
 		t.Errorf("Lucide in Color: %d red pixels", inkOf(tt, red))
 	}
@@ -143,14 +144,15 @@ func TestGlyphColour(t *testing.T) {
 func TestGlyphIsSizeSquare(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		withSymbols(t, on)
-		var r ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			Apply(c)
-			ui.Row(c).AlignItems(ui.Start).Children(func() {
-				r = Glyph(c, "search", 20, GlyphOpts{Color: C("ink")}).Bounds()
+		var g ui.Element
+		tt := ui.NewTester(func() {
+			Apply()
+			ui.Row().Style(s.Align(s.Start)).Children(func() {
+				g = Glyph("search", 20, GlyphOpts{Color: C("ink")})
 			})
 		}, 120, 60)
 		tt.Frame()
+		r := g.Bounds()
 		if r.W != 20 || r.H != 20 {
 			t.Errorf("symbols %v: the glyph is %v×%v", on, r.W, r.H)
 		}

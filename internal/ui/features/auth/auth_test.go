@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -120,14 +121,14 @@ func newRig(t *testing.T, st services.AuthStatus, opts ...uitest.Option) *rig {
 
 // view is a top bar with the account slot at its trailing end and the
 // shell's overlay layer (the sign-out confirm, the toasts).
-func (r *rig) view(c *ui.Context) {
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Height(48).FillWidth().Padding(0, 16).AlignItems(ui.Center).Background(theme.C("surface")).Children(func() {
-			ui.Box(c).Grow(1).Height(1)
-			r.mod.Slots.TopBarAccount(c)
+func (r *rig) view() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.Row().Style(style.Height(48), style.Width(style.Fill), style.Padding(0, 16), style.Align(style.Center), style.Background(theme.C("surface"))).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Height(1))
+			r.mod.Slots.TopBarAccount()
 		})
 	})
-	kit.OverlayLayer(c)
+	kit.OverlayLayer()
 }
 
 // settle runs the frames a menu's choice needs to take effect.
@@ -520,7 +521,7 @@ func TestDialogFollowsSurfaces(t *testing.T) {
 
 	r.h.Env.Surfaces.OpenAccount()
 	r.settle()
-	r.tt.ClickAt(5, 5)
+	r.tt.ClickAt(ui.Point{X: 5, Y: 5})
 	r.settle()
 	if r.h.Env.Surfaces.AccountOpen() {
 		t.Error("a click on the scrim did not close the account dialog")
@@ -532,7 +533,7 @@ func TestDialogFollowsSurfaces(t *testing.T) {
 // field in sight, and the end of the form below, reached by scrolling.
 func TestDialogBodyScrollsInAShortWindow(t *testing.T) {
 	r := newRig(t, signedOut)
-	r.tt.SetSize(900, 300)
+	r.tt.Resize(900, 300)
 	r.h.Env.Surfaces.OpenAccount()
 	r.settle()
 	x, ok := r.tt.Find("Close")

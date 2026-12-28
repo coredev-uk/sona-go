@@ -6,6 +6,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/lyrics"
@@ -16,7 +17,7 @@ import (
 type rimRegion struct {
 	name           string
 	x0, x1, y0, y1 float32
-	c              ui.Color
+	c              style.Color
 	dy             float32
 }
 
@@ -29,9 +30,9 @@ type rimRegion struct {
 // first word sung and its letters down again.
 func TestSweepTextPaintsEveryPixelInOneColour(t *testing.T) {
 	useAppFont(t)
-	bg := ui.RGB(0x18, 0x18, 0x18)
-	base := ui.RGB(0xf0, 0xf0, 0xf0) // the dark theme's ink
-	fill := ui.RGB(0xf0, 0xb4, 0x3c) // and amber-ink
+	bg := style.RGB(0x18, 0x18, 0x18)
+	base := style.RGB(0xf0, 0xf0, 0xf0) // the dark theme's ink
+	fill := style.RGB(0xf0, 0xb4, 0x3c) // and amber-ink
 	// Words sung for under a second, which do not swell.
 	latin := []lyrics.Word{{Begin: 0, End: 800 * ms, Text: "Holding "}, {Begin: 1500 * ms, End: 2300 * ms, Text: "water"}}
 	hebrew := []lyrics.Word{{Begin: 0, End: 800 * ms, Text: "שלום "}, {Begin: 1500 * ms, End: 2300 * ms, Text: "עולם"}}
@@ -94,7 +95,7 @@ func TestSweepTextPaintsEveryPixelInOneColour(t *testing.T) {
 			name := fmt.Sprintf("%s at %v×", c.name, scale)
 			sweep := rimShot(s, bg, scale, func(p *ui.Painter, x, y float32) { s.Paint(p, x, y, base, fill, c.clock, c.rtl) })
 			for _, r := range regions {
-				once := rimShot(s, bg, scale, func(p *ui.Painter, x, y float32) { p.TextLayout(s.layout, x, y+r.dy, r.c) })
+				once := rimShot(s, bg, scale, func(p *ui.Painter, x, y float32) { s.shape.paint(p, x, y+r.dy, r.c) })
 				ink, off, lighter, worst := rimCompare(sweep, once, r, scale)
 				if ink < 20 {
 					t.Errorf("%s, %s: only %d pixels of ink to compare", name, r.name, ink)
@@ -113,12 +114,13 @@ const rimPad = 10
 
 // rimShot is a frame of draw (at the text's origin) over an opaque bg, at
 // scale, copied.
-func rimShot(s *SweepText, bg ui.Color, scale float32, draw func(p *ui.Painter, x, y float32)) *image.RGBA {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Background(bg).Padding(rimPad).Children(func() {
-			ui.Box(c.Key("s")).Size(s.Width(), s.Height()).Draw(func(p *ui.Painter, r ui.Rect) { draw(p, r.X, r.Y) })
+func rimShot(s *SweepText, bg style.Color, scale float32, draw func(p *ui.Painter, x, y float32)) *image.RGBA {
+	var sbox ui.Element
+	tt := newShot(&sbox, func() {
+		ui.Box().Style(style.Background(bg), style.Padding(rimPad)).Children(func() {
+			ui.Box().Key("s").Style(style.Width(s.Width()), style.Height(s.Height())).Ref(&sbox).Draw(func(p *ui.Painter, r ui.Rect) { draw(p, r.X, r.Y) })
 		})
-	}, int(s.Width())+2*rimPad, int(math.Ceil(float64(s.Height())))+2*rimPad)
+	}, float32(int(s.Width())+2*rimPad), float32(int(math.Ceil(float64(s.Height())))+2*rimPad))
 	tt.SetScale(scale)
 	tt.Frame()
 	img := tt.Image()
@@ -165,12 +167,12 @@ func rimCompare(got, want *image.RGBA, r rimRegion, scale float32) (ink, off, li
 // progress 1 it is pixel for pixel the text in the fill.
 func TestGradientTextPaintsTheFillWithoutTheBase(t *testing.T) {
 	useAppFont(t)
-	bg := ui.RGB(0x18, 0x18, 0x18)
-	base, fill := ui.RGB(0xf0, 0xf0, 0xf0), ui.RGB(0xf0, 0xb4, 0x3c)
+	bg := style.RGB(0x18, 0x18, 0x18)
+	base, fill := style.RGB(0xf0, 0xf0, 0xf0), style.RGB(0xf0, 0xb4, 0x3c)
 	shot := func(o GradientOpts) *image.RGBA {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Background(bg).Padding(rimPad).Children(func() {
-				GradientText(c.Key("g"), "Holding water", o)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(style.Background(bg), style.Padding(rimPad)).Children(func() {
+				GradientText("Holding water", o)
 			})
 		}, 300, 60)
 		tt.SetScale(1.25)

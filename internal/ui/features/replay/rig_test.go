@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -47,6 +48,7 @@ type rig struct {
 	snd    *fakeSound
 	router *ui.Router
 	tt     *uitest.Session
+	ctx    *ui.Context
 	rec    *recorder
 	// shuffled are the playlists whose songs the page asked for.
 	shuffled chan string
@@ -55,10 +57,15 @@ type rig struct {
 type rigOpt func(*rigSetup)
 
 type rigSetup struct {
-	api   func(*fakeAPI)
-	sound func(*fakeSound)
-	auth  services.AuthStatus
+	api    func(*fakeAPI)
+	sound  func(*fakeSound)
+	auth   services.AuthStatus
+	motion **kit.MotionPolicy
 }
+
+// withMotion gives the window a motion policy of its own, which the test can
+// hide and show.
+func withMotion(into **kit.MotionPolicy) rigOpt { return func(s *rigSetup) { s.motion = into } }
 
 func withAPI(f func(*fakeAPI)) rigOpt        { return func(s *rigSetup) { s.api = f } }
 func withSound(f func(*fakeSound)) rigOpt    { return func(s *rigSetup) { s.sound = f } }
@@ -89,6 +96,11 @@ func newRig(t *testing.T, start string, w, hgt int, opts ...rigOpt) *rig {
 	h := uitest.New(t, uitest.Empty())
 	env := h.Env
 	snd.emit = func(st services.ReelSoundState) { env.Bus.Emit(services.EventReelSound, st) }
+	if setup.motion != nil {
+		*setup.motion = kit.NewTestMotionPolicy(h.Main.Post, nil)
+		env.Motion = *setup.motion
+		t.Cleanup((*setup.motion).Close)
+	}
 	rg := &rig{t: t, h: h, api: api, snd: snd, router: ui.NewRouter(start), rec: &recorder{}, shuffled: make(chan string, 4)}
 	env.Nav = rg.router
 	env.HasRoute = func(p string) bool {
@@ -116,28 +128,33 @@ func newRig(t *testing.T, start string, w, hgt int, opts ...rigOpt) *rig {
 	rg.r.now = func() time.Time { return now }
 	rg.r.tracks = withShuffle(rg)
 	rg.r.init()
-	rg.tt = h.Tester(t, func(c *ui.Context) {
+	rg.tt = h.Tester(t, func() {
+		c := ui.Current()
+		rg.ctx = c
 		c.DisableAnimations() // frames settle at once; motion is not what these tests check
-		ui.Column(c).Fill().Children(func() {
-			rg.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			rg.router.View(func(rt *ui.Route) {
 				if rt.Match(path) {
-					rg.r.page(c, rt)
+					rg.r.page(rt)
 				}
 			})
-			// The module's Layer, as the shell builds it: a modal overlay over
+			// The module's Layer, as the shell makes it: a modal overlay over
 			// the window while open, an input-less one while closed.
-			if rg.r.reelOpen() {
-				ui.Overlay(c, func() {
-					ui.Column(c.Key("layer")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Modal().Children(func() { rg.r.reelLayer(c) })
+			ui.Show(rg.r.reelOpen, func() {
+				ui.Overlay(func() {
+					ui.Column().Key("layer").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).Modal().Children(rg.r.reelLayer)
 				})
-			} else {
-				ui.Column(c.Key("layer-closed")).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(true).Children(func() { rg.r.reelLayer(c) })
-			}
-			kit.Toaster(c)
+			}, func() {
+				ui.Column().Key("layer-closed").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true).Children(rg.r.reelLayer)
+			})
+			kit.Toaster()
 		})
 	}, w, hgt)
 	return rg
 }
+
+// clock is the tester's time.
+func (r *rig) clock() time.Time { return r.ctx.Now() }
 
 // until draws frames until every text is on screen.
 func (r *rig) until(what string, texts ...string) {

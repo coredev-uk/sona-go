@@ -22,8 +22,8 @@ const appName = "dev.coredev.Sona"
 // desktop reads it from: the Wayland app_id the compositor matches the
 // desktop file by (dev.coredev.Sona.desktop), and the name AT-SPI gives the
 // application, which Orca's per-app scripts and settings key on. MyGo names
-// a program after its executable (sona, here sona-e2e): the app sets its
-// id after that (cmd/sona/appid_linux.go).
+// a program after its executable (sona, here sona-e2e) unless the app named
+// it first: the app sets its id before mygo.App.Run (cmd/sona/appid_linux.go).
 func TestApplicationID(t *testing.T) {
 	if os.Getenv("SWAYSOCK") == "" {
 		t.Skip("no sway session: run through `headless -- go test -tags e2e ./e2e/...`")
@@ -87,34 +87,41 @@ func TestAccessibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = bus.Close() }()
-	app, err := bus.App(appName, 14, 15*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	app := readApp(t, bus, func(app *atspi.Node) bool {
+		return app.Find("group", "Main") != nil && app.Find("region", "Player") != nil
+	})
 	for _, want := range []struct{ role, name string }{
-		{"frame", "Sona"},
-		{"panel", "Main"},                              // the sidebar
-		{"link", "Albums"},                             // its page link
-		{"button", "Back"},                             // history
-		{"button", "Forward"},                          //
-		{"panel", "Albums"},                            // the page
-		{"label", "24 albums"},                         //
-		{"panel", "Album type"},                        // the filter
-		{"toggle button", "All"},                       //
-		{"combo box", "Sort"},                          //
-		{"table", "Albums in your library"},            // the grid
-		{"link", first.Name},                           // its opener (the tiles have no play control)
-		{"push button menu", "More for " + first.Name}, // and its more button
-		{"landmark", "Player"},                         // the player bar (a region)
-		{"button", "Previous"},                         //
-		{"button", "Play"},                             //
-		{"button", "Next"},                             //
+		{"window", "Sona"},
+		{"group", "Main"},                    // the sidebar
+		{"link", "Albums"},                   // its page link
+		{"button", "Back"},                   // history
+		{"button", "Forward"},                //
+		{"group", "Albums"},                  // the page
+		{"label", "24 albums"},               //
+		{"group", "Album type"},              // the filter
+		{"toggle button", "All"},             //
+		{"combo box", "Sort"},                //
+		{"table", "Albums in your library"},  // the grid
+		{"link", first.Name},                 // its opener (the tiles have no play control)
+		{"button", "More for " + first.Name}, // and its more button
+		{"button", "Account"},                // the top bar's avatar
+		{"region", "Player"},                 // the player bar
+		{"button", "Previous"},               //
+		{"button", "Play"},                   //
+		{"button", "Next"},                   //
 		{"toggle button", "Shuffle off"},
 		{"slider", "Seek"},
 		{"slider", "Volume"},
 	} {
-		if !atspiHas(app, want.role, want.name) {
+		if app.Find(want.role, want.name) == nil {
 			t.Errorf("no %s named %q on the accessibility bus", want.role, want.name)
+		}
+	}
+	// A menu button is a button with a popup: GTK 4 has no role of its own for
+	// it ("push button menu" was ATK's).
+	for _, name := range []string{"More for " + first.Name, "Account"} {
+		if n := app.Find("button", name); n != nil && !n.Has("has-popup") {
+			t.Errorf("the menu button %q does not have the has-popup state: %v", name, n.States)
 		}
 	}
 	if t.Failed() {
@@ -142,14 +149,6 @@ func TestAccessibilityPages(t *testing.T) {
 	}
 	defer func() { _ = bus.Close() }()
 
-	read := func(t *testing.T) *atspi.Node {
-		t.Helper()
-		app, err := bus.App(appName, 14, 15*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return app
-	}
 	for _, page := range []struct {
 		link, heading string
 		also          []struct{ role, name string }
@@ -173,7 +172,7 @@ func TestAccessibilityPages(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			app := read(t)
+			app := readApp(t, bus, func(app *atspi.Node) bool { return atspiPageHas(app, "heading", page.heading) })
 			want := append([]struct{ role, name string }{{"link", page.link}}, page.also...) // the sidebar's link
 			if !atspiPageHas(app, "heading", page.heading) {
 				t.Errorf("no heading %q in the page, outside the sidebar", page.heading)
@@ -184,8 +183,8 @@ func TestAccessibilityPages(t *testing.T) {
 				}
 			}
 			// Every page leaves the shell's landmarks where they were.
-			for _, w := range []struct{ role, name string }{{"panel", "Main"}, {"landmark", "Player"}, {"button", "Back"}} {
-				if !atspiHas(app, w.role, w.name) {
+			for _, w := range []struct{ role, name string }{{"group", "Main"}, {"region", "Player"}, {"button", "Back"}} {
+				if app.Find(w.role, w.name) == nil {
 					t.Errorf("no %s named %q once on %s", w.role, w.name, page.link)
 				}
 			}
@@ -196,19 +195,8 @@ func TestAccessibilityPages(t *testing.T) {
 	}
 }
 
-// atspiHas reports whether the tree has a node of this role and name. A
-// landmark is AT-SPI's "landmark" where the toolkit has the role and a
-// "panel" where it has not (MyGo falls back, and the xml-roles attribute
-// still says which landmark it is).
-func atspiHas(app *atspi.Node, role, name string) bool {
-	if app.Find(role, name) != nil {
-		return true
-	}
-	return role == "landmark" && app.Find("panel", name) != nil
-}
-
 // pageHeading reports whether the tree has a heading named name that is not
-// inside the sidebar (the panel "Main"): the page's own title.
+// inside the sidebar (the group "Main"): the page's own title.
 func pageHeading(tr *automation.Tree, name string) bool {
 	byID := map[string]automation.Node{}
 	for _, n := range tr.Nodes {
@@ -231,8 +219,26 @@ func pageHeading(tr *automation.Tree, name string) bool {
 	return false
 }
 
+// readApp reads the application's tree from the AT-SPI bus until settled
+// holds of it and returns the last tree read, so that the test's own checks
+// say what is missing. The bus can lag the automation tree: GTK passes an
+// element on to assistive technology once MyGo has described it, so a read as
+// soon as the automation tree shows a window or a page can come first.
+func readApp(t *testing.T, bus *atspi.Bus, settled func(*atspi.Node) bool) *atspi.Node {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		app, err := bus.App(appName, 14, 15*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settled(app) || time.Now().After(deadline) {
+			return app
+		}
+	}
+}
+
 // atspiPageHas reports whether a node of role and name is on the bus outside
-// the sidebar (the panel "Main").
+// the sidebar (the group "Main").
 func atspiPageHas(n *atspi.Node, role, name string) bool {
 	if n.Name == "Main" {
 		return false

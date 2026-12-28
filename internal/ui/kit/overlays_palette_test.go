@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -13,9 +14,9 @@ import (
 type paletteApp struct {
 	p       Palette
 	ran     []string
-	popOpen bool
-	dlg     bool // the "dialog" entry opened a Dialog
-	extra   int  // that many more entries, and the dialog entry
+	popOpen *ui.Signal[bool]
+	dlg     *ui.Signal[bool] // the "dialog" entry opened a Dialog
+	extra   int              // that many more entries, and the dialog entry
 }
 
 func (a *paletteApp) source(q string) []PaletteSection {
@@ -25,7 +26,7 @@ func (a *paletteApp) source(q string) []PaletteSection {
 		{Key: "c:albums", Label: "Library · Albums", Icon: "disc-3", Run: a.run("albums")},
 	}
 	if a.extra > 0 {
-		cmds = append(cmds, PaletteEntry{Key: "c:dialog", Label: "Open a dialog", Run: func() { a.dlg = true }})
+		cmds = append(cmds, PaletteEntry{Key: "c:dialog", Label: "Open a dialog", Run: func() { a.dlg.Set(true) }})
 		for i := range a.extra {
 			cmds = append(cmds, PaletteEntry{Key: "c:x" + string(rune('A'+i%26)) + string(rune('a'+i/26)), Label: "Entry " + string(rune('A'+i%26)) + string(rune('a'+i/26)), Run: a.run("x")})
 		}
@@ -45,31 +46,31 @@ func (a *paletteApp) source(q string) []PaletteSection {
 
 func (a *paletteApp) run(s string) func() { return func() { a.ran = append(a.ran, s) } }
 
-func (a *paletteApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-		open := Button(c.Key("open"), "Open palette", ButtonOpts{})
-		if open.Clicked() {
+func (a *paletteApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Padding(20), style.Gap(12), style.Align(style.Start)).Children(func() {
+		open := Button("Open palette", ButtonOpts{})
+		open.OnClick(func() {
 			a.p.Open()
-		}
-		pop := Button(c.Key("pop"), "Details", ButtonOpts{})
-		if pop.Clicked() {
-			a.popOpen = !a.popOpen
-		}
-		Popover(c, pop, &a.popOpen, PopoverOpts{}, func() {
-			ui.Text(c, "Popover body")
-			Button(c.Key("pb"), "Inside", ButtonOpts{})
+		})
+		pop := Button("Details", ButtonOpts{})
+		pop.OnClick(func() {
+			a.popOpen.Update(func(on bool) bool { return !on })
+		})
+		Popover(pop, a.popOpen, PopoverOpts{}, func() {
+			ui.Text("Popover body")
+			Button("Inside", ButtonOpts{})
 		})
 	})
-	a.p.Show(c, a.source)
-	Dialog(c, &a.dlg, DialogOpts{Title: "Opened by an entry"}, func() {})
+	a.p.Show(a.source)
+	Dialog(a.dlg, DialogOpts{Title: "Opened by an entry"}, func() {})
 }
 
 func newPaletteApp(t *testing.T) (*paletteApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	a := &paletteApp{}
+	a := &paletteApp{popOpen: ui.NewSignal(false), dlg: ui.NewSignal(false)}
 	return a, ui.NewTester(a.view, 800, 600)
 }
 
@@ -177,12 +178,12 @@ func TestPopoverOpensBelowAnchorEscapeClosesAndFocusReturns(t *testing.T) {
 		t.Fatal("anchor not focused")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !a.popOpen || !tt.HasText("Popover body") {
+	if !a.popOpen.Peek() || !tt.HasText("Popover body") {
 		t.Fatal("popover did not open")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if a.popOpen {
+	if a.popOpen.Peek() {
 		t.Fatal("Escape did not close the popover")
 	}
 	if !tt.Focused("Details") {
@@ -192,10 +193,10 @@ func TestPopoverOpensBelowAnchorEscapeClosesAndFocusReturns(t *testing.T) {
 
 func TestPopoverPressOutsideCloses(t *testing.T) {
 	a, tt := newPaletteApp(t)
-	a.popOpen = true
+	a.popOpen.Set(true)
 	tt.Frame()
-	tt.ClickAt(700, 500)
-	if a.popOpen {
+	tt.ClickAt(ui.Point{X: 700, Y: 500})
+	if a.popOpen.Peek() {
 		t.Error("a press outside did not close the popover")
 	}
 }
@@ -208,8 +209,8 @@ func TestPaletteRestingPointerDoesNotTakeTheActiveRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no row")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2) // a real move onto the third row makes it active
-	tt.Type("next")               // the list re-lays out under the resting pointer
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}) // a real move onto the third row makes it active
+	tt.Type("next")                                     // the list re-lays out under the resting pointer
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -227,12 +228,12 @@ func TestPaletteEntryThatOpensADialogReturnsFocusToTheOpener(t *testing.T) {
 	tt.Type("dialog")
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(300 * time.Millisecond)
-	if !a.dlg || !tt.HasText("Opened by an entry") {
-		t.Fatalf("the entry did not open its dialog (dlg %v)", a.dlg)
+	if !a.dlg.Peek() || !tt.HasText("Opened by an entry") {
+		t.Fatalf("the entry did not open its dialog (dlg %v)", a.dlg.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if a.dlg {
+	if a.dlg.Peek() {
 		t.Fatal("Escape did not close the dialog")
 	}
 	if !tt.Focused("Open palette") {
@@ -245,10 +246,11 @@ func TestPaletteKeysScrollTheActiveRowIntoView(t *testing.T) {
 	a.extra = 40
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyUp) // wraps to the last entry, far below the fold
+	tt.Advance(300 * time.Millisecond) // past the opening scale, which moves what a scroll measures
+	tt.Key(0, ui.KeyUp)                // wraps to the last entry, far below the fold
 	tt.Frame()
 	tt.Frame()
-	row, ok := tt.Find("Entry Ma")
+	row, ok := tt.Find("Entry Nb")
 	if !ok {
 		t.Fatal("no last row")
 	}
@@ -263,8 +265,9 @@ func TestPaletteTypingScrollsTheResetActiveRowIntoView(t *testing.T) {
 	a.extra = 40
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyUp) // the list scrolls to the end
-	tt.Type("Entry")    // the active row resets to the first result
+	tt.Advance(300 * time.Millisecond) // past the opening scale
+	tt.Key(0, ui.KeyUp)                // the list scrolls to the end
+	tt.Type("Entry")                   // the active row resets to the first result
 	tt.Frame()
 	tt.Frame()
 	row, ok := tt.Find("Entry Aa")
@@ -282,9 +285,9 @@ func TestPaletteAnyPointerMoveOverARowMakesItActive(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	r, _ := tt.Find("Next track")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyDown) // the keys take it to Library · Albums
-	tt.Move(r.X+r.W/2+1, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2 + 1, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(300 * time.Millisecond)
 	if !slices.Equal(a.ran, []string{"next"}) {

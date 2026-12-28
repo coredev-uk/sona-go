@@ -1,10 +1,10 @@
 {
   "release": {
-    "version": "0.8.1",
-    "hash": "sha256-vOWYen67miNcf40vkupaOzbiecYHM1mwcR0hB1vUdkg="
+    "version": "0.8.2",
+    "hash": "sha256-beNRp+vecHgpzxhuGlrQwRtVxEOm5GwmWptpKCHLj0M="
   },
   "nightly": {
-    "version": "0.8.2-rc.1",
-    "hash": "sha256-hSVqIv1gMY6htIS7q6aAMT8fTAuQ/9+2L6p4lpdNwwc="
+    "version": "0.9.0-rc.7",
+    "hash": "sha256-XaYl4YlHdZB0ZFIf8SucR8tlgUAJxbxGkBNY3MD9bbk="
   }
 }

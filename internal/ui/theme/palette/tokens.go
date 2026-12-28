@@ -1,12 +1,12 @@
 package palette
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/style"
 
 // Overrides are the colour tokens the sleeve redeclares (v0.2.0's
 // sleeveVars): its own tokens, plus the roles built on them, which the token
 // document resolves where they are declared, so they are named again here to
 // follow the sleeve's. Apply them with theme.Scope; build them once per cover.
-func (s Sleeve) Overrides() map[string]ui.Color {
+func (s Sleeve) Overrides() map[string]style.Color {
 	m := hexes(map[string]string{
 		"ink":                  s.Ink,
 		"ink-muted":            s.InkMuted,
@@ -29,7 +29,7 @@ func (s Sleeve) Overrides() map[string]ui.Color {
 		"ring":                 s.Ink,
 	})
 	if s.AccentInk != "" {
-		c := ui.Hex(s.AccentInk)
+		c := style.Hex(s.AccentInk)
 		m["amber-ink"], m["play-ink"] = c, c
 	}
 	return m
@@ -38,7 +38,7 @@ func (s Sleeve) Overrides() map[string]ui.Color {
 // Overrides are the colour tokens that put the accent in amber's place on the
 // page (v0.2.0's accentVars): amber's tokens (the mark, for the equaliser and
 // selection) and the play roles (the disc), which no longer share a colour.
-func (a Accent) Overrides() map[string]ui.Color {
+func (a Accent) Overrides() map[string]style.Color {
 	return hexes(map[string]string{
 		"amber": a.Mark, "play": a.Fill,
 		"on-amber": a.OnMark, "on-play": a.OnFill,
@@ -46,10 +46,10 @@ func (a Accent) Overrides() map[string]ui.Color {
 	})
 }
 
-func hexes(in map[string]string) map[string]ui.Color {
-	out := make(map[string]ui.Color, len(in)+2)
+func hexes(in map[string]string) map[string]style.Color {
+	out := make(map[string]style.Color, len(in)+2)
 	for k, v := range in {
-		out[k] = ui.Hex(v)
+		out[k] = style.Hex(v)
 	}
 	return out
 }

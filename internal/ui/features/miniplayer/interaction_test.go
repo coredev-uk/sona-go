@@ -111,11 +111,11 @@ func (m *iaMini) gestures(x, y float32, label string) iaGest {
 	m.t.Helper()
 	g := iaGest{enter: "n/a", shiftEnter: "n/a", space: "n/a"}
 	m.reset()
-	m.r.tt.ClickAt(x, y)
+	m.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.click = m.fx()
 	m.reset()
-	m.r.tt.ClickAt(x, y)
-	m.r.tt.ClickAt(x, y)
+	m.r.tt.ClickAt(ui.Point{X: x, Y: y})
+	m.r.tt.ClickAt(ui.Point{X: x, Y: y})
 	g.dbl = m.fx()
 	if label != "" {
 		for _, k := range []struct {
@@ -130,7 +130,7 @@ func (m *iaMini) gestures(x, y float32, label string) iaGest {
 		}
 	}
 	m.reset()
-	m.r.tt.RightClickAt(x, y)
+	m.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 	g.right = m.fx()
 	m.reset()
 	return g
@@ -207,7 +207,7 @@ func TestInteractionMiniPlayerMenuCoversTheMessageLines(t *testing.T) {
 		m := iaMiniRig(t, c.mutate)
 		x, y := m.at(c.line)
 		m.reset()
-		m.r.tt.RightClickAt(x, y)
+		m.r.tt.RightClickAt(ui.Point{X: x, Y: y})
 		if got := m.fx(); got != "menu" {
 			t.Errorf("right-click on the line of %s: %s, want the playing item's menu", c.name, got)
 		}

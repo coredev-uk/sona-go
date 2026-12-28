@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // The macOS the app runs on has every symbol the map names: one it lacks
@@ -14,12 +14,12 @@ func TestEveryMappedSymbolIsOnThisMac(t *testing.T) {
 		t.Fatal("this macOS draws no SF Symbols")
 	}
 	for name, sym := range symbolOf {
-		if _, ok := sfsymbols.Image(sym, 32, ui.RGB(0, 0, 0), sfsymbols.Options{}); !ok {
+		if _, ok := sfsymbols.Image(sym, 32, s.RGB(0, 0, 0), sfsymbols.Options{}); !ok {
 			t.Errorf("%s: macOS has no symbol %q", name, sym)
 		}
 	}
 	// The favourite star's Filled form.
-	if _, ok := sfsymbols.Image("star.fill", 32, ui.RGB(0, 0, 0), sfsymbols.Options{}); !ok {
+	if _, ok := sfsymbols.Image("star.fill", 32, s.RGB(0, 0, 0), sfsymbols.Options{}); !ok {
 		t.Error("macOS has no star.fill")
 	}
 }

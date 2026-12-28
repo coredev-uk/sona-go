@@ -12,9 +12,10 @@ import (
 // gtkDecorationLayout reads GTK's gtk-decoration-layout setting, which MyGo's
 // window buttons follow ("appmenu:close", "close,minimize,maximize:"). It
 // calls GTK, so it runs on the main thread once the toolkit started; it loads
-// the libraries by the sonames MyGo loads, so one copy serves the process.
+// the libraries by the sonames MyGo loads (GTK 4), so one copy serves the
+// process: loading GTK 3 beside GTK 4 registers its types twice and crashes.
 func gtkDecorationLayout() (string, error) {
-	gtk, err := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	gtk, err := purego.Dlopen("libgtk-4.so.1", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
 		return "", fmt.Errorf("load GTK: %w", err)
 	}

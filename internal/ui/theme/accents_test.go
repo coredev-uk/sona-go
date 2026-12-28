@@ -5,20 +5,20 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // sonaOwn is Sona's own themes and the accent each already has as its
 // colour, which it does not offer again ("" for none).
 var sonaOwn = map[string]string{"sona": "amber", "graphite": "sky", "paper": "teal", "contrast": "", "oled": "sky"}
 
-func fillOf(th *Theme, accent string, dark bool) ui.Color {
+func fillOf(th *Theme, accent string, dark bool) style.Color {
 	fill, _ := th.AccentColors(accent, dark)
 	return fill
 }
 
 // hueOf is a colour's OKLCH hue in degrees.
-func hueOf(c ui.Color) float64 {
+func hueOf(c style.Color) float64 {
 	lin := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.04045 {
@@ -128,7 +128,7 @@ func TestSetAccentLaysItOverTheActiveTheme(t *testing.T) {
 		t.Errorf("lime was not kept for oled: %q", ActiveAccent())
 	}
 	SetAccent("")
-	if C("amber") != ui.Hex("#5492ff") {
+	if C("amber") != style.Hex("#5492ff") {
 		t.Errorf("the theme's own colour is %v", C("amber"))
 	}
 }

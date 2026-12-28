@@ -3,87 +3,122 @@ package radio
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
-	"github.com/coredev-uk/sona-go/internal/ui/account"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
-	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
+
+// liveKind is how the live stations have fared.
+type liveKind int
+
+const (
+	liveLoading liveKind = iota
+	liveFailed
+	liveNone
+	liveBoard
+)
+
+// liveKey is what the live block is made of.
+type liveKey struct {
+	kind     liveKind
+	stations listKey[services.Station]
+	placed   listKey[services.Section]
+	board    bool
+}
 
 // liveNow is what's on air: Apple Music's live stations as the programme
 // guide, then the live shelves of Apple's page (the local broadcasters), each
 // under a ruled head. The guide's own heading sits over its station column.
-func (r *radio) liveNow(c *ui.Context, live store.Result[[]services.Station], sections []services.Section, ctx kit.ItemsCtx) {
+func (r *radio) liveNow(d *radioData, ctx kit.ItemsCtx) {
 	pg := &r.radioPg
 	title := i18n.T("Live Now")
-	ui.Column(c.Key("live-now")).Role(ui.RoleGroup).Label(title).Children(func() {
-		head := railOpts{key: "live-state", title: title, style: "page", first: true}
+	key := ui.NewMemo(func() liveKey {
+		l, pl := d.live.Get(), d.placed.Get()
+		k := liveKey{stations: keyOf(l.Data), placed: pl.src, board: pl.board}
 		switch {
-		case pending(live):
-			r.onAirSkeleton(c, &pg.loadingBoard)
-		case failed(live):
-			pg.rail(c, head, func() {
-				kit.ErrorBlock(c, i18n.T("Couldn't load the live stations"), live.Err, kit.ErrorBlockOpts{
-					OnRetry: func() { r.env.Queries.Invalidate(keyLive) }, Retrying: live.Fetching,
-				})
-			})
-		case len(live.Data) == 0:
-			pg.rail(c, head, func() {
-				kit.EmptyState(c, i18n.T("No live stations"), i18n.T("Apple Music lists no live radio for your storefront right now."), kit.EmptyOpts{})
-			})
+		case pending(l):
+			k.kind = liveLoading
+		case failed(l):
+			k.kind = liveFailed
+		case len(l.Data) == 0:
+			k.kind = liveNone
 		default:
-			r.onAirBoard(c, &pg.board, live.Data, ctx, pg.menus)
+			k.kind = liveBoard
 		}
-		var other []services.Section
-		for _, s := range sections {
-			if s.Kind == services.SectionStations {
-				r.broadcasters(c, s, ctx)
-				continue
+		return k
+	})
+	ui.Column().Key("live-now").Role(ui.RoleGroup).Label(title).Children(func() {
+		ui.DynamicOn(key.Get, func(k liveKey) {
+			head := railOpts{key: "live-state", title: title, style: "page", first: true}
+			live := d.live.Peek()
+			switch k.kind {
+			case liveLoading:
+				r.onAirSkeleton(&pg.loadingBoard)
+			case liveFailed:
+				pg.rail(head, func() {
+					kit.ErrorBlock(i18n.T("Couldn't load the live stations"), func() error { return d.live.Get().Err }, kit.ErrorBlockOpts{
+						OnRetry: func() { r.env.Queries.Invalidate(keyLive) }, Retrying: func() bool { return d.live.Get().Fetching },
+					})
+				})
+			case liveNone:
+				pg.rail(head, func() {
+					kit.EmptyState(i18n.T("No live stations"), i18n.T("Apple Music lists no live radio for your storefront right now."), kit.EmptyOpts{})
+				})
+			default:
+				r.onAirBoard(&pg.board, live.Data, ctx, pg.menus)
 			}
-			other = append(other, s)
-		}
-		if len(other) > 0 {
-			ui.Column(c.Key("live-sections")).Margin(40, 0, 0, 0).Children(func() {
-				kit.EditorialSections(c, &pg.live, other, ctx, kit.EditorialOpts{})
-			})
-		}
+			var other []services.Section
+			for _, sec := range d.placed.Peek().live {
+				if sec.Kind == services.SectionStations {
+					r.broadcasters(sec, ctx)
+					continue
+				}
+				other = append(other, sec)
+			}
+			if len(other) > 0 {
+				ui.Column().Key("live-sections").Style(s.Margin(40, 0, 0, 0)).Children(func() {
+					kit.EditorialSections(&pg.live, other, ctx, kit.EditorialOpts{})
+				})
+			}
+		})
 	})
 }
 
 // broadcasters is a station section of Apple's page (the local broadcasters)
 // as a ruled block: its heading in the rail, "See all" under it, and the
 // shared station list beside them.
-func (r *radio) broadcasters(c *ui.Context, s services.Section, ctx kit.ItemsCtx) {
+func (r *radio) broadcasters(sec services.Section, ctx kit.ItemsCtx) {
 	pg := &r.radioPg
 	if pg.stations == nil {
 		pg.stations = map[string]*kit.StationListState{}
 	}
-	if pg.stations[s.ID] == nil {
-		pg.stations[s.ID] = &kit.StationListState{}
+	if pg.stations[sec.ID] == nil {
+		pg.stations[sec.ID] = &kit.StationListState{}
 	}
 	var stations []services.Station
-	for i := range s.Items {
-		if s.Items[i].Station != nil {
-			stations = append(stations, *s.Items[i].Station)
+	for i := range sec.Items {
+		if sec.Items[i].Station != nil {
+			stations = append(stations, *sec.Items[i].Station)
 		}
 	}
 	var more func()
-	if path := kit.RoomLink(s); path != "" {
+	if path := kit.RoomLink(sec); path != "" {
 		more = func() { r.env.Nav.Push(path) }
 	}
-	pg.rail(c, railOpts{key: "live-" + s.ID, title: s.Title, style: "heading", gap: 40, pad: 20, group: true, more: more}, func() {
-		kit.StationList(c, pg.stations[s.ID], stations, ctx, kit.StationListOpts{
-			Label: s.Title,
+	pg.rail(railOpts{key: "live-" + sec.ID, title: sec.Title, style: "heading", gap: 40, pad: 20, group: true, more: more}, func() {
+		kit.StationList(pg.stations[sec.ID], stations, ctx, kit.StationListOpts{
+			Label: sec.Title,
 			OnPlay: func(station services.Station) {
 				// Playing a station plays the section's item for it.
-				at := slices.IndexFunc(s.Items, func(it services.Item) bool {
+				at := slices.IndexFunc(sec.Items, func(it services.Item) bool {
 					return it.Station != nil && it.Station.ID == station.ID
 				})
 				if at >= 0 {
-					ctx.Players.PlayItem(s.Items[at])
+					ctx.Players.PlayItem(sec.Items[at])
 				}
 			},
 		})
@@ -108,9 +143,10 @@ type railOpts struct {
 	head func()
 }
 
-// railed is true when the page is wide enough to hang headings in a rail.
+// railed is true when the page is wide enough to hang headings in a rail. It
+// is followed.
 func (pg *radioPage) railed() bool {
-	if pg.Width <= 0 {
+	if pg.Width() <= 0 {
 		return true // the first frame; the next one knows the width
 	}
 	return pg.Inner() >= railMin
@@ -121,51 +157,47 @@ func (pg *radioPage) railed() bool {
 // station column) and the content beside it, starting where the guide's track
 // starts. Where the window is too narrow for the rail the heading stands over
 // the content.
-func (pg *radioPage) rail(c *ui.Context, o railOpts, content func()) {
-	box := ui.Column(c.Key(o.key))
+func (pg *radioPage) rail(o railOpts, content func()) {
+	box := ui.Column().Key(o.key)
 	if o.group {
 		box.Role(ui.RoleGroup).Label(o.title)
 	}
 	if !o.first {
-		box.Margin(o.gap, 0, 0, 0).Padding(o.pad, 0, 0, 0)
+		box.Style(s.Margin(o.gap, 0, 0, 0), s.Padding(o.pad, 0, 0, 0))
 	}
-	railed := pg.railed()
 	heading := func() {
 		if o.head != nil {
 			o.head()
 			return
 		}
-		theme.Text(c, o.title, o.style).TextColor(theme.C("ink")).MaxLines(2).Role(ui.RoleHeading).Level(2)
+		theme.Text(o.title, o.style).Style(s.TextColor(theme.C("ink")), s.MaxLines(2)).Role(ui.RoleHeading).Level(2)
 		if o.more == nil {
 			return
 		}
-		see := ui.ButtonBase(c.Key("more")).Role(ui.RoleLink).Height(28).PaddingX(6).Margin(6, 0, 0, -6).Gap(2).
-			Radius(theme.Current().Radius["md"]).AlignSelf(ui.Start)
 		ink := theme.C("ink-muted")
-		if see.Hovered() {
-			ink = theme.C("ink")
-			see.Background(theme.C("hover"))
-		}
+		see := ui.ButtonBase().Key("more").Role(ui.RoleLink).Style(s.Height(28), s.Padding(0, 6, 0, 6), s.Margin(6, 0, 0, -6), s.Gap(2),
+			s.Radius(theme.Current().Radius["md"]), s.AlignSelf(s.Start), s.TextColor(ink), s.Hover(s.TextColor(theme.C("ink")), s.Background(theme.C("hover"))))
 		see.Children(func() {
-			theme.Text(c, i18n.T("See all"), "sub").TextColor(ink).SingleLine()
-			theme.Glyph(c, "chevron-right", 14, theme.GlyphOpts{Color: ink, Inherit: true})
+			theme.Text(i18n.T("See all"), "sub").Style(s.SingleLine(true))
+			theme.Glyph("chevron-right", 14, theme.GlyphOpts{Color: ink, Inherit: true})
 		})
-		if see.Clicked() {
-			o.more()
-		}
+		see.OnClick(o.more)
 	}
+	railed := ui.NewMemo(pg.railed)
 	box.Children(func() {
 		if !o.first {
-			ui.Box(c.Key("rule")).Absolute().Top(0).Left(0).Right(0).Height(1).Background(theme.C("line"))
+			ui.Box().Key("rule").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(1), s.Background(theme.C("line")))
 		}
-		if !railed {
-			ui.Column(c.Key("head")).Margin(0, 0, headingGap, 0).Children(heading)
-			content()
-			return
-		}
-		ui.Row(c.Key("rail")).FillWidth().AlignItems(ui.Start).Children(func() {
-			ui.Column(c.Key("head")).Width(railW).Shrink(0).PaddingEnd(16).Sticky().Top(16).Children(heading)
-			ui.Column(c.Key("content")).Grow(1).Basis(0).MinWidth(0).Children(content)
+		ui.DynamicOn(railed.Get, func(railed bool) {
+			if !railed {
+				ui.Column().Key("head").Style(s.Margin(0, 0, headingGap, 0)).Children(heading)
+				content()
+				return
+			}
+			ui.Row().Key("rail").Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+				ui.Column().Key("head").Style(s.Width(railW), s.NoShrink(true), s.PaddingEnd(16), s.Position(s.Sticky), s.Top(16)).Children(heading)
+				ui.Column().Key("content").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(content)
+			})
 		})
 	})
 }
@@ -173,28 +205,28 @@ func (pg *radioPage) rail(c *ui.Context, o railOpts, content func()) {
 // band is a band of the page: a rule across the column, its heading in the
 // rail, then its sections. lead builds what comes first (the user's
 // stations).
-func (r *radio) band(c *ui.Context, b band, lead bool, yours func(), ctx kit.ItemsCtx) {
+func (r *radio) band(b band, lead bool, yours func(), ctx kit.ItemsCtx) {
 	title := bandTitle(b.id)
-	r.radioPg.rail(c, railOpts{key: "band-" + string(b.id), title: title, style: "page", gap: bandGap, pad: bandPad, group: true}, func() {
+	r.radioPg.rail(railOpts{key: "band-" + string(b.id), title: title, style: "page", gap: bandGap, pad: bandPad, group: true}, func() {
 		if lead {
-			ui.Column(c.Key("lead")).Children(yours)
+			ui.Column().Key("lead").Children(yours)
 		}
 		if len(b.sections) > 0 {
-			kit.EditorialSections(c, r.radioPg.bandState(b.id), b.sections, ctx, kit.EditorialOpts{First: !lead})
+			kit.EditorialSections(r.radioPg.bandState(b.id), b.sections, ctx, kit.EditorialOpts{First: !lead})
 		}
 	})
 }
 
 // yours is the Stations band's lead: the user's own stations as a shelf, or,
 // signed out, an empty state with the way in.
-func (r *radio) yours(c *ui.Context, state string, recent store.Result[[]services.Station]) {
+func (r *radio) yours(signedIn bool, recent []services.Station) {
 	pg := &r.radioPg
-	if account.HasAccount(state) && recent.HasData && len(recent.Data) > 0 {
-		tiles := make([]kit.CoverItem, len(recent.Data))
-		for i, s := range recent.Data {
-			tiles[i] = r.stationCover(s)
+	if signedIn && len(recent) > 0 {
+		tiles := make([]kit.CoverItem, len(recent))
+		for i, st := range recent {
+			tiles[i] = r.stationCover(st)
 		}
-		kit.CoverShelf(c, &pg.yours, i18n.T("Your Stations"), tiles, kit.CoverShelfOpts{
+		kit.CoverShelf(&pg.yours, i18n.T("Your Stations"), tiles, kit.CoverShelfOpts{
 			CoverOpts: kit.CoverOpts{Art: r.env.Art, Motion: r.env.Motion, Menus: pg.yoursMenus},
 			First:     true,
 		})
@@ -204,56 +236,63 @@ func (r *radio) yours(c *ui.Context, state string, recent store.Result[[]service
 	if r.env.Surfaces != nil {
 		action = &kit.EmptyAction{Label: i18n.T("Sign in"), Run: r.env.Surfaces.OpenAccount}
 	}
-	kit.EmptyState(c, i18n.T("Your Stations"), i18n.T("Sign in to see the stations you play in Apple Music on any of your devices."),
+	kit.EmptyState(i18n.T("Your Stations"), i18n.T("Sign in to see the stations you play in Apple Music on any of your devices."),
 		kit.EmptyOpts{Action: action})
 }
 
 // bandsSkeleton is the frame of Apple's radio page while it loads: the local
 // broadcasters' ruled head and rows, then the first band's rule, heading and
 // shelves, each at the place it will land.
-func (r *radio) bandsSkeleton(c *ui.Context) {
+func (r *radio) bandsSkeleton() {
 	pg := &r.radioPg
-	headBar := func(w, h float32) func() { return func() { kit.Bar(c, w, h) } }
-	ui.Column(c.Key("bands-skeleton")).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-		pg.rail(c, railOpts{key: "broadcasters", gap: 40, pad: 20, head: headBar(128, 22)}, func() {
-			root := ui.Grid(c.Key("stations")).GapX(16).GapY(4).MarginX(-8)
-			width := pg.loadingStations.Track(c, root)
-			if width > 0 {
-				root.Columns(max(1, int((width+16)/(260+16))))
-			}
+	headBar := func(w, h float32) func() { return func() { kit.Bar(w, h) } }
+	tk := theme.Current()
+	ui.Column().Key("bands-skeleton").Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+		pg.rail(railOpts{key: "broadcasters", gap: 40, pad: 20, head: headBar(128, 22)}, func() {
+			root := ui.Box().Key("stations").Style(s.GapX(16), s.GapY(4), s.Margin(0, -8, 0, -8))
+			width := pg.loadingStations.Track(root)
+			root.Style(s.Columns(func() s.TrackList { return s.Repeat(max(1, int((width()+16)/(260+16))), s.Fr(1)) }))
 			root.Children(func() {
-				if width <= 0 {
-					ui.Box(c).Height(1)
-					return
-				}
-				for i := range 8 {
-					ui.Row(c.Key(i)).Height(64).PaddingX(8).Gap(12).AlignItems(ui.Center).Children(func() {
-						kit.Bar(c, 48, 48)
-						kit.Bar(c, 112, 14)
-					})
-				}
+				// The first frame measures; the next makes the rows.
+				ui.Show(func() bool { return width() > 0 }, func() {
+					for i := range 8 {
+						ui.Row().Key(i).Style(s.Height(64), s.Padding(0, 8, 0, 8), s.Gap(12), s.Align(s.Center)).Children(func() {
+							kit.Bar(48, 48)
+							kit.Bar(112, 14)
+						})
+					}
+				})
 			})
 		})
-		pg.rail(c, railOpts{key: "first-band", gap: bandGap, pad: bandPad, head: headBar(112, 30)}, func() {
-			ui.Column(c.Key("shelves")).Gap(40).Children(func() {
-				for s := range 2 {
-					ui.Column(c.Key(s)).Children(func() {
-						ui.Row(c).Height(28).Margin(0, 0, 12, 0).AlignItems(ui.Center).Children(func() { kit.Bar(c, 160, 16) })
-						root := ui.Row(c.Key("tiles")).Gap(theme.Current().Metric["tile-gap-x"]).FillWidth().Clip()
-						width := pg.loadingTiles.Track(c, root)
+		pg.rail(railOpts{key: "first-band", gap: bandGap, pad: bandPad, head: headBar(112, 30)}, func() {
+			ui.Column().Key("shelves").Style(s.Gap(40)).Children(func() {
+				for sh := range 2 {
+					ui.Column().Key(sh).Children(func() {
+						ui.Row().Style(s.Height(28), s.Margin(0, 0, 12, 0), s.Align(s.Center)).Children(func() { kit.Bar(160, 16) })
+						root := ui.Row().Key("tiles").Style(s.Gap(tk.Metric["tile-gap-x"]), s.Width(s.Fill), s.Overflow(s.Clip))
+						width := pg.loadingTiles.Track(root)
 						root.Children(func() {
-							if width <= 0 {
-								ui.Box(c).Height(1)
-								return
-							}
-							cols, tile := kit.CoverColumns(width, theme.Current().Metric["tile-min"])
-							for i := range cols {
-								ui.Column(c.Key(i)).Width(tile).Children(func() {
-									kit.Bar(c, tile, tile)
-									ui.Box(c).WidthPercent(75).Height(14).Margin(8, 0, 0, 0).Radius(theme.Current().Radius["sm"]).Background(theme.C("hover"))
-									ui.Box(c).WidthPercent(50).Height(12).Margin(6, 0, 0, 0).Radius(theme.Current().Radius["sm"]).Background(theme.C("hover"))
-								})
-							}
+							// The first frame measures; the next makes the tiles.
+							ui.DynamicOn(func() float32 {
+								if width() <= 0 {
+									return 0
+								}
+								_, tile := kit.CoverColumns(width(), tk.Metric["tile-min"])
+								return tile
+							}, func(tile float32) {
+								if tile <= 0 {
+									ui.Box().Style(s.Height(1))
+									return
+								}
+								cols, _ := kit.CoverColumns(ui.Untrack(width), tk.Metric["tile-min"])
+								for i := range cols {
+									ui.Column().Key(i).Style(s.Width(tile)).Children(func() {
+										kit.Bar(tile, tile)
+										ui.Box().Style(s.Width(s.Percent(75)), s.Height(14), s.Margin(8, 0, 0, 0), s.Radius(tk.Radius["sm"]), s.Background(theme.C("hover")))
+										ui.Box().Style(s.Width(s.Percent(50)), s.Height(12), s.Margin(6, 0, 0, 0), s.Radius(tk.Radius["sm"]), s.Background(theme.C("hover")))
+									})
+								}
+							})
 						})
 					})
 				}

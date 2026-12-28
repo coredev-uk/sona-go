@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -28,24 +29,24 @@ type syncStore struct {
 	last    *services.SyncDone
 	// events counts the sync:progress and sync:done events that arrived.
 	events int
-	// phase is the phase the sidebar line showed last frame (the view's
-	// alone: only the main thread builds it).
-	phase     syncPhase
-	phaseSeen bool
+	// ver is what the views follow: every change bumps it (main thread).
+	ver store.Version
 }
 
 func (s *syncStore) progress(p services.SyncProgress) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.running, s.current = true, &p
 	s.events++
+	s.mu.Unlock()
+	s.ver.Bump() // outside the lock: what follows reads the state
 }
 
 func (s *syncStore) done(d services.SyncDone) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.running, s.current, s.last = false, nil, &d
 	s.events++
+	s.mu.Unlock()
+	s.ver.Bump()
 }
 
 // count is how many events have arrived: what a request notes before it
@@ -61,18 +62,21 @@ func (s *syncStore) count() int {
 // answer is dropped. running true keeps the current domain, false clears it.
 func (s *syncStore) snapshot(running bool, at int) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.events != at || s.running == running {
+		s.mu.Unlock()
 		return
 	}
 	s.running = running
 	if !running {
 		s.current = nil
 	}
+	s.mu.Unlock()
+	s.ver.Bump()
 }
 
-// state is a copy of what the views read.
+// state is a copy of what the views read. Followed.
 func (s *syncStore) state() (running bool, current *services.SyncProgress, last *services.SyncDone, events int) {
+	s.ver.Track()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running, s.current, s.last, s.events
@@ -133,35 +137,49 @@ const (
 	syncFailed
 )
 
-// announceSync reads out a change of the sync's phase: it starts, it ends, it
-// fails. The count moving inside a domain is not read out, which is why the
-// line is a labelled group and not a status: MyGo reads a status whole every
-// time its text changes (the count, the domain, "Synced 2 minutes ago").
-// The first frame only records the phase.
-func (l *library) announceSync(c *ui.Context, running, failed bool, lastSuccess int64) {
-	phase := syncIdle
-	switch {
-	case running:
-		phase = syncRunning
-	case failed:
-		phase = syncFailed
+// announceSync is the library's slot in the sidebar, which makes nothing: it
+// reads out a change of the sync's phase (it starts, it ends, it fails). The
+// count moving inside a domain is not read out, which is why the line is a
+// labelled group and not a status: MyGo reads a status whole every time its
+// text changes (the count, the domain, "Synced 2 minutes ago"). The first
+// phase is only recorded.
+func (l *library) announceSync() {
+	c := ui.Current()
+	type phase struct {
+		kind    syncPhase
+		success int64
 	}
-	s := &l.sync
-	if s.phaseSeen && s.phase != phase {
+	seen := false
+	ui.Watch(func() phase {
+		v := l.syncNowView()
+		switch {
+		case !v.account:
+			return phase{}
+		case v.running:
+			return phase{kind: syncRunning}
+		case v.failed:
+			return phase{kind: syncFailed}
+		}
+		return phase{success: v.lastSuccess}
+	}, func(now, prev phase) {
+		changed := seen && now.kind != prev.kind
+		seen = true
+		if !changed {
+			return
+		}
 		text := ""
 		switch {
-		case running:
+		case now.kind == syncRunning:
 			text = i18n.T("Syncing your library")
-		case failed:
+		case now.kind == syncFailed:
 			text = i18n.T("Library sync failed")
-		case lastSuccess > 0:
-			text = i18n.T("Synced {synced}", "synced", i18n.RelativeTime(time.UnixMilli(lastSuccess), time.Now()))
+		case now.success > 0:
+			text = i18n.T("Synced {synced}", "synced", i18n.RelativeTime(time.UnixMilli(now.success), time.Now()))
 		}
 		if text != "" {
 			c.Announce(text)
 		}
-	}
-	s.phase, s.phaseSeen = phase, true
+	})
 }
 
 // syncView is what the library sync is doing now, for the notification
@@ -215,14 +233,12 @@ func (l *library) syncActivity() *module.Activity {
 	return &module.Activity{Status: l.syncState, Build: l.syncRow, Foot: l.syncFoot}
 }
 
-// syncState is the Activity's Status. It also reads out a change of phase,
-// since the bell is always built.
-func (l *library) syncState(c *ui.Context) module.ActivityStatus {
+// syncState is the Activity's Status.
+func (l *library) syncState() module.ActivityStatus {
 	v := l.syncNowView()
 	if !v.account {
 		return module.ActivityStatus{}
 	}
-	l.announceSync(c, v.running, v.failed, v.lastSuccess)
 	st := module.ActivityStatus{Shown: v.running || v.failed, Busy: v.running, Alert: v.failed}
 	if v.running {
 		text, count, done := syncLine(v.current)
@@ -235,45 +251,51 @@ func (l *library) syncState(c *ui.Context) module.ActivityStatus {
 	return st
 }
 
-// syncRow is the Activity's row: the running sync, or the failed one.
-func (l *library) syncRow(c *ui.Context) {
-	v := l.syncNowView()
-	switch {
-	case v.running:
-		text, count, done := syncLine(v.current)
-		kit.ActivityRow(c, "library:sync", kit.ActivitySpec{
-			Icon: "refresh-cw", Title: text, Count: count, Progress: &done, ProgressLabel: i18n.T("Library sync"),
-		})
-	case v.failed:
-		kit.ActivityRow(c, "library:sync", kit.ActivitySpec{
-			Icon: "circle-alert", Alert: true, Title: i18n.T("Library sync failed"), Detail: i18n.ErrorText(v.last.ErrorCode),
-			Action: i18n.T("Try again"), OnAction: l.syncNow,
-		})
-	}
+// syncRow is the Activity's row: the running sync, or the failed one. Made
+// once while the status says there is one; the row follows the sync.
+func (l *library) syncRow() {
+	kit.ActivityRow("library:sync", func() kit.ActivitySpec {
+		v := l.syncNowView()
+		switch {
+		case v.running:
+			text, count, done := syncLine(v.current)
+			return kit.ActivitySpec{
+				Icon: "refresh-cw", Title: text, Count: count, Progress: &done, ProgressLabel: i18n.T("Library sync"),
+			}
+		case v.failed:
+			return kit.ActivitySpec{
+				Icon: "circle-alert", Alert: true, Title: i18n.T("Library sync failed"), Detail: i18n.ErrorText(v.last.ErrorCode),
+				Action: i18n.T("Try again"), OnAction: l.syncNow,
+			}
+		}
+		return kit.ActivitySpec{}
+	})
 }
 
 // syncFoot is the panel's foot line while no sync runs or failed: when the
 // library last synced, after a --positive dot, and Sync now.
-func (l *library) syncFoot(c *ui.Context) {
-	v := l.syncNowView()
-	if !v.account || v.running || v.failed {
-		return
+func (l *library) syncFoot() {
+	idle := func() bool {
+		v := l.syncNowView()
+		return v.account && !v.running && !v.failed
 	}
-	meta := theme.Current().Type["meta"]
-	theme.Hairline(c).Margin(8, 0, 0, 0)
-	ui.Row(c.Key("library:sync-foot")).FillWidth().Padding(8, 4, 0, 8).Gap(8).AlignItems(ui.Center).
-		Role(ui.RoleGroup).Label(i18n.T("Library sync")).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			line := i18n.T("Library not synced yet")
-			if v.lastSuccess > 0 {
-				ui.Box(c.Key("ok")).Size(6, 6).Radius(3).Shrink(0).Background(theme.C("positive"))
-				line = i18n.T("Synced {synced}", "synced", i18n.RelativeTime(time.UnixMilli(v.lastSuccess), time.Now()))
-			}
-			ui.Text(c, line).FontSize(meta.Size).FixedLineHeight(meta.LineHeight).TextColor(theme.C("ink-muted")).
-				SingleLine().Shrink(1).MinWidth(0)
+	ui.Show(idle, func() {
+		theme.Hairline().Style(style.Margin(8, 0, 0, 0))
+		synced := func() int64 { return l.syncNowView().lastSuccess }
+		ui.Row().Key("library:sync-foot").Style(style.Width(style.Fill), style.Padding(8, 4, 0, 8), style.Gap(8), style.Align(style.Center)).
+			Role(ui.RoleGroup).Label(i18n.T("Library sync")).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Show(func() bool { return synced() > 0 }, func() {
+					ui.Box().Key("ok").Style(style.Width(6), style.Height(6), style.Radius(3), style.NoShrink(true), style.Background(theme.C("positive")))
+				})
+				theme.Text(func() string {
+					if at := synced(); at > 0 {
+						return i18n.T("Synced {synced}", "synced", i18n.RelativeTime(time.UnixMilli(at), time.Now()))
+					}
+					return i18n.T("Library not synced yet")
+				}, "meta").Style(style.TextColor(theme.C("ink-muted")), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			})
+			kit.Button(i18n.T("Sync now"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Key("sync-now").OnClick(l.syncNow)
 		})
-		if kit.Button(c.Key("sync-now"), i18n.T("Sync now"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM}).Clicked() {
-			l.syncNow()
-		}
 	})
 }

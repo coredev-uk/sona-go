@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -23,21 +24,22 @@ func stateItem(cur *services.QueueItem) kit.StateItem {
 }
 
 // ratingButtons are the playing song's Favourite (and, unless compact,
-// Suggest Less), built into the current parent; nothing for what has no
-// song to rate. The state is the shared item-state layer (Env.ItemStates):
-// a change shows at once and Go's answer replaces it.
-func (p *player) ratingButtons(c *ui.Context, cur *services.QueueItem, compact bool) {
+// Suggest Less), built into the current parent for cur; nothing for what has
+// no song to rate. The state is the shared item-state layer (Env.ItemStates):
+// a change shows at once and Go's answer replaces it. Made once per item:
+// call it where the item changes (ui.DynamicOn).
+func (p *player) ratingButtons(cur *services.QueueItem, compact bool) {
 	states := p.env.ItemStates
 	if !ratable(cur) || states == nil {
 		return
 	}
 	it := stateItem(cur)
-	res := states.Use(kit.StateSongs, it)
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
-		action := kit.RatingButtons(c, kit.RatingOpts{
-			Name: cur.Name, Rating: res.Data.Rating, Pending: !res.HasData, Compact: compact, HideSuggestLess: compact,
-		})
-		states.Rate(kit.StateSongs, it, cur.Name, action)
+	res := states.Query(kit.StateSongs, it)
+	ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Children(func() {
+		kit.RatingButtons(kit.RatingOpts{
+			Name: cur.Name, Rating: func() int { return res.Get().Data.Rating }, Pending: func() bool { return !res.Get().HasData },
+			Compact: compact, HideSuggestLess: compact,
+		}, func(action kit.RatingAction) { states.Rate(kit.StateSongs, it, cur.Name, action) })
 	})
 }
 

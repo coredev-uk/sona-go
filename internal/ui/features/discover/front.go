@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -14,28 +15,39 @@ import (
 )
 
 // front is the front page's state (v0.2.0's FrontPage): which card leads,
-// the user's pause and the rotation's timer.
+// the user's pause and the rotation's timer. The signals are made with the
+// page: a page made again after it went away starts over (the first card
+// leads, rotation is not paused; v0.2.0's component state was lost on
+// unmount).
 type front struct {
-	// openers are the lead's and the queue's play buttons, which a music
-	// video's view returns the focus to when it closes.
-	openers kit.Openers
-	width   kit.WidthTracker
+	width kit.WidthTracker
 	// at is the lead's place in the items.
-	at int
+	at *ui.Signal[int]
 	// paused is the user's pause (the control's state), not the temporary
 	// holds.
-	paused bool
+	paused *ui.Signal[bool]
 	rot    rotation
 	menus  *kit.ActionMenus
-	// keyboard: a control of the hero has the focus from the keyboard (what
-	// the last build saw; each build gathers it again with seeKeyboard).
-	keyboard bool
+	// keyboard: a control of the hero has the focus from the keyboard.
+	keyboard *ui.Signal[bool]
 	// window is the queue's first card: the queue shows queueSize cards from
 	// it, and moves only when the lead goes past them.
-	window int
+	window *ui.Signal[int]
+	// count is how many cards there are.
+	count int
 	// focusLead: the keyboard showed a queued card in the lead, whose "Show
-	// in lead" goes with it; the lead takes the focus on the next build.
+	// in lead" goes with it; the lead takes the focus as it is made.
 	focusLead bool
+	// ticks wakes the drawings of the rotation's progress when it changes.
+	ticks *ui.Signal[int]
+}
+
+// start makes the state of a front page of count cards just made.
+func (f *front) start(count int) {
+	f.at, f.window = ui.NewSignal(0), ui.NewSignal(0)
+	f.paused, f.keyboard = ui.NewSignal(false), ui.NewSignal(false)
+	f.ticks = ui.NewSignal(0)
+	f.rot, f.focusLead, f.count = rotation{}, false, count
 }
 
 // seeKeyboard notes whether control e has the keyboard focus, with its ring
@@ -43,20 +55,37 @@ type front struct {
 // that focus stays where it is until the user goes somewhere else, so only
 // the keyboard's counts as someone at the hero's controls.
 func (f *front) seeKeyboard(e ui.Element) ui.Element {
-	if e.FocusVisible() {
-		f.keyboard = true
-	}
-	return e
+	return e.OnFocus(func(on bool) { f.keyboard.Set(on && e.FocusVisible()) })
 }
 
-// choose makes card to the lead; leadMotion cross-fades the cards.
-func (f *front) choose(to int) { f.at = to }
+// choose makes card to the lead; the cards cross-fade. The queue stays where
+// it is while the lead goes through it, and moves on to start at the lead
+// only when the lead leaves it.
+func (f *front) choose(to int) {
+	f.at.Set(to)
+	switch {
+	case f.count <= queueSize:
+		f.window.Set(0)
+	case (to-f.window.Peek()+f.count)%f.count >= queueSize:
+		f.window.Set(to)
+	}
+}
 
-// pageState is what the pager at the end of the lead's caption shows: the
-// lead's place among the cards, and whether the rotation is on offer (a
-// control for it).
+// repaintOn repaints e whenever the rotation's state or the lead changes: a
+// drawing of its progress.
+func (f *front) repaintOn(e ui.Element) {
+	ui.Effect(func() {
+		f.ticks.Get()
+		f.at.Get()
+		e.Repaint()
+	})
+}
+
+// pageState is what the pager at the end of the lead's caption shows: how
+// many cards there are, and whether the rotation is on offer (a control for
+// it).
 type pageState struct {
-	at, count int
+	count     int
 	available bool
 	label     string
 }
@@ -75,6 +104,12 @@ func (p pageState) reserve() float32 {
 	return w
 }
 
+// rotKey is what the rotation's timer follows.
+type rotKey struct {
+	running bool
+	at      int
+}
+
 // frontPage is Discover's front page, set as the head of an issue: Apple's
 // featured cards, one of them the lead in the hero card's shape, its title
 // and line in a caption under it with the pager at the caption's end, and
@@ -82,126 +117,147 @@ func (p pageState) reserve() float32 {
 // a narrow window). The lead moves on by itself unless the user pauses it
 // or asks for reduced motion, and a row of segments under its picture, one
 // a card, shows where it is and how long until the next.
-func (d *discover) frontPage(c *ui.Context, items []services.Item, base kit.ItemsCtx) {
+func (d *discover) frontPage(items []services.Item, base kit.ItemsCtx) {
+	c := ui.Current()
 	count := len(items)
 	if count == 0 {
 		return
 	}
 	f := &d.front
+	f.start(count)
 	ctx := base // the page's own, with the lead's menu
 	ctx.Menus, ctx.NoPopup = f.menus, false
 	label := i18n.T("Featured")
 
-	sec := ui.Column(c.Key("front")).FillWidth().Margin(0, 0, 48, 0).Role(ui.RoleGroup).Label(label)
-	width := f.width.Track(c, sec)
-	lay := layoutFor(width, d.newPg.pg.Height)
-	// A page that is built again after it went away starts over: the first
-	// card leads, rotation is not paused (v0.2.0's component state was lost on
-	// unmount). An element's state lives only while it is built.
-	if mounted := ui.Local(sec, "mounted", func() bool { return false }); !*mounted {
-		*mounted = true
-		f.at, f.paused, f.rot, f.focusLead, f.window = 0, false, rotation{}, false, 0
-	}
-	f.at = min(f.at, count-1)
+	sec := ui.Column().Key("front").Style(s.Width(s.Fill), s.Margin(0, 0, 48, 0)).Role(ui.RoleGroup).Label(label)
+	width := f.width.Track(sec)
+	lay := ui.NewMemo(func() frontLayout { return layoutFor(width(), d.newPg.pg.Height()) })
 
-	// The rotation: one deadline, asked for as a frame; only the progress
-	// moves in between, in frames that paint it without building the view.
+	// The rotation: one deadline, a timer; only the progress moves in
+	// between, in frames that paint it without building the view.
 	available := !theme.ReducedMotion() && count > 1
 	// Hovering holds, and so does the focus the keyboard put in the hero. The
 	// focus a click left there (the pause control, the pager) does not: the
 	// pointer has gone, and nothing would ever end the hold.
-	keyboard := f.keyboard
-	f.keyboard = false
-	engaged := sec.Hovered() || (sec.FocusWithin() && keyboard)
-	running := available && width > 0 && !f.paused && !engaged && d.seen(sec)
-	advance, wait := f.rot.step(c.Now(), running, f.at, d.occupied)
-	switch {
-	case advance:
-		f.choose((f.at + 1) % count)
-		f.rot.restart(c.Now(), f.at)
-		c.Invalidate()
-	case wait > 0:
-		c.After(wait)
+	hover := ui.NewSignal(false)
+	sec.OnHover(func(in bool) { hover.Set(in) })
+	inView := sec.InView(ui.InViewOptions{})
+	running := ui.NewMemo(func() bool {
+		return available && width() > 0 && !f.paused.Get() && !hover.Get() && !f.keyboard.Get() && d.seen(inView.Get())
+	})
+	// The timer asks again at each deadline, so what the memo cannot follow
+	// (the window's visibility) is read fresh then.
+	runningNow := func() bool {
+		return running.Peek() && d.seen(inView.Peek())
 	}
-	at := f.at
-	// The queue stays where it is while the lead goes through it, and moves
-	// on to start at the lead only when the lead leaves it.
-	if count <= queueSize {
-		f.window = 0
-	} else if (at-f.window+count)%count >= queueSize {
-		f.window = at
+	var cancel func()
+	var tick func()
+	tick = func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+		at := f.at.Peek()
+		advance, wait := f.rot.step(c.Now(), runningNow(), at, d.occupied)
+		if advance {
+			f.choose((at + 1) % count) // the new lead restarts the interval
+			return
+		}
+		f.ticks.Set(f.ticks.Peek() + 1)
+		if wait > 0 {
+			cancel = c.After(wait, tick)
+		}
 	}
-	pg := pageState{at: at, count: count, available: available, label: label}
-
-	defer func() {
-		if f.keyboard != keyboard {
-			c.Invalidate() // the rotation reads it on the next build
-		}
-	}()
-	sec.Children(func() {
-		if width <= 0 {
-			return // the first frame measures; the next one lays it out
-		}
-		lead := func() {
-			ui.Box(c.Key("lead")).Width(lay.lead).Shrink(0).Children(func() {
-				// The cross-fade: the new lead comes in as the old one goes
-				// out. MyGo leaves the old card as an inert copy, off the
-				// accessibility tree, and takes it away when the fade ends.
-				in := ui.Column(c.Key("in:" + leadKey(items[at], at))).Width(lay.lead)
-				if !theme.ReducedMotion() {
-					in.Transition(ui.ElementTransition{
-						Duration: leadFade, Ease: ui.EaseInOut,
-						Enter: &ui.Motion{X: leadSlide}, Exit: &ui.Motion{X: -leadSlide},
-					})
-				}
-				in.Children(func() { d.leadCard(c, items[at], lay, ctx, pg) })
-				// The pager stays while the lead changes under it, so the
-				// chevron the keyboard pressed keeps the focus.
-				if pg.reserve() > 0 {
-					d.pager(c, pg, lay.art+progressGap+progressHeight+leadCaptionGap+10)
-				}
-			})
-		}
-		if lay.beside {
-			ui.Row(c.Key("spread")).Gap(queueGap).AlignItems(ui.Start).Children(func() {
-				lead()
-				d.queue(c, items, lay, ctx)
-			})
-		} else {
-			lead()
-			d.queue(c, items, lay, ctx)
-		}
-		f.menus.Popup(c)
-
-		// The next lead's picture is fetched and decoded while this one is
-		// read, so it fades in as a picture rather than as an empty box: the
-		// loader is asked for it where it will show, and nothing is drawn.
-		if available {
-			next := items[(at+1)%count]
-			if src, contain := leadArt(next); src != "" {
-				kit.PrefetchArtwork(c, ctx.Art, src, lay.lead, kit.ArtOpts{Aspect: lay.artAspect(), Contain: contain})
-			}
+	ui.Watch(func() rotKey { return rotKey{running.Get(), f.at.Get()} }, func(rotKey, rotKey) { tick() })
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
 		}
 	})
+	pg := pageState{count: count, available: available, label: label}
+
+	// The next lead's picture is fetched and decoded while this one is
+	// read, so it fades in as a picture rather than as an empty box: the
+	// loader is asked for it where it will show, and nothing is drawn.
+	if available {
+		type ahead struct {
+			at  int
+			lay frontLayout
+		}
+		ui.Watch(func() ahead { return ahead{f.at.Get(), lay.Get()} }, func(a, _ ahead) {
+			if a.lay.lead <= 0 {
+				return
+			}
+			if src, contain := leadArt(items[(a.at+1)%count]); src != "" {
+				kit.PrefetchArtwork(ctx.Art, src, a.lay.lead, kit.ArtOpts{Aspect: a.lay.artAspect(), Contain: contain})
+			}
+		})
+	}
+
+	sec.Children(func() {
+		ui.Show(func() bool { return width() > 0 }, func() { // the first frame measures; the next one lays it out
+			ui.DynamicOn(lay.Get, func(l frontLayout) {
+				if l.beside {
+					ui.Row().Key("spread").Style(s.Gap(queueGap), s.Align(s.Start)).Children(func() {
+						d.lead(items, l, ctx, pg)
+						d.queue(items, l, ctx)
+					})
+				} else {
+					d.lead(items, l, ctx, pg)
+					d.queue(items, l, ctx)
+				}
+				f.menus.Popup()
+			})
+		})
+	})
+}
+
+// lead is the lead's box: the card, and the pager over it.
+func (d *discover) lead(items []services.Item, lay frontLayout, ctx kit.ItemsCtx, pg pageState) {
+	f := &d.front
+	ui.Box().Key("lead").Style(s.Width(lay.lead), s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(f.at.Get, func(at int) {
+			// The cross-fade: the new lead comes in as the old one goes
+			// out. MyGo leaves the old card as an inert copy, off the
+			// accessibility tree, and takes it away when the fade ends.
+			in := ui.Column().Key("in:" + leadKey(items[at], at)).Style(s.Width(lay.lead))
+			if !theme.ReducedMotion() {
+				in.Style(crossFade(s.X(leadSlide), s.X(-leadSlide)))
+			}
+			in.Children(func() { d.leadCard(items[at], lay, ctx, pg) })
+		})
+		// The pager stays while the lead changes under it, so the chevron
+		// the keyboard pressed keeps the focus.
+		if pg.reserve() > 0 {
+			d.pager(pg, lay.art+progressGap+progressHeight+leadCaptionGap+10)
+		}
+	})
+}
+
+// crossFade is the attributes of an element that fades in from enter and out
+// to exit over leadFade.
+func crossFade(enter, exit s.Attr) s.Attr {
+	return s.Of(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: leadFade, Ease: ui.EaseInOut}, Opacity: true, Pose: true}),
+		s.Enter(s.Opacity(0), enter), s.Exit(s.Opacity(0), exit),
+	)
 }
 
 // seen reports whether the user is looking at the hero: the window is shown
 // (the shell tells the motion policy when it hides or minimises) and has the
 // keyboard focus (Env.Window: another app or the mini player in front means
-// nobody is reading the lead), and the hero is on screen. The shell redraws
-// the window when the focus changes, so the rotation sets off again from a
-// whole interval.
-func (d *discover) seen(hero ui.Element) bool {
+// nobody is reading the lead), and the hero is on screen. Followed.
+func (d *discover) seen(onScreen bool) bool {
 	if m := d.env.Motion; m != nil && !m.Visible() {
 		return false
 	}
 	if !d.env.Window.Focused() {
 		return false
 	}
-	return hero.InView() || hero.Bounds().W == 0 // not laid out yet: on screen
+	return onScreen
 }
 
-// occupied is what only the tick can say: a menu is open (any, the sidebar's
+// occupied is what only the timer can say: a menu is open (any, the sidebar's
 // and the account's too), or the page is
 // covered (under Now Playing, lyrics or a modal dialog). The lead waits a
 // whole interval more.
@@ -253,6 +309,14 @@ func (d *discover) opener(it services.Item, ctx kit.ItemsCtx) (open func(), link
 	return nil, false
 }
 
+// hoverOf makes a reader of whether the pointer is on e, and of whether the
+// focus is within it (hot).
+func hoverOf(e ui.Element) (hovered, hot func() bool) {
+	on := ui.NewSignal(false)
+	e.OnHover(func(in bool) { on.Set(in) })
+	return on.Get, func() bool { return on.Get() || e.FocusWithin() }
+}
+
 // leadCard is the lead: the picture (the wide banner cropped to the card, else
 // the cover contained on its colour), under it the rotation's progress, then
 // the caption: the title opening the item's page, Apple's line and the
@@ -262,7 +326,7 @@ func (d *discover) opener(it services.Item, ctx kit.ItemsCtx) (open func(), link
 // The card is one opener; the play button, the more button and the pager are
 // elements of their own over it (a button or a link is one piece for
 // assistive technology, so inside it they would not be on its tree).
-func (d *discover) leadCard(c *ui.Context, it services.Item, lay frontLayout, ctx kit.ItemsCtx, pg pageState) {
+func (d *discover) leadCard(it services.Item, lay frontLayout, ctx kit.ItemsCtx, pg pageState) {
 	tk := theme.Current()
 	f := &d.front
 	name := it.Name
@@ -277,47 +341,46 @@ func (d *discover) leadCard(c *ui.Context, it services.Item, lay frontLayout, ct
 	pager := pg.reserve()
 	captionTop := artH + progressGap + progressHeight + leadCaptionGap // the caption's first line
 
-	wrap := ui.Column(c.Key("wrap")).AlignItems(ui.Start).Width(lay.lead)
-	hot := wrap.Hovered() || wrap.FocusWithin()
+	wrap := ui.Column().Key("wrap").Style(s.Align(s.Start), s.Width(lay.lead))
+	hovered, hot := hoverOf(wrap)
 	wrap.Children(func() {
 		var card ui.Element
 		if open != nil {
-			card = ui.ButtonBase(c.Key("card")).Column().AlignItems(ui.Start).Radius(tk.Radius["sm"]).Label(name)
+			card = ui.ButtonBase().Key("card").Style(s.Direction(s.Vertical), s.Align(s.Start), s.Radius(tk.Radius["sm"])).Label(name)
 			if link {
 				card.Role(ui.RoleLink)
 			} else if direct {
-				card.Role(ui.RoleButton).Label(kit.StationLabel(it, ctx))
+				card.Role(ui.RoleButton).Label(func() string { return kit.StationLabel(it, ctx) })
 			}
 			// Inside the opener, Apple's line and the byline are its description.
 			if desc := leadDescription(it); desc != "" {
 				card.Description(desc)
 			}
 		} else {
-			card = ui.Column(c.Key("card")).AlignItems(ui.Start).Label(name)
+			card = ui.Column().Key("card").Style(s.Align(s.Start)).Label(name)
 		}
-		card.Width(lay.lead)
+		card.Style(s.Width(lay.lead))
 		if f.focusLead {
 			f.focusLead = false
-			card.Focus()
+			card.AutoFocus()
 		}
 		f.seeKeyboard(card)
 		card.Children(func() {
-			colour, hasColour := kit.ParseHex(it.Color)
-			art := ui.Box(c.Key("art")).Size(lay.lead, artH).Radius(tk.Radius["sm"]).ClipX().ClipY().Background(theme.C("hover"))
-			if hasColour {
-				art.Background(colour)
+			art := ui.Box().Key("art").Style(s.Width(lay.lead), s.Height(artH), s.Radius(tk.Radius["sm"]), s.Overflow(s.ClipY), s.Background(theme.C("hover")))
+			if colour, ok := kit.ParseHex(it.Color); ok {
+				art.Style(s.Background(colour))
 			}
 			art.Children(func() {
 				if src, contain := leadArt(it); src != "" {
 					// The item's colour shows where the picture does not, and
 					// stays when it fails to load.
-					kit.Artwork(c, ctx.Art, src, lay.lead, kit.ArtOpts{
-						Aspect: lay.artAspect(), Edge: true, Contain: contain, Fallback: func(*ui.Context) {},
+					kit.Artwork(ctx.Art, src, lay.lead, kit.ArtOpts{
+						Aspect: lay.artAspect(), Edge: true, Contain: contain, Fallback: func() {},
 					})
 				}
 			})
 			if pg.count > 1 {
-				d.progress(c, pg, lay.lead)
+				d.progress(lay.lead)
 			}
 			// Headline, Apple's one line about the card, then the byline
 			// (badge · artist or curator). The line's row is kept when a card
@@ -327,49 +390,48 @@ func (d *discover) leadCard(c *ui.Context, it services.Item, lay frontLayout, ct
 			if pg.count <= 1 {
 				gap += progressGap + progressHeight // where the progress would be
 			}
-			ui.Row(c.Key("caption")).Width(lay.lead).Margin(gap, 0, 0, 0).Children(func() {
-				ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Row().Key("caption").Style(s.Width(lay.lead), s.Margin(gap, 0, 0, 0)).Children(func() {
+				ui.Column().Key("text").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 					title := func() {
-						t := theme.Text(c, name, "title").TextColor(theme.C("ink")).SingleLine().TextAlign(ui.Start)
-						if wrap.Hovered() && open != nil {
-							t.Underline()
+						t := theme.Text(name, "title").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.TextAlign(s.Start))
+						if open != nil {
+							t.Style(s.Underline(hovered))
 						}
 						if direct {
-							kit.StationCue(c, kit.StationPlaying(it, ctx), hot)
+							kit.StationCue(func() bool { return kit.StationPlaying(it, ctx) }, hot)
 						}
 					}
 					if direct {
-						ui.Row(c.Key("name")).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(title)
+						ui.Row().Key("name").Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(title)
 					} else {
 						title()
 					}
-					line := theme.Text(c, it.Description, "body").TextColor(theme.C("ink")).SingleLine().Height(leadLine).Margin(2, 0, 0, 0).TextAlign(ui.Start)
+					line := theme.Text(it.Description, "body").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.Height(leadLine), s.Margin(2, 0, 0, 0), s.TextAlign(s.Start))
 					if it.Description != "" {
 						line.Tooltip(it.Description) // clipped: the whole line
 					}
-					theme.Text(c, kit.ItemSubtitle(it), "secondary").TextColor(theme.C("ink-muted")).SingleLine().Height(18).TextAlign(ui.Start)
+					theme.Text(kit.ItemSubtitle(it), "secondary").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Height(18), s.TextAlign(s.Start))
 				})
 				room := pager
 				if hasMenu {
 					room += moreReserve
 				}
-				ui.Box(c.Key("pager-room")).Size(room, 1).Shrink(0).IgnoreInput(true) // where the more button and the pager sit
+				ui.Box().Key("pager-room").Style(s.Width(room), s.Height(1), s.NoShrink(true)).IgnoreInput(true) // where the more button and the pager sit
 			})
 		})
 		if ctx.Players.CanPlay(it) && !direct {
-			play := f.seeKeyboard(kit.PlayButton(c.Key("play"), i18n.T("Play {name}", "name", name), 48)).Absolute().Left(16).Top(artH - 16 - 48)
-			kit.Fade(play, hot || play.Focused())
-			opener := f.openers.For("lead:" + leadKey(it, 0))
-			play.Bind(opener)
-			if play.Clicked() {
+			var opener ui.Element
+			play := f.seeKeyboard(kit.PlayButton(i18n.T("Play {name}", "name", name), 48)).Key("play").Style(s.Position(s.Absolute), s.Left(16), s.Top(artH-16-48)).Ref(&opener)
+			kit.Fade(play, func() bool { return hot() || play.Focused() })
+			play.OnClick(func() {
 				ctx.Players.PlayItemFrom(it, opener)
-			}
+			})
 		}
 		if hasMenu {
-			f.seeKeyboard(ctx.Menus.Trigger(c.Key("more"), card, menu, kit.TriggerOpts{Visible: hot})).Absolute().Right(pager).Top(captionTop + 12)
+			f.seeKeyboard(ctx.Menus.Trigger(card, menu, kit.TriggerOpts{Visible: hot})).Style(s.Position(s.Absolute), s.Right(pager), s.Top(captionTop+12))
 		}
-		if kit.ClickOnce(card) && open != nil {
-			open()
+		if open != nil {
+			kit.ClickOnce(card, open)
 		}
 	})
 }
@@ -378,9 +440,9 @@ func (d *discover) leadCard(c *ui.Context, it services.Item, lay frontLayout, ct
 // technology: Apple's line about the card, then its byline.
 func leadDescription(it services.Item) string {
 	var parts []string
-	for _, s := range []string{it.Description, kit.ItemSubtitle(it)} {
-		if s = strings.TrimSpace(s); s != "" {
-			parts = append(parts, s)
+	for _, part := range []string{it.Description, kit.ItemSubtitle(it)} {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
 		}
 	}
 	return strings.Join(parts, ". ")
@@ -393,33 +455,36 @@ func leadDescription(it services.Item) string {
 // mark, filled whole, of where the lead is, and so is it under reduced
 // motion, where nothing rotates. It is drawn, not read: the pager's count
 // says the same to assistive technology.
-func (d *discover) progress(c *ui.Context, pg pageState, w float32) {
-	rot := &d.front.rot
+func (d *discover) progress(w float32) {
+	f := &d.front
+	rot := &f.rot
 	track, mark, ink := theme.C("line"), theme.C("ink-muted"), theme.C("ink")
-	count, at := pg.count, pg.at
-	ui.Box(c.Key("progress")).Size(w, progressHeight).Margin(progressGap, 0, 0, 0).IgnoreInput(true).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			seg := (r.W - float32(count-1)*segmentGap) / float32(count)
-			radius := r.H / 2
-			for i := range count {
-				box := ui.Rect{X: r.X + float32(i)*(seg+segmentGap), Y: r.Y, W: seg, H: r.H}
-				switch {
-				case i < at:
+	count := f.count
+	box := ui.Box().Key("progress").Style(s.Width(w), s.Height(progressHeight), s.Margin(progressGap, 0, 0, 0)).IgnoreInput(true)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		at := f.at.Peek()
+		seg := (r.W - float32(count-1)*segmentGap) / float32(count)
+		radius := r.H / 2
+		for i := range count {
+			box := ui.Rect{X: r.X + float32(i)*(seg+segmentGap), Y: r.Y, W: seg, H: r.H}
+			switch {
+			case i < at:
+				p.Fill(box, ink, radius)
+			case i > at:
+				p.Fill(box, track, radius)
+			case !rot.armed:
+				p.Fill(box, mark, radius)
+			default:
+				p.Fill(box, track, radius)
+				if done := rot.progress(p.Now()); done > 0 {
+					box.W = max(seg*done, r.H)
 					p.Fill(box, ink, radius)
-				case i > at:
-					p.Fill(box, track, radius)
-				case !rot.armed:
-					p.Fill(box, mark, radius)
-				default:
-					p.Fill(box, track, radius)
-					if done := rot.progress(p.Now()); done > 0 {
-						box.W = max(seg*done, r.H)
-						p.Fill(box, ink, radius)
-					}
-					p.After(progressStep(seg, p.Scale()))
 				}
+				p.RepaintAfter(progressStep(seg, p.Scale()))
 			}
-		})
+		}
+	})
+	f.repaintOn(box)
 }
 
 // pager is the control group at the lead caption's end, over the room the
@@ -428,45 +493,51 @@ func (d *discover) progress(c *ui.Context, pg pageState, w float32) {
 // "N of M" between them. They wrap round rather than disabling a button, so
 // focus never drops from them to the page. top is where it sits in the
 // lead's box.
-func (d *discover) pager(c *ui.Context, pg pageState, top float32) {
+func (d *discover) pager(pg pageState, top float32) {
+	c := ui.Current()
 	f := &d.front
-	ui.Row(c.Key("pager")).Height(28).Shrink(0).Absolute().Right(0).Top(top).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("pager").Style(s.Height(28), s.NoShrink(true), s.Position(s.Absolute), s.Right(0), s.Top(top), s.Gap(4), s.Align(s.Center)).Children(func() {
 		if pg.available {
-			name, icon := i18n.T("Pause featured rotation"), "pause"
-			if f.paused {
-				name, icon = i18n.T("Play featured rotation"), "play"
-			}
-			b := kit.Button(c.Key("rotation"), "", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: icon, Filled: true, A11yLabel: name})
-			f.seeKeyboard(b).Size(28, 28).Margin(0, 8, 0, 0)
-			if b.Clicked() {
-				if f.paused {
+			b := kit.Button("", kit.ButtonOpts{
+				Variant: kit.Ghost, Size: kit.SizeSM, Filled: true,
+				Icon: func() string {
+					if f.paused.Get() {
+						return "play"
+					}
+					return "pause"
+				},
+				A11yLabel: func() string {
+					if f.paused.Get() {
+						return i18n.T("Play featured rotation")
+					}
+					return i18n.T("Pause featured rotation")
+				},
+			}).Key("rotation")
+			f.seeKeyboard(b).Style(s.Width(28), s.Height(28), s.Margin(0, 8, 0, 0))
+			b.OnClick(func() {
+				if f.paused.Peek() {
 					c.Announce(i18n.T("Rotation playing"))
 				} else {
 					c.Announce(i18n.T("Rotation paused"))
 				}
-				f.paused = !f.paused
-			}
+				f.paused.Set(!f.paused.Peek())
+			})
 		}
 		if pg.count <= 1 {
 			return
 		}
 		turn := func(by int) {
-			to := (pg.at + by + pg.count) % pg.count
+			to := (f.at.Peek() + by + pg.count) % pg.count
 			f.choose(to)
 			c.Announce(i18n.T("{current} of {pages}", "current", to+1, "pages", pg.count))
 		}
-		prev := kit.Button(c.Key("previous"), "", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-left", A11yLabel: i18n.T("Previous in {label}", "label", pg.label)})
-		f.seeKeyboard(prev).Size(28, 28)
-		if prev.Clicked() {
-			turn(-1)
-		}
-		theme.Figures(c, i18n.T("{current} of {pages}", "current", pg.at+1, "pages", pg.count), "meta").
-			TextColor(theme.C("ink-muted")).Margin(0, 4, 0, 4)
-		next := kit.Button(c.Key("next"), "", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-right", A11yLabel: i18n.T("Next in {label}", "label", pg.label)})
-		f.seeKeyboard(next).Size(28, 28)
-		if next.Clicked() {
-			turn(1)
-		}
+		prev := kit.Button("", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-left", A11yLabel: i18n.T("Previous in {label}", "label", pg.label)}).Key("previous")
+		f.seeKeyboard(prev).Style(s.Width(28), s.Height(28)).OnClick(func() { turn(-1) })
+		theme.FiguresOf(func() string {
+			return i18n.T("{current} of {pages}", "current", f.at.Get()+1, "pages", pg.count)
+		}, "meta").Style(s.TextColor(theme.C("ink-muted")), s.Margin(0, 4, 0, 4))
+		next := kit.Button("", kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSM, Icon: "chevron-right", A11yLabel: i18n.T("Next in {label}", "label", pg.label)}).Key("next")
+		f.seeKeyboard(next).Style(s.Width(28), s.Height(28)).OnClick(func() { turn(1) })
 	})
 }
 
@@ -475,7 +546,7 @@ func (d *discover) pager(c *ui.Context, pg pageState, top float32) {
 // under it. The lead goes through it, its tile marked; only when the lead
 // leaves it does the window move on, to start at the lead, its tiles
 // fading in as the old ones fade out where they were.
-func (d *discover) queue(c *ui.Context, items []services.Item, lay frontLayout, ctx kit.ItemsCtx) {
+func (d *discover) queue(items []services.Item, lay frontLayout, ctx kit.ItemsCtx) {
 	count := len(items)
 	if count < 2 {
 		return
@@ -487,29 +558,31 @@ func (d *discover) queue(c *ui.Context, items []services.Item, lay frontLayout, 
 	}
 	// The window's own key: a new window is a new grid, which fades in
 	// over the old one's copy.
-	grid := ui.Grid(c.Key("queue:"+strconv.Itoa(f.window))).Columns(lay.columns).GapX(gapX).GapY(gapY).Margin(top, 0, 0, 0).Shrink(0).
-		Role(ui.RoleList).Label(i18n.T("Featured"))
-	if !theme.ReducedMotion() {
-		grid.Transition(ui.ElementTransition{Duration: leadFade, Ease: ui.EaseInOut, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
-	}
-	grid.Children(func() {
-		for k := range min(queueSize, count) {
-			index := (f.window + k) % count
-			d.queueTile(c, items[index], index, index == f.at, lay, ctx)
+	ui.DynamicOn(f.window.Get, func(window int) {
+		grid := ui.Box().Key("queue:"+strconv.Itoa(window)).Style(s.Columns(s.Repeat(lay.columns, s.Fr(1))), s.GapX(gapX), s.GapY(gapY), s.Margin(top, 0, 0, 0), s.NoShrink(true)).
+			Role(ui.RoleList).Label(i18n.T("Featured"))
+		if !theme.ReducedMotion() {
+			grid.Style(crossFade(s.X(0), s.X(0)))
 		}
+		grid.Children(func() {
+			for k := range min(queueSize, count) {
+				index := (window + k) % count
+				d.queueTile(items[index], index, lay, ctx)
+			}
+		})
 	})
 }
 
 // queueTile is a card of the queue: its picture in the hero card's shape
 // over its title and byline. It opens its card as the lead does; a play
 // button, a "Show in lead" button and the menu show on hover and focus.
-// current: the card leads now. Its tile stays where it is, on the active
-// tone (the mark of what is selected, never amber), with the lead's
-// progress as a line under it, and has no "Show in lead".
+// While the card leads, its tile stays where it is, on the active tone (the
+// mark of what is selected, never amber), with the lead's progress as a line
+// under it, and has no "Show in lead".
 //
 // The tile is a list item holding the opener and, over it, its buttons:
 // controls inside a button are not on the tree assistive technology reads.
-func (d *discover) queueTile(c *ui.Context, it services.Item, index int, current bool, lay frontLayout, ctx kit.ItemsCtx) {
+func (d *discover) queueTile(it services.Item, index int, lay frontLayout, ctx kit.ItemsCtx) {
 	tk := theme.Current()
 	f := &d.front
 	name := it.Name
@@ -522,93 +595,96 @@ func (d *discover) queueTile(c *ui.Context, it services.Item, index int, current
 	hasMenu := hasTarget && ctx.Menus.HasMenu(target)
 	w, artH := lay.tile, lay.tileArt
 	h := artH + tileCaption
+	current := func() bool { return f.at.Get() == index }
 
-	item := ui.Column(c.Key(leadKey(it, index))).Width(w).Role(ui.RoleListItem)
-	hovered := item.Hovered()
-	hot := hovered || item.FocusWithin()
+	item := ui.Column().Key(leadKey(it, index)).Style(s.Width(w)).Role(ui.RoleListItem)
+	hovered, hot := hoverOf(item)
 	item.Children(func() {
 		// The mark of the lead's tile, reaching tileMark past it all round,
 		// under the rest; it fades as the lead moves from tile to tile.
-		mark := ui.Box(c.Key("mark")).Absolute().Left(-tileMark).Top(-tileMark).Size(w+2*tileMark, h+2*tileMark).
-			Radius(tk.Radius["md"]).IgnoreInput(true).ZIndex(-1)
-		if current {
-			mark.Background(theme.C("active"))
-		}
+		mark := ui.Box().Key("mark").Style(s.Position(s.Absolute), s.Left(-tileMark), s.Top(-tileMark), s.Width(w+2*tileMark), s.Height(h+2*tileMark),
+			s.Radius(tk.Radius["md"]), s.ZIndex(-1),
+			s.Background(func() s.Color {
+				if current() {
+					return theme.C("active")
+				}
+				return s.Transparent
+			})).IgnoreInput(true)
 		if !theme.ReducedMotion() {
-			mark.Transition(ui.ElementTransition{Duration: leadFade, Ease: ui.EaseInOut, Colors: true})
+			mark.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: leadFade, Ease: ui.EaseInOut}, Colors: true}))
 		}
 		var card ui.Element
 		if open != nil {
-			card = ui.ButtonBase(c.Key("card")).Column().AlignItems(ui.Start).Radius(tk.Radius["sm"]).Label(name)
+			card = ui.ButtonBase().Key("card").Style(s.Direction(s.Vertical), s.Align(s.Start), s.Radius(tk.Radius["sm"])).Label(name)
 			if link {
 				card.Role(ui.RoleLink)
 			} else if direct {
-				card.Role(ui.RoleButton).Label(kit.StationLabel(it, ctx))
+				card.Role(ui.RoleButton).Label(func() string { return kit.StationLabel(it, ctx) })
 			}
 			if sub := kit.ItemSubtitle(it); sub != "" {
 				card.Description(sub)
 			}
 		} else {
-			card = ui.Column(c.Key("card")).AlignItems(ui.Start).Label(name)
+			card = ui.Column().Key("card").Style(s.Align(s.Start)).Label(name)
 		}
-		card.Width(w)
-		if current {
-			card.Current(ui.CurrentItem)
-		}
+		card.Style(s.Width(w))
+		ui.Effect(func() {
+			if current() {
+				card.Current(ui.CurrentItem)
+			} else {
+				card.Current(ui.CurrentNone)
+			}
+		})
 		f.seeKeyboard(card)
 		card.Children(func() {
-			art := ui.Box(c.Key("art")).Size(w, artH).Radius(tk.Radius["sm"]).ClipX().ClipY().Background(theme.C("hover"))
+			art := ui.Box().Key("art").Style(s.Width(w), s.Height(artH), s.Radius(tk.Radius["sm"]), s.Overflow(s.ClipY), s.Background(theme.C("hover")))
 			if colour, ok := kit.ParseHex(it.Color); ok {
-				art.Background(colour)
+				art.Style(s.Background(colour))
 			}
 			art.Children(func() {
 				if src, contain := leadArt(it); src != "" {
-					kit.Artwork(c, ctx.Art, src, w, kit.ArtOpts{Aspect: w / artH, Edge: true, Contain: contain, Fallback: func(*ui.Context) {}})
+					kit.Artwork(ctx.Art, src, w, kit.ArtOpts{Aspect: w / artH, Edge: true, Contain: contain, Fallback: func() {}})
 				}
 			})
-			ui.Row(c.Key("title")).Width(w).Height(20).Margin(8, 0, 0, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-				t := theme.StyleText(ui.Text(c, name), "label").TextColor(theme.C("ink")).SingleLine().Grow(1).MinWidth(0).TextAlign(ui.Start)
-				if hovered && open != nil {
-					t.Underline()
+			ui.Row().Key("title").Style(s.Width(w), s.Height(20), s.Margin(8, 0, 0, 0), s.Gap(4), s.Align(s.Center)).Children(func() {
+				t := theme.Text(name, "label").Style(s.TextColor(theme.C("ink")), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start))
+				if open != nil {
+					t.Style(s.Underline(hovered))
 				}
 				if direct {
-					kit.StationCue(c, kit.StationPlaying(it, ctx), hot)
+					kit.StationCue(func() bool { return kit.StationPlaying(it, ctx) }, hot)
 				}
 				if hasMenu {
-					ui.Box(c.Key("more-room")).Size(24, 1).Shrink(0).IgnoreInput(true) // where the more button sits
+					ui.Box().Key("more-room").Style(s.Width(24), s.Height(1), s.NoShrink(true)).IgnoreInput(true) // where the more button sits
 				}
 			})
-			theme.Text(c, kit.ItemSubtitle(it), "secondary").TextColor(theme.C("ink-muted")).SingleLine().Width(w).Height(18).TextAlign(ui.Start)
+			theme.Text(kit.ItemSubtitle(it), "secondary").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Width(w), s.Height(18), s.TextAlign(s.Start))
 		})
 		if ctx.Players.CanPlay(it) && !direct {
-			play := f.seeKeyboard(kit.PlayButton(c.Key("play"), i18n.T("Play {name}", "name", name), 32)).Absolute().Left(8).Top(artH - 8 - 32)
-			kit.Fade(play, hot || play.Focused())
-			opener := f.openers.For("tile:" + leadKey(it, index))
-			play.Bind(opener)
-			if play.Clicked() {
+			var opener ui.Element
+			play := f.seeKeyboard(kit.PlayButton(i18n.T("Play {name}", "name", name), 32)).Key("play").Style(s.Position(s.Absolute), s.Left(8), s.Top(artH-8-32)).Ref(&opener)
+			kit.Fade(play, func() bool { return hot() || play.Focused() })
+			play.OnClick(func() {
 				ctx.Players.PlayItemFrom(it, opener)
-			}
+			})
 		}
-		if current {
-			d.tileProgress(c, w, h+tileMark/2)
-		} else {
-			show := kit.Button(c.Key("show"), i18n.T("Show in lead"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "maximize-2", A11yLabel: i18n.T("Show in lead: {name}", "name", name)})
-			f.seeKeyboard(show).Absolute().Right(8).Top(8)
-			kit.Fade(show, hot || show.Focused())
-			if show.Clicked() {
+		ui.Show(current, func() { d.tileProgress(w, h+tileMark/2) }, func() {
+			show := kit.Button(i18n.T("Show in lead"), kit.ButtonOpts{Size: kit.SizeSM, Icon: "maximize-2", A11yLabel: i18n.T("Show in lead: {name}", "name", name)}).Key("show")
+			f.seeKeyboard(show).Style(s.Position(s.Absolute), s.Right(8), s.Top(8))
+			kit.Fade(show, func() bool { return hot() || show.Focused() })
+			show.OnClick(func() {
 				// The tile becomes the lead's and its button goes: the
 				// keyboard's focus goes on to the lead rather than to
 				// nowhere.
 				f.focusLead = show.FocusVisible()
 				f.choose(index)
-				c.Invalidate()
-			}
-		}
+			})
+		})
 		if hasMenu {
-			f.seeKeyboard(ctx.Menus.Trigger(c.Key("more"), card, menu, kit.TriggerOpts{Visible: hot})).Absolute().Right(0).Top(artH + 6)
+			f.seeKeyboard(ctx.Menus.Trigger(card, menu, kit.TriggerOpts{Visible: hot})).Style(s.Position(s.Absolute), s.Right(0), s.Top(artH+6))
 		}
-		if kit.ClickOnce(card) && open != nil {
-			open()
+		if open != nil {
+			kit.ClickOnce(card, open)
 		}
 	})
 }
@@ -616,22 +692,24 @@ func (d *discover) queueTile(c *ui.Context, it services.Item, index int, current
 // tileProgress is the lead's progress as a line across the bottom of its
 // tile, top from the tile's top: the lead's segment of the progress under
 // the lead, drawn again where the eye is when it is on the queue.
-func (d *discover) tileProgress(c *ui.Context, w, top float32) {
-	rot := &d.front.rot
+func (d *discover) tileProgress(w, top float32) {
+	f := &d.front
+	rot := &f.rot
 	track, mark, ink := theme.C("line"), theme.C("ink-muted"), theme.C("ink")
-	ui.Box(c.Key("progress")).Absolute().Left(0).Top(top).Size(w, 2).IgnoreInput(true).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			if !rot.armed {
-				p.Fill(r, mark, r.H/2)
-				return
-			}
-			p.Fill(r, track, r.H/2)
-			if done := rot.progress(p.Now()); done > 0 {
-				r.W = max(r.W*done, r.H)
-				p.Fill(r, ink, r.H/2)
-			}
-			p.After(progressStep(w, p.Scale()))
-		})
+	box := ui.Box().Key("progress").Style(s.Position(s.Absolute), s.Left(0), s.Top(top), s.Width(w), s.Height(2)).IgnoreInput(true)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !rot.armed {
+			p.Fill(r, mark, r.H/2)
+			return
+		}
+		p.Fill(r, track, r.H/2)
+		if done := rot.progress(p.Now()); done > 0 {
+			r.W = max(r.W*done, r.H)
+			p.Fill(r, ink, r.H/2)
+		}
+		p.RepaintAfter(progressStep(w, p.Scale()))
+	})
+	f.repaintOn(box)
 }
 
 // progressStep is how long the fill of a w DIP wide progress line takes to
@@ -647,47 +725,48 @@ func progressStep(w, scale float32) time.Duration {
 // frontSkeleton is the front page's frame while it loads: the lead, its
 // progress and caption and the queue's tiles as flat bars at their real
 // sizes.
-func (d *discover) frontSkeleton(c *ui.Context, m *kit.WidthTracker) {
+func (d *discover) frontSkeleton(m *kit.WidthTracker) {
 	tk := theme.Current()
-	root := ui.Column(c.Key("front-skeleton")).FillWidth().Margin(0, 0, 48, 0).Role(ui.RoleNone)
-	width := m.Track(c, root)
-	lay := layoutFor(width, d.newPg.pg.Height)
+	root := ui.Column().Key("front-skeleton").Style(s.Width(s.Fill), s.Margin(0, 0, 48, 0)).Role(ui.RoleNone)
+	width := m.Track(root)
+	lay := ui.NewMemo(func() frontLayout { return layoutFor(width(), d.newPg.pg.Height()) })
 	root.Children(func() {
-		if width <= 0 {
-			return
-		}
-		lead := func() {
-			ui.Column(c.Key("lead")).Width(lay.lead).Shrink(0).Children(func() {
-				ui.Box(c).Size(lay.lead, lay.art).Radius(tk.Radius["sm"]).Background(theme.C("hover"))
-				ui.Box(c).Size(lay.lead, progressHeight).Margin(progressGap, 0, 0, 0).Radius(progressHeight / 2).Background(theme.C("hover"))
-				ui.Row(c).Height(30).Margin(leadCaptionGap, 0, 0, 0).AlignItems(ui.Center).Children(func() { kit.Bar(c, lay.lead/3, 20) })
-				ui.Row(c).Height(leadLine).Margin(2, 0, 0, 0).AlignItems(ui.Center).Children(func() { kit.Bar(c, lay.lead/2, 14) })
-				ui.Row(c).Height(18).AlignItems(ui.Center).Children(func() { kit.Bar(c, lay.lead/4, 12) })
-			})
-		}
-		tiles := func() {
-			gapX, top := float32(tileGapX), float32(0)
-			if !lay.beside {
-				gapX, top = queueNarrowGap, 24
-			}
-			ui.Grid(c.Key("queue")).Columns(lay.columns).GapX(gapX).GapY(tileGapY).Margin(top, 0, 0, 0).Shrink(0).Children(func() {
-				for k := range queueSize {
-					ui.Column(c.Key(k)).Width(lay.tile).Children(func() {
-						kit.Bar(c, lay.tile, lay.tileArt)
-						ui.Row(c).Height(20).Margin(8, 0, 0, 0).AlignItems(ui.Center).Children(func() { kit.Bar(c, lay.tile*3/4, 14) })
-						ui.Row(c).Height(18).AlignItems(ui.Center).Children(func() { kit.Bar(c, lay.tile/2, 12) })
+		ui.Show(func() bool { return width() > 0 }, func() {
+			ui.DynamicOn(lay.Get, func(l frontLayout) {
+				lead := func() {
+					ui.Column().Key("lead").Style(s.Width(l.lead), s.NoShrink(true)).Children(func() {
+						ui.Box().Style(s.Width(l.lead), s.Height(l.art), s.Radius(tk.Radius["sm"]), s.Background(theme.C("hover")))
+						ui.Box().Style(s.Width(l.lead), s.Height(progressHeight), s.Margin(progressGap, 0, 0, 0), s.Radius(progressHeight/2), s.Background(theme.C("hover")))
+						ui.Row().Style(s.Height(30), s.Margin(leadCaptionGap, 0, 0, 0), s.Align(s.Center)).Children(func() { kit.Bar(l.lead/3, 20) })
+						ui.Row().Style(s.Height(leadLine), s.Margin(2, 0, 0, 0), s.Align(s.Center)).Children(func() { kit.Bar(l.lead/2, 14) })
+						ui.Row().Style(s.Height(18), s.Align(s.Center)).Children(func() { kit.Bar(l.lead/4, 12) })
 					})
 				}
+				tiles := func() {
+					gapX, top := float32(tileGapX), float32(0)
+					if !l.beside {
+						gapX, top = queueNarrowGap, 24
+					}
+					ui.Box().Key("queue").Style(s.Columns(s.Repeat(l.columns, s.Fr(1))), s.GapX(gapX), s.GapY(tileGapY), s.Margin(top, 0, 0, 0), s.NoShrink(true)).Children(func() {
+						for k := range queueSize {
+							ui.Column().Key(k).Style(s.Width(l.tile)).Children(func() {
+								kit.Bar(l.tile, l.tileArt)
+								ui.Row().Style(s.Height(20), s.Margin(8, 0, 0, 0), s.Align(s.Center)).Children(func() { kit.Bar(l.tile*3/4, 14) })
+								ui.Row().Style(s.Height(18), s.Align(s.Center)).Children(func() { kit.Bar(l.tile/2, 12) })
+							})
+						}
+					})
+				}
+				if l.beside {
+					ui.Row().Key("spread").Style(s.Gap(queueGap), s.Align(s.Start)).Children(func() {
+						lead()
+						tiles()
+					})
+				} else {
+					lead()
+					tiles()
+				}
 			})
-		}
-		if lay.beside {
-			ui.Row(c.Key("spread")).Gap(queueGap).AlignItems(ui.Start).Children(func() {
-				lead()
-				tiles()
-			})
-		} else {
-			lead()
-			tiles()
-		}
+		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/auth"
@@ -102,9 +103,10 @@ func newRig(t *testing.T) *rig {
 	lyricsync.Session().Clear()
 	t.Cleanup(lyricsync.Session().Clear)
 	// The mini window is 420×132, frameless; the shell draws nothing else in it.
-	r.tt = h.Tester(t, func(c *ui.Context) {
+	r.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen fake clock never finishes a transition
-		r.m.content(c)
+		r.m.content()
 	}, 420, 132)
 	return r
 }
@@ -254,7 +256,7 @@ func TestSeekingCommitsWhereThePointerLetsGo(t *testing.T) {
 	if !ok {
 		t.Fatal("no seek slider")
 	}
-	r.tt.ClickAt(b.X+b.W*3/4, b.Y+b.H/2)
+	r.tt.ClickAt(ui.Point{X: b.X + b.W*3/4, Y: b.Y + b.H/2})
 	r.svc.Wait(t, 1)
 	seeks := r.svc.Seeks()
 	if len(seeks) != 1 || seeks[0] < 125_000 || seeks[0] > 145_000 {
@@ -317,7 +319,7 @@ func TestCloseIsOutermostOnTheSideThePlatformPutsIt(t *testing.T) {
 		"start side": {Native: "frame", Start: []string{"close"}, End: []string{"minimize"}},
 	} {
 		store.Set(r.h.Env.Queries, store.KeyCapabilities, services.Capabilities{WindowControls: wc})
-		r.tt.Frame()
+		r.tt.Drain()
 		if x("Close mini player") > x("Open Sona") {
 			t.Errorf("%s: Close is not outermost at the start", name)
 		}
@@ -473,6 +475,7 @@ func TestTheSungLineFollowsTheTimingOffset(t *testing.T) {
 	r.advance(600 * time.Millisecond)
 	r.tt.Want("First line of the song")
 	lyricsync.Session().Reset("1001")
+	r.h.Main.Drain()
 	r.advance(200 * time.Millisecond)
 	r.tt.Want("Second line of the song")
 }
@@ -573,10 +576,11 @@ func newBarRig(t *testing.T) *barRig {
 	h.Env.PlayerControls = module.Point{}
 	h.Env.PlayerControls.Add(controlOrder, m.button)
 	b.mod.Shortcuts[0].Run = m.toggle
-	b.tt = h.Tester(t, func(c *ui.Context) {
+	b.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Row(c).Fill().Children(func() { h.Env.PlayerControls.Build(c) })
-		kit.Toaster(c)
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { h.Env.PlayerControls.Build() })
+		kit.Toaster()
 	}, 400, 100)
 	return b
 }
@@ -599,10 +603,9 @@ func TestTheBarsMiniPlayerButtonTogglesTheMiniPlayer(t *testing.T) {
 func TestTheMiniPlayerPlaysPausesAndSkipsThroughTheCoordinator(t *testing.T) {
 	h := uitest.New(t)
 	mod := New(h.Env)
-	mod.Init()
 	pb := services.Service[services.PlaybackService](h.Env.Core)
 	h.Env.Play.Seed(pb.State(), pb.Queue())
-	tt := h.Tester(t, func(c *ui.Context) { mod.Slots.Mini(c) }, 420, 132)
+	tt := h.Tester(t, func() { mod.Slots.Mini() }, 420, 132)
 	refs := []services.TrackRef{
 		{ID: fixture.SongLibraryID(1, 0), Source: services.SourceLibrary},
 		{ID: fixture.SongLibraryID(1, 1), Source: services.SourceLibrary},
@@ -687,7 +690,7 @@ func TestTheMiniPlayersLineFollowsTheClockFrameByFrame(t *testing.T) {
 	for range 20 {
 		r.h.Clock.Advance(50 * time.Millisecond)
 		r.tt.Advance(50 * time.Millisecond)
-		if r.tt.FramePending() {
+		if r.tt.FrameRequested() {
 			t.Fatal("a paused mini player asks for frames")
 		}
 	}

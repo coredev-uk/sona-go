@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -56,7 +57,7 @@ const releaseNotesSample = `## [0.8.0](https://github.com/coredev-uk/sona-go/com
 `
 
 type notesApp struct {
-	open      bool
+	open      *ui.Signal[bool]
 	notes     *ReleaseNotes
 	spec      ReleaseNotesSpec
 	opened    []string
@@ -65,24 +66,24 @@ type notesApp struct {
 	secondary int
 }
 
-func (a *notesApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Padding(20).Gap(12).AlignItems(ui.Start).Children(func() {
-		if Button(c.Key("opener"), "Notes…", ButtonOpts{}).Clicked() {
-			a.open = true
-		}
-		if Button(c.Key("behind"), "Behind", ButtonOpts{}).Clicked() {
+func (a *notesApp) view() {
+	theme.Apply()
+	ui.Column().Style(s.Padding(20), s.Gap(12), s.Align(s.Start)).Children(func() {
+		Button("Notes…", ButtonOpts{}).OnClick(func() {
+			a.open.Set(true)
+		})
+		Button("Behind", ButtonOpts{}).OnClick(func() {
 			a.behind++
-		}
+		})
 	})
-	a.notes.Show(c, &a.open, a.spec)
+	a.notes.Show(a.open, func() ReleaseNotesSpec { return a.spec })
 }
 
 func newNotesApp(t *testing.T, notes string, w, h int) (*notesApp, *ui.Tester) {
 	t.Helper()
-	theme.SetMode(theme.ModeLight)
+	theme.SetMode(overlaysMode)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
-	a := &notesApp{}
+	a := &notesApp{open: ui.NewSignal(false)}
 	a.notes = NewReleaseNotes(func(url string) { a.opened = append(a.opened, url) })
 	a.spec = ReleaseNotesSpec{
 		Version:   "0.8.0",
@@ -91,7 +92,7 @@ func newNotesApp(t *testing.T, notes string, w, h int) (*notesApp, *ui.Tester) {
 		Secondary: ReleaseNotesAction{Label: "View release", Icon: "external-link", IconAfter: true, Run: func() { a.secondary++ }},
 		Primary:   ReleaseNotesAction{Label: "Install and restart", Icon: "arrow-down", Run: func() { a.primary++ }},
 	}
-	return a, ui.NewTester(a.view, w, h)
+	return a, ui.NewTester(a.view, float32(w), float32(h))
 }
 
 func TestReleaseNotesDialogShowsTheVersionDateAndRenderedNotes(t *testing.T) {
@@ -116,7 +117,7 @@ func TestReleaseNotesDialogShowsTheVersionDateAndRenderedNotes(t *testing.T) {
 			t.Errorf("unrendered Markdown in %q", tx)
 		}
 	}
-	if !a.open {
+	if !a.open.Peek() {
 		t.Fatal("the dialog closed itself")
 	}
 }
@@ -151,11 +152,7 @@ func TestReleaseNotesLinksOpenInTheBrowserAndOthersDoNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"web", "file", "script", "mail", "jump"} {
-		r, ok := tt.Find(text)
-		if !ok {
-			t.Fatalf("no %q link on screen: %q", text, tt.Texts())
-		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		clickLink(t, tt, text)
 	}
 	if got, want := strings.Join(a.opened, " "), "https://example.test/a mailto:a@example.test"; got != want {
 		t.Fatalf("opened %q, want %q", got, want)
@@ -168,7 +165,7 @@ func TestReleaseNotesLinksTakeTheKeyboard(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	// The dialog opens on the notes; Tab goes on to the link, and Enter opens it.
 	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("web") || tt.Focused("Close") {
+	if l, ok := tt.AccessByRole(ui.RoleLink, "web"); !ok || !l.Focused || tt.Focused("Close") {
 		t.Fatal("Tab did not move from the notes to the link")
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -200,14 +197,14 @@ func TestReleaseNotesDialogIsCappedForReadingAndScrollsInTheWindow(t *testing.T)
 	if closeBtn.Y+closeBtn.H > 600 || view.Y+view.H > 600 {
 		t.Errorf("footer at %v/%v is below the 600 DIP window", closeBtn.Y+closeBtn.H, view.Y+view.H)
 	}
-	// The list is longer than the window: its last change is outside the
-	// scroll area's clip (a zero-size rect, below the footer) until the notes
-	// scroll to it, and then it shows above the footer.
+	// The list is longer than the window: its last change is below the window,
+	// clipped by the scroll area, until the notes scroll to it, and then it shows
+	// above the footer.
 	const last = "fix: change number 79, which has enough words to wrap on a narrow line, probably"
-	if r, ok := tt.Find(last); !ok || r.H != 0 || r.Y < closeBtn.Y {
+	if r, ok := tt.Find(last); !ok || r.Y < 600 {
 		t.Fatalf("the last change is at %v before any scrolling: the notes are not clipped to a scroll area", r)
 	}
-	tt.Scroll(700, 300, 0, 100000)
+	tt.Scroll(ui.Point{X: 700, Y: 300}, 0, 100000)
 	if r, ok := tt.Find(last); !ok || r.H == 0 || r.Y+r.H > closeBtn.Y {
 		t.Errorf("the last change is at %v after scrolling, want it shown above the footer at %v", r, closeBtn.Y)
 	}
@@ -226,7 +223,7 @@ func TestReleaseNotesScrollWithTheKeyboardWhenThereIsNoLink(t *testing.T) {
 	a, tt := newNotesApp(t, long.String(), 1400, 600)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !a.open {
+	if !a.open.Peek() {
 		t.Fatal("did not open from the keyboard")
 	}
 	if !tt.Focused("Release notes") {
@@ -245,7 +242,7 @@ func TestReleaseNotesDialogActionsAndClose(t *testing.T) {
 	a, tt := newNotesApp(t, releaseNotesSample, 900, 700)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !a.open {
+	if !a.open.Peek() {
 		t.Fatal("did not open from the keyboard")
 	}
 	if err := tt.Click("View release"); err != nil {
@@ -254,14 +251,14 @@ func TestReleaseNotesDialogActionsAndClose(t *testing.T) {
 	if err := tt.Click("Install and restart"); err != nil {
 		t.Fatal(err)
 	}
-	if a.secondary != 1 || a.primary != 1 || !a.open {
-		t.Fatalf("secondary %d, primary %d, open %v: an action closed the dialog or didn't run", a.secondary, a.primary, a.open)
+	if a.secondary != 1 || a.primary != 1 || !a.open.Peek() {
+		t.Fatalf("secondary %d, primary %d, open %v: an action closed the dialog or didn't run", a.secondary, a.primary, a.open.Peek())
 	}
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if a.open || tt.HasText("What's New in Sona 0.8.0") {
+	if a.open.Peek() || tt.HasText("What's New in Sona 0.8.0") {
 		t.Fatal("Close did not close the dialog")
 	}
 	if !tt.Focused("Notes…") {
@@ -273,8 +270,8 @@ func TestReleaseNotesDialogActionsAndClose(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if a.open || a.behind != 0 {
-		t.Fatalf("open %v, behind %d after Escape", a.open, a.behind)
+	if a.open.Peek() || a.behind != 0 {
+		t.Fatalf("open %v, behind %d after Escape", a.open.Peek(), a.behind)
 	}
 }
 
@@ -301,5 +298,32 @@ func TestReleaseNotesWithoutADateHasNoDescription(t *testing.T) {
 	}
 	if tt.HasText("Released") {
 		t.Errorf("a date for no date: %q", tt.Texts())
+	}
+}
+
+// The open dialog follows its spec: an update found while it is up changes
+// the title, the notes and the actions in place.
+func TestReleaseNotesDialogFollowsAChangedSpec(t *testing.T) {
+	theme.SetMode(overlaysMode)
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	open := ui.NewSignal(false)
+	spec := ui.NewSignalFunc(ReleaseNotesSpec{Version: "0.8.0", Notes: "Old note."}, func(a, b ReleaseNotesSpec) bool { return false })
+	notes := NewReleaseNotes(nil)
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		notes.Show(open, spec.Get)
+	}, 900, 700)
+	open.Set(true)
+	tt.Frame()
+	if !tt.HasText("What's New in Sona 0.8.0") || !tt.HasText("Old note.") {
+		t.Fatalf("the dialog did not open: %q", tt.Texts())
+	}
+	spec.Set(ReleaseNotesSpec{Version: "0.9.0", Notes: "New note.", Primary: ReleaseNotesAction{Label: "Install", Run: func() {}}})
+	tt.Frame()
+	if !tt.HasText("What's New in Sona 0.9.0") || !tt.HasText("New note.") || !tt.HasText("Install") || tt.HasText("Old note.") {
+		t.Errorf("the open dialog did not follow its spec: %q", tt.Texts())
+	}
+	if d, ok := tt.AccessByRole(ui.RoleDialog, "What's New in Sona 0.9.0"); !ok {
+		t.Errorf("the dialog is not named by the new title: %+v", d)
 	}
 }

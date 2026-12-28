@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -142,55 +143,75 @@ func railShown(sort string, desc bool, total int) bool {
 	return false
 }
 
+// railLetters is what the rail shows: the jumps, and whether they are known.
+type railLetters struct {
+	jumps letterJumps
+	ready bool
+}
+
 // jumpsOf is the rail's letters of a paged list: read off the page held
-// when the whole list is that page (loaded), else searched on a worker (key: the
-// query key, which carries the sort and the size). ready is false until
-// they are known; the rail then shows every letter faint.
-func jumpsOf(l *library, total int, loaded bool, held func(i int) string, key store.Key, at func(ctx context.Context, i int) (string, error)) (j letterJumps, ready bool) {
-	if total <= pageSize {
-		if !loaded {
-			return noLetters(), false
+// when the whole list is that page (loaded), else searched on a worker (key:
+// the query key, which carries the sort and the size). ready is false until
+// they are known; the rail then shows every letter faint. A memo: what reads
+// it follows the list and the search.
+//
+// search runs in the memo and reads the sort and the type the search is of:
+// it gives the query key and the read of one row's sort key, which runs on
+// a worker and reads no state.
+func jumpsOf(l *library, total func() int, loaded func() bool, held func(i int) string, search func() (store.Key, func(ctx context.Context, i int) (string, error))) *ui.Memo[railLetters] {
+	return ui.NewMemo(func() railLetters {
+		n := total()
+		if n <= pageSize {
+			if !loaded() {
+				return railLetters{jumps: noLetters()}
+			}
+			return railLetters{jumps: lettersOf(n, held), ready: true}
 		}
-		return lettersOf(total, held), true
-	}
-	res := store.Use(l.env.Queries, key, func(ctx context.Context) (letterJumps, error) {
-		return searchLetters(ctx, total, at)
-	}, store.Options{Stale: store.Forever})
-	if !res.HasData {
-		return noLetters(), false
-	}
-	return res.Data, true
+		key, at := search()
+		res := store.Use(l.env.Queries, key, func(ctx context.Context) (letterJumps, error) {
+			return searchLetters(ctx, n, at)
+		}, store.Options{Stale: store.Forever})
+		if !res.HasData {
+			return railLetters{jumps: noLetters()}
+		}
+		return railLetters{jumps: res.Data, ready: true}
+	})
 }
 
 // letterRail builds the rail: one Tab stop, Up and Down moving among the
 // letters that can be jumped to, Home and End to the first and the last.
-func (l *library) letterRail(c *ui.Context, j letterJumps, ready bool, jump func(slot int)) {
-	ui.Column(c.Key("rail")).Width(railWidth).Shrink(0).AlignItems(ui.Center).
+// letters is followed: a letter is a button while it can be jumped to.
+func (l *library) letterRail(letters func() railLetters, jump func(slot int)) {
+	tk := theme.Current()
+	ui.Column().Key("rail").Style(s.Width(railWidth), s.NoShrink(true), s.Align(s.Center)).
 		FocusGroup(ui.Vertical).Role(ui.RoleToolbar).Label(i18n.T("Jump to letter")).Children(func() {
 		for slot := range railSlots {
 			letter := string(railSlotRuns[slot])
-			if !ready || j[slot] < 0 {
-				theme.Text(c.Key(slot), letter, "meta").FontWeight(600).TextColor(theme.C("control-line")).
-					Height(railLetterH).Role(ui.RoleNone)
-				continue
-			}
 			label := i18n.T("Jump to {letter}", "letter", letter)
 			if slot == railOthers {
 				label = i18n.T("Jump to numbers and symbols")
 			}
-			b := ui.ButtonBase(c.Key(slot)).Width(railWidth).Height(railLetterH).Radius(theme.Current().Radius["sm"]).
-				AlignItems(ui.Center).Justify(ui.Center).Label(label)
-			fg := theme.C("ink-muted")
-			if b.Hovered() {
-				b.Background(theme.C("hover"))
-				fg = theme.C("ink")
-			}
-			b.Children(func() {
-				theme.Text(c, letter, "meta").FontWeight(600).TextColor(fg).Role(ui.RoleNone)
+			ui.Show(func() bool {
+				r := letters()
+				return r.ready && r.jumps[slot] >= 0
+			}, func() {
+				hot := ui.NewSignal(false)
+				b := ui.ButtonBase().Key(slot).Style(s.Width(railWidth), s.Height(railLetterH), s.Radius(tk.Radius["sm"]),
+					s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(theme.C("hover")))).Label(label)
+				b.OnHover(func(in bool) { hot.Set(in) })
+				b.Children(func() {
+					theme.Text(letter, "meta").Style(s.FontWeight(600), s.TextColor(func() s.Color {
+						if hot.Get() {
+							return theme.C("ink")
+						}
+						return theme.C("ink-muted")
+					})).Role(ui.RoleNone)
+				})
+				b.OnClick(func() { jump(slot) })
+			}, func() {
+				theme.Text(letter, "meta").Style(s.FontWeight(600), s.TextColor(theme.C("control-line")), s.Height(railLetterH)).
+					Key(slot).Role(ui.RoleNone)
 			})
-			if b.Clicked() {
-				jump(slot)
-			}
 		}
 	})
 }

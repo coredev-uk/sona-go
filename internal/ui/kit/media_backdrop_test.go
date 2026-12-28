@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -13,14 +14,17 @@ import (
 type mediaBackdropApp struct {
 	l    *ArtLoader
 	opts BackdropOpts
+	src  *ui.Signal[string] // opts.Src, which changes
 }
 
-func (a *mediaBackdropApp) view(c *ui.Context) {
-	theme.Apply(c)
-	ui.Column(c).Fill().Children(func() {
-		Backdrop(c.Key("b"), a.l, a.opts, func() {
-			ui.Text(c, "Title")
-		}).Size(200, 200)
+func (a *mediaBackdropApp) view() {
+	theme.Apply()
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		o := a.opts
+		o.Src = a.src
+		Backdrop(a.l, o, func() {
+			ui.Text("Title")
+		}).Style(style.Width(200), style.Height(200))
 	})
 }
 
@@ -29,7 +33,8 @@ func newMediaBackdropApp(t *testing.T, src *fakeArt, o BackdropOpts) (*mediaBack
 	theme.SetMode(theme.ModeLight)
 	t.Cleanup(func() { theme.SetMode(theme.ModeSystem); theme.SetReduceEffects(false) })
 	mt := newMainThread()
-	a := &mediaBackdropApp{l: newArtLoader(src, mt.post, 2), opts: o}
+	s, _ := o.Src.(string)
+	a := &mediaBackdropApp{l: newArtLoader(src, mt.post, 2), opts: o, src: ui.NewSignal(s)}
 	t.Cleanup(a.l.Close)
 	return a, ui.NewTester(a.view, 200, 200), mt
 }
@@ -118,7 +123,7 @@ func TestBackdropNeverShowsAnEmptyFrameWhenTheSourceChanges(t *testing.T) {
 
 	// The next source is gated: until it decodes, the last image stays.
 	src.gate = make(chan struct{})
-	a.opts.Src = "/art/k2/backdrop.jpg"
+	a.src.Set("/art/k2/backdrop.jpg")
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -157,7 +162,7 @@ func TestBackdropDrawsNothingWithoutImageOrColourAndUnderReduceEffects(t *testin
 	if _, ok := ParseHex("nope"); ok {
 		t.Error("a bad colour parsed")
 	}
-	if c, ok := ParseHex("#00ff00"); !ok || c != ui.RGB(0, 255, 0) {
+	if c, ok := ParseHex("#00ff00"); !ok || c != style.RGB(0, 255, 0) {
 		t.Errorf("ParseHex = %v, %v", c, ok)
 	}
 }
@@ -219,5 +224,41 @@ func TestBackdropURLReplacesTheSizeOfAGoArtPath(t *testing.T) {
 		if got := BackdropURL(in); got != want {
 			t.Errorf("BackdropURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A Backdrop inside a theme.Scope (a page whose colours are a cover's) takes the
+// scrim's tone from the scope, also after its Color changes: the effect that
+// reads the theme runs again later, outside the scope that was open when the
+// Backdrop was made.
+func TestBackdropKeepsItsThemeScopeWhenItsColourChanges(t *testing.T) {
+	theme.SetMode(theme.ModeLight)
+	t.Cleanup(func() { theme.SetMode(theme.ModeSystem) })
+	mt := newMainThread()
+	l := newArtLoader(&fakeArt{}, mt.post, 1)
+	t.Cleanup(l.Close)
+	over := style.RGB(20, 120, 40) // not the theme's ground
+	colour := ui.NewSignal("#000000")
+	tt := ui.NewTester(func() {
+		theme.Apply()
+		theme.Scope(map[string]style.Color{"ground": over}, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				Backdrop(l, BackdropOpts{Color: colour, Tone: ToneGround}, nil).Style(style.Width(200), style.Height(200))
+			})
+		})
+	}, 200, 200)
+	tt.Frame()
+	scoped := func(under color.RGBA) color.RGBA {
+		k := float64(theme.Current().Scalar["backdrop-scrim"])
+		mix := func(o, u uint8) uint8 { return uint8(k*float64(o) + (1-k)*float64(u) + 0.5) }
+		return color.RGBA{mix(over.R, under.R), mix(over.G, under.G), mix(over.B, under.B), 255}
+	}
+	if got, want := at(tt, 150, 150), scoped(color.RGBA{0, 0, 0, 255}); !near(got, want) {
+		t.Fatalf("first colour: %v, want the scope's ground under the scrim %v", got, want)
+	}
+	colour.Set("#c81e1e")
+	tt.Frame()
+	if got, want := at(tt, 150, 150), scoped(color.RGBA{200, 30, 30, 255}); !near(got, want) {
+		t.Errorf("after the colour changed: %v, want the scope's ground under the scrim %v", got, want)
 	}
 }

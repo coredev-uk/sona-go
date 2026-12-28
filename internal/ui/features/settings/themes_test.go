@@ -325,3 +325,27 @@ func TestAccentIsKeptPerThemeAndRestored(t *testing.T) {
 	}
 	r.saved("sona's accent forgotten", func(s config.Settings) bool { _, has := s.Accents["sona"]; return !has && s.Accents["oled"] == "lime" })
 }
+
+// Choosing a theme makes the window's content again (the shell does, as the
+// look changes): the focus stays on the card chosen, so the next arrow key
+// moves on from it.
+func TestArrowingThroughThemesKeepsTheFocusAcrossTheShellsRemake(t *testing.T) {
+	shellRemakes = true
+	t.Cleanup(func() { shellRemakes = false })
+	var f *fakeThemes
+	r := sectionRigSized(t, "appearance", 2400, func(s *settings) { f = withFakeThemes(s) })
+	_ = f
+	r.tt.Until("the gallery", r.tt.Shows("Community Palettes", "Open themes folder"))
+	r.tt.MustClick("Graphite")
+	r.saved("graphite saved", func(s config.Settings) bool { return s.ThemeID == "graphite" })
+	focused := func(name string) func() bool {
+		return func() bool { r.tt.Drain(); return r.tt.Focused(name) }
+	}
+	r.tt.Until("graphite has the focus after the remake", focused("Graphite"))
+	r.tt.Key(0, ui.KeyRight)
+	r.saved("paper saved", func(s config.Settings) bool { return s.ThemeID == "paper" })
+	r.tt.Until("paper has the focus after the remake", focused("Paper"))
+	r.tt.Key(0, ui.KeyRight)
+	r.saved("high contrast saved", func(s config.Settings) bool { return s.ThemeID == "contrast" })
+	r.tt.Until("high contrast has the focus after the remake", focused("High contrast"))
+}

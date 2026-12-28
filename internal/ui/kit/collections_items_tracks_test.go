@@ -25,10 +25,13 @@ func trackItems(n int) []services.Item {
 func trackApp(t *testing.T, items []services.Item, more string, tweak func(*ItemsCtx)) (*itemsApp, *ui.Tester) {
 	t.Helper()
 	st := &TrackShelfState{}
-	a, tt := newItemsApp(t, 640, 500, nil, func(c *ui.Context, ctx ItemsCtx) {
-		TrackShelf(c, st, items, ctx, TrackShelfOpts{Title: "Top Songs", First: true, More: more})
+	a, tt := newItemsApp(t, 640, 500, nil, func(ctx ItemsCtx) {
+		TrackShelf(st, items, ctx, TrackShelfOpts{Title: "Top Songs", First: true, More: more})
+	}, func(ctx *ItemsCtx) {
+		if tweak != nil {
+			tweak(ctx)
+		}
 	})
-	a.tweak = tweak
 	a.load(t, tt, 0)
 	return a, tt
 }
@@ -81,8 +84,8 @@ func TestTrackShelfDoubleClickAndTheCoversPlayButtonPlayFromThatSong(t *testing.
 	a, tt := trackApp(t, trackItems(10), "", nil)
 	r, _ := tt.Find("Song 3")
 	x, y := r.X+60, r.Y // on the row's text, clear of the cover and the artist
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.ClickAt(pt(x, y))
+	tt.ClickCount(pt(x, y), 2)
 	if !slices.Equal(a.rec.songs, []string{"Top Songs@Song 3/Song 1..Song 10"}) {
 		t.Errorf("double click played %v", a.rec.songs)
 	}
@@ -116,8 +119,8 @@ func TestTrackShelfUnplayableAndWithheldSongsAreDimmedAndDoNothing(t *testing.T)
 	tt.Key(0, ui.KeyEnter)
 	for _, n := range []string{"Song 1", "Song 2"} {
 		r, _ := tt.Find(n)
-		tt.ClickAt(r.X+60, r.Y)
-		tt.ClickAt(r.X+60, r.Y)
+		tt.ClickAt(pt(r.X+60, r.Y))
+		tt.ClickCount(pt(r.X+60, r.Y), 2)
 	}
 	if len(a.rec.songs) != 0 {
 		t.Errorf("a dimmed song played %v", a.rec.songs)
@@ -126,8 +129,8 @@ func TestTrackShelfUnplayableAndWithheldSongsAreDimmedAndDoNothing(t *testing.T)
 
 func TestTrackShelfTheCurrentSongShowsTheEqualiserInsteadOfThePlayButton(t *testing.T) {
 	_, tt := trackApp(t, trackItems(4), "", func(ctx *ItemsCtx) {
-		ctx.Current = &services.QueueItem{ID: "2"}
-		ctx.Playing = true
+		ctx.Current = queueCurrent(&services.QueueItem{ID: "2"})
+		ctx.Playing = is(true)
 	})
 	if _, ok := tt.Find("Play Song 2"); ok {
 		t.Error("the current song has a play button")
@@ -149,12 +152,12 @@ func TestTrackShelfRowShowsTheExplicitMarkTheArtistLinkAndTheSongMenu(t *testing
 		t.Error("no song menu")
 	}
 	r, _ := tt.Find("Artist 1")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(pt(r.X+r.W/2, r.Y+r.H/2))
 	if !slices.Equal(a.rec.nav, []string{"/artist/ar1"}) || len(a.rec.songs) != 0 {
 		t.Errorf("the artist link navigated %v, played %v", a.rec.nav, a.rec.songs)
 	}
 	r, _ = tt.Find("Artist 3")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(pt(r.X+r.W/2, r.Y+r.H/2))
 	if len(a.rec.nav) != 1 {
 		t.Errorf("a plain artist navigated %v", a.rec.nav)
 	}
@@ -180,7 +183,7 @@ func TestTrackShelfSeveralArtistsOpenAChooserThatNavigates(t *testing.T) {
 		t.Errorf("a one-artist song lost its link:\n%s", tr.Dump())
 	}
 	r, _ := tt.Find("The Kid LAROI & Justin Bieber")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(pt(r.X+r.W/2, r.Y+r.H/2))
 	if len(a.rec.nav) != 0 || len(a.rec.songs) != 0 {
 		t.Fatalf("opening the chooser navigated %v, played %v", a.rec.nav, a.rec.songs)
 	}
@@ -213,13 +216,13 @@ func TestTrackShelfWithheldSongExplainsWhyOnHover(t *testing.T) {
 		t.Error("the tip shows before the pointer rests on the row")
 	}
 	r, _ := tt.Find("Song 2")
-	tt.Move(r.X+60, r.Y)
+	tt.MoveTo(pt(r.X+60, r.Y))
 	tt.Advance(2 * time.Second)
 	if !tt.HasText(reason) {
 		t.Errorf("no tooltip %q: %q", reason, tt.Texts())
 	}
 	r, _ = tt.Find("Song 1")
-	tt.Move(r.X+60, r.Y)
+	tt.MoveTo(pt(r.X+60, r.Y))
 	tt.Advance(2 * time.Second)
 	if tt.HasText(reason) {
 		t.Error("a playable song shows the reason")

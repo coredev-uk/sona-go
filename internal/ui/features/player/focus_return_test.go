@@ -3,6 +3,7 @@ package player
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -33,21 +34,19 @@ func newFocusRig(t *testing.T) *focusRig {
 	t.Cleanup(lyricsync.Session().Clear)
 	r := &focusRig{p: p, h: h}
 	slot := p.overlaySlot()
-	r.tt = h.Tester(t, func(c *ui.Context) {
-		c.DisableAnimations()
-		p.env.Video.ReturnFocus(c) // the video feature's layer does this every frame
-		if p.ui.overlay != overlayNone && c.Shortcut(0, ui.KeyEscape) {
-			p.ui.closeOverlay() // the shell's player.close-overlay
-		}
-		ui.Column(c).Fill().Children(func() {
-			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-				if slot.Open() {
-					slot.Build(c)
-				}
-			})
-			p.bar(c)
+	r.tt = h.Tester(t, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			if p.ui.overlay.Peek() != overlayNone {
+				p.ui.closeOverlay() // the shell's player.close-overlay
+			}
 		})
-		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(!p.roomOpen()).Children(func() { p.roomLayer(c) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+				ui.Show(slot.Open, slot.Build)
+			})
+			p.bar()
+		})
+		ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(func() bool { return !p.roomOpen() }).Children(func() { p.roomLayer() })
 	}, 1132, 700)
 	return r
 }
@@ -91,14 +90,14 @@ func TestEscapeClosesNowPlayingBackOnTheCoverThatOpenedIt(t *testing.T) {
 	r := newFocusRig(t)
 	r.play(false)
 	r.click(t, "Open now playing")
-	if r.p.ui.overlay != overlayNowPlaying {
+	if r.p.ui.overlay.Peek() != overlayNowPlaying {
 		t.Fatal("the cover did not open Now Playing")
 	}
-	if !r.p.np.hadFocus {
+	if !r.p.np.root.FocusWithin() {
 		t.Fatal("the focus did not go into the view")
 	}
 	r.escape()
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Fatal("Escape left Now Playing open")
 	}
 	if !r.tt.Focused("Open now playing") {
@@ -110,11 +109,11 @@ func TestCloseButtonReturnsTheFocusToTheLyricsButtonThatOpenedNowPlaying(t *test
 	r := newFocusRig(t)
 	r.play(false)
 	r.click(t, "Lyrics")
-	if r.p.ui.overlay != overlayNowPlaying {
+	if r.p.ui.overlay.Peek() != overlayNowPlaying {
 		t.Fatal("Lyrics did not open Now Playing")
 	}
 	r.click(t, "Close now playing (Escape)")
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Fatal("Close left Now Playing open")
 	}
 	if !r.tt.Focused("Lyrics") {
@@ -127,7 +126,7 @@ func TestTheCoverClosingNowPlayingKeepsTheFocusOnItself(t *testing.T) {
 	r.play(false)
 	r.click(t, "Open now playing")
 	r.click(t, "Close now playing")
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Fatal("the cover left Now Playing open")
 	}
 	if !r.tt.Focused("Open now playing") {
@@ -140,11 +139,11 @@ func TestNowPlayingOpenedByAKeyLeavesTheFocusWithThePageOnClose(t *testing.T) {
 	r.play(false)
 	r.p.toggleNowPlaying() // the N key: no bar control opened it
 	r.settle()
-	if r.p.ui.overlay != overlayNowPlaying {
+	if r.p.ui.overlay.Peek() != overlayNowPlaying {
 		t.Fatal("N did not open Now Playing")
 	}
 	r.escape()
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Fatal("Escape left Now Playing open")
 	}
 	if got := r.focusedAny(); got != "" {
@@ -176,7 +175,7 @@ func TestAnOpenerThatIsGoneIsNotAskedAgain(t *testing.T) {
 	// A music video takes over the bar: Lyrics gives way to Show video.
 	r.play(true)
 	r.escape()
-	if r.p.ui.overlay != overlayNone {
+	if r.p.ui.overlay.Peek() != overlayNone {
 		t.Fatal("Escape left Now Playing open")
 	}
 	if got := r.focusedAny(); got != "" {
@@ -196,18 +195,22 @@ func TestLeavingFullScreenLyricsPutsTheFocusOnNowPlayingsFullScreenButton(t *tes
 	r.click(t, "Open now playing")
 	r.tt.Until("the lyrics tools", r.tt.Shows("Full screen"))
 	r.click(t, "Full screen")
-	if r.p.ui.overlay != overlayRoom {
+	if r.p.ui.overlay.Peek() != overlayRoom {
 		t.Fatal("Full screen did not open the room")
 	}
 	r.escape()
-	if r.p.ui.overlay != overlayNowPlaying {
+	if r.p.ui.overlay.Peek() != overlayNowPlaying {
 		t.Fatal("Escape did not step back to Now Playing")
 	}
 	if !r.tt.Focused("Full screen") {
 		t.Error("the focus did not return to Now Playing's Full screen")
 	}
-	// And leaving Now Playing from there still returns to the cover.
+	// And leaving Now Playing from there still returns to the cover. (A focused
+	// button shows its tip, which MyGo's Escape dismisses first.)
 	r.escape()
+	if r.p.ui.overlay.Peek() != overlayNone {
+		r.escape()
+	}
 	if !r.tt.Focused("Open now playing") {
 		t.Errorf("the focus did not return to the cover (on %q)", r.focusedAny())
 	}

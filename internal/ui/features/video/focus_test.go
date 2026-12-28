@@ -3,6 +3,7 @@ package video
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -11,21 +12,19 @@ import (
 // openerMount is viewMount with the page's "Show video" button, the bar's
 // button that opens the view: bound to r.opener, it opens and toggles the
 // view from itself. r.openerGone leaves it unbuilt.
-func openerMount(r *rig) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		open := r.v.layerOpen()
-		ui.Column(c).Fill().IgnoreInput(open).Children(func() {
-			kit.Button(c.Key("behind"), "Page behind", kit.ButtonOpts{})
-			if !r.openerGone {
-				btn := kit.Button(c.Key("opener"), "", kit.ButtonOpts{Icon: "clapperboard", A11yLabel: "Show video"}).Bind(&r.opener)
-				if btn.Clicked() {
-					r.env.Video.ToggleFrom(&r.opener)
-				}
-			}
-			ui.Box(c).Grow(1)
+func openerMount(r *rig) func() {
+	return func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).IgnoreInput(r.v.layerOpen).Children(func() {
+			kit.Button("Page behind", kit.ButtonOpts{}).Key("behind")
+			ui.Show(func() bool { return !r.openerGone.Get() }, func() {
+				kit.Button("", kit.ButtonOpts{Icon: "clapperboard", A11yLabel: "Show video"}).Key("opener").Ref(&r.opener).OnClick(func() {
+					r.env.Video.ToggleFrom(r.opener)
+				})
+			})
+			ui.Box().Style(s.Grow(1))
 		})
-		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).IgnoreInput(!open).Children(func() { r.v.layer(c) })
-		kit.OverlayLayer(c)
+		layerHost(r)
+		kit.OverlayLayer()
 	}
 }
 
@@ -90,7 +89,7 @@ func TestToggleKeyReturnsTheFocusToTheOpener(t *testing.T) {
 
 func TestShowVideoButtonClosesTheViewBackOnItself(t *testing.T) {
 	r := openFromButton(t)
-	r.env.Video.ToggleFrom(&r.opener) // the bar's button pressed again
+	r.env.Video.ToggleFrom(r.opener) // the bar's button pressed again
 	r.settled()
 	if r.env.Video.IsOpen() || !r.tt.Focused("Show video") {
 		t.Errorf("open %v, the focus is on the button %v", r.env.Video.IsOpen(), r.tt.Focused("Show video"))
@@ -113,7 +112,7 @@ func TestClosingAViewThatWasClosedDoesNotMoveTheFocus(t *testing.T) {
 
 func TestFocusGoesToThePageWhenTheOpenerIsGone(t *testing.T) {
 	r := openFromButton(t)
-	r.openerGone = true // the page that had the button is not built any more
+	r.openerGone.Set(true) // the page that had the button is not built any more
 	r.tt.Frame()
 	r.tt.Key(0, ui.KeyEscape)
 	r.settled()
@@ -129,7 +128,7 @@ func TestFocusGoesToThePageWhenTheOpenerIsGone(t *testing.T) {
 	}
 	// The button coming back later does not take the focus.
 	r.tt.Key(0, ui.KeyTab)
-	r.openerGone = false
+	r.openerGone.Set(false)
 	r.settled()
 	if r.tt.Focused("Show video") {
 		t.Error("the opener took the focus when it came back")

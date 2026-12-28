@@ -25,17 +25,19 @@ func RemindAvailable(core *services.Core, album services.Album) bool {
 // lead makes it the page's one primary action, ink-filled until a reminder is
 // set. It builds nothing for an album without a full release date or a
 // catalogue ID, and is disabled until the reminders have loaded. It sets or
-// removes the reminder itself (SetReminder).
-func RemindButton(c *ui.Context, cl *store.Client, core *services.Core, album services.Album, lead bool) {
+// removes the reminder itself (SetReminder). The button follows the reminders
+// (a store query), so it is made once.
+func RemindButton(cl *store.Client, core *services.Core, album services.Album, lead bool) {
 	if !RemindAvailable(core, album) {
 		return
 	}
-	remindButton(c, store.UseReminders(cl, core), album, lead, func(on bool) { SetReminder(core, album, on) })
+	reminders := ui.NewMemoFunc(func() store.Result[[]services.Reminder] { return store.UseReminders(cl, core) }, nil)
+	remindButton(reminders.Get, album, lead, func(on bool) { SetReminder(core, album, on) })
 }
 
 // Reminded reports whether a reminder is set for an album the platform can
 // remind of (false where RemindButton builds nothing, and while the reminders
-// load).
+// load). It is followed: read it in a binding.
 func Reminded(cl *store.Client, core *services.Core, album services.Album) bool {
 	if !RemindAvailable(core, album) {
 		return false
@@ -44,24 +46,39 @@ func Reminded(cl *store.Client, core *services.Core, album services.Album) bool 
 	return on
 }
 
-// remindButton is RemindButton over what it reads (the reminders) and does
-// (set).
-func remindButton(c *ui.Context, r store.Result[[]services.Reminder], album services.Album, lead bool, set func(on bool)) {
-	_, on := store.ReminderFor(r.Data, album.CatalogID)
-	icon := "bell"
-	tip := i18n.T("Get a notification when it's out")
-	if on {
-		icon = "bell-ring"
-		tip = i18n.T("You'll get a notification on {releaseDate}", "releaseDate", i18n.FormatDate(time.UnixMilli(album.ReleaseAt), i18n.DateFull))
+// remindButton is RemindButton over what it reads (the reminders, followed)
+// and does (set).
+func remindButton(reminders func() store.Result[[]services.Reminder], album services.Album, lead bool, set func(on bool)) {
+	on := func() bool {
+		_, on := store.ReminderFor(reminders().Data, album.CatalogID)
+		return on
 	}
-	pending := !r.HasData && r.Err == nil
-	variant := Outline
-	if lead && !on {
-		variant = Default
-	}
-	if Button(c.Key("remind"), i18n.T("Remind me"), ButtonOpts{
-		Variant: variant, Size: SizeSM, Icon: icon, Pressed: &on, Disabled: pending, Tip: tip,
-	}).Clicked() {
-		set(!on)
-	}
+	Button(i18n.T("Remind me"), ButtonOpts{
+		Variant: func() ButtonVariant {
+			if lead && !on() {
+				return Default
+			}
+			return Outline
+		},
+		Size: SizeSM,
+		Icon: func() string {
+			if on() {
+				return "bell-ring"
+			}
+			return "bell"
+		},
+		Pressed: on,
+		Disabled: func() bool {
+			r := reminders()
+			return !r.HasData && r.Err == nil
+		},
+		Tip: func() string {
+			if on() {
+				return i18n.T("You'll get a notification on {releaseDate}", "releaseDate", i18n.FormatDate(time.UnixMilli(album.ReleaseAt), i18n.DateFull))
+			}
+			return i18n.T("Get a notification when it's out")
+		},
+	}).OnClick(func() {
+		set(!on())
+	})
 }

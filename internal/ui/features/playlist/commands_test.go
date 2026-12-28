@@ -41,11 +41,12 @@ func waitPlayed(t *testing.T, h *uitest.Harness, play *fakePlay, n int) []string
 func overlayView(t *testing.T, h *uitest.Harness) *uitest.Session {
 	t.Helper()
 	t.Cleanup(kit.CancelConfirm)
-	return h.Tester(t, func(c *ui.Context) {
+	return h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Children(func() {})
-		kit.Toaster(c)
-		kit.ConfirmHost(c)
+		ui.Column().Children(func() {})
+		kit.Toaster()
+		kit.ConfirmHost()
 	}, 800, 600)
 }
 

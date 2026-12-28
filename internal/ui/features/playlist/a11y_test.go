@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -49,8 +50,8 @@ func walk(t *testing.T, tt *uitest.Session, want ...string) ([]string, access.Tr
 }
 
 // childRoles are the roles of the nodes directly below n.
-func childRoles(tr access.Tree, n access.Node) []ui.Role {
-	var out []ui.Role
+func childRoles(tr access.Tree, n access.Node) []ui.AccessRole {
+	var out []ui.AccessRole
 	for _, c := range tr.Children(n) {
 		out = append(out, c.Role)
 	}
@@ -91,7 +92,7 @@ func TestA11ySidebar(t *testing.T) {
 	// A row is its opener then its More button: siblings in one item.
 	for _, row := range []struct {
 		item   string
-		opener ui.Role
+		opener ui.AccessRole
 		name   string
 		more   string
 	}{
@@ -164,7 +165,7 @@ func TestA11ySidebarItemsSayTheirPlaceInTheirList(t *testing.T) {
 	tr := access.Read(t, e.tt.Tester)
 	// The item is the opener's parent: the opener and its More button are its children.
 	for _, tc := range []struct {
-		opener ui.Role
+		opener ui.AccessRole
 		name   string
 		pos    int
 		size   int
@@ -392,17 +393,17 @@ func TestA11yPlaylistEditor(t *testing.T) {
 	// Moves and removals are announced.
 	r.tt.Announcements()
 	r.tt.Key(ui.Alt, ui.KeyDown)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.tt.Announcements(); !slices.Contains(got, "Moved Song A to position 2 of 3") {
 		t.Errorf("Alt+Down announced %q", got)
 	}
 	r.tt.Key(ui.Alt, ui.KeyUp)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.tt.Announcements(); !slices.Contains(got, "Moved Song A to position 1 of 3") {
 		t.Errorf("Alt+Up announced %q", got)
 	}
 	r.tt.Key(0, ui.KeyDelete)
-	r.tt.Frame()
+	r.tt.Drain()
 	if got := r.tt.Announcements(); !slices.Contains(got, "Removed Song A") {
 		t.Errorf("Delete announced %q", got)
 	}
@@ -474,7 +475,7 @@ func TestA11yCollaborators(t *testing.T) {
 	// Open it from the keyboard.
 	for range 20 {
 		r.tt.Key(0, ui.KeyTab)
-		r.tt.Frame()
+		r.tt.Drain()
 		if r.tt.Focused("Ada & 2 others") {
 			break
 		}
@@ -509,7 +510,7 @@ func TestA11yCollaborators(t *testing.T) {
 	r.tt.Key(0, ui.KeyEscape)
 	r.tt.Advance(300 * time.Millisecond)
 	r.tt.Drain()
-	if r.p.page.collab.open {
+	if r.tt.HasText("Former Collaborators") {
 		t.Fatal("Escape left the dialog open")
 	}
 	if !r.tt.Focused("Ada & 2 others") {
@@ -532,8 +533,8 @@ func TestA11yDialogs(t *testing.T) {
 		{"details", dialogState{kind: dialogDetails, id: "p.a", name: "Road Trip", description: "Songs", isPublic: true}, "Edit Playlist", "Name", []string{"Name", "Description", "Show on my profile", "Cancel", "Save", "Close"}},
 		{"new folder", dialogState{kind: dialogFolder}, "New Folder", "Name", []string{"Name", "Cancel", "Close"}},
 		{"rename folder", dialogState{kind: dialogFolder, folder: &f}, "Rename Folder", "Name", []string{"Name", "Cancel", "Rename", "Close"}},
-		{"add picker", dialogState{kind: dialogAdd, items: rigItems(), label: rigLabel}, "Add to Playlist", "Find a playlist", []string{"Find a playlist", "New playlist", "Road Trip", "Close"}},
-		{"move", dialogState{kind: dialogMove, id: "p.b", name: "Gym", folderID: "pf.1"}, "Move to Folder", "Top level", []string{"Top level", "Mixes", "Close"}},
+		{"add picker", dialogState{kind: dialogAdd, items: rigItems(), label: rigLabel}, "Add to Playlist", "Find a playlist", []string{"Find a playlist", "New playlist", "Close"}},
+		{"move", dialogState{kind: dialogMove, id: "p.b", name: "Gym", folderID: "pf.1"}, "Move to Folder", "Top level", []string{"Top level", "Close"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			theme.SetMode(theme.ModeLight)
@@ -547,15 +548,14 @@ func TestA11yDialogs(t *testing.T) {
 					treePlaylist("p.b", "Gym", "pf.1", 0, true),
 				},
 			}
-			tt := h.Tester(t, func(ctx *ui.Context) {
+			tt := h.Tester(t, func() {
+				ctx := ui.Current()
 				ctx.DisableAnimations()
-				ui.Column(ctx).Padding(20).AlignItems(ui.Start).Children(func() {
-					if kit.Button(ctx.Key("opener"), "Open dialog", kit.ButtonOpts{}).Clicked() {
-						p.dialogs.show(c.state)
-					}
+				ui.Column().Style(style.Padding(20), style.Align(style.Start)).Children(func() {
+					kit.Button("Open dialog", kit.ButtonOpts{}).Key("opener").OnClick(func() { p.dialogs.show(c.state) })
 				})
-				p.dialogHost(ctx)
-				kit.OverlayLayer(ctx)
+				p.dialogHost()
+				kit.OverlayLayer()
 			}, 900, 700)
 			tt.Key(0, ui.KeyTab)
 			if !tt.Focused("Open dialog") {
@@ -598,7 +598,7 @@ func TestA11yDialogs(t *testing.T) {
 			tt.Key(0, ui.KeyEscape)
 			tt.Advance(300 * time.Millisecond)
 			tt.Drain()
-			if p.dialogs.open {
+			if p.dialogs.isOpen() {
 				t.Fatal("Escape left the dialog open")
 			}
 			if !tt.Focused("Open dialog") {

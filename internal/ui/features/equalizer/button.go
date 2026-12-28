@@ -1,6 +1,7 @@
 package equalizer
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -16,29 +17,31 @@ const controlOrder = module.ControlsAfterQueue + 20
 // button is the player bar's way to the equaliser, a dot under the glyph
 // while it is on (v0.2.0's EqualizerButton). Absent where the platform's
 // playback has no equaliser.
-func (e *equalizer) button(c *ui.Context) {
+func (e *equalizer) button() {
 	if !e.supported() {
 		return
 	}
-	on := false
-	if s := e.settings(); s.HasData {
-		on = s.Data.Audio.Equalizer.Enabled
-	}
-	name := i18n.T("Equaliser")
-	if on {
-		name = i18n.T("Equaliser (on)")
-	}
-	ui.Box(c.Key("equalizer")).Children(func() {
-		if kit.Button(c, "", kit.ButtonOpts{
-			Variant: kit.Ghost, Size: kit.SizeSM, Icon: "sliders-vertical", Muted: !on, A11yLabel: name,
-			Keys: e.env.KeysOf("equalizer.open"),
-		}).Clicked() {
-			e.env.Nav.Push(path)
-		}
-		if on {
-			ui.Row(c.Key("on")).Absolute().Left(0).Right(0).Bottom(2).Center().PassThrough().Children(func() {
-				ui.Box(c).Size(4, 4).Radius(2).Background(theme.C("ink"))
+	settings := e.settingsQuery()
+	on := ui.NewMemo(func() bool {
+		r := settings.Get()
+		return r.HasData && r.Data.Audio.Equalizer.Enabled
+	})
+	ui.Box().Key("equalizer").Children(func() {
+		// Muted is made once: the button is made anew as the equaliser turns on or off.
+		ui.DynamicOn(on.Get, func(on bool) {
+			name := i18n.T("Equaliser")
+			if on {
+				name = i18n.T("Equaliser (on)")
+			}
+			kit.Button("", kit.ButtonOpts{
+				Variant: kit.Ghost, Size: kit.SizeSM, Icon: "sliders-vertical", Muted: !on, A11yLabel: name,
+				Keys: e.env.KeysOf("equalizer.open"),
+			}).OnClick(func() { e.env.Nav.Push(path) })
+		})
+		ui.Show(on, func() {
+			ui.Row().Key("on").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(2), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
+				ui.Box().Style(style.Width(4), style.Height(4), style.Radius(2), style.Background(theme.C("ink")))
 			})
-		}
+		})
 	})
 }

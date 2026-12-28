@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -89,13 +90,14 @@ func TestHomeOverTheRealDiscoverService(t *testing.T) {
 	}
 	m.Init()
 
-	tt := h.Tester(t, func(c *ui.Context) {
+	tt := h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			router.View(func(rt *ui.Route) {
 				for _, route := range m.Routes {
 					if rt.Match(route.Pattern) {
-						route.Build(c, rt)
+						route.Build(rt)
 						return
 					}
 				}
@@ -145,9 +147,10 @@ func TestRefreshAsksAppleAgain(t *testing.T) {
 	env.Surfaces = store.NewSurfaces()
 	m := New(env)
 	m.Init()
-	tt := h.Tester(t, func(c *ui.Context) {
+	tt := h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() { m.Routes[0].Build(c, nil) })
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { m.Routes[0].Build(nil) })
 	}, 1132, 3000)
 	tt.Until("Home", tt.Shows("Top Picks for You", "Refresh"))
 	before := amp.count("/v1/me/recommendations")

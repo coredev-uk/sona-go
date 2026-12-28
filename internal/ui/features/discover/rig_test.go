@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -290,6 +291,8 @@ type rig struct {
 	tt          *session
 	start       string
 	opened      bool
+	// sidebar is a menu of another owner (the shell's), made beside the page.
+	sidebar kit.Menu
 }
 
 // session is the tester of the rig. The page opens when the test first draws
@@ -389,22 +392,29 @@ func newRig(t *testing.T, start string, opts ...rigOption) *rig {
 	if cfg.tracks != nil {
 		r.d.tracks = cfg.tracks
 	}
-	r.tt = &session{r: r, Session: h.Tester(t, func(c *ui.Context) {
+	r.tt = &session{r: r, Session: h.Tester(t, func() {
+		c := ui.Current()
 		if !cfg.animate {
 			c.DisableAnimations() // transitions never finish on the frozen clock: each would cost frames
 		}
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
-				for _, route := range r.mod.Routes {
-					if rt.Match(route.Pattern) {
-						route.Build(c, rt)
-						return
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.sidebar.Show(kit.MenuOpts{ID: "sidebar"}, ui.Box().Style(style.Width(1), style.Height(1)), func() []kit.MenuItem {
+				return []kit.MenuItem{{Key: "item", Label: "Sidebar item"}}
+			})
+			// As the shell: the content is made again when the look changes.
+			ui.DynamicOn(theme.CurrentLook, func(theme.Look) {
+				r.router.View(func(rt *ui.Route) {
+					for _, route := range r.mod.Routes {
+						if rt.Match(route.Pattern) {
+							route.Build(rt)
+							return
+						}
 					}
-				}
+				})
 			})
 		})
-		kit.ConfirmHost(c)
-		kit.Toaster(c)
+		kit.ConfirmHost()
+		kit.Toaster()
 	}, cfg.w, cfg.h)}
 	return r
 }
@@ -430,12 +440,15 @@ func reduceEffects(t *testing.T, on bool) {
 }
 
 // advance moves the tester's clock on by d, a second at a time so that what
-// is asked for in a frame (a deadline, an animation frame) runs in order.
+// is asked for in a frame (a deadline, an animation frame) runs in order. The
+// tester ends each Advance with a frame 16 ms later, which is taken from the
+// step so that the clock is d on (a step under 16 ms still costs the frame).
 func (r *rig) advance(d time.Duration) {
 	r.t.Helper()
+	const frame = 16 * time.Millisecond
 	for d > 0 {
 		step := min(d, time.Second)
-		r.tt.Advance(step)
+		r.tt.Advance(max(step-frame, 0))
 		d -= step
 	}
 }

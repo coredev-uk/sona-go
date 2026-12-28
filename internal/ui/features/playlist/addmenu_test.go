@@ -82,7 +82,7 @@ func TestAddToPlaylistIsASubmenuOfNewPlaylistAndThePlaylists(t *testing.T) {
 	if r.tt.HasText("Apple Curated") {
 		t.Error("a playlist the user cannot edit is offered")
 	}
-	if r.tt.HasText("Find a playlist") {
+	if hasNamed(r.tt, "Find a playlist") {
 		t.Error("the picker opened for the hover")
 	}
 	// New playlist… first, then the recent one, then the tree in the
@@ -108,7 +108,7 @@ func TestChoosingAPlaylistAddsTheItemAndSaysSo(t *testing.T) {
 	r.click("Weekend")
 	r.did("Add p.w [song:b]")
 	r.shows("Added “alpha” to “Weekend”", "Open")
-	if r.tt.HasText("Find a playlist") {
+	if hasNamed(r.tt, "Find a playlist") {
 		t.Error("the picker opened too")
 	}
 }
@@ -158,7 +158,7 @@ func TestNewPlaylistInTheSubmenuMakesOneWithTheItem(t *testing.T) {
 	r.hover("Add to playlist")
 	r.click("New playlist…")
 	r.tt.Until("the form", r.tt.Shows("Create playlist", "With “alpha”."))
-	if r.tt.HasText("Find a playlist") {
+	if hasNamed(r.tt, "Find a playlist") {
 		t.Error("the picker opened")
 	}
 	r.tt.Advance(300 * time.Millisecond)
@@ -175,7 +175,7 @@ func TestAddToPlaylistWithNoPlaylistsOpensThePicker(t *testing.T) {
 	r := addMenuRig(t, services.PlaylistTree{Playlists: []services.TreePlaylist{treePlaylist("p.c", "Apple Curated", "", 0, false)}})
 	r.openAddMenu()
 	r.click("Add to playlist")
-	r.tt.Until("the picker", r.tt.Shows("Find a playlist", "New playlist", "You have no playlists you can edit yet."))
+	r.tt.Until("the picker", named(r.tt, "Find a playlist", "New playlist", "You have no playlists you can edit yet."))
 }
 
 func TestAddSubmenuOffersMorePlaylistsBelowTwoFolders(t *testing.T) {
@@ -199,7 +199,7 @@ func TestAddSubmenuOffersMorePlaylistsBelowTwoFolders(t *testing.T) {
 		t.Errorf("the third folder is in the menu: %q", r.tt.Texts())
 	}
 	r.click("More playlists…")
-	r.tt.Until("the picker", r.tt.Shows("Find a playlist", "Sandcastles", "Camping"))
+	r.tt.Until("the picker", named(r.tt, "Find a playlist", "Sandcastles", "Camping"))
 }
 
 func TestAddSubmenuOffersMorePlaylistsPastFifteen(t *testing.T) {
@@ -215,7 +215,7 @@ func TestAddSubmenuOffersMorePlaylistsPastFifteen(t *testing.T) {
 		t.Error("a 16th playlist is in the menu")
 	}
 	r.click("More playlists…")
-	r.tt.Until("the picker", r.tt.Shows("Find a playlist", "List 20"))
+	r.tt.Until("the picker", named(r.tt, "Find a playlist", "List 20"))
 }
 
 func addTargetsOf(t *testing.T, f *actionsFixture, items []kit.Item, id string) (*kit.ActionDef, *kit.ActionContext) {
@@ -263,7 +263,7 @@ func TestAddToPlaylistRowIsPlainUntilThePlaylistsLoad(t *testing.T) {
 		t.Errorf("choices before the data loaded: %v", choiceKeys(got))
 	}
 	def.Run(ctx)
-	if s := f.p.dialogs.s; !f.p.dialogs.open || s.kind != dialogAdd {
+	if s := f.p.dialogs.s; !f.p.dialogs.isOpen() || s.kind != dialogAdd {
 		t.Errorf("the plain row opened %+v", s)
 	}
 }

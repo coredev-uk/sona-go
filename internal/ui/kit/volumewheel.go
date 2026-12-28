@@ -69,32 +69,38 @@ const (
 // the scrolling is not the control's: Ctrl is a zoom on Windows, and goes on
 // to whatever zooms.
 //
-// MyGo reports scrolling to the element under the pointer that handles its
-// input (HandleInput) before it scrolls a container (ui/input.go, scroll):
-// the control takes the event and nothing scrolls behind it, and it costs
-// nothing while nobody scrolls.
+// MyGo reports scrolling to the element under the pointer that takes it
+// (OnScroll) before it scrolls a container: the control takes the event and
+// nothing scrolls behind it, and it costs nothing while nobody scrolls.
 type VolumeWheel struct {
 	// OnScroll, when set, is called with the time of each scroll the control
 	// takes, as the video view brings back its faded controls with it.
 	OnScroll func(at time.Time)
 
 	pending float64 // travel of a touchpad not yet a change, in volume
+	now     func() time.Time
 }
 
 // Attach has e, the element around the mute button and the slider, change
 // the volume of t by the scrolling over it, and returns e.
-func (w *VolumeWheel) Attach(c *ui.Context, e ui.Element, t Transport) ui.Element {
+func (w *VolumeWheel) Attach(e ui.Element, t Transport) ui.Element {
+	c := ui.Current()
 	rtl := c.Direction() == ui.RightToLeft
-	return e.HandleInput(func(ev ui.InputEvent) bool { return w.input(t, ev, rtl) })
+	w.now = c.Now
+	return e.OnScroll(func(ev ui.ScrollEvent) bool { return w.input(t, ev, rtl) })
 }
 
-// input handles one event of Attach and reports whether it took it.
-func (w *VolumeWheel) input(t Transport, ev ui.InputEvent, rtl bool) bool {
-	if ev.Kind != ui.InputScroll || ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
+// input handles one scroll of Attach and reports whether it took it.
+func (w *VolumeWheel) input(t Transport, ev ui.ScrollEvent, rtl bool) bool {
+	if ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 {
 		return false
 	}
 	if w.OnScroll != nil {
-		w.OnScroll(ev.Time)
+		at := time.Now()
+		if w.now != nil {
+			at = w.now()
+		}
+		w.OnScroll(at)
 	}
 	// More is the opposite of how far the view moves along the content.
 	d := -float64(ev.DY)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -184,19 +185,20 @@ func appleRig(t *testing.T, path string, width, height int) (*rig, *appleFake) {
 	}
 	// The account's feature keeps the shared ["auth"] query current.
 	store.On(h.Bus, services.EventAuthChanged, func(s services.AuthStatus) { store.Set(env.Queries, store.KeyAuth, s) })
-	rg.tt = h.Tester(t, func(c *ui.Context) {
+	rg.tt = h.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		ui.Column(c).Fill().Children(func() {
-			rg.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			rg.router.View(func(rt *ui.Route) {
 				switch {
 				case rt.Match(radioPath):
-					rg.r.radioView(c, rt)
+					rg.r.radioView(rt)
 				case rt.Match(stationPath):
-					rg.r.stationView(c, rt)
+					rg.r.stationView(rt)
 				}
 			})
 		})
-		kit.Toaster(c)
+		kit.Toaster()
 	}, width, height)
 	return rg, fake
 }

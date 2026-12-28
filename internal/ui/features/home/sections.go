@@ -1,6 +1,7 @@
 package home
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -48,37 +49,37 @@ func (cp *captioned) of(items []services.Item) []services.Item {
 }
 
 // homeSection is one shelf shown in full, set by what it holds.
-func (h *home) homeSection(c *ui.Context, s services.Section, ctx kit.ItemsCtx) {
-	st := h.section(s.ID)
+func (h *home) homeSection(sec services.Section, ctx kit.ItemsCtx) {
+	st := h.section(sec.ID)
 	ctx.Menus = st.menus
-	more := shelfMore(s)
-	switch s.Kind {
+	more := shelfMore(sec)
+	switch sec.Kind {
 	case services.SectionHero:
-		if len(s.Items) == 1 {
-			h.heroCard(c, &st.hero, s.Items[0], ctx, st.menus)
+		if len(sec.Items) == 1 {
+			h.heroCard(&st.hero, sec.Items[0], ctx, st.menus)
 			return
 		}
-		h.editorial(c, st, s, ctx)
+		h.editorial(st, sec, ctx)
 	case services.SectionFeature:
-		h.itemShelf(c, st, s.Title, st.cap.of(s.Items), ctx, shelfOpts{more: more, min: featureMin})
+		h.itemShelf(st, sec.Title, st.cap.of(sec.Items), ctx, shelfOpts{more: more, min: featureMin})
 	case services.SectionConcerts:
 		// Home's concerts shelf is the concerts feature's (ConcertsService
 		// near the chosen city): features do not import each other, so the
 		// concerts module hands it over through the Env.
 		if h.env.ConcertsShelf != nil {
-			h.env.ConcertsShelf(c, false)
+			h.env.ConcertsShelf(false)
 		}
 	case services.SectionShelf:
 		switch {
-		case s.Source == recentlyPlayed:
-			h.stripShelf(c, st, s, ctx)
-		case isStations(s):
-			h.rowShelf(c, st, s, ctx)
+		case sec.Source == recentlyPlayed:
+			h.stripShelf(st, sec, ctx)
+		case isStations(sec):
+			h.rowShelf(st, sec, ctx)
 		default:
-			h.itemShelf(c, st, s.Title, st.cap.of(s.Items), ctx, shelfOpts{more: more})
+			h.itemShelf(st, sec.Title, st.cap.of(sec.Items), ctx, shelfOpts{more: more})
 		}
 	default:
-		h.editorial(c, st, s, ctx)
+		h.editorial(st, sec, ctx)
 	}
 }
 
@@ -102,16 +103,22 @@ const (
 // releases) and, as the concerts shelf, handed over through the Env; it draws
 // nothing while there is nothing to show, and Home sets it in its own ruled head.
 // The module reads its list from SQLite at start-up, so it is there by the time
-// Apple's page is (releasesShelf).
-func (h *home) newReleases(c *ui.Context) {
+// Apple's page is (releasesShelf). The module is a component made here once; a
+// shelf it shows after it was made (frame called later) is only let in when
+// the shelf was drawn as the page was.
+func (h *home) newReleases() {
 	if h.env.NewReleasesShelf == nil || h.releases == shelfOut {
 		return
 	}
-	drew := false
-	h.env.NewReleasesShelf(c, func(title string, more func(), body func()) {
-		drew = true
-		kit.RuledShelf(c, kit.RuledOpts{Title: title, More: more}, body)
+	making, drew := true, false
+	h.env.NewReleasesShelf(func(title string, more func(), body func()) {
+		if !making && h.releases != shelfShown {
+			return
+		}
+		drew = drew || making
+		kit.RuledShelf(kit.RuledOpts{Title: title, More: more}, body)
 	})
+	making = false
 	h.releases = shelfOut
 	if drew {
 		h.releases = shelfShown
@@ -120,8 +127,8 @@ func (h *home) newReleases(c *ui.Context) {
 
 // editorial sets a section as the shared editorial sections do (v0.2.0's
 // EditorialSections over one section).
-func (h *home) editorial(c *ui.Context, st *sectionState, s services.Section, ctx kit.ItemsCtx) {
-	kit.EditorialSections(c, &st.ed, []services.Section{s}, ctx, kit.EditorialOpts{MoreFor: shelfMore})
+func (h *home) editorial(st *sectionState, sec services.Section, ctx kit.ItemsCtx) {
+	kit.EditorialSections(&st.ed, []services.Section{sec}, ctx, kit.EditorialOpts{MoreFor: shelfMore})
 }
 
 // shelfOpts are the options of itemShelf.
@@ -132,26 +139,41 @@ type shelfOpts struct {
 	min float32
 }
 
+// seeAll is the head's link to a section's own page, as a route path ("" for
+// none).
+func seeAll(more string, ctx kit.ItemsCtx) func() {
+	if more == "" {
+		return nil
+	}
+	return func() {
+		if ctx.Nav != nil {
+			ctx.Nav(more)
+		}
+	}
+}
+
+// showAll is the head's "Show all {count}" toggle of a shelf that opens in
+// place, while more were sent than fit in rows rows of the columns the list
+// fitted (or it is open, to close it again).
+func showAll(count int, rows int, cols func() int, open *ui.Signal[bool]) func() {
+	return func() {
+		ui.Show(func() bool { c := cols(); return (c > 0 && count > c*rows) || open.Get() }, func() { kit.ShowAll(count, open) })
+	}
+}
+
 // itemShelf is a ruled shelf of item tiles, as many as fit in one row and never
 // scrolling sideways. A section with its own page links "See all" there;
 // otherwise "Show all {count}" opens the rest in place when more were sent
 // than fit. It builds nothing for an empty list.
-func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []services.Item, ctx kit.ItemsCtx, o shelfOpts) {
+func (h *home) itemShelf(st *sectionState, title string, items []services.Item, ctx kit.ItemsCtx, o shelfOpts) {
 	if len(items) == 0 {
 		return
 	}
-	cols := st.shelf.Row.Columns()
-	ro := kit.RuledOpts{Title: title}
-	if o.more != "" {
-		ro.More = func() {
-			if ctx.Nav != nil {
-				ctx.Nav(o.more)
-			}
-		}
-	} else if (cols > 0 && len(items) > cols) || st.shelf.Open {
-		ro.Actions = func() { kit.ShowAll(c, len(items), &st.shelf.Open) }
+	ro := kit.RuledOpts{Title: title, More: seeAll(o.more, ctx)}
+	if ro.More == nil {
+		ro.Actions = showAll(len(items), 1, st.shelf.Columns, st.open)
 	}
-	kit.RuledShelf(c, ro, func() {
+	kit.RuledShelf(ro, func() {
 		label := title
 		if label == "" {
 			label = i18n.T("Items")
@@ -159,26 +181,24 @@ func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []
 		if st.cover == nil {
 			// The shelf's own menu over its own selection: the page's one
 			// menu cannot act on every shelf's selection.
-			st.cover = kit.NewActionMenus(h.env.Actions, &st.shelf.Row.Sel)
+			st.cover = kit.NewActionMenus(h.env.Actions, &st.shelf.Sel)
 		}
-		shown := len(items)
-		rows := 1
-		if st.shelf.Open {
-			rows = -1
-		} else if cols > 0 {
-			shown = min(shown, cols)
-		}
-		tiles := make([]kit.CoverItem, shown)
-		for i := range tiles {
-			tiles[i] = kit.CoverItemOf(items[i], ctx, i)
-		}
-		kit.CoverRow(c, &st.shelf.Row, tiles, kit.CoverRowOpts{
+		// The tiles follow what plays (a station with no page reads "Pause"
+		// while it plays).
+		tiles := ui.NewMemoFunc(func() []kit.CoverItem {
+			out := make([]kit.CoverItem, len(items))
+			for i := range out {
+				out[i] = kit.CoverItemOf(items[i], ctx, i)
+			}
+			return out
+		}, nil)
+		kit.CoverRow(&st.shelf, tiles, kit.CoverRowOpts{
 			CoverOpts: kit.CoverOpts{
 				Label: label, Min: o.min, Video: kit.RowAspect(items) == kit.AspectVideo, Art: ctx.Art,
 				Motion: ctx.Motion, Menus: st.cover, Restricted: ctx.Restricted,
 			},
-			Rows:      rows,
-			OnColumns: func(int) { c.Invalidate() }, // the toggle depends on how many fit
+			Rows: 1,
+			All:  st.open.Get,
 		})
 	})
 }
@@ -187,22 +207,15 @@ func (h *home) itemShelf(c *ui.Context, st *sectionState, title string, items []
 // 130 DIPs, the name and the line under each), the thing you go back to. It is
 // one Tab stop like every list of Home: the arrow keys, Home and End move,
 // Enter opens, Space plays. "Show all N" opens the rest in place.
-func (h *home) stripShelf(c *ui.Context, st *sectionState, s services.Section, ctx kit.ItemsCtx) {
-	rs := &st.rows
-	so := kit.RuledOpts{Title: s.Title}
-	if more := shelfMore(s); more != "" {
-		so.More = func() {
-			if ctx.Nav != nil {
-				ctx.Nav(more)
-			}
-		}
-	} else if (rs.rows.cols > 0 && len(s.Items) > rs.rows.cols) || rs.open {
-		so.Actions = func() { kit.ShowAll(c, len(s.Items), &rs.open) }
+func (h *home) stripShelf(st *sectionState, sec services.Section, ctx kit.ItemsCtx) {
+	items := st.cap.of(sec.Items)
+	so := kit.RuledOpts{Title: sec.Title, More: seeAll(shelfMore(sec), ctx)}
+	if so.More == nil {
+		so.Actions = showAll(len(sec.Items), 1, st.rows.Columns, st.open)
 	}
-	kit.RuledShelf(c, so, func() {
-		h.itemRows(c, &rs.rows, st.cap.of(s.Items), ctx, rowsOpts{
-			Label: s.Title, Rows: 1, Open: rs.open, Min: stripMin, Tile: true,
-			OnColumns: func(int) { c.Invalidate() }, // the toggle depends on how many fit
+	kit.RuledShelf(so, func() {
+		h.itemRows(&st.rows, func() []services.Item { return items }, ctx, rowsOpts{
+			Label: sec.Title, Rows: 1, Open: st.open.Get, Min: stripMin, Tile: true,
 		})
 	})
 }
@@ -210,31 +223,17 @@ func (h *home) stripShelf(c *ui.Context, st *sectionState, s services.Section, c
 // rowShelf is a shelf of stations as compact rows: what plays at once needs a
 // play control and a name more than a large cover. "Show all N" opens the rest
 // in place when the shelf has no page of its own and its rows overflow.
-func (h *home) rowShelf(c *ui.Context, st *sectionState, s services.Section, ctx kit.ItemsCtx) {
-	rs := &st.rows
-	so := kit.RuledOpts{Title: s.Title}
-	if more := shelfMore(s); more != "" {
-		so.More = func() {
-			if ctx.Nav != nil {
-				ctx.Nav(more)
-			}
-		}
-	} else if (rs.rows.cols > 0 && len(s.Items) > rs.rows.cols*rowShelfRows) || rs.open {
-		so.Actions = func() { kit.ShowAll(c, len(s.Items), &rs.open) }
+func (h *home) rowShelf(st *sectionState, sec services.Section, ctx kit.ItemsCtx) {
+	items := st.cap.of(sec.Items)
+	so := kit.RuledOpts{Title: sec.Title, More: seeAll(shelfMore(sec), ctx)}
+	if so.More == nil {
+		so.Actions = showAll(len(sec.Items), rowShelfRows, st.rows.Columns, st.open)
 	}
-	kit.RuledShelf(c, so, func() {
-		h.itemRows(c, &rs.rows, st.cap.of(s.Items), ctx, rowsOpts{
-			Label: s.Title, Rows: rowShelfRows, Open: rs.open,
-			OnColumns: func(int) { c.Invalidate() }, // the toggle depends on how many fit
+	kit.RuledShelf(so, func() {
+		h.itemRows(&st.rows, func() []services.Item { return items }, ctx, rowsOpts{
+			Label: sec.Title, Rows: rowShelfRows, Open: st.open.Get,
 		})
 	})
-}
-
-// rowShelf is the state of a row shelf: its rows and whether they are all
-// shown.
-type rowShelf struct {
-	rows rowsState
-	open bool
 }
 
 // heroCard is an untitled hero shelf with one card (Apple's featured station
@@ -258,15 +257,17 @@ func heroArt(it services.Item) string {
 	return ""
 }
 
-func (h *home) heroCard(c *ui.Context, hc *heroCard, it services.Item, ctx kit.ItemsCtx, menus *kit.ActionMenus) {
+func (h *home) heroCard(hc *heroCard, it services.Item, ctx kit.ItemsCtx, menus *kit.ActionMenus) {
 	tk := theme.Current()
-	root := ui.Column(c.Key("hero")).Margin(kit.ShelfGapTop, 0, 0, 0).Role(ui.RoleGroup).Label(i18n.T("Featured"))
-	width := hc.width.Track(c, root)
+	root := ui.Column().Key("hero").Style(s.Margin(kit.ShelfGapTop, 0, 0, 0)).Role(ui.RoleGroup).Label(i18n.T("Featured"))
+	width := hc.width.Track(root)
+	tile := ui.NewMemo(func() float32 {
+		if width() < heroNarrowUnder {
+			return heroTileNarrow
+		}
+		return heroTile
+	})
 	src := heroArt(it)
-	tile := float32(heroTile)
-	if width < heroNarrowUnder {
-		tile = heroTileNarrow
-	}
 	wash := it.Art.Medium
 	if wash == "" {
 		wash = it.Art.Large
@@ -278,40 +279,39 @@ func (h *home) heroCard(c *ui.Context, hc *heroCard, it services.Item, ctx kit.I
 	// inside, so the group itself takes no press.
 	var inner ui.Element
 	root.Children(func() {
-		band := kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(wash), Color: it.Color, Tone: kit.ToneGround}, func() {
-			inner = ui.Row(c.Key("body")).Gap(heroGap).AlignItems(ui.Center)
+		band := kit.Backdrop(h.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(wash), Color: it.Color, Tone: kit.ToneGround}, func() {
+			inner = ui.Row().Key("body").Style(s.Gap(heroGap), s.Align(s.Center))
 			inner.Children(func() {
 				bg := theme.C("hover")
 				if col, ok := kit.ParseHex(it.Color); ok {
 					bg = col
 				}
 				sh := tk.Shadow["float"]
-				ui.Box(c.Key("art")).Size(tile, tile).Shrink(0).Radius(tk.Radius["sm"]).ClipX().ClipY().Background(bg).Shadow(sh.X, sh.Y, sh.Blur, sh.Spread, sh.Color).Children(func() {
+				ui.Box().Key("art").Style(s.Width(tile.Get), s.Height(tile.Get), s.NoShrink(true), s.Radius(tk.Radius["sm"]), s.Overflow(s.ClipY), s.Background(bg),
+					s.Shadow(s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color})).Children(func() {
 					if src != "" {
 						// The colour block stays while the picture loads and
 						// if it fails.
-						kit.Artwork(c, h.env.Art, src, tile, kit.ArtOpts{Aspect: 1, Edge: true, Fallback: func(*ui.Context) {}})
+						ui.DynamicOn(tile.Get, func(size float32) {
+							kit.Artwork(h.env.Art, src, size, kit.ArtOpts{Aspect: 1, Edge: true, Fallback: func() {}})
+						})
 					}
 				})
-				ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					opener = h.titleBlock(c, it, "page", link, ctx)
-					if kit.ClickOnce(opener) {
-						h.open(it, ctx)
-					}
-					ui.Row(c.Key("controls")).Margin(20, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column().Key("text").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+					opener = h.titleBlock(it, "page", link, ctx)
+					kit.ClickOnce(opener, func() { h.open(it, ctx) })
+					ui.Row().Key("controls").Style(s.Margin(20, 0, 0, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
 						if ctx.Players.CanPlay(it) && !kit.PlaysWhenOpened(it, ctx.Players) {
-							if play, _ := kit.PlayButtons(c, kit.PlayButtonsOpts{Label: it.Name}); play {
-								ctx.Players.PlayItem(it)
-							}
+							kit.PlayButtons(kit.PlayButtonsOpts{Label: it.Name, OnPlay: func() { ctx.Players.PlayItem(it) }})
 						}
 						if hasTarget {
-							menus.Trigger(c.Key("more"), inner, kit.ActionTarget{Item: target, Name: it.Name}, kit.TriggerOpts{Header: true}, opener)
+							menus.Trigger(inner, kit.ActionTarget{Item: target, Name: it.Name}, kit.TriggerOpts{Header: true}, opener)
 						}
 					})
 				})
 			})
 		})
-		band.FillWidth().Padding(heroPad, heroPad, heroPad, heroPad)
-		menus.Popup(c)
+		band.Style(s.Width(s.Fill), s.Padding(heroPad))
+		menus.Popup()
 	})
 }

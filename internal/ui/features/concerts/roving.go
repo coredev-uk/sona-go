@@ -1,10 +1,6 @@
 package concerts
 
-import (
-	"slices"
-
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/egoist/mygo/ui"
 
 // Roving focus for a long agenda (v0.2.0's roving.ts): every row holds one
 // or two controls (the artist's link, then the tickets), and the whole list
@@ -64,27 +60,28 @@ func moveFrom(key rovingKey, at position, counts []int) (position, bool) {
 }
 
 // roving is the agenda's focus state: the control that had the focus last,
-// the one a key asked for, and how many controls each row of the last
-// frame had.
+// how many controls each row has and the controls themselves, as the
+// agenda's last build made them.
 type roving struct {
-	cur     position
-	want    position
-	wanting bool
-	counts  []int // rows of the last frame
-	next    []int // rows of the frame being built
+	cur    position
+	counts []int
+	els    map[position]ui.Element
 }
 
-// begin starts a frame's list.
-func (r *roving) begin() { r.next = r.next[:0] }
+// reset starts a build of the list.
+func (r *roving) reset() {
+	r.counts = r.counts[:0]
+	clear(r.els)
+}
 
 // row adds a row to the list and returns its index.
 func (r *roving) row() int {
-	r.next = append(r.next, 0)
-	return len(r.next) - 1
+	r.counts = append(r.counts, 0)
+	return len(r.counts) - 1
 }
 
-// firstStop is the first control of the n rows from row on, as the last
-// frame built them; false when none of them has one.
+// firstStop is the first control of the n rows from row on; false when none
+// of them has one.
 func (r *roving) firstStop(row, n int) (position, bool) {
 	for i := row; i < row+n && i < len(r.counts); i++ {
 		if r.counts[i] > 0 {
@@ -94,47 +91,60 @@ func (r *roving) firstStop(row, n int) (position, bool) {
 	return position{}, false
 }
 
-// stop is called as a row builds a control s: it takes the focus when a
-// key asked for it, and notes it when the focus lands on it.
-func (r *roving) stop(s ui.Element, row int) {
-	col := r.next[row]
-	r.next[row]++
+// stop is called as a row builds a control el: the control is kept for the
+// arrows to move to, and notes when the focus lands on it.
+func (r *roving) stop(el ui.Element, row int) {
+	col := r.counts[row]
+	r.counts[row]++
 	at := position{row, col}
-	if r.wanting && r.want == at {
-		s.Focus() // MyGo scrolls it into view as the focus moves to it
-		r.wanting = false
+	if r.els == nil {
+		r.els = map[position]ui.Element{}
 	}
-	if s.Focused() {
-		r.cur = at
+	r.els[at] = el
+	el.OnFocus(func(on bool) {
+		if on {
+			r.cur = at
+		}
+	})
+}
+
+// focus gives the control at its place the focus (MyGo scrolls it into view as
+// the focus moves to it).
+func (r *roving) focus(at position) {
+	if el, ok := r.els[at]; ok {
+		el.Focus()
 	}
 }
 
-// end finishes the frame's list; keys then reads the arrows on the list's
-// element list, which holds the focus's chain.
-func (r *roving) end(c *ui.Context, list ui.Element) {
-	r.counts = slices.Clone(r.next)
-	if len(r.counts) == 0 {
-		return
-	}
-	r.cur.row = min(r.cur.row, len(r.counts)-1)
-	r.cur.col = min(r.cur.col, max(r.counts[r.cur.row]-1, 0))
-	for _, k := range []struct {
-		key  ui.Key
-		move rovingKey
-	}{
-		{ui.KeyDown, keyDown},
-		{ui.KeyUp, keyUp},
-		{ui.KeyRight, keyRight},
-		{ui.KeyLeft, keyLeft},
-		{ui.KeyHome, keyHome},
-		{ui.KeyEnd, keyEnd},
-	} {
-		if !list.Shortcut(0, k.key) {
-			continue
+// keys moves along the list on the arrows, Home and End, which reach list
+// from the control that holds the focus.
+func (r *roving) keys(list ui.Element) {
+	list.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || len(r.counts) == 0 {
+			return false
 		}
-		if to, ok := moveFrom(k.move, r.cur, r.counts); ok {
-			r.want, r.wanting = to, true
-			c.Invalidate()
+		move := keyOther
+		switch ev.Key {
+		case ui.KeyDown:
+			move = keyDown
+		case ui.KeyUp:
+			move = keyUp
+		case ui.KeyRight:
+			move = keyRight
+		case ui.KeyLeft:
+			move = keyLeft
+		case ui.KeyHome:
+			move = keyHome
+		case ui.KeyEnd:
+			move = keyEnd
 		}
-	}
+		cur := r.cur
+		cur.row = min(cur.row, len(r.counts)-1)
+		cur.col = min(cur.col, max(r.counts[cur.row]-1, 0))
+		to, ok := moveFrom(move, cur, r.counts)
+		if ok {
+			r.focus(to)
+		}
+		return ok
+	})
 }

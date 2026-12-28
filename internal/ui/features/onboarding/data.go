@@ -3,6 +3,8 @@ package onboarding
 import (
 	"context"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/config"
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/account"
@@ -46,57 +48,81 @@ type cdmAPI interface {
 	Retry() error
 }
 
-// settings is the settings (queries.ts useSettings): Go's, cached under
+// What the steps follow. Each step makes the memos it reads as it is made
+// (a memo holds its query while the step lasts), and its controls follow
+// them; nothing here is read where a step is only being made.
+
+// memoOf is a query's result in a memo, as store.Query makes of a fetch.
+func memoOf[T any](use func() store.Result[T]) *ui.Memo[store.Result[T]] {
+	return ui.NewMemoFunc(use, nil)
+}
+
+// settingsQ is the settings (queries.ts useSettings): Go's, cached under
 // ["settings"] and kept current by settings:changed.
-func (o *onboarding) settings() store.Result[config.Settings] {
-	return store.UseSettings(o.env.Queries, o.env.Core)
+func (o *onboarding) settingsQ() *ui.Memo[store.Result[config.Settings]] {
+	return memoOf(func() store.Result[config.Settings] { return store.UseSettings(o.env.Queries, o.env.Core) })
 }
 
-// caps is what this platform supports (capabilities.ts).
-func (o *onboarding) caps() store.Result[services.Capabilities] {
-	return store.UseCapabilities(o.env.Queries, o.env.Core)
+// capsQ is what this platform supports (capabilities.ts).
+func (o *onboarding) capsQ() *ui.Memo[store.Result[services.Capabilities]] {
+	return memoOf(func() store.Result[services.Capabilities] { return store.UseCapabilities(o.env.Queries, o.env.Core) })
 }
 
-// cdm is the Widevine CDM as Go reports it; nil until Go answers.
-func (o *onboarding) cdm() *services.CDMStatus {
-	r := store.UseCDM(o.env.Queries, o.env.Core)
-	if !r.HasData {
+// privateQ is private listening's state.
+func (o *onboarding) privateQ() *ui.Memo[store.Result[services.PrivateState]] {
+	return memoOf(func() store.Result[services.PrivateState] { return store.UsePrivate(o.env.Queries, o.env.Core) })
+}
+
+// authQ is the sign-in status.
+func (o *onboarding) authQ() *ui.Memo[store.Result[services.AuthStatus]] {
+	return account.QueryStatus(o.deps)
+}
+
+// signedInOf is whether the account is signed in (or being checked), followed.
+func signedInOf(auth *ui.Memo[store.Result[services.AuthStatus]]) func() bool {
+	return func() bool { return account.HasAccount(auth.Get().Data.State) }
+}
+
+// widevineOf follows Widevine's state: the view from the capabilities and the
+// download, and the download's status (nil until Go answers).
+func (o *onboarding) widevineOf() (view func() widevineState, status func() *services.CDMStatus) {
+	caps := o.capsQ()
+	cdm := memoOf(func() store.Result[services.CDMStatus] { return store.UseCDM(o.env.Queries, o.env.Core) })
+	capsOf := func() *services.Capabilities {
+		if r := caps.Get(); r.HasData {
+			c := r.Data
+			return &c
+		}
 		return nil
 	}
-	return &r.Data
-}
-
-// capsData is the capabilities, nil until they have come.
-func (o *onboarding) capsData() *services.Capabilities {
-	r := o.caps()
-	if !r.HasData {
+	status = func() *services.CDMStatus {
+		if r := cdm.Get(); r.HasData {
+			c := r.Data
+			return &c
+		}
 		return nil
 	}
-	return &r.Data
+	state := ui.NewMemo(func() widevineState { return widevineView(capsOf(), status()) })
+	return state.Get, status
 }
 
-// authState is the sign-in state (useAuth().data?.state); "" until known.
-func (o *onboarding) authState() string {
-	r := account.UseStatus(o.deps)
-	if !r.HasData {
-		return ""
-	}
-	return r.Data.State
-}
-
-// scrobbleStatus is the scrobblers' live state (useScrobbleStatus).
-func (o *onboarding) scrobbleStatus() store.Result[services.ScrobbleStatus] {
+// scrobbleQ is the scrobblers' live state (useScrobbleStatus).
+func (o *onboarding) scrobbleQ() *ui.Memo[store.Result[services.ScrobbleStatus]] {
 	api := o.scrobbler
-	return store.Use(o.env.Queries, keyScrobble, func(context.Context) (services.ScrobbleStatus, error) {
-		return api.Status(), nil
+	return memoOf(func() store.Result[services.ScrobbleStatus] {
+		return store.Use(o.env.Queries, keyScrobble, func(context.Context) (services.ScrobbleStatus, error) {
+			return api.Status(), nil
+		})
 	})
 }
 
-// integrationsStatus is the integrations' live state (useIntegrationsStatus).
-func (o *onboarding) integrationsStatus() store.Result[services.IntegrationsStatus] {
+// integrationsQ is the integrations' live state (useIntegrationsStatus).
+func (o *onboarding) integrationsQ() *ui.Memo[store.Result[services.IntegrationsStatus]] {
 	api := o.integrations
-	return store.Use(o.env.Queries, keyIntegrations, func(context.Context) (services.IntegrationsStatus, error) {
-		return api.Status(), nil
+	return memoOf(func() store.Result[services.IntegrationsStatus] {
+		return store.Use(o.env.Queries, keyIntegrations, func(context.Context) (services.IntegrationsStatus, error) {
+			return api.Status(), nil
+		})
 	})
 }
 
@@ -104,7 +130,7 @@ func (o *onboarding) integrationsStatus() store.Result[services.IntegrationsStat
 // chosen one, once Go has answered; ok is false until then (language-queries.ts
 // useLanguageOptions). Go lists Apple's locales only when they could be
 // complete enough (i18n.SelectableShare), so most of the time the answer is
-// English alone and the setting stays hidden.
+// English alone and the setting stays hidden. Followed.
 func (o *onboarding) languageOptions(current string) (options []i18n.LanguageOption, ok bool) {
 	api := o.translations
 	r := store.Use(o.env.Queries, keyLanguages,

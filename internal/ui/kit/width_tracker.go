@@ -3,21 +3,14 @@ package kit
 import "github.com/egoist/mygo/ui"
 
 // WidthTracker follows the width an element laid out at, for the components
-// whose columns depend on it (v0.2.0's useElementWidth): the width of the
-// last frame, 0 before the first.
-type WidthTracker struct{ w float32 }
+// whose columns depend on it (v0.2.0's useElementWidth). It holds nothing
+// itself, so it can stay a field of a page's state: Track makes the reader
+// where the element is made.
+type WidthTracker struct{}
 
-// Track reads root's width and asks for another frame when it changes. Call
-// it on the element before its children are built.
-func (m *WidthTracker) Track(c *ui.Context, root ui.Element) float32 {
-	root.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if r.W != m.w {
-			m.w = r.W
-			c.Invalidate() // the columns follow the width
-		}
-	})
-	if w := root.Bounds().W; w > 0 && m.w == 0 {
-		m.w = w
-	}
-	return m.w
+// Track returns a function reading root's width as the last frame laid it
+// out, followed in a binding, a memo, a Show or a For (0 before the first
+// frame). Call it where root is made, before its children are.
+func (*WidthTracker) Track(root ui.Element) func() float32 {
+	return controlsWatchWidth(root)
 }

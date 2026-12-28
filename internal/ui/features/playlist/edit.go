@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/coredev-uk/sona-go/internal/services"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 )
 
 // withMove is a playlist page with the track at from moved to to (what the
@@ -52,15 +53,16 @@ type edits struct {
 }
 
 // serial runs call after the playlist's earlier edits, on a goroutine, and
-// hands its outcome to done (also on that goroutine; the caller posts it to
-// the main thread) with later true when more edits of the playlist are
-// still queued. The count drops before done runs, so done sees whether
-// later edits are on their way. Done returns before the next edit of the
-// playlist starts, including one made after the count dropped, so the
-// outcomes reach done, and the main thread, in the order the edits were
-// made: a later answer posted first would be overwritten by an earlier one,
-// leaving the page on a state Go has already left.
-func (e *edits) serial(id string, call func() (services.PlaylistDetail, error), done func(d services.PlaylistDetail, err error, later bool)) {
+// hands its outcome to done on the main thread (through post) with later true
+// when edits were made since this one: their optimistic state is what the
+// page shows, and their answers are still to come. An edit counts until its
+// answer reaches done, not until Go has answered: an earlier answer run on
+// the main thread after a later edit was made, however soon the later one
+// finished, would put the page back on a state the user has already left,
+// and the edits made from there would name positions Go no longer has. The
+// next edit of the playlist starts once this one's outcome is posted, so
+// the outcomes reach done in the order the edits were made.
+func (e *edits) serial(id string, post store.Poster, call func() (services.PlaylistDetail, error), done func(d services.PlaylistDetail, err error, later bool)) {
 	e.mu.Lock()
 	if e.pending == nil {
 		e.pending, e.tail = map[string]int{}, map[string]chan struct{}{}
@@ -75,14 +77,16 @@ func (e *edits) serial(id string, call func() (services.PlaylistDetail, error), 
 			<-prev
 		}
 		d, err := call()
-		e.mu.Lock()
-		e.pending[id]--
-		later := e.pending[id] > 0
-		if !later {
-			delete(e.pending, id)
-		}
-		e.mu.Unlock()
-		done(d, err, later)
+		post(func() {
+			e.mu.Lock()
+			e.pending[id]--
+			later := e.pending[id] > 0
+			if !later {
+				delete(e.pending, id)
+			}
+			e.mu.Unlock()
+			done(d, err, later)
+		})
 		e.mu.Lock()
 		if e.tail[id] == mine {
 			delete(e.tail, id)
@@ -92,8 +96,8 @@ func (e *edits) serial(id string, call func() (services.PlaylistDetail, error), 
 	}()
 }
 
-// editing reports whether an edit of the playlist is queued or on its way
-// to Apple.
+// editing reports whether an edit of the playlist is queued, on its way to
+// Apple, or answered but not yet shown.
 func (e *edits) editing(id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

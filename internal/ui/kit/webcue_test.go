@@ -37,16 +37,16 @@ func TestWebOnlyItemsDrawOneCueOnEverySurface(t *testing.T) {
 	surfaces := map[string]func(it services.Item) (*itemsApp, *ui.Tester){
 		"cover tile": func(it services.Item) (*itemsApp, *ui.Tester) {
 			st := &CoverShelfState{}
-			a, tt := newItemsApp(t, 400, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-				ItemShelf(c, st, "Things", []services.Item{it}, ctx, ItemShelfOpts{First: true})
+			a, tt := newItemsApp(t, 400, 400, nil, func(ctx ItemsCtx) {
+				ItemShelf(st, "Things", []services.Item{it}, ctx, ItemShelfOpts{First: true})
 			})
 			a.load(t, tt, 0)
 			return a, tt
 		},
 		"wide card": func(it services.Item) (*itemsApp, *ui.Tester) {
 			st := &WideRowState{}
-			a, tt := newItemsApp(t, 600, 400, nil, func(c *ui.Context, ctx ItemsCtx) {
-				WideRow(c, st, []services.Item{it}, ctx, WideRowOpts{Title: "Hero", First: true, Min: 240, Ratio: 2})
+			a, tt := newItemsApp(t, 600, 400, nil, func(ctx ItemsCtx) {
+				WideRow(st, []services.Item{it}, ctx, WideRowOpts{Title: "Hero", First: true, Min: 240, Ratio: 2})
 			})
 			a.load(t, tt, 0)
 			return a, tt

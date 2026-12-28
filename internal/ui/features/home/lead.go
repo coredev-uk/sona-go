@@ -3,6 +3,7 @@ package home
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -43,12 +44,26 @@ func leadCoverFor(width float32) float32 {
 	return leadCoverNarrow
 }
 
+// leadShape is how the lead is laid out for its width: side by side or
+// stacked, and the class of its cover.
+type leadShape struct {
+	wide  bool
+	cover float32
+}
+
+// leadShapeOf follows width (a WidthTracker's reader).
+func leadShapeOf(width func() float32) *ui.Memo[leadShape] {
+	return ui.NewMemo(func() leadShape {
+		w := width()
+		return leadShape{wide: w >= sideBySide, cover: leadCoverFor(w)}
+	})
+}
+
 // leadState is the state of the lead: its width, the picks' rows and their
 // toggle, and the lead pick's selection and menu.
 type leadState struct {
 	width kit.WidthTracker
-	cols  int
-	open  bool
+	open  *ui.Signal[bool]
 	rows  rowsState
 	pick  pickState
 	skel  skeletonState
@@ -58,20 +73,42 @@ type leadState struct {
 // leadBand is the top of Home: the page header and the lead, on a wash of the
 // lead's cover (Go's pre-blurred backdrop under the ground scrim), full bleed
 // like a collection header. Without a lead it is the plain header.
-func (h *home) leadBand(c *ui.Context, lead *services.Item, children func()) {
-	if lead == nil {
-		ui.Column(c.Key("band")).Children(children)
+func (h *home) leadBand(lead bool, d *homeView, children func()) {
+	if !lead {
+		ui.Column().Key("band").Children(children)
 		return
 	}
 	tk := theme.Current()
-	gutter, bar := h.page.Gutter(), tk.Metric["scrollbar"]
-	art := lead.Art.Medium
-	if art == "" {
-		art = lead.Art.Large
+	gutter, bar := h.page.Gutter, tk.Metric["scrollbar"]
+	item := func() *services.Item {
+		if p := d.plan.Get(); p.lead != nil {
+			return &p.lead.Items[0]
+		}
+		return nil
+	}
+	art := func() string {
+		it := item()
+		if it == nil {
+			return ""
+		}
+		src := it.Art.Medium
+		if src == "" {
+			src = it.Art.Large
+		}
+		return kit.BackdropURL(src)
+	}
+	color := func() string {
+		if it := item(); it != nil {
+			return it.Color
+		}
+		return ""
 	}
 	// The band is the backdrop: what it holds draws over the wash.
-	kit.Backdrop(c.Key("band"), h.env.Art, kit.BackdropOpts{Src: kit.BackdropURL(art), Color: lead.Color, Tone: kit.ToneGround}, children).
-		AlignSelf(ui.Stretch).Shrink(0).Padding(kit.PagePadTop, gutter+bar, 24, gutter).Margin(-kit.PagePadTop, -(gutter + bar), 0, -gutter)
+	kit.Backdrop(h.env.Art, kit.BackdropOpts{Src: art, Color: color, Tone: kit.ToneGround}, children).Key("band").Style(
+		s.AlignSelf(s.Stretch), s.NoShrink(true),
+		s.Padding(func() s.Edges { g := gutter(); return s.Pad(kit.PagePadTop, g+bar, 24, g) }),
+		s.Margin(func() s.Edges { g := gutter(); return s.Pad(-kit.PagePadTop, -(g + bar), 0, -g) }),
+	)
 }
 
 // homeLead is the first "feature" shelf (Top Picks): its first pick large,
@@ -81,7 +118,7 @@ func (h *home) leadBand(c *ui.Context, lead *services.Item, children func()) {
 // without scrolling. Apple's order is not numbered: a reader needs what is
 // on offer, not its rank. Under 900 DIPs the lead is a row (cover, name) over
 // the full-width order.
-func (h *home) homeLead(c *ui.Context, sec services.Section, ctx kit.ItemsCtx) {
+func (h *home) homeLead(sec services.Section, ctx kit.ItemsCtx) {
 	st := &h.lead
 	items := st.cap.of(sec.Items)
 	first, rest := items[0], items[1:]
@@ -89,37 +126,39 @@ func (h *home) homeLead(c *ui.Context, sec services.Section, ctx kit.ItemsCtx) {
 	if title == "" {
 		title = i18n.T("Top Picks")
 	}
-	root := ui.Column(c.Key("lead")).Role(ui.RoleGroup).Label(title)
-	width := st.width.Track(c, root)
-	wide := width >= sideBySide
+	root := ui.Column().Key("lead").Role(ui.RoleGroup).Label(title)
+	shape := leadShapeOf(st.width.Track(root))
 	root.Children(func() {
-		hidden := st.cols > 0 && len(rest) > st.cols*slateRows
-		head := kit.RuledOpts{Title: title}
-		if hidden || st.open {
-			head.Actions = func() { kit.ShowAll(c, len(sec.Items), &st.open) }
-		}
-		kit.RuledHead(c, head)
-		var body ui.Element
-		if wide {
-			body = ui.Row(c.Key("body")).Gap(leadGap).AlignItems(ui.Start)
-		} else {
-			body = ui.Column(c.Key("body")).Gap(20)
-		}
-		body.Margin(12, 0, 0, 0).Children(func() {
-			h.leadPick(c, first, leadCoverFor(width), ctx)
-			if len(rest) > 0 {
-				order := ui.Column(c.Key("order")).MinWidth(0)
-				if wide {
-					order.Grow(1).Basis(0)
+		kit.RuledHead(kit.RuledOpts{Title: title, Actions: func() {
+			hidden := func() bool {
+				cols := st.rows.Columns()
+				return cols > 0 && len(rest) > cols*slateRows
+			}
+			ui.Show(func() bool { return hidden() || st.open.Get() }, func() { kit.ShowAll(len(sec.Items), st.open) })
+		}})
+		ui.DynamicOn(shape.Get, func(sh leadShape) {
+			body := ui.Box().Key("body")
+			if sh.wide {
+				body.Style(s.Direction(s.Horizontal), s.Gap(leadGap), s.Align(s.Start))
+			} else {
+				body.Style(s.Direction(s.Vertical), s.Gap(20))
+			}
+			body.Style(s.Margin(12, 0, 0, 0)).Children(func() {
+				h.leadPick(first, sh.cover, ctx)
+				if len(rest) == 0 {
+					return
+				}
+				order := ui.Column().Key("order").Style(s.MinWidth(0))
+				if sh.wide {
+					order.Style(s.Grow(1), s.Basis(0))
 				}
 				order.Children(func() {
-					h.itemRows(c, &st.rows, rest, ctx, rowsOpts{
-						Label: title, Rows: slateRows, Cols: 1, Min: rowMin, Open: st.open, OnBackdrop: true,
+					h.itemRows(&st.rows, func() []services.Item { return rest }, ctx, rowsOpts{
+						Label: title, Rows: slateRows, Cols: 1, Min: rowMin, Open: st.open.Get, OnBackdrop: true,
 						Inline: true, Rules: true,
-						OnColumns: func(n int) { st.cols = n; c.Invalidate() },
 					})
 				})
-			}
+			})
 		})
 	})
 }
@@ -133,7 +172,8 @@ type pickState struct {
 // leadPick is the lead pick: its cover, name, artist or curator, the catalogue
 // line and its controls. It selects, opens its menu on a right-click or
 // Shift+F10 and drags like any tile.
-func (h *home) leadPick(c *ui.Context, it services.Item, cover float32, ctx kit.ItemsCtx) {
+func (h *home) leadPick(it services.Item, cover float32, ctx kit.ItemsCtx) {
+	c := ui.Current()
 	st := &h.lead.pick
 	wide := cover > leadCoverNarrow
 	menus := kit.MenusIn(&st.menus, h.env.Actions, &st.sel)
@@ -145,7 +185,6 @@ func (h *home) leadPick(c *ui.Context, it services.Item, cover float32, ctx kit.
 	}
 	st.sel.Hold = func() bool { return menus.IsOpen() || kit.ConfirmPending() }
 	st.sel.Rows(kit.RowKeys{key}, func(int) (kit.Item, bool) { return target, selectable })
-	selected := selectable && st.sel.Selected(key)
 
 	link := kit.ItemLink(it)
 	withheld := ctx.Restricted && it.Explicit
@@ -160,7 +199,7 @@ func (h *home) leadPick(c *ui.Context, it services.Item, cover float32, ctx kit.
 	if dragKey == "" {
 		dragKey = "lead"
 	}
-	w, src := kit.DragItem(c, kit.DragOpts{
+	w, src := kit.DragItem(kit.DragOpts{
 		Key: dragKey, Scope: st, Art: h.env.Art, Row: !wide,
 		Payload: func() *kit.DragPayload {
 			if !selectable || withheld {
@@ -169,65 +208,65 @@ func (h *home) leadPick(c *ui.Context, it services.Item, cover float32, ctx kit.
 			return &kit.DragPayload{Items: []kit.Item{target}, Label: it.Name, Art: it.Art.Small}
 		},
 		Outer: func(w ui.Element) {
-			w.MinWidth(0).Role(ui.RoleNone)
+			w.Style(s.MinWidth(0)).Role(ui.RoleNone)
 			if wide {
-				w.Width(cover).Shrink(0)
+				w.Style(s.Width(cover), s.NoShrink(true))
 			}
-			if selected {
+			if selectable {
 				plate := theme.C("ink").Alpha(0.12)
 				w.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X - 8, Y: r.Y - 8, W: r.W + 16, H: r.H + 16}, plate, tk.Radius["lg"])
+					if st.sel.Set().PeekHas(key) {
+						p.Fill(ui.Rect{X: r.X - 8, Y: r.Y - 8, W: r.W + 16, H: r.H + 16}, plate, tk.Radius["lg"])
+					}
+				})
+				ui.Effect(func() {
+					st.sel.Selected(key)
+					w.Repaint()
 				})
 			}
 			if withheld {
-				w.Opacity(0.5).Tooltip(i18n.T("Explicit content is restricted on this account"))
+				w.Style(s.Opacity(0.5)).Tooltip(i18n.T("Explicit content is restricted on this account"))
 			}
 		},
-		Source: func(s ui.Element) {
+		Source: func(e ui.Element) {
 			if wide {
-				s.AlignItems(ui.Start).Gap(16)
+				e.Style(s.Align(s.Start), s.Gap(16))
 			} else {
-				s.AlignItems(ui.End).Gap(20)
+				e.Style(s.Align(s.End), s.Gap(20))
 			}
-			s.Radius(tk.Radius["sm"]).Role(ui.RoleNone)
+			e.Style(s.Radius(tk.Radius["sm"])).Role(ui.RoleNone)
 		},
-	}, func(w, s ui.Element) {
-		kit.Artwork(c, h.env.Art, art, cover, kit.ArtOpts{Edge: true, Round: kit.ItemRound(it)})
-		ui.Column(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Padding(0, 0, 4, 0).Children(func() {
-			opener = h.titleBlock(c, it, "page", link, ctx)
-			ui.Row(c.Key("controls")).Margin(20, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+	}, func(_, e ui.Element) {
+		kit.Artwork(h.env.Art, art, cover, kit.ArtOpts{Edge: true, Round: kit.ItemRound(it)})
+		ui.Column().Key("words").Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(0, 0, 4, 0)).Children(func() {
+			opener = h.titleBlock(it, "page", link, ctx)
+			ui.Row().Key("controls").Style(s.Margin(20, 0, 0, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
 				// A kind with no player (an artist, a curator) has no Play control
 				// at all: no disabled one. A withheld explicit item shows it disabled.
 				if ctx.Players.CanPlay(it) && !kit.PlaysWhenOpened(it, ctx.Players) {
-					if play, _ := kit.PlayButtons(c, kit.PlayButtonsOpts{Label: it.Name, Disabled: withheld}); play {
-						ctx.Players.PlayItem(it)
-					}
+					kit.PlayButtons(kit.PlayButtonsOpts{Label: it.Name, Disabled: withheld, OnPlay: func() { ctx.Players.PlayItem(it) }})
 				}
 				if selectable {
-					menus.Trigger(c.Key("more"), s, at, kit.TriggerOpts{Header: true, Select: &st.sel}, opener)
+					menus.Trigger(e, at, kit.TriggerOpts{Header: true, Select: &st.sel}, opener)
 				}
 			})
 		})
 	})
 
 	open := func() { h.open(it, ctx) }
-	for _, e := range [...]ui.Element{src, opener} {
-		clicked, again := kit.ClickRun(e)
-		if !clicked {
-			continue
-		}
-		if mods := kit.ModsOf(e.ClickModifiers()); (mods.Range || mods.Toggle) && selectable {
+	click := func(again bool) {
+		if mods := kit.ModsOf(c.Modifiers()); (mods.Range || mods.Toggle) && selectable {
 			st.sel.Click(0, mods)
 		} else if !again {
 			open()
 		}
 	}
-	if opener.Focused() {
-		st.sel.Keys(opener, 0)
-	}
+	kit.ClickRun(src, click)
+	kit.ClickRun(opener, click)
+	st.sel.Keys(opener, func() int { return 0 })
 	st.sel.OutsidePress(w)
 	if selectable {
-		menus.Popup(c)
+		menus.Popup()
 	}
 }
 
@@ -235,13 +274,14 @@ func (h *home) leadPick(c *ui.Context, it services.Item, cover float32, ctx kit.
 // when its page is served, plain text when it is not) in the type style, the
 // subtitle and the catalogue line. It returns the name's button, the zero
 // Element when the name is plain text.
-func (h *home) titleBlock(c *ui.Context, it services.Item, style, link string, ctx kit.ItemsCtx) (opener ui.Element) {
+func (h *home) titleBlock(it services.Item, style, link string, ctx kit.ItemsCtx) (opener ui.Element) {
 	tk := theme.Current()
+	ink := theme.C("ink")
 	if link != "" && !h.opens(link) {
 		// Its page is not served: the name is plain text.
-		theme.Text(c, it.Name, style).TextColor(theme.C("ink")).MaxLines(2).TextAlign(ui.Start)
+		theme.Text(it.Name, style).Style(s.TextColor(ink), s.MaxLines(2), s.TextAlign(s.Start))
 	} else {
-		opener = ui.ButtonBase(c.Key("open")).Justify(ui.Start).Radius(tk.Radius["sm"]).Label(it.Name)
+		opener = ui.ButtonBase().Key("open").Group().Style(s.Justify(s.Start), s.Radius(tk.Radius["sm"])).Label(it.Name)
 		if link != "" {
 			opener.Role(ui.RoleLink)
 		}
@@ -249,15 +289,16 @@ func (h *home) titleBlock(c *ui.Context, it services.Item, style, link string, c
 		// while it plays: the name is that one button, with the mark after it.
 		direct := kit.PlaysWhenOpened(it, ctx.Players)
 		if direct {
-			opener.Role(ui.RoleButton).Label(kit.StationLabel(it, ctx))
+			opener.Role(ui.RoleButton).Label(func() string { return kit.StationLabel(it, ctx) })
 		}
+		hovered := kit.RowHover(opener)
 		opener.Children(func() {
-			t := theme.Text(c, it.Name, style).TextColor(theme.C("ink")).MaxLines(2).TextAlign(ui.Start)
-			if opener.Hovered() {
-				t.Underline()
-			}
+			theme.Text(it.Name, style).Style(s.TextColor(ink), s.MaxLines(2), s.TextAlign(s.Start), s.GroupHover(s.Underline(true)))
 			if direct {
-				kit.StationCue(c, kit.StationPlaying(it, ctx), opener.Hovered() || opener.Focused()).Margin(0, 0, 0, 8)
+				kit.StationCue(
+					func() bool { return kit.StationPlaying(it, ctx) },
+					func() bool { return hovered() || opener.Focused() },
+				).Style(s.Margin(0, 0, 0, 8))
 			}
 		})
 	}
@@ -269,33 +310,35 @@ func (h *home) titleBlock(c *ui.Context, it services.Item, style, link string, c
 		line = it.Description
 	}
 	if !kit.Repeats(it.Name, line) {
-		theme.Text(c, line, "heading").FontWeight(500).TextColor(theme.C("ink")).SingleLine().Margin(6, 0, 0, 0).Tooltip(line)
+		theme.Text(line, "heading").Style(s.FontWeight(s.Weight(500)), s.TextColor(ink), s.SingleLine(true), s.Margin(6, 0, 0, 0)).Tooltip(line)
 	}
 	if meta := catalogueLine(it); meta != "" {
-		theme.Text(c, meta, "meta").TextColor(theme.C("ink-muted")).SingleLine().Margin(4, 0, 0, 0)
+		theme.Text(meta, "meta").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.Margin(4, 0, 0, 0))
 	}
 	return opener
 }
 
 // signInLead is shown signed out: where the lead will be, what it needs and
 // the one action.
-func (h *home) signInLead(c *ui.Context) {
-	kit.LedgerNotice(c, "", i18n.T("Recommendations need Apple Music"), func() {
-		theme.Text(c, i18n.T("Sign in to see picks, mixes and stations chosen for you."), "body").
-			TextColor(theme.C("ink-muted")).MaxWidth(60*9).Margin(4, 0, 0, 0)
+func (h *home) signInLead() {
+	kit.LedgerNotice("", i18n.T("Recommendations need Apple Music"), func() {
+		theme.Text(i18n.T("Sign in to see picks, mixes and stations chosen for you."), "body").
+			Style(s.TextColor(theme.C("ink-muted")), s.MaxWidth(60*9), s.Margin(4, 0, 0, 0))
 	}, func() {
-		if kit.Button(c.Key("signin"), i18n.T("Sign in"), kit.ButtonOpts{Size: kit.SizeSM}).Clicked() && h.env.Surfaces != nil {
-			h.env.Surfaces.OpenAccount()
-		}
+		kit.Button(i18n.T("Sign in"), kit.ButtonOpts{Size: kit.SizeSM}).Key("signin").OnClick(func() {
+			if h.env.Surfaces != nil {
+				h.env.Surfaces.OpenAccount()
+			}
+		})
 	})
 }
 
 // offlineLead is shown offline with no copy of Home yet: nothing to retry,
 // Sona fetches it when it reconnects.
-func (h *home) offlineLead(c *ui.Context) {
-	kit.LedgerNotice(c, "wifi-off", i18n.T("No recommendations while offline"), func() {
-		theme.Text(c, i18n.T("Sona fetches them as soon as it reconnects."), "body").
-			TextColor(theme.C("ink-muted")).MaxWidth(60*9).Margin(4, 0, 0, 0)
+func (h *home) offlineLead() {
+	kit.LedgerNotice("wifi-off", i18n.T("No recommendations while offline"), func() {
+		theme.Text(i18n.T("Sona fetches them as soon as it reconnects."), "body").
+			Style(s.TextColor(theme.C("ink-muted")), s.MaxWidth(60*9), s.Margin(4, 0, 0, 0))
 	}, nil)
 }
 
@@ -307,58 +350,58 @@ type skeletonState struct {
 // leadSkeleton is the lead's shape while Home loads: the ruled head, the
 // cover with the name's lines and the play circle, and the running order's
 // eight rows.
-func (h *home) leadSkeleton(c *ui.Context) {
+func (h *home) leadSkeleton() {
 	st := &h.lead.skel
 	tk := theme.Current()
 	hover, r := theme.C("hover"), tk.Radius["sm"]
-	root := ui.Column(c.Key("lead-skeleton")).Role(ui.RoleStatus).Label(i18n.T("Loading"))
-	width := st.width.Track(c, root)
-	wide := width >= sideBySide
+	root := ui.Column().Key("lead-skeleton").Role(ui.RoleStatus).Label(i18n.T("Loading"))
+	shape := leadShapeOf(st.width.Track(root))
 	root.Children(func() {
-		ui.Row(c.Key("head")).MinHeight(28).Margin(0, 0, 12, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-			kit.Bar(c, 140, 16)
-			kit.Rule(c)
+		ui.Row().Key("head").Style(s.MinHeight(28), s.Margin(0, 0, 12, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+			kit.Bar(140, 16)
+			kit.Rule()
 		})
-		var body ui.Element
-		cover := leadCoverFor(width)
-		if wide {
-			body = ui.Row(c.Key("body")).Gap(leadGap).AlignItems(ui.Start)
-		} else {
-			body = ui.Column(c.Key("body")).Gap(20)
-		}
-		body.Margin(12, 0, 0, 0).Children(func() {
-			words := func() {
-				ui.Column(c.Key("words")).Grow(1).Children(func() {
-					ui.Box(c).WidthPercent(75).Height(24).Radius(r).Background(hover)
-					ui.Box(c).WidthPercent(50).Height(16).Radius(r).Background(hover).Margin(10, 0, 0, 0)
-					ui.Box(c).Size(40, 40).Radius(tk.Radius["full"]).Background(hover).Margin(20, 0, 0, 0)
-				})
-			}
-			if wide {
-				ui.Column(c.Key("pick")).Width(cover).Shrink(0).Gap(16).Children(func() {
-					kit.Bar(c, cover, cover)
-					words()
-				})
+		ui.DynamicOn(shape.Get, func(sh leadShape) {
+			body := ui.Box().Key("body")
+			if sh.wide {
+				body.Style(s.Direction(s.Horizontal), s.Gap(leadGap), s.Align(s.Start))
 			} else {
-				ui.Row(c.Key("pick")).Gap(20).AlignItems(ui.End).Children(func() {
-					kit.Bar(c, cover, cover)
-					words()
-				})
+				body.Style(s.Direction(s.Vertical), s.Gap(20))
 			}
-			order := ui.Column(c.Key("order")).MinWidth(0).Margin(0, -rowPadX, 0, -rowPadX)
-			if wide {
-				order.Grow(1).Basis(0)
-			}
-			order.Children(func() {
-				for i := range slateRows {
-					ui.Row(c.Key("row" + strconv.Itoa(i))).Height(rowH).PaddingX(rowPadX).Gap(rowGap).AlignItems(ui.Center).Children(func() {
-						kit.Bar(c, rowArt, rowArt)
-						ui.Column(c).Grow(1).Children(func() {
-							ui.Box(c).WidthPercent(float32(40 + (i%3)*10)).Height(14).Radius(r).Background(hover)
-							ui.Box(c).WidthPercent(30).Height(12).Radius(r).Background(hover).Margin(6, 0, 0, 0)
-						})
+			body.Style(s.Margin(12, 0, 0, 0)).Children(func() {
+				words := func() {
+					ui.Column().Key("words").Style(s.Grow(1)).Children(func() {
+						ui.Box().Style(s.Width(s.Percent(75)), s.Height(24), s.Radius(r), s.Background(hover))
+						ui.Box().Style(s.Width(s.Percent(50)), s.Height(16), s.Radius(r), s.Background(hover), s.Margin(10, 0, 0, 0))
+						ui.Box().Style(s.Width(40), s.Height(40), s.Radius(tk.Radius["full"]), s.Background(hover), s.Margin(20, 0, 0, 0))
 					})
 				}
+				if sh.wide {
+					ui.Column().Key("pick").Style(s.Width(sh.cover), s.NoShrink(true), s.Gap(16)).Children(func() {
+						kit.Bar(sh.cover, sh.cover)
+						words()
+					})
+				} else {
+					ui.Row().Key("pick").Style(s.Gap(20), s.Align(s.End)).Children(func() {
+						kit.Bar(sh.cover, sh.cover)
+						words()
+					})
+				}
+				order := ui.Column().Key("order").Style(s.MinWidth(0), s.Margin(0, -rowPadX, 0, -rowPadX))
+				if sh.wide {
+					order.Style(s.Grow(1), s.Basis(0))
+				}
+				order.Children(func() {
+					for i := range slateRows {
+						ui.Row().Key("row"+strconv.Itoa(i)).Style(s.Height(rowH), s.Padding(0, rowPadX, 0, rowPadX), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
+							kit.Bar(rowArt, rowArt)
+							ui.Column().Style(s.Grow(1)).Children(func() {
+								ui.Box().Style(s.Width(s.Percent(float32(40+(i%3)*10))), s.Height(14), s.Radius(r), s.Background(hover))
+								ui.Box().Style(s.Width(s.Percent(30)), s.Height(12), s.Radius(r), s.Background(hover), s.Margin(6, 0, 0, 0))
+							})
+						})
+					}
+				})
 			})
 		})
 	})

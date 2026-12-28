@@ -3,15 +3,18 @@ package radio
 import (
 	"math"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
+	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
 )
 
@@ -50,237 +53,268 @@ func identitySize(content float32) float32 {
 type stationPage struct {
 	kit.PageFrame
 	menus *kit.ActionMenus
-	clock refresh
+	clock *ui.Signal[int64]
 }
 
-// split is true when the identity stands beside the lists.
+// split is true when the identity stands beside the lists. It is followed.
 func (pg *stationPage) split() bool {
-	if pg.Width <= 0 {
+	if pg.Width() <= 0 {
 		return true // the first frame; the next one knows the width
 	}
 	return pg.Inner() >= stationSplit
 }
 
 // identityW is the width of the identity's column at the last frame's width.
+// It is followed.
 func (pg *stationPage) identityW() float32 { return identitySize(pg.Inner()) }
+
+// stationFace is which face the station page shows.
+type stationFace int
+
+const (
+	stationWaiting stationFace = iota
+	stationErrored
+	stationReady
+)
 
 // stationView is StationPage: what a station is and who runs it, play, and
 // for a live station the schedule from the programme on air. A station Sona
 // cannot play says why where the play control would be.
-func (r *radio) stationView(c *ui.Context, rt *ui.Route) {
+func (r *radio) stationView(rt *ui.Route) {
 	pg := &r.stationPg
 	id := rt.Param("id")
 	kit.MenusIn(&pg.menus, r.env.Actions, nil)
-	res := r.station(id)
-	pg.Scroll(c, id, func(*kit.Pane, float32) {
-		switch {
-		case res.Err != nil && !res.HasData:
-			kit.QueryError(c, r.env.Queries, i18n.T("Couldn't load this station"), res, kit.StationKey(id))
-		case !res.HasData:
-			stationSkeleton(c, pg.split(), pg.identityW())
-		default:
-			r.stationBody(c, res.Data)
+	pg.clock = r.newClock()
+	res := ui.NewMemoFunc(func() store.Result[services.StationDetail] { return r.station(id) }, nil)
+	face := ui.NewMemo(func() stationFace {
+		switch r := res.Get(); {
+		case r.Err != nil && !r.HasData:
+			return stationErrored
+		case !r.HasData:
+			return stationWaiting
 		}
-		pg.menus.Popup(c)
+		return stationReady
+	})
+	// The station's data, told by what it holds: a refetch that brings the same
+	// does not make the page anew.
+	detail := ui.NewMemoFunc(func() services.StationDetail { return res.Get().Data }, func(a, b services.StationDetail) bool { return reflect.DeepEqual(a, b) })
+	split := ui.NewMemo(pg.split)
+	// Whether a programme is still to come: the schedule is left out once the
+	// last one has ended.
+	alive := ui.NewMemo(func() bool {
+		now := pg.clock.Get()
+		for _, p := range programmes(detail.Get().Schedule) {
+			if p.endMs > now {
+				return true
+			}
+		}
+		return false
+	})
+	pg.Scroll(kit.Const(id), func(*kit.Pane, func() float32) {
+		ui.DynamicOn(face.Get, func(f stationFace) {
+			switch f {
+			case stationErrored:
+				kit.QueryError(r.env.Queries, i18n.T("Couldn't load this station"), res.Get, kit.StationKey(id))
+			case stationWaiting:
+				ui.DynamicOn(split.Get, func(sp bool) { stationSkeleton(sp, ui.Untrack(pg.identityW)) })
+			default:
+				ui.Dynamic(func() { r.stationBody(detail.Get(), split.Get(), alive.Get()) })
+			}
+		})
+		pg.menus.Popup()
 	})
 }
 
 // stationSkeleton is the page's frame while the station loads: the identity's
 // cover and lines, and the first slots of the timeline. column is the
 // identity column's width when it stands beside the lists.
-func stationSkeleton(c *ui.Context, split bool, column float32) {
+func stationSkeleton(split bool, column float32) {
 	tk := theme.Current()
 	hover := theme.C("hover")
 	bar := func(w, h float32, top float32) {
-		kit.Bar(c, w, h).Margin(top, 0, 0, 0)
+		kit.Bar(w, h).Style(s.Margin(top, 0, 0, 0))
 	}
 	identity := func() {
 		size := column
 		if !split {
 			size = 112
 		}
-		kit.Bar(c, size, size)
+		kit.Bar(size, size)
 	}
 	lines := func() {
 		bar(200, 32, 0)
 		bar(136, 14, 12)
 		bar(96, 12, 12)
-		ui.Box(c).Size(40, 40).Margin(20, 0, 0, 0).Radius(tk.Radius["full"]).Background(hover)
+		ui.Box().Style(s.Width(40), s.Height(40), s.Margin(20, 0, 0, 0), s.Radius(tk.Radius["full"]), s.Background(hover))
 	}
 	slots := func() {
 		bar(80, 16, 0)
 		for i := range 3 {
-			ui.Row(c.Key(i)).FillWidth().Margin(12, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-				kit.Bar(c, whenW+railCol, 14)
-				ui.Box(c).FillWidth().Height(72).Radius(tk.Radius["md"]).Background(hover)
+			ui.Row().Key(i).Style(s.Width(s.Fill), s.Margin(12, 0, 0, 0), s.Align(s.Center)).Children(func() {
+				kit.Bar(whenW+railCol, 14)
+				ui.Box().Style(s.Width(s.Fill), s.Height(72), s.Radius(tk.Radius["md"]), s.Background(hover))
 			})
 		}
 	}
-	// One root per frame: building the Row and then a Column under the same
-	// key put two "loading" elements under one parent at narrow widths.
-	var root ui.Element
+	root := ui.Box().Key("loading").Style(s.Width(s.Fill))
 	if split {
-		root = ui.Row(c.Key("loading")).FillWidth().Gap(identityGap).AlignItems(ui.Start)
+		root.Style(s.Direction(s.Horizontal), s.Gap(identityGap), s.Align(s.Start))
 	} else {
-		root = ui.Column(c.Key("loading")).FillWidth().Gap(32)
+		root.Style(s.Direction(s.Vertical), s.Gap(32))
 	}
-	root = root.Role(ui.RoleStatus).Label(i18n.T("Loading"))
+	root.Role(ui.RoleStatus).Label(i18n.T("Loading"))
 	root.Children(func() {
 		if split {
-			ui.Column(c.Key("identity")).Width(column).Shrink(0).Children(func() {
+			ui.Column().Key("identity").Style(s.Width(column), s.NoShrink(true)).Children(func() {
 				identity()
-				ui.Column(c.Key("lines")).Margin(20, 0, 0, 0).Children(lines)
+				ui.Column().Key("lines").Style(s.Margin(20, 0, 0, 0)).Children(lines)
 			})
 		} else {
-			ui.Row(c.Key("identity")).Gap(20).AlignItems(ui.End).Children(func() {
+			ui.Row().Key("identity").Style(s.Gap(20), s.Align(s.End)).Children(func() {
 				identity()
-				ui.Column(c.Key("lines")).Children(lines)
+				ui.Column().Key("lines").Children(lines)
 			})
 		}
-		ui.Column(c.Key("slots")).Grow(1).Basis(0).MinWidth(0).MaxWidth(listsMax).Children(slots)
+		ui.Column().Key("slots").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxWidth(listsMax)).Children(slots)
 	})
 }
 
 // link is a link of the page to another, only to a page that is registered;
-// plain text where it is not. c carries the link's key.
-func (r *radio) link(c *ui.Context, label, path string, ink ui.Color) {
+// plain text where it is not.
+func (r *radio) link(label, path string, ink s.Color) {
 	if r.env.Routed(path) {
-		l := ui.Link(c, label, path).TextColor(ink)
-		if l.Hovered() {
-			l.Underline()
-		}
+		ui.Link(label, path).Style(s.TextColor(ink))
 		return
 	}
-	ui.Text(c, label).TextColor(ink)
+	ui.Text(label).Style(s.TextColor(ink))
 }
 
 // stationBody is the station: its identity, the note of a station Sona can't
 // play, a broadcaster's "On air", a live station's schedule and a track
-// station's first songs.
-func (r *radio) stationBody(c *ui.Context, d services.StationDetail) {
+// station's first songs. alive says a programme of the schedule is still to
+// come.
+func (r *radio) stationBody(d services.StationDetail, split, alive bool) {
 	pg := &r.stationPg
-	s := d.Station
+	st := d.Station
 	lists := func() {
 		first := true
-		if !s.Playable {
-			r.unplayable(c, s)
+		if !st.Playable {
+			r.unplayable(st)
 		}
-		if s.Kind == services.StationBroadcast && s.Playable {
-			r.broadcaster(c, s, !first)
+		if st.Kind == services.StationBroadcast && st.Playable {
+			r.broadcaster(st, !first)
 			first = false
 		}
-		if len(d.Schedule) > 0 && r.schedule(c, s, d.Schedule, !first) {
+		if len(d.Schedule) > 0 && alive {
+			r.schedule(st, d.Schedule, !first)
 			first = false
 		}
 		if len(d.Upcoming) > 0 {
-			r.upcoming(c, d.Upcoming, !first)
+			r.upcoming(d.Upcoming, !first)
 		}
 	}
-	if !pg.split() {
-		head := ui.Column(c.Key("identity")).Margin(0, 0, 32, 0)
-		head.Children(func() { r.identity(c, head, d, 0) })
-		ui.Column(c.Key("lists")).Children(lists)
+	if !split {
+		head := ui.Column().Key("identity").Style(s.Margin(0, 0, 32, 0))
+		head.Children(func() { r.identity(head, d, false) })
+		ui.Column().Key("lists").Children(lists)
 		return
 	}
-	column := pg.identityW()
-	ui.Row(c.Key("page")).FillWidth().Gap(identityGap).AlignItems(ui.Start).Children(func() {
+	ui.Row().Key("page").Style(s.Width(s.Fill), s.Gap(identityGap), s.Align(s.Start)).Children(func() {
 		// The identity stays in view while a long schedule scrolls.
-		head := ui.Column(c.Key("identity")).Width(column).Shrink(0).Sticky().Top(16)
-		head.Children(func() { r.identity(c, head, d, column) })
-		ui.Column(c.Key("lists")).Grow(1).Basis(0).MinWidth(0).MaxWidth(listsMax).Children(lists)
+		head := ui.Column().Key("identity").Style(s.Width(pg.identityW), s.NoShrink(true), s.Position(s.Sticky), s.Top(16))
+		head.Children(func() { r.identity(head, d, true) })
+		ui.Column().Key("lists").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxWidth(listsMax)).Children(lists)
 	})
 }
 
 // identity is what the station is: its cover, name, who runs it, the
 // catalogue line, notes and the play control with its menu. Beside the lists
-// (column, the identity column's width) the cover leads a column; stacked
-// (column 0) it is a small cover beside the lines. head is the element around
-// it: a right-click on the cover or the name opens the station's menu.
-func (r *radio) identity(c *ui.Context, head ui.Element, d services.StationDetail, column float32) {
+// (side) the cover leads a column as wide as the identity's; stacked it is a
+// small cover beside the lines. head is the element around it: a right-click
+// on the cover or the name opens the station's menu.
+func (r *radio) identity(head ui.Element, d services.StationDetail, side bool) {
 	pg := &r.stationPg
 	tk := theme.Current()
-	s := d.Station
+	st := d.Station
 	var byline func()
 	switch {
 	case d.Seed != nil:
-		byline = func() { r.seedLine(c, *d.Seed) }
-	case s.ShowID != "":
-		path := "/curator/" + url.PathEscape(s.ShowID)
-		byline = func() { r.link(c.Key(path), s.ShowName, path, theme.C("ink")) }
-	case s.HostName != "":
-		byline = func() { ui.Text(c, s.HostName).TextColor(theme.C("ink")) }
-	case s.Tagline != "":
-		byline = func() { ui.Text(c, s.Tagline).TextColor(theme.C("ink")) }
+		byline = func() { r.seedLine(*d.Seed) }
+	case st.ShowID != "":
+		path := "/curator/" + url.PathEscape(st.ShowID)
+		byline = func() { r.link(st.ShowName, path, theme.C("ink")) }
+	case st.HostName != "":
+		byline = func() { ui.Text(st.HostName).Style(s.TextColor(theme.C("ink"))) }
+	case st.Tagline != "":
+		byline = func() { ui.Text(st.Tagline).Style(s.TextColor(theme.C("ink"))) }
 	}
 	cover := func(size float32) {
 		if d.Header.Motion != "" {
-			kit.MotionCover(c, r.env.Motion, r.env.Art, s.Art.Large, d.Header.Motion, size, kit.MotionOpts{VideoSize: identityWide})
+			kit.MotionCover(r.env.Motion, r.env.Art, st.Art.Large, d.Header.Motion, size, kit.MotionOpts{VideoSize: identityWide})
 			return
 		}
-		kit.Artwork(c.Key("cover"), r.env.Art, s.Art.Large, size, kit.ArtOpts{Edge: true})
+		kit.Artwork(r.env.Art, st.Art.Large, size, kit.ArtOpts{Edge: true})
 	}
 	lines := func() {
-		display := tk.Type["display"]
-		ui.Text(c, s.Name).FontSize(display.Size).FixedLineHeight(display.LineHeight).FontWeight(int(display.Weight)).LetterSpacing(display.Tracking).
-			TextColor(theme.C("ink")).MaxLines(3).Role(ui.RoleHeading).Level(1)
+		theme.Text(st.Name, "display").Style(s.TextColor(theme.C("ink")), s.MaxLines(3)).Role(ui.RoleHeading).Level(1)
 		if byline != nil {
-			ui.Row(c.Key("byline")).Margin(8, 0, 0, 0).MinWidth(0).TextColor(theme.C("ink")).FontSize(tk.Type["heading"].Size).
-				FontWeight(500).Children(byline)
+			ui.Row().Key("byline").Style(s.Margin(8, 0, 0, 0), s.MinWidth(0), s.TextColor(theme.C("ink")), s.FontSize(tk.Type["heading"].Size), s.FontWeight(s.Weight(500))).Children(byline)
 		}
-		theme.Text(c, stationLine(s), "meta").TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0)
-		if s.Notes != "" {
-			theme.Text(c, s.Notes, "sub").TextColor(theme.C("ink-muted")).MaxLines(5).Margin(12, 0, 0, 0)
+		theme.Text(stationLine(st), "meta").Style(s.TextColor(theme.C("ink-muted")), s.Margin(4, 0, 0, 0))
+		if st.Notes != "" {
+			theme.Text(st.Notes, "sub").Style(s.TextColor(theme.C("ink-muted")), s.MaxLines(5), s.Margin(12, 0, 0, 0))
 		}
-		ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Margin(20, 0, 0, 0).Children(func() {
+		ui.Row().Key("actions").Style(s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Margin(20, 0, 0, 0)).Children(func() {
 			// Playing takes the listed songs; the page then lists the ones
 			// after them.
-			if play, _ := kit.PlayButtons(c, kit.PlayButtonsOpts{Label: s.Name, Disabled: !s.Playable}); play {
-				r.playStation(s.ID, func(started bool) {
+			kit.PlayButtons(kit.PlayButtonsOpts{Label: st.Name, Disabled: !st.Playable, OnPlay: func() {
+				r.playStation(st.ID, func(started bool) {
 					if started {
-						r.env.Queries.Invalidate(kit.StationKey(s.ID))
+						r.env.Queries.Invalidate(kit.StationKey(st.ID))
 					}
 				})
-			}
-			pg.menus.Trigger(c, head, kit.ActionTarget{Item: kit.StationItem(s), Name: s.Name}, kit.TriggerOpts{Header: true})
+			}})
+			pg.menus.Trigger(head, kit.ActionTarget{Item: kit.StationItem(st), Name: st.Name}, kit.TriggerOpts{Header: true})
 		})
 	}
-	if column > 0 {
-		cover(column)
-		ui.Column(c.Key("lines")).Margin(20, 0, 0, 0).Children(lines)
+	if side {
+		// The cover has two size classes: it is made anew as the width crosses
+		// from one to the other.
+		ui.DynamicOn(pg.identityW, cover)
+		ui.Column().Key("lines").Style(s.Margin(20, 0, 0, 0)).Children(lines)
 		return
 	}
-	ui.Row(c.Key("row")).FillWidth().Gap(20).AlignItems(ui.End).Children(func() {
+	ui.Row().Key("row").Style(s.Width(s.Fill), s.Gap(20), s.Align(s.End)).Children(func() {
 		cover(112)
-		ui.Column(c.Key("lines")).Grow(1).Basis(0).MinWidth(0).Children(lines)
+		ui.Column().Key("lines").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(lines)
 	})
 }
 
 // unplayable is the dashed note of a station Sona cannot play, which says why
 // where the play control would be.
-func (r *radio) unplayable(c *ui.Context, s services.Station) {
+func (r *radio) unplayable(st services.Station) {
 	tk := theme.Current()
-	ui.Row(c.Key("note")).MaxWidth(textMax).Margin(0, 0, 32, 0).Gap(12).AlignItems(ui.Start).Padding(14, 16).
-		Radius(tk.Radius["lg"]).Border(1, theme.C("control-line")).BorderStyle(ui.BorderDashed).Role(ui.RoleGroup).Label(i18n.T("Sona can't play this station")).Children(func() {
-		ui.Icon(c, theme.Icon("circle-slash")).FontSize(16).TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			theme.Text(c, i18n.T("Sona can't play this station"), "label").TextColor(theme.C("ink"))
-			theme.Text(c, kit.StationUnavailableText(s.Unavailable), "sub").TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0)
+	ui.Row().Key("note").Style(s.MaxWidth(textMax), s.Margin(0, 0, 32, 0), s.Gap(12), s.Align(s.Start), s.Padding(14, 16), s.Radius(tk.Radius["lg"]), s.BorderWidth(1), s.BorderColor(theme.C("control-line")), s.BorderStyle(s.Dashed)).Role(ui.RoleGroup).Label(i18n.T("Sona can't play this station")).Children(func() {
+		ui.Icon(theme.Icon("circle-slash")).Style(s.FontSize(16), s.TextColor(theme.C("ink-muted")), s.Margin(2, 0, 0, 0), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			theme.Text(i18n.T("Sona can't play this station"), "label").Style(s.TextColor(theme.C("ink")))
+			theme.Text(kit.StationUnavailableText(st.Unavailable), "sub").Style(s.TextColor(theme.C("ink-muted")), s.Margin(2, 0, 0, 0))
 		})
 	})
 }
 
 // section is a block of the page's lists: a group named by its heading, with
 // a rule across the column above it when it is not the first.
-func (r *radio) section(c *ui.Context, key, title string, ruled bool, body func()) {
-	col := ui.Column(c.Key(key)).Role(ui.RoleGroup).Label(title)
+func (r *radio) section(key, title string, ruled bool, body func()) {
+	col := ui.Column().Key(key).Role(ui.RoleGroup).Label(title)
 	if ruled {
-		col.Margin(40, 0, 0, 0).Padding(20, 0, 0, 0)
+		col.Style(s.Margin(40, 0, 0, 0), s.Padding(20, 0, 0, 0))
 	}
 	col.Children(func() {
 		if ruled {
-			ui.Box(c.Key("rule")).Absolute().Top(0).Left(0).Right(0).Height(1).Background(theme.C("line"))
+			ui.Box().Key("rule").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(1), s.Background(theme.C("line")))
 		}
-		theme.Text(c, title, "heading").TextColor(theme.C("ink")).Margin(0, 0, 12, 0).Role(ui.RoleHeading).Level(2)
+		theme.Text(title, "heading").Style(s.TextColor(theme.C("ink")), s.Margin(0, 0, 12, 0)).Role(ui.RoleHeading).Level(2)
 		body()
 	})
 }
@@ -288,147 +322,166 @@ func (r *radio) section(c *ui.Context, key, title string, ruled bool, body func(
 // broadcaster is a local broadcaster's "On air": it has no schedule, so the
 // page (reached by a link; the station's tile plays it instead) says what it
 // has on air while it plays, and what is known of it.
-func (r *radio) broadcaster(c *ui.Context, s services.Station, ruled bool) {
-	st := r.env.Play.State()
-	tuned := st.Current != nil && st.Current.ID == s.ID
-	r.section(c, "on-air", i18n.T("On Air"), ruled, func() {
-		switch {
-		case tuned && st.OnAir != nil:
-			theme.Text(c, kit.OnAirLine(*st.OnAir), "ui").TextColor(theme.C("ink"))
-		case tuned:
-			theme.Text(c, i18n.T("This station isn't naming what it is playing."), "sub").TextColor(theme.C("ink-muted"))
-		default:
-			theme.Text(c, i18n.T("Play the station to see what is on air."), "sub").TextColor(theme.C("ink-muted"))
-		}
-		if tuned && st.Broadcaster != nil {
-			info := st.Broadcaster
-			if meta := i18n.Meta(info.Genre, info.Location); meta != "" {
-				theme.Text(c, meta, "sub").TextColor(theme.C("ink-muted")).Margin(4, 0, 0, 0)
+func (r *radio) broadcaster(st services.Station, ruled bool) {
+	r.section("on-air", i18n.T("On Air"), ruled, func() {
+		// A few texts: made anew as the playback changes.
+		ui.Dynamic(func() {
+			pb := r.env.Play.State()
+			tuned := pb.Current != nil && pb.Current.ID == st.ID
+			switch {
+			case tuned && pb.OnAir != nil:
+				theme.Text(kit.OnAirLine(*pb.OnAir), "ui").Style(s.TextColor(theme.C("ink")))
+			case tuned:
+				theme.Text(i18n.T("This station isn't naming what it is playing."), "sub").Style(s.TextColor(theme.C("ink-muted")))
+			default:
+				theme.Text(i18n.T("Play the station to see what is on air."), "sub").Style(s.TextColor(theme.C("ink-muted")))
 			}
-			if info.Description != "" {
-				theme.Text(c, info.Description, "sub").TextColor(theme.C("ink-muted")).Margin(8, 0, 0, 0)
+			if tuned && pb.Broadcaster != nil {
+				info := pb.Broadcaster
+				if meta := i18n.Meta(info.Genre, info.Location); meta != "" {
+					theme.Text(meta, "sub").Style(s.TextColor(theme.C("ink-muted")), s.Margin(4, 0, 0, 0))
+				}
+				if info.Description != "" {
+					theme.Text(info.Description, "sub").Style(s.TextColor(theme.C("ink-muted")), s.Margin(8, 0, 0, 0))
+				}
 			}
-		}
+		})
 	})
 }
 
 // upcoming is the songs a track station plays first, in order: the batch Go
 // holds for it, so pressing Play starts with exactly these.
-func (r *radio) upcoming(c *ui.Context, songs []services.Song, ruled bool) {
+func (r *radio) upcoming(songs []services.Song, ruled bool) {
 	tk := theme.Current()
 	title := i18n.T("Plays First")
-	r.section(c, "upcoming", title, ruled, func() {
-		ui.Column(c.Key("songs")).Role(ui.RoleList).Label(title).Children(func() {
+	r.section("upcoming", title, ruled, func() {
+		ui.Column().Key("songs").Role(ui.RoleList).Label(title).Children(func() {
 			for i, song := range songs {
-				ui.Row(c.Key(i)).Height(tk.Metric["track-row"]).PaddingX(8).Gap(16).AlignItems(ui.Center).Radius(tk.Radius["md"]).
+				ui.Row().Key(i).Style(s.Height(tk.Metric["track-row"]), s.Padding(0, 8, 0, 8), s.Gap(16), s.Align(s.Center), s.Radius(tk.Radius["md"])).
 					Role(ui.RoleListItem).Children(func() {
-					kit.Artwork(c.Key("art"), r.env.Art, song.Art.Small, tk.Metric["track-art"], kit.ArtOpts{})
-					ui.Column(c.Key("names")).Grow(1).Basis(0).MinWidth(0).Children(func() {
+					kit.Artwork(r.env.Art, song.Art.Small, tk.Metric["track-art"], kit.ArtOpts{})
+					ui.Column().Key("names").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 						ink, muted := theme.C("ink"), theme.C("ink-muted")
 						if song.AlbumID != "" {
-							r.songLink(c, song.Name, "/album/"+url.PathEscape(song.AlbumID)+"?song="+url.QueryEscape(song.ID), "ui", ink)
+							r.songLink(song.Name, "/album/"+url.PathEscape(song.AlbumID)+"?song="+url.QueryEscape(song.ID), "ui", ink)
 						} else {
-							theme.Text(c, song.Name, "ui").TextColor(ink).SingleLine()
+							theme.Text(song.Name, "ui").Style(s.TextColor(ink), s.SingleLine(true))
 						}
 						// AlignSelf on what ArtistLinks returns: with several artists it is a
 						// button, which stretched across the column would centre its text.
-						kit.ArtistLinks(c, r.env.SongArtists.OfSong(song), song.Artist, muted, kit.ArtistLinksOpts{
+						kit.ArtistLinks(func() []services.Artist { return r.env.SongArtists.OfSong(song) }, song.Artist, muted, kit.ArtistLinksOpts{
 							Open:  r.env.ArtistOpener(),
-							Style: func(e ui.Element) { theme.StyleText(e, "sub").SingleLine() },
-						}).AlignSelf(ui.Start)
+							Style: func(e ui.Element) { theme.StyleText(e, "sub").Style(s.SingleLine(true)) },
+						}).Style(s.AlignSelf(s.Start))
 					})
-					ui.Row(c.Key("album")).Grow(0.8).Basis(0).MinWidth(0).Children(func() {
+					ui.Row().Key("album").Style(s.Grow(0.8), s.Basis(0), s.MinWidth(0)).Children(func() {
 						if song.AlbumID != "" {
-							r.songLink(c, song.Album, "/album/"+url.PathEscape(song.AlbumID), "sub", theme.C("ink-muted"))
+							r.songLink(song.Album, "/album/"+url.PathEscape(song.AlbumID), "sub", theme.C("ink-muted"))
 						} else {
-							theme.Text(c, song.Album, "sub").TextColor(theme.C("ink-muted")).SingleLine().TextAlign(ui.Start)
+							theme.Text(song.Album, "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true), s.TextAlign(s.Start))
 						}
 					})
-					theme.Text(c, i18n.FormatDuration(time.Duration(song.DurationMs)*time.Millisecond), "meta").TextColor(theme.C("ink-muted")).Shrink(0)
+					theme.Text(i18n.FormatDuration(time.Duration(song.DurationMs)*time.Millisecond), "meta").Style(s.TextColor(theme.C("ink-muted")), s.NoShrink(true))
 				})
 			}
 		})
 	})
 }
 
+// slotItem is one programme of the timeline at the moment now.
+type slotItem struct {
+	p           programme
+	now         int64
+	counts      bool
+	first, last bool
+}
+
 // schedule is the live schedule as a vertical timeline: each programme that
 // has not ended is a box on a rail, its start time beside it; the one on air
 // has the rail inked up to how far through it is, with a marker there (amber
-// only while Sona is playing this station). It reports whether it showed
-// anything.
-func (r *radio) schedule(c *ui.Context, s services.Station, events []services.StationEvent, ruled bool) bool {
+// only while Sona is playing this station).
+func (r *radio) schedule(st services.Station, events []services.StationEvent, ruled bool) {
 	pg := &r.stationPg
-	now := pg.clock.read(c, r.now)
-	st := r.env.Play.State()
-	playing := st.State == "playing" || st.State == "loading"
-	tuned := st.Current != nil && st.Current.ID == s.ID && playing
-	var rows []programme
-	for _, p := range programmes(events) {
-		if p.endMs > now {
-			rows = append(rows, p)
-		}
-	}
-	if len(rows) == 0 {
-		return false
-	}
-	// Nothing to count down to when the station's own hours run to the end of
-	// its schedule.
-	_, counts := onAirSpan(s.Name, events, now)
-	title := i18n.T("Schedule")
-	r.section(c, "schedule", title, ruled, func() {
-		ui.Column(c.Key("slots")).Role(ui.RoleList).Label(title).Children(func() {
-			for i, p := range rows {
-				r.slot(c, s, p, now, tuned, counts, i == 0, i == len(rows)-1)
+	now := pg.clock
+	pb := r.env.Play
+	tuned := ui.NewMemo(func() bool {
+		s := pb.State()
+		playing := s.State == "playing" || s.State == "loading"
+		return s.Current != nil && s.Current.ID == st.ID && playing
+	})
+	all := programmes(events)
+	rows := ui.NewMemoFunc(func() []slotItem {
+		n := now.Get()
+		var live []programme
+		for _, p := range all {
+			if p.endMs > n {
+				live = append(live, p)
 			}
+		}
+		// Nothing to count down to when the station's own hours run to the end
+		// of its schedule.
+		_, counts := onAirSpan(st.Name, events, n)
+		out := make([]slotItem, len(live))
+		for i, p := range live {
+			out[i] = slotItem{p: p, now: n, counts: counts, first: i == 0, last: i == len(live)-1}
+		}
+		return out
+	}, nil)
+	title := i18n.T("Schedule")
+	r.section("schedule", title, ruled, func() {
+		ui.Column().Key("slots").Role(ui.RoleList).Label(title).Children(func() {
+			ui.For(rows, func(it slotItem) string {
+				return it.p.event.ID + "@" + time.UnixMilli(it.p.startMs).String()
+			}, func(it slotItem) { r.slot(st, it, tuned) })
 		})
 	})
-	return true
 }
 
 // slot is one programme of the timeline.
-func (r *radio) slot(c *ui.Context, s services.Station, p programme, now int64, tuned, counts, first, last bool) {
+func (r *radio) slot(st services.Station, it slotItem, tuned *ui.Memo[bool]) {
 	tk := theme.Current()
+	p, now := it.p, it.now
 	cur := p.onAir(now)
-	named := !same(p.event.Title, s.Name)
-	row := ui.Row(c.Key(p.event.ID + "@" + time.UnixMilli(p.startMs).String())).FillWidth().AlignItems(ui.Start).Role(ui.RoleListItem)
+	named := !same(p.event.Title, st.Name)
+	row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Role(ui.RoleListItem)
 	row.Children(func() {
-		ui.Column(c.Key("when")).Width(whenW).Shrink(0).Padding(slotPad-1, 0, 0, 0).Children(func() {
-			at := theme.Figures(c, startLabel(p.event, now), "sub").TextColor(theme.C("ink-muted")).SingleLine()
+		ui.Column().Key("when").Style(s.Width(whenW), s.NoShrink(true), s.Padding(slotPad-1, 0, 0, 0)).Children(func() {
+			at := theme.Figures(startLabel(p.event, now), "sub").Style(s.TextColor(theme.C("ink-muted")), s.SingleLine(true))
 			if cur {
-				at.TextColor(theme.C("ink")).FontWeight(600)
-				theme.Text(c, i18n.T("On air"), "meta").TextColor(theme.C("ink-muted")).Margin(2, 0, 0, 0)
+				at.Style(s.TextColor(theme.C("ink")), s.FontWeight(s.Weight(600)))
+				theme.Text(i18n.T("On air"), "meta").Style(s.TextColor(theme.C("ink-muted")), s.Margin(2, 0, 0, 0))
 			}
 		})
-		r.rail(c, p, now, tuned, cur, first, last)
+		r.rail(p, now, tuned, cur, it.first, it.last)
 
-		block := ui.Row(c.Key("block")).Grow(1).Basis(0).MinWidth(0).Margin(0, 0, 8, 0).Padding(slotPad, 14).Gap(14).
-			AlignItems(ui.Start).Radius(tk.Radius["md"])
+		block := ui.Row().Key("block").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Margin(0, 0, 8, 0), s.Padding(slotPad, 14), s.Gap(14), s.Align(s.Start), s.Radius(tk.Radius["md"]))
 		switch {
 		case cur:
-			block.Background(theme.C("active"))
+			block.Style(s.Background(theme.C("active")))
 		case named:
-			block.Background(theme.C("hover"))
+			block.Style(s.Background(theme.C("hover")))
 		default:
-			block.Border(1, theme.C("line"))
+			block.Style(s.BorderWidth(1), s.BorderColor(theme.C("line")))
 		}
 		block.Children(func() {
 			art := p.event.Art.Small
 			if art == "" {
-				art = s.Art.Small
+				art = st.Art.Small
 			}
-			kit.Artwork(c.Key("art"), r.env.Art, art, slotArt, kit.ArtOpts{Edge: true})
-			ui.Column(c.Key("what")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				ink := theme.C("ink")
-				if cur && tuned {
-					ink = theme.C("play-ink")
-				}
-				theme.Text(c, p.event.Title, "label").TextColor(ink)
+			kit.Artwork(r.env.Art, art, slotArt, kit.ArtOpts{Edge: true})
+			ui.Column().Key("what").Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+				theme.Text(p.event.Title, "label").Style(s.TextColor(func() s.Color {
+					if cur && tuned.Get() {
+						return theme.C("play-ink")
+					}
+					return theme.C("ink")
+				}))
 				if p.event.Description != "" {
-					theme.Text(c, p.event.Description, "sub").TextColor(theme.C("ink-muted")).MaxLines(2).MaxWidth(textMax).Margin(2, 0, 0, 0)
+					theme.Text(p.event.Description, "sub").Style(s.TextColor(theme.C("ink-muted")), s.MaxLines(2), s.MaxWidth(textMax), s.Margin(2, 0, 0, 0))
 				}
-				if cur && counts {
+				if cur && it.counts {
 					left := i18n.FormatRunningTime(time.Duration(max(60_000, p.endMs-now)) * time.Millisecond)
-					theme.Figures(c, i18n.T("{left} left", "left", left), "meta").TextColor(theme.C("ink-muted")).Margin(6, 0, 0, 0)
+					theme.Figures(i18n.T("{left} left", "left", left), "meta").Style(s.TextColor(theme.C("ink-muted")), s.Margin(6, 0, 0, 0))
 				}
 			})
 		})
@@ -439,13 +492,9 @@ func (r *radio) slot(c *ui.Context, s services.Station, p programme, now int64, 
 // programme's start; for the one on air the line is inked to the moment now
 // falls at in the programme and a larger dot marks it, and the rail reads as
 // the programme's progress.
-func (r *radio) rail(c *ui.Context, p programme, now int64, tuned, cur, first, last bool) {
-	e := ui.Box(c.Key("rail")).Width(railCol).Shrink(0).AlignSelf(ui.Stretch)
+func (r *radio) rail(p programme, now int64, tuned *ui.Memo[bool], cur, first, last bool) {
+	e := ui.Box().Key("rail").Style(s.Width(railCol), s.NoShrink(true), s.AlignSelf(s.Stretch))
 	line, faint, ground := theme.C("line"), theme.C("control-line"), theme.C("ground")
-	mark := theme.C("ink")
-	if tuned {
-		mark = theme.C("play")
-	}
 	progress := progressOf(p.span, now)
 	if cur {
 		pct := float64(int(progress*100 + 0.5))
@@ -453,6 +502,10 @@ func (r *radio) rail(c *ui.Context, p programme, now int64, tuned, cur, first, l
 			i18n.FormatRunningTime(time.Duration(max(60_000, p.endMs-now))*time.Millisecond)))
 	}
 	e.Draw(func(pt *ui.Painter, rc ui.Rect) {
+		mark := theme.C("ink")
+		if tuned.Peek() {
+			mark = theme.C("play")
+		}
 		x := float32(math.Round(float64(rc.X + rc.W/2)))
 		top := rc.Y + slotPad + 10 // the dot: level with the first line of the title
 		from, to := rc.Y, rc.Y+rc.H
@@ -463,7 +516,7 @@ func (r *radio) rail(c *ui.Context, p programme, now int64, tuned, cur, first, l
 			to = top
 		}
 		pt.Fill(ui.Rect{X: x, Y: from, W: 1, H: to - from}, line, 0)
-		dot := func(y, d float32, col ui.Color) {
+		dot := func(y, d float32, col s.Color) {
 			pt.Fill(ui.Rect{X: x + 0.5 - d/2, Y: y - d/2, W: d, H: d}, col, d/2)
 		}
 		nowY := top
@@ -481,20 +534,23 @@ func (r *radio) rail(c *ui.Context, p programme, now int64, tuned, cur, first, l
 			dot(nowY, 11, mark)
 		}
 	})
+	if cur {
+		ui.Effect(func() {
+			tuned.Get()
+			e.Repaint()
+		})
+	}
 }
 
 // songLink is a one-line link in a row's text, to a page that exists; plain
 // text where it does not.
-func (r *radio) songLink(c *ui.Context, label, path, style string, ink ui.Color) {
+func (r *radio) songLink(label, path, style string, ink s.Color) {
 	t := theme.Current().Type[style]
 	if r.env.Routed(path) {
-		l := ui.Link(c.Key(path), label, path).FontSize(t.Size).FixedLineHeight(t.LineHeight).TextColor(ink).SingleLine()
-		if l.Hovered() {
-			l.Underline()
-		}
+		ui.Link(label, path).Key(path).Style(s.FontSize(t.Size), s.FixedLineHeight(t.LineHeight), s.TextColor(ink), s.SingleLine(true))
 		return
 	}
-	theme.Text(c, label, style).TextColor(ink).SingleLine()
+	theme.Text(label, style).Style(s.TextColor(ink), s.SingleLine(true))
 }
 
 // seedLine is what a track station was made from, as the header's byline:
@@ -502,7 +558,7 @@ func (r *radio) songLink(c *ui.Context, label, path, style string, ink ui.Color)
 // pages. The message's words and their order are the language's; its <0>…</0>
 // marks the muted parts and the name and the artist are put in where it names
 // them.
-func (r *radio) seedLine(c *ui.Context, seed services.StationSeed) {
+func (r *radio) seedLine(seed services.StationSeed) {
 	const nameMark, byMark = "\ue000", "\ue001"
 	var msg string
 	switch {
@@ -529,30 +585,31 @@ func (r *radio) seedLine(c *ui.Context, seed services.StationSeed) {
 	}
 	// Several artists are a button that opens a menu of them, which text
 	// cannot hold: the line is then a row of its parts, wrapping between them.
-	line := func(children func()) ui.Element { return ui.RichText(c).Children(children) }
+	line := func(children func()) ui.Element { return ui.RichText(children) }
 	if open := r.env.ArtistOpener(); open != nil && len(artists) > 1 {
-		line = func(children func()) ui.Element { return ui.Row(c).Wrap().AlignItems(ui.Center).Children(children) }
+		line = func(children func()) ui.Element {
+			return ui.Row().Style(s.Wrap(true), s.Align(s.Center)).Children(children)
+		}
 	}
 	line(func() {
-		for i, part := range seedParts(msg) {
-			key := c.Key(i)
+		for _, part := range seedParts(msg) {
 			switch part.mark {
 			case nameMark:
-				r.link(key, seed.Name, page+url.PathEscape(seed.ID), ink)
+				r.link(seed.Name, page+url.PathEscape(seed.ID), ink)
 			case byMark:
 				if len(artists) > 1 && r.env.ArtistOpener() != nil {
-					kit.ArtistLinks(key, artists, seed.Subtitle, ink, kit.ArtistLinksOpts{Open: r.env.ArtistOpener()})
+					kit.ArtistLinks(artists, seed.Subtitle, ink, kit.ArtistLinksOpts{Open: r.env.ArtistOpener()})
 				} else if seed.ArtistID != "" {
-					r.link(key, seed.Subtitle, "/artist/"+url.PathEscape(seed.ArtistID), ink)
+					r.link(seed.Subtitle, "/artist/"+url.PathEscape(seed.ArtistID), ink)
 				} else {
-					ui.Text(key, seed.Subtitle).TextColor(ink)
+					ui.Text(seed.Subtitle).Style(s.TextColor(ink))
 				}
 			default:
 				colour := ink
 				if part.muted {
 					colour = muted
 				}
-				ui.Text(key, part.text).TextColor(colour)
+				ui.Text(part.text).Style(s.TextColor(colour))
 			}
 		}
 	})

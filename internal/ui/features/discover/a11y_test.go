@@ -93,7 +93,7 @@ func frontRig(t *testing.T) *rig {
 	r.registerItemActions()
 	newPageWith(api, r.h.Clock.Now(), heroSection(cards))
 	r.tt.Until("the front page", r.tt.Shows("Featured", "Play List 1"))
-	r.d.front.paused = true // the rotation does not change the page under the test
+	r.d.front.paused.Set(true) // the rotation does not change the page under the test
 	r.tt.Drain()
 	r.tt.Drain()
 	return r
@@ -163,8 +163,8 @@ func TestA11yFrontKeepsThePlayAndMoreButtonsBesideTheLeadAndEveryTile(t *testing
 	r.click("Show in lead: List 3")
 	tr = access.Read(t, r.tt.Tester)
 	list, _ = tr.Find(ui.RoleList, "Featured")
-	if _, ok := tr.Find(ui.RoleLink, "List 3"); !ok || r.d.front.at != 2 {
-		t.Errorf("the lead did not become List 3: %d", r.d.front.at)
+	if _, ok := tr.Find(ui.RoleLink, "List 3"); !ok || r.d.front.at.Peek() != 2 {
+		t.Errorf("the lead did not become List 3: %d", r.d.front.at.Peek())
 	}
 	check(2)
 }
@@ -185,8 +185,8 @@ func TestA11yFrontShowInLeadFromTheKeyboardFocusesTheLead(t *testing.T) {
 	r.tt.Key(0, ui.KeyEnter)
 	r.tt.Drain()
 	r.tt.Drain()
-	if r.d.front.at != 1 || !r.tt.Focused("List 2") {
-		t.Errorf("lead %d; the focus is not on the lead's card", r.d.front.at)
+	if r.d.front.at.Peek() != 1 || !r.tt.Focused("List 2") {
+		t.Errorf("lead %d; the focus is not on the lead's card", r.d.front.at.Peek())
 	}
 }
 
@@ -203,7 +203,7 @@ func TestA11yFrontTabWalkGoesLeadThenThePagerThenTheQueueThenOnToTheContents(t *
 
 func TestA11yFrontRotationAndPagerAreNamedByTheirStateAndSayWhatTheUserDid(t *testing.T) {
 	r := frontRig(t)
-	r.d.front.paused = false
+	r.d.front.paused.Set(false)
 	r.tt.Drain()
 	tr := access.Read(t, r.tt.Tester)
 	if _, ok := tr.Find(ui.RoleButton, "Pause featured rotation"); !ok {

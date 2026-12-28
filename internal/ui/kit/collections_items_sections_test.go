@@ -27,8 +27,8 @@ func wideCards(n int) []services.Item {
 func sectionsApp(t *testing.T, width int, sections []services.Section, o EditorialOpts) (*itemsApp, *ui.Tester, *EditorialState) {
 	t.Helper()
 	st := &EditorialState{}
-	a, tt := newItemsApp(t, width, 1400, nil, func(c *ui.Context, ctx ItemsCtx) {
-		EditorialSections(c, st, sections, ctx, o)
+	a, tt := newItemsApp(t, width, 1400, nil, func(ctx ItemsCtx) {
+		EditorialSections(st, sections, ctx, o)
 	})
 	a.load(t, tt, 0)
 	return a, tt, st
@@ -80,12 +80,12 @@ func TestEditorialSectionsHeroesAreCroppedWideRowsOfMin420AndBricksOfMin240(t *t
 	if n := countText(tt, "1 of 2"); n != 2 {
 		t.Errorf("%d paged rows, want both: %q", n, tt.Texts())
 	}
-	// Each card is named twice (its label and its title). Item 3 is only in
+	// Each card is named once (its label is its title). Item 3 is only in
 	// the bricks' first page; Item 4 in neither's.
-	if n3, n4 := countText(tt, "Item 3"), countText(tt, "Item 4"); n3 != 2 || n4 != 0 {
+	if n3, n4 := countText(tt, "Item 3"), countText(tt, "Item 4"); n3 != 1 || n4 != 0 {
 		t.Errorf("Item 3 named %d times (want the bricks' card), Item 4 %d (want none): %q", n3, n4, tt.Texts())
 	}
-	if n2 := countText(tt, "Item 2"); n2 != 4 {
+	if n2 := countText(tt, "Item 2"); n2 != 2 {
 		t.Errorf("Item 2 named %d times, want a hero's and a brick's card: %q", n2, tt.Texts())
 	}
 	h1, _ := tt.Find("Previous in Heroes")

@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -67,25 +68,26 @@ func newPageRig(t *testing.T, start string, w, h int, before func(l *library), o
 	}
 	seedAuth(hn)
 	mod.Init()
-	r.tt = hn.Tester(t, func(c *ui.Context) {
-		c.DisableAnimations()       // a frozen clock never finishes a transition: each input would cost 20 frames
-		hn.Env.Video.ReturnFocus(c) // the video feature's layer does this every frame
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
+		c.DisableAnimations() // a frozen clock never finishes a transition: each input would cost 20 frames
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				for _, route := range mod.Routes {
 					if rt.Match(route.Pattern) {
-						route.Build(c, rt)
+						route.Build(rt)
 						return
 					}
 				}
 			})
 			// What the shell mounts around the pages, and the library's part
 			// of the notification centre as an open panel builds it.
-			kit.OverlayLayer(c)
-			if a := mod.Slots.Activity; a.Status(c).Shown {
-				a.Build(c)
-			}
-			mod.Slots.Activity.Foot(c)
+			kit.OverlayLayer()
+			mod.Slots.SidebarSection()
+			act := mod.Slots.Activity
+			status := ui.NewMemo(func() bool { return act.Status().Shown })
+			ui.Show(status.Get, act.Build)
+			act.Foot()
 		})
 	}, w, h)
 	return r
@@ -142,4 +144,22 @@ func seedAuth(h *uitest.Harness) {
 	for end := time.Now().Add(hangGuard); real.Status().State == "restoring" && time.Now().Before(end); time.Sleep(time.Millisecond) {
 	}
 	store.Set(h.Env.Queries, store.KeyAuth, real.Status())
+}
+
+// clickWith clicks the element named label with mods held.
+func clickWith(tt *uitest.Session, mods ui.Modifiers, label string) error {
+	tt.HoldModifiers(mods)
+	defer tt.HoldModifiers(0)
+	return tt.Click(label)
+}
+
+// clickAtWith clicks at p with mods held, as the nth click in a row.
+func clickAtWith(tt *uitest.Session, mods ui.Modifiers, p ui.Point, nth int) {
+	tt.HoldModifiers(mods)
+	defer tt.HoldModifiers(0)
+	if nth > 1 {
+		tt.ClickCount(p, nth)
+		return
+	}
+	tt.ClickAt(p)
 }

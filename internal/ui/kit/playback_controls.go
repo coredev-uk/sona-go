@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
@@ -33,27 +34,33 @@ func VolumeIcon(v float64) (icon, name string) {
 	return "volume-2", i18n.T("Mute")
 }
 
-// LiveMarker is a live station's dot (lit while it plays) and "Live", in
-// place of the seek bar's times.
-func LiveMarker(c *ui.Context, playing bool) ui.Element {
-	return ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		dot := theme.C("ink-faint")
-		if playing {
-			dot = theme.C("play")
-		}
-		ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(dot).Shrink(0)
-		theme.Text(c.Key("word"), i18n.T("Live"), "meta").FontWeight(500).TextColor(theme.C("ink")).SingleLine().MinWidth(0).Shrink(1)
+// LiveMarker is a live station's dot (lit while it plays: playing is a bool,
+// or a function, signal or memo giving one) and "Live", in place of the seek
+// bar's times.
+func LiveMarker(playing any) ui.Element {
+	on := getter[bool](playing)
+	return ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Box().Key("dot").Style(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true), s.Background(theme.Within(func() s.Color {
+			if on() {
+				return theme.C("play")
+			}
+			return theme.C("ink-faint")
+		})))
+		theme.Text(i18n.T("Live"), "meta").Key("word").Style(s.FontWeight(500), s.TextColor(theme.C("ink")), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 	})
 }
 
-// PopupFor draws the menu a playing item's row opened, once a frame, and
-// closes it when the item is gone (hasItem false). A nil m does nothing.
-func (m *ActionMenus) PopupFor(c *ui.Context, hasItem bool) {
-	switch {
-	case m == nil:
-	case !hasItem:
-		m.Close()
-	default:
-		m.Popup(c)
+// PopupFor makes the menu a playing item's row opened, once, and closes it
+// whenever the item is gone (hasItem, a function, reads false). A nil m does
+// nothing.
+func (m *ActionMenus) PopupFor(hasItem func() bool) {
+	if m == nil {
+		return
 	}
+	ui.Watch(hasItem, func(has, _ bool) {
+		if !has {
+			m.Close()
+		}
+	})
+	m.Popup()
 }

@@ -3,8 +3,6 @@ package search
 import (
 	"net/url"
 	"strings"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Search scopes: where a search looks.
@@ -35,11 +33,6 @@ func searchParams(loc string) (q, scope string) {
 	}
 	v, _ := url.ParseQuery(query)
 	return cleanTerm(v.Get("q")), cleanScope(v.Get("scope"))
-}
-
-// routeParams is searchParams over a route (the page's own query).
-func routeParams(r *ui.Route) (q, scope string) {
-	return cleanTerm(r.Query("q")), cleanScope(r.Query("scope"))
 }
 
 // searchLocation is the URL of a search: the scope is written only for the

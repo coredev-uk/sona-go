@@ -5,6 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
@@ -12,7 +14,16 @@ import (
 
 // bundleState is the bug-report bundle's call in flight (Copy diagnostics
 // reads "Collecting…" while it runs).
-type bundleState struct{ pending bool }
+type bundleState struct{ pending *ui.Signal[bool] }
+
+// bundleStateOf is the bundle's state, its signal made on first use.
+func (s *settings) bundleStateOf() *bundleState {
+	st := stateOf[bundleState](s, "diag:bundle")
+	if st.pending == nil {
+		st.pending = ui.NewSignal(false)
+	}
+	return st
+}
 
 // copyBundle collects the redacted bug-report bundle and puts it on the
 // clipboard (Diagnostics.tsx's bundle mutation): the native motion report
@@ -20,11 +31,11 @@ type bundleState struct{ pending bool }
 // settings, crash output and recent log lines, scrubs secrets and saves a
 // copy. The success toast has a Show action opening the log folder.
 func (s *settings) copyBundle() {
-	st := stateOf[bundleState](s, "diag:bundle")
-	if st.pending {
+	st := s.bundleStateOf()
+	if st.pending.Peek() {
 		return
 	}
-	st.pending = true
+	st.pending.Set(true)
 	seam := s.diagSeams()
 	// The policy answers on the main thread only.
 	report, hasMotion := seam.nativeMotion(s)
@@ -35,7 +46,7 @@ func (s *settings) copyBundle() {
 		}
 		b, err := api.DiagnosticsBundle(context.Background())
 		s.env.Post(func() {
-			st.pending = false
+			st.pending.Set(false)
 			if err == nil && !s.env.Copy(b.Text) {
 				err = errors.New("clipboard unavailable")
 			}

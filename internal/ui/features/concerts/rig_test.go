@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
@@ -283,16 +284,17 @@ func newRigOver(t *testing.T, hn *uitest.Harness, amp *fakeApple, at string, w, 
 	}
 	r.s.today = func() time.Time { return today }
 	r.s.init()
-	r.tt = hn.Tester(t, func(c *ui.Context) {
+	r.tt = hn.Tester(t, func() {
+		c := ui.Current()
 		c.DisableAnimations() // a frozen test clock would redraw 20 frames per input
-		ui.Column(c).Fill().Children(func() {
-			r.router.View(c, func(rt *ui.Route) {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			r.router.View(func(rt *ui.Route) {
 				if rt.Match(concertsPath) {
-					r.s.concertsPage(c, rt)
+					r.s.concertsPage(rt)
 				}
 			})
 		})
-		kit.Toaster(c)
+		kit.Toaster()
 	}, w, h)
 	return r
 }
@@ -310,7 +312,7 @@ func (r *rig) clickField(label string) {
 	if !ok {
 		r.t.Fatalf("no %q; texts %q", label, r.tt.Texts())
 	}
-	r.tt.ClickAt(b.X+b.W+40, b.Y+b.H/2)
+	r.tt.ClickAt(ui.Point{X: b.X + b.W + 40, Y: b.Y + b.H/2})
 }
 
 // bulk is n concerts, one a day from 1 January 2027.

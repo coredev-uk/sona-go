@@ -14,7 +14,7 @@ tasks:
         silent: true
       - echo "built {{.OUTPUT}} ({{.VERSION}})"
     vars:
-      BUILD_FLAGS: '-tags mygo_noinspector,sqlite_fts5 -trimpath -buildvcs=false'
+      BUILD_FLAGS: '-tags mygo_noinspector,mygo_nowebview,sqlite_fts5 -trimpath -buildvcs=false'
       DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
       OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
     env:

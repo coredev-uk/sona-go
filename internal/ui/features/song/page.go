@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/coredev-uk/sona-go/internal/services"
 	"github.com/coredev-uk/sona-go/internal/ui/i18n"
+	"github.com/coredev-uk/sona-go/internal/ui/keepfocus"
 	"github.com/coredev-uk/sona-go/internal/ui/kit"
 	"github.com/coredev-uk/sona-go/internal/ui/store"
 	"github.com/coredev-uk/sona-go/internal/ui/theme"
@@ -50,75 +52,89 @@ const (
 	sidebarGuess = 233
 )
 
-// pageState is the view state of the page being shown; it starts over when
-// another song opens (the frame, the page's measured size, stays).
+// pageState is the view state of the page being shown; another song is
+// another page.
 type pageState struct {
 	kit.PageFrame
 	id string
 	// full shows the whole lyrics instead of Apple's excerpt.
-	full bool
+	full *ui.Signal[bool]
 	// failed is the full lyrics' last answer being an error: opening them
-	// again asks again.
+	// again asks again. Read in handlers.
 	failed bool
 	// retrying is Try again's ask in flight: the failure stays up, saying so.
 	// Opening the lyrics again asks too, but shows them loading.
-	retrying bool
+	retrying *ui.Signal[bool]
 
 	// opens is where each credited name opened when it was last looked up
 	// (an artist's page or the search for the name), kept while the song
 	// shows so a name is asked about once. asking is the lookups in flight,
-	// by name, and when each began. want is the name clicked last: only its
-	// answer opens a page.
+	// by name, and when each began; ver wakes whoever shows them. want is the
+	// name clicked last: only its answer opens a page.
 	opens  map[string]string
 	asking map[string]time.Time
 	want   string
+	ver    store.Version
 
 	videos, albums kit.CoverShelfState
+	// shape is the composition at the page's width.
+	shape *ui.Memo[shape]
+	// win is the window the page is in; laid says the scroll container has
+	// been made, so its size can be read.
+	win  *ui.Context
+	laid *ui.Signal[bool]
 }
 
 // songPage is SongPage: the header, the lyrics and credits, the music videos
 // and more by the artist, in one scroll container.
-func (s *song) songPage(c *ui.Context, r *ui.Route) {
+func (s *song) songPage(r *ui.Route) {
 	id := r.Param("id")
-	pg := &s.page
-	if pg.id != id {
-		*pg = pageState{id: id, PageFrame: pg.PageFrame}
-	}
-	q := store.Use(s.env.Queries, keySongPage(id), func(ctx context.Context) (services.CatalogSong, error) {
+	pg := &pageState{id: id, full: ui.NewSignal(false), retrying: ui.NewSignal(false), win: ui.Current(), laid: ui.NewSignal(false)}
+	s.page = pg
+	pg.Pos = s.scrolls.At(s.env.Nav.Location(), ui.NewScrollState)
+	scrollbar := theme.Current().Metric["scrollbar"]
+	pg.shape = ui.NewMemo(func() shape { return shapeOf(pg.width(), scrollbar) })
+	q := store.Query(s.env.Queries, keySongPage(id), func(ctx context.Context) (services.CatalogSong, error) {
 		return s.catalog.SongPage(ctx, id)
 	}, store.Options{Stale: store.Forever})
 
-	pg.Scroll(c, id, func(*kit.Pane, float32) {
-		switch {
-		case q.HasData:
-			s.content(c, q.Data)
-		case q.Err != nil:
-			s.failed(c, id, q)
-		default:
-			s.skeleton(c)
-		}
+	pg.Scroll(func() string { return id }, func(*kit.Pane, func() float32) {
+		ui.Dynamic(func() {
+			res, sh := q.Get(), pg.shape.Get()
+			switch {
+			case res.HasData:
+				s.content(res.Data, sh)
+			case res.Err != nil:
+				s.failed(id, res)
+			default:
+				s.skeleton(sh)
+			}
+		})
 	})
+	pg.win.Post(func() { pg.laid.Set(true) })
+	if s.menus != nil {
+		s.menus.Popup()
+	}
 }
 
 // failed is DetailError: the song could not be loaded.
-func (s *song) failed(c *ui.Context, id string, q store.Result[services.CatalogSong]) {
+func (s *song) failed(id string, q store.Result[services.CatalogSong]) {
 	back := kit.BackAction(i18n.T("Go to Songs"), "/library/songs", s.env.Routed("/library/songs"), func(path string) { s.env.Nav.Push(path) })
-	kit.DetailQueryError(c, kit.NounSong, s.env.Queries, q, back, s.signIn(), keySongPage(id))
+	kit.DetailQueryError(kit.NounSong, s.env.Queries, func() store.Result[services.CatalogSong] { return q }, back, s.signIn(), keySongPage(id))
 }
 
 // content is a loaded song page.
-func (s *song) content(c *ui.Context, page services.CatalogSong) {
-	pg := &s.page
+func (s *song) content(page services.CatalogSong, sh shape) {
+	pg := s.page
 	sg := page.Song
-	sh := s.shape(c)
 
 	wash := kit.BackdropOpts{Src: page.Header.Backdrop, Tone: kit.ToneGround}
 	if len(page.Header.Colors) > 0 {
 		wash.Color = page.Header.Colors[0]
 	}
-	s.frame(c, sh, wash, func(size float32) {
-		kit.Artwork(c, s.env.Art, sg.Art.Large, size, kit.ArtOpts{Edge: true})
-	}, func(head ui.Element) { s.lead(c, head, page, sh) }, func() { s.body(c, page, sh) })
+	s.frame(sh, wash, func(size float32) {
+		kit.Artwork(s.env.Art, sg.Art.Large, size, kit.ArtOpts{Edge: true})
+	}, func(head ui.Element) { s.lead(head, page, sh) }, func() { s.body(page, sh) })
 
 	ictx := s.env.ItemsCtx(s.menus)
 	if len(page.Videos) > 0 && s.env.Routed("/music-video/x") {
@@ -129,7 +145,7 @@ func (s *song) content(c *ui.Context, page services.CatalogSong) {
 				Subtitle: i18n.YearOf(v.ReleaseDate), Art: v.Art, Explicit: v.Explicit, MusicVideo: &v,
 			}
 		}
-		kit.ItemShelf(c, &pg.videos, i18n.T("Music Videos"), items, ictx, kit.ItemShelfOpts{})
+		kit.ItemShelf(&pg.videos, i18n.T("Music Videos"), items, ictx, kit.ItemShelfOpts{})
 	}
 	if len(page.MoreByArtist) > 0 && s.env.Routed("/album/x") {
 		items := make([]services.Item, len(page.MoreByArtist))
@@ -143,10 +159,7 @@ func (s *song) content(c *ui.Context, page services.CatalogSong) {
 			o.More = more
 		}
 		artist := sg.Artist
-		kit.ItemShelf(c, &pg.albums, i18n.T("More by {artistName}", "artistName", artist), items, ictx, o)
-	}
-	if s.menus != nil {
-		s.menus.Popup(c)
+		kit.ItemShelf(&pg.albums, i18n.T("More by {artistName}", "artistName", artist), items, ictx, o)
 	}
 }
 
@@ -165,17 +178,14 @@ type shape struct {
 }
 
 // width is the page's width: the scroll container's as last laid out, and
-// before the first layout the window's less the sidebar.
-func (s *song) width(c *ui.Context) float32 {
-	if w := s.page.Width; w > 0 {
-		return w
+// before the first layout the window's less the sidebar. Followed.
+func (pg *pageState) width() float32 {
+	if pg.laid.Get() {
+		if w := pg.Width(); w > 0 {
+			return w
+		}
 	}
-	ww, _ := c.Size()
-	return ww - sidebarGuess
-}
-
-func (s *song) shape(c *ui.Context) shape {
-	return shapeOf(s.width(c), theme.Current().Metric["scrollbar"])
+	return pg.win.Size().Get().Width - sidebarGuess
 }
 
 // shapeOf is the composition at a page width, the scroll bar's room being
@@ -219,35 +229,35 @@ func bodyFor(room float32) (cols int, widest float32) {
 // column, with the body beside it; narrower they are a full-width band over
 // the same wash with the body under it. The loading skeleton is built by it
 // too, so nothing moves when the song arrives.
-func (s *song) frame(c *ui.Context, sh shape, wash kit.BackdropOpts, cover func(size float32), lead func(head ui.Element), body func()) {
+func (s *song) frame(sh shape, wash kit.BackdropOpts, cover func(size float32), lead func(head ui.Element), body func()) {
 	if sh.wide {
-		ui.Row(c.Key("liner")).FillWidth().AlignItems(ui.Start).Children(func() {
-			kit.Backdrop(c.Key("spine"), s.env.Art, wash, func() {
-				head := ui.Column(c).FillWidth().Padding(spineTop, spineGap, 28, sh.gutter)
+		ui.Row().Key("liner").Style(style.Width(style.Fill), style.Align(style.Start)).Children(func() {
+			kit.Backdrop(s.env.Art, wash, func() {
+				head := ui.Column().Style(style.Width(style.Fill), style.Padding(spineTop, spineGap, 28, sh.gutter))
 				head.Children(func() {
 					cover(sh.cover)
-					ui.Column(c.Key("lead")).FillWidth().Margin(20, 0, 0, 0).Children(func() { lead(head) })
+					ui.Column().Key("lead").Style(style.Width(style.Fill), style.Margin(20, 0, 0, 0)).Children(func() { lead(head) })
 				})
-			}).Width(sh.gutter+sh.cover+spineGap).Shrink(0).Margin(-kit.PagePadTop, 0, 0, -sh.gutter)
-			ui.Column(c.Key("body")).Grow(1).Basis(0).MinWidth(0).MaxWidth(sh.bodyMax).Margin(1, 0, 0, splitGap).Children(body)
+			}).Style(style.Width(sh.gutter+sh.cover+spineGap), style.Shrink(0), style.Margin(-kit.PagePadTop, 0, 0, -sh.gutter))
+			ui.Column().Key("body").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MaxWidth(sh.bodyMax), style.Margin(1, 0, 0, splitGap)).Children(body)
 		})
 		return
 	}
-	kit.Backdrop(c.Key("band"), s.env.Art, wash, func() {
-		head := ui.Column(c).FillWidth().Padding(spineTop, sh.gutter, 28, sh.gutter)
+	kit.Backdrop(s.env.Art, wash, func() {
+		head := ui.Column().Style(style.Width(style.Fill), style.Padding(spineTop, sh.gutter, 28, sh.gutter))
 		head.Children(func() {
-			ui.Row(c.Key("row")).FillWidth().AlignItems(ui.End).Gap(24).Children(func() {
+			ui.Row().Key("row").Style(style.Width(style.Fill), style.Align(style.End), style.Gap(24)).Children(func() {
 				cover(coverNarrow)
-				ui.Column(c.Key("lead")).Grow(1).Basis(0).MinWidth(0).Children(func() { lead(head) })
+				ui.Column().Key("lead").Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { lead(head) })
 			})
 		})
-	}).AlignSelf(ui.Stretch).Shrink(0).Margin(-kit.PagePadTop, -sh.gutter, 28, -sh.gutter)
-	ui.Column(c.Key("body")).FillWidth().Children(body)
+	}).Style(style.AlignSelf(style.Stretch), style.Shrink(0), style.Margin(-kit.PagePadTop, -sh.gutter, 28, -sh.gutter))
+	ui.Column().Key("body").Style(style.Width(style.Fill)).Children(body)
 }
 
 // lead is the title, the artists, the album, the badges and the actions of
 // the song.
-func (s *song) lead(c *ui.Context, head ui.Element, page services.CatalogSong, sh shape) {
+func (s *song) lead(head ui.Element, page services.CatalogSong, sh shape) {
 	sg := page.Song
 	tk := theme.Current().Type
 	d := tk["display"]
@@ -255,23 +265,22 @@ func (s *song) lead(c *ui.Context, head ui.Element, page services.CatalogSong, s
 	if sh.wide {
 		lines = 3
 	}
-	ui.Text(c, sg.Name).FontSize(d.Size).FixedLineHeight(d.LineHeight).FontWeight(int(d.Weight)).LetterSpacing(d.Tracking).
-		TextColor(theme.C("ink")).MaxLines(lines).Role(ui.RoleHeading).Level(1)
-	ui.Column(c.Key("byline")).FillWidth().Margin(8, 0, 0, 0).TextColor(theme.C("ink")).
-		FontSize(tk["heading"].Size).FontWeight(500).Children(func() { s.byline(c, page) })
+	ui.Text(sg.Name).Style(style.FontSize(d.Size), style.FixedLineHeight(d.LineHeight), style.FontWeight(style.Weight(int(d.Weight))), style.LetterSpacing(d.Tracking), style.TextColor(theme.C("ink")), style.MaxLines(lines)).Role(ui.RoleHeading).Level(1)
+	ui.Column().Key("byline").Style(style.Width(style.Fill), style.Margin(8, 0, 0, 0), style.TextColor(theme.C("ink")), style.FontSize(tk["heading"].Size), style.FontWeight(500)).Children(func() { s.byline(page) })
 	if sg.Explicit || len(kit.TraitLabels(sg.Traits)) > 0 {
-		ui.Row(c.Key("badges")).Margin(12, 0, 0, 0).Children(func() {
-			kit.Badges(c, kit.BadgesOpts{Explicit: sg.Explicit, Traits: sg.Traits})
+		ui.Row().Key("badges").Style(style.Margin(12, 0, 0, 0)).Children(func() {
+			kit.Badges(kit.BadgesOpts{Explicit: sg.Explicit, Traits: sg.Traits})
 		})
 	}
-	ui.Row(c.Key("actions")).Wrap().Gap(8).AlignItems(ui.Center).Margin(20, 0, 0, 0).Children(func() {
-		if play, _ := kit.PlayButtons(c, kit.PlayButtonsOpts{Label: sg.Name, Disabled: !sg.Playable}); play {
-			s.env.Queue.PlaySongs([]services.Song{sg}, 0, services.PlayFrom{ID: sg.ID})
-		}
-		s.env.ItemStates.LibraryButton(c, kit.StateSongs, kit.StateOfSong(sg), sg.Name, "")
-		s.env.ItemStates.RatingButtons(c, kit.StateSongs, kit.StateOfSong(sg), sg.Name)
+	ui.Row().Key("actions").Style(style.Wrap(true), style.Gap(8), style.Align(style.Center), style.Margin(20, 0, 0, 0)).Children(func() {
+		keepfocus.Mark(kit.PlayButtons(kit.PlayButtonsOpts{
+			Label: sg.Name, Disabled: !sg.Playable,
+			OnPlay: func() { s.env.Queue.PlaySongs([]services.Song{sg}, 0, services.PlayFrom{ID: sg.ID}) },
+		}), "song.play")
+		s.env.ItemStates.LibraryButton(kit.StateSongs, kit.StateOfSong(sg), sg.Name, "")
+		s.env.ItemStates.RatingButtons(kit.StateSongs, kit.StateOfSong(sg), sg.Name)
 		if s.menus != nil {
-			s.menus.Trigger(c, head, kit.ActionTarget{Item: kit.SongItem(sg), Name: sg.Name}, kit.TriggerOpts{Header: true})
+			s.menus.Trigger(head, kit.ActionTarget{Item: kit.SongItem(sg), Name: sg.Name}, kit.TriggerOpts{Header: true})
 		}
 	})
 }
@@ -279,9 +288,9 @@ func (s *song) lead(c *ui.Context, head ui.Element, page services.CatalogSong, s
 // byline is the artist (a link, or a chooser of every credited artist; the
 // credit as plain text when Apple names none), and under it the album, linking
 // to it with this song marked.
-func (s *song) byline(c *ui.Context, page services.CatalogSong) {
-	kit.ArtistLinks(c.Key("artists"), page.Artists, page.Song.Artist, ui.Color{}, kit.ArtistLinksOpts{Open: s.env.ArtistOpener()}).
-		AlignSelf(ui.Start)
+func (s *song) byline(page services.CatalogSong) {
+	kit.ArtistLinks(page.Artists, page.Song.Artist, style.Color{}, kit.ArtistLinksOpts{Open: s.env.ArtistOpener()}).
+		Style(style.AlignSelf(style.Start))
 	al := page.Album
 	if al == nil {
 		return
@@ -289,69 +298,67 @@ func (s *song) byline(c *ui.Context, page services.CatalogSong) {
 	sub := theme.Current().Type["secondary"]
 	muted := theme.C("ink-muted")
 	if path := "/album/" + al.ID; s.env.Routed(path) {
-		ui.Link(c.Key("album"), al.Name, path+"?song="+page.Song.ID).TextColor(muted).FontSize(sub.Size).FontWeight(400).
-			AlignSelf(ui.Start).Margin(2, 0, 0, 0)
+		ui.Link(al.Name, path+"?song="+page.Song.ID).Key("album").Style(style.TextColor(muted), style.FontSize(sub.Size), style.FontWeight(400), style.AlignSelf(style.Start), style.Margin(2, 0, 0, 0))
 	} else {
-		ui.Text(c.Key("album"), al.Name).TextColor(muted).FontSize(sub.Size).FontWeight(400).Margin(2, 0, 0, 0)
+		ui.Text(al.Name).Key("album").Style(style.TextColor(muted), style.FontSize(sub.Size), style.FontWeight(400), style.Margin(2, 0, 0, 0))
 	}
 }
 
 // body is the facts, the credits and the lyrics, in that order: what the
 // song is, who made it, what it says.
-func (s *song) body(c *ui.Context, page services.CatalogSong, sh shape) {
-	first := !s.ledger(c, page)
+func (s *song) body(page services.CatalogSong, sh shape) {
+	first := !s.ledger(page)
 	hasLyrics, hasCredits := page.LyricsExcerpt != "", len(page.Credits) > 0
 	if hasCredits {
-		s.creditsShelf(c, page, sh.cols, first)
+		s.creditsShelf(page, sh.cols, first)
 		first = false
 	}
 	if hasLyrics {
-		s.lyricsShelf(c, page, first)
+		s.lyricsShelf(page, first)
 	}
 	if !hasLyrics && !hasCredits {
 		sub := theme.Current().Type["secondary"]
-		ui.Text(c, i18n.T("Apple Music has no credits or lyrics for this song.")).
-			FontSize(sub.Size).FixedLineHeight(sub.LineHeight).TextColor(theme.C("ink-muted")).Margin(32, 0, 0, 0)
+		ui.Text(i18n.T("Apple Music has no credits or lyrics for this song.")).
+			Style(style.FontSize(sub.Size), style.FixedLineHeight(sub.LineHeight), style.TextColor(theme.C("ink-muted")), style.Margin(32, 0, 0, 0))
 	}
 }
 
 // skeleton is the page loading: the real frame with flat bars where the
 // text will be, a labelled "Loading" status for assistive technology.
-func (s *song) skeleton(c *ui.Context) {
-	sh := s.shape(c)
+func (s *song) skeleton(sh shape) {
 	hover := theme.C("hover")
 	bar := func(w, h float32) ui.Element {
-		return ui.Box(c).Width(w).Height(h).Radius(6).Background(hover).Shrink(0)
+		return ui.Box().Style(style.Width(w), style.Height(h), style.Radius(6), style.Background(hover), style.NoShrink(true))
 	}
-	ui.Column(c.Key("loading")).FillWidth().Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
-		s.frame(c, sh, kit.BackdropOpts{}, func(size float32) {
-			ui.Box(c).Size(size, size).Radius(4).Background(hover).Shrink(0)
+	ui.Column().Key("loading").Style(style.Width(style.Fill)).Role(ui.RoleStatus).Label(i18n.T("Loading")).Children(func() {
+		s.frame(sh, kit.BackdropOpts{}, func(size float32) {
+			ui.Box().Style(style.Width(size), style.Height(size), style.Radius(4), style.Background(hover), style.NoShrink(true))
 		}, func(ui.Element) {
-			ui.Box(c).Height(36).WidthPercent(60).Radius(6).Background(hover)
-			ui.Box(c).Height(16).WidthPercent(45).Radius(6).Background(hover).Margin(14, 0, 0, 0)
-			ui.Box(c).Height(13).WidthPercent(35).Radius(6).Background(hover).Margin(8, 0, 0, 0)
-			ui.Row(c.Key("actions")).Gap(8).Margin(20, 0, 0, 0).Children(func() {
-				ui.Box(c).Size(40, 40).Radius(20).Background(hover)
-				ui.Box(c).Size(72, 32).Radius(6).Background(hover)
+			ui.Box().Style(style.Height(36), style.Width(style.Percent(60)), style.Radius(6), style.Background(hover))
+			ui.Box().Style(style.Height(16), style.Width(style.Percent(45)), style.Radius(6), style.Background(hover), style.Margin(14, 0, 0, 0))
+			ui.Box().Style(style.Height(13), style.Width(style.Percent(35)), style.Radius(6), style.Background(hover), style.Margin(8, 0, 0, 0))
+			ui.Row().Key("actions").Style(style.Gap(8), style.Margin(20, 0, 0, 0)).Children(func() {
+				ui.Box().Style(style.Width(40), style.Height(40), style.Radius(20), style.Background(hover))
+				ui.Box().Style(style.Width(72), style.Height(32), style.Radius(6), style.Background(hover))
 			})
 		}, func() {
-			bar(72, 16).Margin(6, 0, 6, 0)
-			ui.Box(c.Key("ledger-rule")).FillWidth().Height(1).Background(theme.C("line")).Margin(0, 0, 12, 0)
+			bar(72, 16).Style(style.Margin(6, 0, 6, 0))
+			ui.Box().Key("ledger-rule").Style(style.Width(style.Fill), style.Height(1), style.Background(theme.C("line")), style.Margin(0, 0, 12, 0))
 			for i := range 5 {
-				ui.Row(c.Key(i)).FillWidth().Height(18).AlignItems(ui.Center).Gap(16).Margin(0, 0, 6, 0).Children(func() {
+				ui.Row().Key(i).Style(style.Width(style.Fill), style.Height(18), style.Align(style.Center), style.Gap(16), style.Margin(0, 0, 6, 0)).Children(func() {
 					bar(nameColumn, 14)
-					ui.Box(c).Height(14).WidthPercent(float32(25 + (i*19)%35)).Radius(6).Background(hover)
+					ui.Box().Style(style.Height(14), style.Width(style.Percent(float32(25+(i*19)%35))), style.Radius(6), style.Background(hover))
 				})
 			}
-			bar(64, 16).Margin(40, 0, 18, 0)
-			ui.Box(c.Key("rule")).FillWidth().Height(1).Background(theme.C("line"))
-			bar(88, 14).Margin(12, 0, 12, 0)
+			bar(64, 16).Style(style.Margin(40, 0, 18, 0))
+			ui.Box().Key("rule").Style(style.Width(style.Fill), style.Height(1), style.Background(theme.C("line")))
+			bar(88, 14).Style(style.Margin(12, 0, 12, 0))
 			for from := 0; from < 2*sh.cols; from += sh.cols {
-				ui.Row(c.Key("people"+strconv.Itoa(from))).FillWidth().Gap(colGap).Margin(0, 0, 14, 0).Children(func() {
+				ui.Row().Key("people"+strconv.Itoa(from)).Style(style.Width(style.Fill), style.Gap(colGap), style.Margin(0, 0, 14, 0)).Children(func() {
 					for range sh.cols {
-						ui.Row(c).Grow(1).Basis(0).Gap(12).Children(func() {
-							ui.Box(c).Size(avatar, avatar).Radius(avatar / 2).Background(hover).Shrink(0)
-							ui.Column(c).Gap(6).Margin(6, 0, 0, 0).Children(func() {
+						ui.Row().Style(style.Grow(1), style.Basis(0), style.Gap(12)).Children(func() {
+							ui.Box().Style(style.Width(avatar), style.Height(avatar), style.Radius(avatar/2), style.Background(hover), style.NoShrink(true))
+							ui.Column().Style(style.Gap(6), style.Margin(6, 0, 0, 0)).Children(func() {
 								bar(110, 14)
 								bar(80, 12)
 							})
@@ -363,107 +370,134 @@ func (s *song) skeleton(c *ui.Context) {
 	})
 }
 
+// lyricsState is what the page reads of the full lyrics' answer.
+type lyricsState struct{ failed, fetching bool }
+
 // lyricsShelf is LyricsBlock: the excerpt Apple sends, and the whole lyrics
 // on request.
-func (s *song) lyricsShelf(c *ui.Context, page services.CatalogSong, first bool) {
-	pg := &s.page
+func (s *song) lyricsShelf(page services.CatalogSong, first bool) {
+	pg := s.page
 	id := cmp.Or(page.Song.CatalogID, page.Song.ID)
-	var full store.Result[services.Lyrics]
-	if pg.full {
-		// The query keeps a failure until Try again (NoRetry).
-		full = store.UseLyrics(s.env.Queries, s.lyrics, id)
-		pg.failed = full.Err != nil && !full.HasData
-		pg.retrying = pg.retrying && full.Fetching
-	}
-	lines := strings.Split(page.LyricsExcerpt, "\n")
-	if pg.full && full.HasData && len(full.Data.Lines) > 0 {
-		lines = lines[:0]
-		for _, l := range full.Data.Lines {
-			lines = append(lines, l.Text)
+	// The full lyrics are asked for while they are open. The query keeps a
+	// failure until Try again (NoRetry).
+	full := ui.NewMemoFunc(func() store.Result[services.Lyrics] {
+		if !pg.full.Get() {
+			return store.Result[services.Lyrics]{}
 		}
+		return store.UseLyrics(s.env.Queries, s.lyrics, id)
+	}, nil)
+	ui.Watch(func() lyricsState {
+		f := full.Get()
+		return lyricsState{failed: f.Err != nil && !f.HasData, fetching: f.Fetching}
+	}, func(v, _ lyricsState) {
+		if pg.full.Peek() {
+			pg.failed = v.failed
+		}
+		if !v.fetching {
+			pg.retrying.Set(false)
+		}
+	})
+	// Try again's ask is in flight while the answer is being fetched.
+	retrying := func() bool { return pg.retrying.Get() && full.Get().Fetching }
+	toggle := func() string {
+		if pg.full.Get() {
+			return i18n.T("Show less")
+		}
+		return i18n.T("View full lyrics")
 	}
-	toggle := i18n.T("View full lyrics")
-	if pg.full {
-		toggle = i18n.T("Show less")
-	}
-	kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("Lyrics"), First: first, Actions: func() {
-		if kit.ShelfToggle(c, toggle, pg.full).Clicked() {
-			pg.full = !pg.full
-			if pg.full && pg.failed {
+	kit.Shelf(kit.ShelfOpts{Title: i18n.T("Lyrics"), First: first, Actions: func() {
+		kit.ShelfToggle(toggle, pg.full).OnClick(func() {
+			on := !pg.full.Peek()
+			pg.full.Set(on)
+			if on && pg.failed {
 				pg.failed = false
 				s.env.Queries.Invalidate(store.KeyLyrics(id))
 			}
-		}
+		})
 	}}, func() {
 		tk := theme.Current().Type["heading"]
-		ui.Column(c.Key("lines")).MaxWidth(lyricsMeasure).Children(func() {
-			for i, l := range lines {
-				if l == "" {
-					ui.Box(c.Key(i)).Height(16) // a blank line is a verse break
-					continue
-				}
-				ui.Text(c.Key(i), l).FontSize(tk.Size).FixedLineHeight(28).FontWeight(500).TextColor(theme.C("ink"))
-			}
-			if !pg.full {
-				ui.Text(c.Key("more"), "…").FontSize(tk.Size).FixedLineHeight(28).FontWeight(500).TextColor(theme.C("ink-faint"))
-			}
-		})
-		if !pg.full {
-			return
-		}
 		sub := theme.Current().Type["secondary"]
-		switch {
-		case full.Err != nil && !full.HasData && (!full.Fetching || pg.retrying):
-			kit.ErrorBlock(c, i18n.T("Couldn't load the lyrics"), full.Err, kit.ErrorBlockOpts{
+		ui.Column().Key("lines").Style(style.MaxWidth(lyricsMeasure)).Children(func() {
+			// The lines are the excerpt, or the whole lyrics once they have
+			// come.
+			ui.Dynamic(func() {
+				f, open := full.Get(), pg.full.Get()
+				lines := strings.Split(page.LyricsExcerpt, "\n")
+				if open && f.HasData && len(f.Data.Lines) > 0 {
+					lines = lines[:0]
+					for _, l := range f.Data.Lines {
+						lines = append(lines, l.Text)
+					}
+				}
+				for i, l := range lines {
+					if l == "" {
+						ui.Box().Key(i).Style(style.Height(16)) // a blank line is a verse break
+						continue
+					}
+					ui.Text(l).Key(i).Style(style.FontSize(tk.Size), style.FixedLineHeight(28), style.FontWeight(500), style.TextColor(theme.C("ink")))
+				}
+				if !open {
+					ui.Text("…").Key("more").Style(style.FontSize(tk.Size), style.FixedLineHeight(28), style.FontWeight(500), style.TextColor(theme.C("ink-faint")))
+				}
+			})
+		})
+		ui.Show(func() bool {
+			f := full.Get()
+			return pg.full.Get() && f.Err != nil && !f.HasData && (!f.Fetching || pg.retrying.Get())
+		}, func() {
+			kit.ErrorBlock(i18n.T("Couldn't load the lyrics"), func() error { return full.Get().Err }, kit.ErrorBlockOpts{
 				OnRetry: func() {
-					pg.retrying = true
+					pg.retrying.Set(true)
 					s.env.Queries.Invalidate(store.KeyLyrics(id))
 				},
-				Retrying: pg.retrying,
-			}).Margin(12, 0, 0, 0)
-		case !full.HasData:
-			// A status, announced once as it appears: the focus stays on
-			// the toggle that asked.
+				Retrying: retrying,
+			}).Style(style.Margin(12, 0, 0, 0))
+		})
+		// A status, announced once as it appears: the focus stays on the
+		// toggle that asked.
+		ui.Show(func() bool {
+			f := full.Get()
+			return pg.full.Get() && !f.HasData && (f.Err == nil || f.Fetching && !pg.retrying.Get())
+		}, func() {
 			msg := i18n.T("Loading the lyrics…")
-			wait := ui.Text(c, msg).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-				TextColor(theme.C("ink-muted")).Margin(8, 0, 0, 0).Role(ui.RoleStatus)
-			kit.AnnounceMounted(c, wait, msg)
-		}
-		if w := strings.Join(full.Data.Songwriters, ", "); full.HasData && w != "" {
-			ui.Text(c, i18n.T("Written by {songwriters}", "songwriters", w)).FontSize(sub.Size).FixedLineHeight(sub.LineHeight).
-				TextColor(theme.C("ink-muted")).Margin(16, 0, 0, 0)
-		}
+			ui.Text(msg).Style(style.FontSize(sub.Size), style.FixedLineHeight(sub.LineHeight), style.TextColor(theme.C("ink-muted")), style.Margin(8, 0, 0, 0)).Role(ui.RoleStatus)
+			kit.AnnounceMounted(msg)
+		})
+		writers := func() string { return strings.Join(full.Get().Data.Songwriters, ", ") }
+		ui.Show(func() bool { return pg.full.Get() && full.Get().HasData && writers() != "" }, func() {
+			ui.Text(func() string { return i18n.T("Written by {songwriters}", "songwriters", writers()) }).
+				Style(style.FontSize(sub.Size), style.FixedLineHeight(sub.LineHeight), style.TextColor(theme.C("ink-muted")), style.Margin(16, 0, 0, 0))
+		})
 	})
 }
 
 // creditsShelf is Credits: one labelled section per credit group under a
 // rule, each person with a picture or initials, their name and roles, cols
 // people to a row. A name opens the person's artist page (credits.go).
-func (s *song) creditsShelf(c *ui.Context, page services.CatalogSong, cols int, first bool) {
+func (s *song) creditsShelf(page services.CatalogSong, cols int, first bool) {
 	tk := theme.Current().Type
 	groups := page.Credits
-	kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("Credits"), First: first}, func() {
+	kit.Shelf(kit.ShelfOpts{Title: i18n.T("Credits"), First: first}, func() {
 		// The roles (and a name that opens nothing) are one selection: drag
 		// across people, double-click a role. A name that is a link is not
 		// part of it (a link keeps its own click), and the group titles and
 		// the pictures' initials are headings or decoration
 		// (docs/design.md, "Selectable text"): Unselectable.
-		ui.Column(c.Key("groups")).FillWidth().Gap(20).Selectable().Children(func() {
+		ui.Column().Key("groups").Style(style.Width(style.Fill), style.Gap(20)).Selectable().Children(func() {
 			for gi, g := range groups {
 				title := creditTitle(g)
-				ui.Column(c.Key(gi)).FillWidth().Role(ui.RoleGroup).Label(title).Children(func() {
-					ui.Box(c.Key("rule")).FillWidth().Height(1).Background(theme.C("line"))
-					ui.Text(c, title).FontSize(tk["secondary"].Size).FixedLineHeight(tk["secondary"].LineHeight).FontWeight(600).
-						TextColor(theme.C("ink-muted")).Margin(12, 0, 12, 0).Role(ui.RoleHeading).Level(3).Unselectable()
-					ui.Column(c.Key("people")).FillWidth().Gap(14).Children(func() {
+				ui.Column().Key(gi).Style(style.Width(style.Fill)).Role(ui.RoleGroup).Label(title).Children(func() {
+					ui.Box().Key("rule").Style(style.Width(style.Fill), style.Height(1), style.Background(theme.C("line")))
+					ui.Text(title).Style(style.FontSize(tk["secondary"].Size), style.FixedLineHeight(tk["secondary"].LineHeight), style.FontWeight(600), style.TextColor(theme.C("ink-muted")), style.Margin(12, 0, 12, 0)).Role(ui.RoleHeading).Level(3).Unselectable()
+					ui.Column().Key("people").Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
 						for from := 0; from < len(g.Credits); from += cols {
-							ui.Row(c.Key(from)).FillWidth().AlignItems(ui.Start).Gap(colGap).Children(func() {
+							ui.Row().Key(from).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(colGap)).Children(func() {
 								for i := from; i < from+cols; i++ {
 									if i >= len(g.Credits) {
-										ui.Box(c.Key(i)).Grow(1).Basis(0)
+										ui.Box().Key(i).Style(style.Grow(1), style.Basis(0))
 										continue
 									}
-									s.person(c.Key(i), page, g.Credits[i])
+									s.person(page, g.Credits[i])
 								}
 							})
 						}
@@ -476,14 +510,13 @@ func (s *song) creditsShelf(c *ui.Context, page services.CatalogSong, cols int, 
 
 // person is one credit: the avatar, the name (a link) and the roles joined by
 // ", ".
-func (s *song) person(c *ui.Context, page services.CatalogSong, p services.Credit) {
+func (s *song) person(page services.CatalogSong, p services.Credit) {
 	tk := theme.Current().Type
-	ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
-		kit.PersonAvatar(c, s.env.Art, p.Name, p.Art.Small, avatar).Shrink(0).Unselectable()
-		ui.Column(c).Grow(1).MinWidth(0).MinHeight(avatar).Justify(ui.Center).Children(func() {
-			s.creditName(c, page, p)
-			ui.Text(c, strings.Join(p.Roles, ", ")).FontSize(tk["secondary"].Size).FixedLineHeight(tk["secondary"].LineHeight).
-				TextColor(theme.C("ink-muted"))
+	ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(12), style.Align(style.Start)).Children(func() {
+		kit.PersonAvatar(s.env.Art, p.Name, p.Art.Small, avatar).Style(style.Shrink(0)).Unselectable()
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(avatar), style.Justify(style.Center)).Children(func() {
+			s.creditName(page, p)
+			ui.Text(strings.Join(p.Roles, ", ")).Style(style.FontSize(tk["secondary"].Size), style.FixedLineHeight(tk["secondary"].LineHeight), style.TextColor(theme.C("ink-muted")))
 		})
 	})
 }
@@ -491,7 +524,7 @@ func (s *song) person(c *ui.Context, page services.CatalogSong, p services.Credi
 // ledger is the song's facts, one per row: a muted name and its value. A
 // fact Apple does not give has no row (the DTO has no label or ℗ line); it
 // reports whether there is a ledger at all.
-func (s *song) ledger(c *ui.Context, page services.CatalogSong) bool {
+func (s *song) ledger(page services.CatalogSong) bool {
 	sg := page.Song
 	type fact struct {
 		name, value string
@@ -525,24 +558,22 @@ func (s *song) ledger(c *ui.Context, page services.CatalogSong) bool {
 		return false
 	}
 	tk := theme.Current().Type["secondary"]
-	kit.Shelf(c, kit.ShelfOpts{Title: i18n.T("Details"), First: true}, func() {
-		ui.Box(c.Key("rule")).FillWidth().Height(1).Background(theme.C("line")).Margin(0, 0, 12, 0)
+	kit.Shelf(kit.ShelfOpts{Title: i18n.T("Details"), First: true}, func() {
+		ui.Box().Key("rule").Style(style.Width(style.Fill), style.Height(1), style.Background(theme.C("line")), style.Margin(0, 0, 12, 0))
 		// The values are one selection (a double click takes a word, a triple
 		// click the line, a drag runs across rows); the names are muted type
 		// and stay out of it. The ISRC, which people paste into forms, also
 		// has a Copy button for the keyboard.
-		ui.Column(c.Key("facts")).FillWidth().MaxWidth(ledgerMax).Gap(6).Selectable().Children(func() {
+		ui.Column().Key("facts").Style(style.Width(style.Fill), style.MaxWidth(ledgerMax), style.Gap(6)).Selectable().Children(func() {
 			for i, r := range rows {
-				ui.Row(c.Key(i)).FillWidth().AlignItems(ui.Start).Gap(16).Children(func() {
-					ui.Text(c.Key("name"), r.name).FontSize(tk.Size).FixedLineHeight(tk.LineHeight).
-						TextColor(theme.C("ink-muted")).Width(nameColumn).Shrink(0).Unselectable()
-					value := ui.Text(c.Key("value"), r.value).FontSize(tk.Size).FixedLineHeight(tk.LineHeight).
-						TextColor(theme.C("ink")).MinWidth(0)
+				ui.Row().Key(i).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(16)).Children(func() {
+					ui.Text(r.name).Key("name").Style(style.FontSize(tk.Size), style.FixedLineHeight(tk.LineHeight), style.TextColor(theme.C("ink-muted")), style.Width(nameColumn), style.NoShrink(true)).Unselectable()
+					value := ui.Text(r.value).Key("value").Style(style.FontSize(tk.Size), style.FixedLineHeight(tk.LineHeight), style.TextColor(theme.C("ink")), style.MinWidth(0))
 					if r.copy == nil {
-						value.Grow(1).Basis(0)
+						value.Style(style.Grow(1), style.Basis(0))
 						return
 					}
-					kit.CopyButton(c.Key("copy"), s.env.Copy, r.value, *r.copy).Margin(-2, 0, -2, -8)
+					kit.CopyButton(s.env.Copy, r.value, *r.copy).Style(style.Margin(-2, 0, -2, -8))
 				})
 			}
 		})

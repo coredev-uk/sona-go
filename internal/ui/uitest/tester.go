@@ -25,21 +25,40 @@ type Session struct {
 	Art []*kit.ArtLoader
 }
 
-// Tester runs view in a w×h window over this Harness; the view is wrapped
-// in theme.Apply as the shell's is.
-func (h *Harness) Tester(t testing.TB, view func(*ui.Context), w, hgt int) *Session {
+// Tester runs view, once, in a w×h window over this Harness; the view is
+// wrapped in theme.Apply as the shell's is, and torn down when the test ends
+// (see NewTester).
+func (h *Harness) Tester(t testing.TB, view func(), w, hgt int) *Session {
+	t.Helper()
+	return &Session{Tester: NewTester(t, view, float32(w), float32(hgt)), T: t, H: h}
+}
+
+// NewTester is ui.NewTester for a test: view is wrapped in theme.Apply as
+// the shell's is, and is made inside a Show that the test's cleanup closes.
+// A ui.Tester cannot be closed, and a view left alive stays subscribed to
+// signals every test shares (theme.CurrentLook, …): a later test changing
+// the theme would run the dead view's effects. Cleanups run last in, first
+// out, so the view goes while what the test registered before it (the
+// Harness) still works.
+func NewTester(t testing.TB, view func(), w, h float32) *ui.Tester {
 	t.Helper()
 	registerFonts(t)
-	tt := &Session{T: t, H: h}
-	tt.Tester = ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c)
-		view(c)
-	}, w, hgt)
+	alive := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(alive, func() {
+			theme.Apply()
+			view()
+		})
+	}, w, h)
+	t.Cleanup(func() {
+		alive.Set(false)
+		tt.Frame()
+	})
 	return tt
 }
 
 // Tester is Of(env).Tester: a view in a w×h window over env (from Env).
-func Tester(t testing.TB, env *module.Env, view func(*ui.Context), w, h int) *Session {
+func Tester(t testing.TB, env *module.Env, view func(), w, h int) *Session {
 	t.Helper()
 	hn := Of(env)
 	if hn == nil {
@@ -59,7 +78,7 @@ const HangGuard = 30 * time.Second
 // test after HangGuard, naming what it waited for and the texts shown.
 //
 // It draws a frame when the picture can have changed (the first time, when
-// something was posted, when a frame is pending) and otherwise at least
+// something was posted, when the last frame asked for another) and otherwise at least
 // every 50 ms, for state that reaches the view without a post (a toast a
 // goroutine raises through MyGo, a value read under a lock). It sleeps in
 // MainThread.Wait, which returns the moment a goroutine posts: a frame costs
@@ -70,7 +89,7 @@ func (tt *Session) Until(what string, ok func() bool) {
 	const idleFrame = 50 * time.Millisecond
 	var last time.Time
 	for deadline := time.Now().Add(HangGuard); time.Now().Before(deadline); tt.H.Main.Wait(5 * time.Millisecond) {
-		if n := tt.H.Main.Drain(); last.IsZero() || n > 0 || tt.FramePending() || time.Since(last) >= idleFrame {
+		if n := tt.H.Main.Drain(); last.IsZero() || n > 0 || tt.FrameRequested() || time.Since(last) >= idleFrame {
 			tt.Frame()
 			last = time.Now()
 		}
@@ -108,7 +127,8 @@ func (tt *Session) ShowsExactly(texts ...string) func() bool {
 	}
 }
 
-// Drain runs what was posted and draws a frame.
+// Drain runs what was posted, on this goroutine (the Tester's thread, where
+// signals are written), and draws the frame that follows.
 func (tt *Session) Drain() {
 	tt.H.Main.Drain()
 	tt.Frame()

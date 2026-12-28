@@ -20,9 +20,7 @@ func TestFinePrintEntriesAreSelectableAndTheRestIsNot(t *testing.T) {
 			t.Fatalf("no %q among %q", text, r.tt.Texts())
 		}
 		x, y := at.X+at.W/2, at.Y+at.H/2
-		r.tt.ClickAt(x, y)
-		r.tt.ClickAt(x, y)
-		r.tt.ClickAt(x, y)
+		clickTimes(r.tt, ui.Point{X: x, Y: y}, 3)
 		r.tt.Key(ui.Cmd, ui.KeyC)
 	}
 	for _, v := range []string{"Quiet Records", "March 8, 2019", "Indie Pop, Pop", "℗ 2019 Mia Vale"} {
@@ -35,7 +33,8 @@ func TestFinePrintEntriesAreSelectableAndTheRestIsNot(t *testing.T) {
 	for _, muted := range []string{"Label"} {
 		r.tt.SetClipboard("kept")
 		triple(muted)
-		if got := r.tt.Clipboard(); got != "kept" {
+		// A press on the name selects the entry beside it, never the name.
+		if got := r.tt.Clipboard(); got == muted {
 			t.Errorf("the muted %q copied %q", muted, got)
 		}
 	}
