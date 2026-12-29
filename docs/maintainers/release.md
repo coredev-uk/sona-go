@@ -142,7 +142,7 @@ With Test versions Sona finds the newest tag in `https://github.com/coredev-uk/s
 
 #### Release notes
 
-- A release's draft holds the changelog section knope wrote to `CHANGELOG.md`; `publish` appends `.github/release-notes/install.md` (first-run steps, verifying downloads) after the `<!-- sona-install-notes -->` line.
+- A release's draft holds the section knope wrote to `CHANGELOG.md` under the heading `## <version> (<date>)`, the only form knope knows a release by; without one for the version the run fails; `publish` appends `.github/release-notes/install.md` (first-run steps, verifying downloads) after the `<!-- sona-install-notes -->` line.
 - The marker is a contract: Sona shows the notes in a dialog ("What's new", Settings → General), from the update manifest where it updates itself and from the signed `release.json` elsewhere. Both end before the marker (`update.InstallNotesMarker`) and lose the version's heading, so they match.
 - A prerelease has no changelog section, so `publish` writes its notes: the "Test build" line, then `go run ./cmd/rcnotes`'s list of changes since the previous prerelease or release (the nearest `v*` tag in the built commit's history, never the tag being built). The same text is the manifests' and `release.json`'s notes.
   - Features, fixes, performance changes, reverts and breaking changes are listed with their `(#N)`, at most 30; docs, CI, tests, build, refactor, chore and style are one count line.

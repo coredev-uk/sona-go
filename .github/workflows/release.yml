@@ -581,8 +581,8 @@ jobs:
               } >new-notes.md
               flags=(--prerelease)
             else
-              # The first section of CHANGELOG.md, which the release PR wrote.
-              awk '/^## /{n++} n==1' CHANGELOG.md >new-notes.md
+              # The version's section of CHANGELOG.md, which the release PR wrote.
+              awk -v v="$VERSION" '/^## /{p = $2 == v} p' CHANGELOG.md >new-notes.md
               test -s new-notes.md || { echo "::error::CHANGELOG.md has no section for $TAG"; exit 1; }
               flags=()
             fi
