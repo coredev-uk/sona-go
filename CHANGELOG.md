@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (2027-01-01)
+
+### Breaking Changes
+
+- MyGo v1.0.0-beta.17, retained signal-based UI (#850)
+
 ## 0.8.2 (2026-12-21)
 
 ### Fixes
