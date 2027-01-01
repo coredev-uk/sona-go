@@ -131,7 +131,8 @@ func TestLiftedLettersKeepAllTheirInk(t *testing.T) {
 // time, for the glyphs of a real word as for a test's: the ink of the letter
 // stands where the lift says (within a quarter of a device pixel, which a
 // pixel-snapped glyph would not) and moves by less than a DIP between two
-// frames, at 60 and at 30 frames a second.
+// frames, at 60 and at 30 frames a second. While the lift holds still MyGo
+// rests the glyph on whole pixels, so there it is within one of them.
 func TestALettersInkFollowsItsLiftSmoothly(t *testing.T) {
 	useAppFont(t)
 	bg, ink := style.RGB(255, 255, 255), style.RGB(0, 0, 0)
@@ -174,12 +175,17 @@ func TestALettersInkFollowsItsLiftSmoothly(t *testing.T) {
 			rest := centre()
 			for _, fps := range []float64{60, 30} {
 				step := time.Duration(float64(time.Second) / fps)
-				prev := 0.0
+				prev, held := 0.0, float32(0)
 				for at = 0; at <= 1500*ms; at += step {
 					tt.Frame()
 					got := (rest - centre()) / float64(scale) // DIPs up
 					want, _ := w.lift(l, at, s.size*0.5, false)
-					if d := math.Abs(got - float64(want*s.size)); d > 0.25/float64(scale)+0.05 {
+					off := 0.25/float64(scale) + 0.05
+					if want == held {
+						off = 1 / float64(scale)
+					}
+					held = want
+					if d := math.Abs(got - float64(want*s.size)); d > off {
 						t.Errorf("%s at %v×, %v fps, %v: the o stands %.2f DIP up, its lift is %.2f", c.name, scale, fps, at, got, want*s.size)
 					}
 					// Under a pixel in a frame at 60 fps; at 30 (the CPU

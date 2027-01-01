@@ -15,17 +15,17 @@
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v1.0.0-beta.17.mod",
-    "sha256": "fae195e1e2c377e076175f82e591d0bff6da896711a5aa092c0607bb485eea61",
+    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v1.0.0-beta.20.mod",
+    "sha256": "24834cce6e3e657f9a36bef56e75117ec400d754030891c87f036ec1577dd340",
     "dest": "go-proxy/github.com/egoist/mygo/@v",
-    "dest-filename": "v1.0.0-beta.17.mod"
+    "dest-filename": "v1.0.0-beta.20.mod"
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v1.0.0-beta.17.zip",
-    "sha256": "458cd05e44ab8887046798e400745c67d99e4ac0b1e67bb4f257b12bf74b478d",
+    "url": "https://proxy.golang.org/github.com/egoist/mygo/@v/v1.0.0-beta.20.zip",
+    "sha256": "4a2db211dacd42f47ecb2cf8d64df81f6dda6f6eabc32e1bafb962e294b88f01",
     "dest": "go-proxy/github.com/egoist/mygo/@v",
-    "dest-filename": "v1.0.0-beta.17.zip"
+    "dest-filename": "v1.0.0-beta.20.zip"
   },
   {
     "type": "file",
@@ -309,17 +309,17 @@
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.4.mod",
+    "url": "https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.5.mod",
     "sha256": "0d4e90d99acbc19eea5706e7390f8c925b26b1f5861385bb4f1321d454a1d48c",
     "dest": "go-proxy/github.com/klauspost/compress/@v",
-    "dest-filename": "v1.20.4.mod"
+    "dest-filename": "v1.20.5.mod"
   },
   {
     "type": "file",
-    "url": "https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.4.zip",
-    "sha256": "680860caaacbb74f2010f32e4eb81f14cdc597e8a4633c7316946ab7cca5895a",
+    "url": "https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.5.zip",
+    "sha256": "2cb95c464f1c1522b3299759fe0dca47470451b0563274235f5910e5c8867847",
     "dest": "go-proxy/github.com/klauspost/compress/@v",
-    "dest-filename": "v1.20.4.zip"
+    "dest-filename": "v1.20.5.zip"
   },
   {
     "type": "file",

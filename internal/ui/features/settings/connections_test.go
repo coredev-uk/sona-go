@@ -211,6 +211,8 @@ func TestLastFMConnectWaitsAndCancelShowsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tt.Until("waiting panel", r.tt.Shows("Allow Sona on the Last.fm page that opened in your browser. Sona continues by itself."))
+	// Connect runs on its own goroutine, which may start after the panel shows.
+	r.tt.Until("the connect call", func() bool { return len(f.did()) == 1 })
 	r.click("Cancel")
 	r.tt.Until("panel gone", func() bool {
 		return !r.tt.HasText("Allow Sona on the Last.fm page that opened in your browser. Sona continues by itself.")

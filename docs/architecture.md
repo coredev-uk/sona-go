@@ -29,7 +29,7 @@ The Apple Music web app is a reference for functionality only (`docs/apple-music
 
 | Part | Choice |
 | --- | --- |
-| Language and UI | Go 1.27.5 and MyGo v1.0.0-beta.17 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
+| Language and UI | Go 1.27.5 and MyGo v1.0.0-beta.20 (`github.com/egoist/mygo/ui`: retained and signal-based; GTK 4 and Vulkan on Linux) |
 | Database | SQLite through `github.com/mattn/go-sqlite3` (FTS5 via the `sqlite_fts5` build tag), a libSQL-compatible schema, goose migrations and sqlc queries |
 | Platform libraries | `github.com/zalando/go-keyring` (Secret Service, Credential Manager; the macOS Keychain is Security.framework through purego, `internal/auth/store`), `github.com/godbus/dbus/v5`, `golang.org/x/sync` |
 | Artwork decoding | The standard library's `image/jpeg` and `image/png` only, with resizing in `internal/artwork`, so no TIFF, BMP or WebP decoder is linked |
@@ -669,7 +669,7 @@ On macOS and Windows the player is muted and looping, with no cgo and no GStream
 Memory is measured per process (`site/src/content/docs/contributing/performance.md`, "Measure memory"); Settings → Diagnostics → Copy diagnostics has a Memory section for the app and the playback host (two rows in Activity Monitor).
 
 - **Playback host**: mostly the Widevine CDM. A 60 MiB anonymous mapping behind the CDM library's data segment is written through almost in full: about 118 MiB PSS with the CDM against 40 for a preview, which loads none. Sona doesn't patch or trim Google's CDM. The host exits after the idle timeout.
-- **App**: Go's heap is a fraction; the rest is the renderer, GTK, GStreamer and the cover and motion caches. On Linux the renderer holds 50 MB of Mesa plus a GL texture per image drawn until MyGo's sweep (every 120 frames), so an idle window keeps them; on macOS Metal frees image textures after 2 s idle and keeps three window-sized frames while animating. What carries across platforms is the Go heap, the bitmap caches, the GStreamer pipelines and the host.
+- **App**: Go's heap is a fraction; the rest is the renderer, GTK, GStreamer and the cover and motion caches. On Linux the renderer holds 50 MB of Mesa plus a GL texture per image drawn until MyGo's sweep (every 120 frames), so an idle window keeps them; on Linux and Windows a window hidden for 30 s (Sona in the tray) gives its renderer back; on macOS Metal frees image textures after 2 s idle and keeps three window-sized frames while animating. What carries across platforms is the Go heap, the bitmap caches, the GStreamer pipelines and the host.
 
 ## 9. Platforms
 

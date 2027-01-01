@@ -58,7 +58,7 @@ const (
 )
 
 // Action is an action assistive technology can ask of a node.
-type Action uint8
+type Action uint16
 
 // The actions of a node, in MyGo's order (internal/platform.AccessActions).
 const (
@@ -69,6 +69,11 @@ const (
 	SetValue
 	ScrollIntoView
 	Expand
+	ScrollUp
+	ScrollDown
+	ScrollLeft
+	ScrollRight
+	LongPress
 )
 
 // Node is an element of the tree assistive technology reads.
