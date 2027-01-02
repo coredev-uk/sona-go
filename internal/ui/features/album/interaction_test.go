@@ -275,8 +275,9 @@ func TestInteractionAlbumCompilationArtistColumn(t *testing.T) {
 		p.Tracks[0].Artist, p.Tracks[1].Artist, p.Tracks[2].Artist = "Ana", "Bo", "Cy"
 	}))
 	r.shows("Salt Flats", "Ana", "Bo", "Cy")
-	if info, ok := r.tt.AccessNamed("Ana"); !ok || info.Role != ui.RoleLink {
-		t.Errorf("an artist in the column: role %v (found %v), want a link", info.Role, ok)
+	// By role: the cell around the link has its name too.
+	if _, ok := r.tt.AccessByRole(ui.RoleLink, "Ana"); !ok {
+		t.Error("an artist in the column is not a link")
 	}
 	const to = "nav /artist/a1"
 	iaWant(t, "Ana", iaPage{r, "/album/100"}.gestures("Ana", iaPointer), iaGest{

@@ -554,8 +554,9 @@ func TestInteractionPlaylistPageRows(t *testing.T) {
 		click: "nothing", dbl: from, enter: from, shiftEnter: "nothing", space: "nothing", right: "menu",
 	})
 	for _, c := range []struct{ name, path string }{{"Artist B", "/artist/ar.b"}, {"Album B", "/album/al.b"}} {
-		if info, ok := r.tt.AccessNamed(c.name); !ok || info.Role != ui.RoleLink {
-			t.Errorf("%s: role %v (found %v), want a link", c.name, info.Role, ok)
+		// By role: the cell around the link has its name too.
+		if _, ok := r.tt.AccessByRole(ui.RoleLink, c.name); !ok {
+			t.Errorf("%s is not a link", c.name)
 		}
 		iaWant(t, c.name, pg.gestures(c.name, iaPointer), iaGest{
 			click: iaNav(c.path), dbl: iaNav(c.path), enter: "n/a", shiftEnter: "n/a", space: "n/a",

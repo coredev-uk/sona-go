@@ -207,6 +207,9 @@ func TestTrackListKeysMoveTheFocusAndSelect(t *testing.T) {
 	if !tt.Focused("Song 39") {
 		t.Errorf("End: focus not on the last row")
 	}
+	// A list that scrolls itself takes another frame to settle at its end: a
+	// jump back asked for before it is dropped.
+	tt.Frame()
 	tt.Key(0, ui.KeyHome)
 	if !tt.Focused("Song 0") {
 		t.Errorf("Home: focus not on the first row")
